@@ -11,7 +11,8 @@ the machine they were taken on.
 - `cargo xtask bench` compares with this OS's file and fails if a bench is more than 10 % slower,
   if a baseline bench was not run, if a bench has no baseline, or if a bench is above an absolute
   ceiling (2x the budget target, `xtask/src/bench/baseline.rs`: scrollback search over 10 000 lines
-  30 ms). A missing baseline file for the OS is a failure, never a pass.
+  30 ms; the full repaints `render_repaint/dense_200x60` and `render_repaint/typical_200x60` 5 ms,
+  NFR-PERF-03). A missing baseline file for the OS is a failure, never a pass.
 - `cargo xtask bench --quick` uses criterion's quick mode (fewer samples; same rules).
 - `cargo xtask bench --save-baseline` rewrites this OS's file. Do it deliberately, on a quiet
   machine, and explain the change in the PR (a slower baseline is a loosened gate and needs the
@@ -51,6 +52,15 @@ the machine they were taken on.
   release profile; run 45663852806), as the agents measure under Q-27 as amended: 3.92 ms and
   6.88 ms (medians).
 
+- `render_repaint/dense_200x60`, `typical_200x60`, `dense_200x60_2x` and `damage_4_rows` (WP-07,
+  `ferrum-render`: the full repaint of NFR-PERF-03, every cell a glyph per Q-19, and the typical
+  mix, 13 px at scale 1 (Q-36), ceiling 5 ms; the dense screen at scale 2 and a frame with four
+  changed rows, no target in `docs/03` §4, so no ceiling, gated +10 % like the rest). Measured on
+  a GitHub-hosted Windows runner (AMD EPYC 9V74, rustc 1.100.0, release profile; run 45852750336,
+  three runs, the median of their medians), as the agents measure under Q-27 as amended and
+  Q-35: dense 3.196 ms, typical 1.324 ms, dense at 2x 6.074 ms, four rows 215.4 µs.
+
 **Filled by:** WP-01 (`ferrum-scrollback`: push, read, spilled read, search, in `windows.json`),
 WP-02 (`ferrum-vt`: parse and reflow, no baseline until the reference-machine run, Q-27 as
-amended) and WP-06 (`ferrum-daemon`: search, from a hosted Windows runner).
+amended), WP-06 (`ferrum-daemon`: search, from a hosted Windows runner) and WP-07
+(`ferrum-render`: repaint, from a hosted Windows runner).

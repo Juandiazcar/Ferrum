@@ -56,6 +56,7 @@
 | Q-32 | WP-06: the IPC transport of `docs/02` §4 is `interprocess`, whose Windows pipes cannot be polled by the daemon's single `mio` I/O loop (`docs/02` §5, Q-31) | Maintainer decision 2026-11-25: **`mio` in the daemon.** The daemon's IPC transport uses `mio`'s own `UnixListener` (Linux, macOS) and `NamedPipe` (Windows) on its single I/O loop, consistent with Q-31; `interprocess` stays for the UI's blocking IPC thread (WP-08) |
 | Q-33 | WP-06: how the daemon learns of a Windows child's exit | Maintainer decision 2026-11-25: on Windows, child-process exit is watched by a named `pty-exit` thread (WaitForMultipleObjects, one thread per 63 sessions); no OS thread pool. |
 | Q-34 | WP-06: the daemon flood gate's comparison against base | Maintainer decision 2026-11-25: in the daemon flood gate, the ±10 % comparison against base uses p50; the p99 keeps only its absolute limit of ≤ 10 ms. |
+| Q-37 | MV-S3-1 on a real Mac: macOS UI memory against the 4.5 MB process-base allowance (Q-20) | Maintainer decision 2026-11-30: macOS UI memory after the real-Mac run (MV-S3-1, Apple M2, 1440×900 at scale 1.0): window created 12.7 MiB `phys_footprint`, 24 MiB after 4 presents, 26–39 MiB idle, against the 4.5 MB process-base allowance. The allowance is unchanged on macOS: WP-08 must meet 4.5 MB on all three OS. |
 
 *Note on Flatpak/Snap:* they are sandboxed Linux packaging formats. A terminal must reach the user's real shells, files and tools, and sandboxing fights that, so Ferrum ships `.deb`, `.rpm`, AppImage, tar.gz and an AUR package instead.
 

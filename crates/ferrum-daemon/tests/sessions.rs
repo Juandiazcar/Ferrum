@@ -125,11 +125,12 @@ fn the_daemon_waits_its_grace_before_exiting() {
             ferrum_config::DaemonExitGraceSecs::new(GRACE_SECS).unwrap();
     });
     let mut daemon = home.start_daemon();
-    let mut client = ui::start(&home, "setup 0");
+    // The UI stays connected until it is killed: the time taken before the kill always precedes
+    // the daemon seeing it leave, so the measured time is never shorter than the daemon's idle.
+    let mut client = ui::start(&home, "setup-wait 0");
     ui::read_lines(&mut client, "SETUP-DONE");
-    // Taken before the UI leaves, so the measured time is never longer than the daemon's idle.
     let left = Instant::now();
-    wait_success(&mut client, "the UI");
+    kill(&mut client);
     assert!(wait_exit(&mut daemon, EXIT_WAIT), "the idle daemon did not exit");
     let grace = Duration::from_secs(u64::from(GRACE_SECS));
     assert!(left.elapsed() >= grace, "it exited after {:?}, before its grace", left.elapsed());

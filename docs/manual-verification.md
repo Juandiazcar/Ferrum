@@ -38,7 +38,7 @@ CI covered X11 under Xvfb, headless Wayland (weston) and a virtual macOS runner 
 
 | ID | Check | Linux | macOS | Windows |
 |---|---|---|---|---|
-| MV-S3-1 | Memory and repaint at 1440×900 with a window the display does not clamp (physical machine, scale 1.0): compare with the ADR tables, in particular macOS idle `phys_footprint` (Q-20) | pending (desktop X11 and Wayland) | pending | verified 2026-11-22 (author machine) |
+| MV-S3-1 | Memory and repaint at 1440×900 with a window the display does not clamp (physical machine, scale 1.0): compare with the ADR tables, in particular macOS idle `phys_footprint` (Q-20) | pending (desktop X11 and Wayland) | verified 2026-11-30 (maintainer Mac, Apple M2): 1440×900 at scale 1.0, base variant, `phys_footprint` 12.7 MiB after window creation, 24 MiB after 4 presents, 26–39 MiB after 5 s idle (Q-37); full repaint 200×60 at 1440×953, CPU median 0.53–0.64 ms typical and 1.32–1.45 ms dense | verified 2026-11-22 (author machine) |
 | MV-S3-2 | The same on a display with scale factor 1.5 or 2.0, without `--physical`: record the surface-excluded and total figures of `AC-MEM-04` | pending | pending | pending |
 | MV-S3-3 | Folder dialog resident cost (`--dialog`, a person selects a folder once and cancels once): xdg-portal under GNOME and KDE, `NSOpenPanel` on macOS; on Windows a selection instead of Cancel | pending | pending | Cancel verified 2026-11-22 (+5.0 to +5.1 MiB after closing) |
 | MV-S3-4 | Full repaint of 200×60 dense text on a second Windows machine and on Apple silicon hardware, to compare with the SIMD blitter target (Q-19) | pending | pending | pending |

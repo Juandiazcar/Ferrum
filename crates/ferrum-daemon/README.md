@@ -21,7 +21,7 @@ through `Ports` as traits (ADR 0023): the `PtyBackend` and `ExitWatch` of `ferru
 | `view`, `frame`, `encode` | per-client views with their own dirty rows and row hashes; `Snapshot`, `Rows` and `Damage` (with `scroll_delta`: rows a scroll brings are not resent), at most one frame per frame interval (`max_fps`) and session, leading edge, input included, a congested client gets the latest state; no allocation per frame (`tests/alloc_frame.rs`) |
 | `search` | literal or regular-expression search (Unicode case folding, compiled on the worker with bounded sizes) over history and screen, soft-wrapped rows joined into logical lines matched in bounded windows that keep their left context |
 | `projects`, `layout` | the authoritative project store (`data_dir/ferrum/projects/<id>.toml`, sidebar order in `project-order.toml`), layout conversion; a mutation is echoed only after its file is written; files set aside at start are reported to every client (`FileSetAside`) |
-| `logging` | `ferrumd.log` in the state directory, 1 MB x 3, no content, paths or environment values |
+| `logging` | `ferrumd.log` in the state directory, 1 MB x 3, no content, paths or environment values; `RotatingFile::open_named` gives the UI its own `ferrum.log` the same way |
 
 Session ids are the session keys of the project files, so a restarted daemon (FR-SESS-008)
 respawns each session under the same id in its last working directory (from OSC 7).

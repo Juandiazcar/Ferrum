@@ -4,7 +4,7 @@
 terminal pane, input mapping and theme application (`docs/02` §7).
 
 **Status:** WP-08, built up across its stack of PRs. This version: geometry, the window layout
-engine, the theme and the design tokens.
+engine, the theme and the design tokens, and the input encoding.
 
 | | |
 |---|---|
@@ -26,11 +26,17 @@ The crate is pure: it never opens a window, file or socket.
   colors plus the xterm cube and gray ramp; the chrome colors) and the design tokens of `docs/09`
   §9 (4 px spacing, 6 px radius, 11–18 px type scale, weights 400–800). The default theme, Ferrum
   Dark, is `assets/themes/ferrum-dark.toml`, compiled in.
+- **Input** (`input`): platform-neutral key events; the legacy xterm encoding (application
+  cursor and keypad modes, modifier parameters, Alt as ESC, Ctrl codes) and the kitty keyboard
+  protocol (flags 1, 2, 4, 8, 16: disambiguate, event types, alternate keys, all keys as escapes,
+  associated text) per the modes the daemon reports; mouse reports (X10, normal, button, any;
+  legacy and SGR) and focus reports; alternate scroll.
 
 ## Tests
 
 Unit tests in every module (layout of the reference window, HiDPI, 1×1 windows, resize edges;
-the theme's design tokens and the xterm palette).
+the theme's design tokens and the xterm palette), and round trips of the key and mouse
+encodings (`input/tests.rs`, `docs/08` §6 item 4).
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

@@ -7,6 +7,7 @@
 //!
 //! - [`geometry`] and [`layout`]: logical and physical pixels, the window regions, resize edges.
 //! - [`Theme`] and [`tokens`]: colors and design tokens, passed down (no globals).
+//! - [`input`]: keyboard (legacy and kitty protocol), mouse and focus encoding per terminal mode.
 //!
 //! Allowed internal dependencies: ferrum-render, ferrum-proto, ferrum-config, ferrum-project.
 //! Must never depend on: ferrum-daemon, ferrum-pty, winit, softbuffer.
@@ -15,6 +16,7 @@
 
 mod error;
 pub mod geometry;
+pub mod input;
 pub mod layout;
 mod theme;
 pub mod tokens;

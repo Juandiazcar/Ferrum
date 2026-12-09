@@ -90,6 +90,27 @@ person and a display:
 | MV-07-3 | Color emoji by eye with the system fonts (Noto Color Emoji `CBDT`, Apple Color Emoji `sbix`, Segoe UI Emoji `COLR`): single emoji, ZWJ family, flag, keycap, skin tone, each in two cells | pending | pending | pending |
 | MV-07-4 | A system family picked by name (DejaVu Sans Mono / Menlo / Consolas): regular, bold, italic and bold italic come from the family's own faces when installed | pending | pending | pending |
 
+## UI and app (WP-08)
+
+CI runs the UI logic headless (`ferrum-ui` tests: layout, titlebar, sidebar, keys, mouse, IME,
+painting into a buffer) and the real `ferrum` driven by its test script (`FERRUM_TEST_SCRIPT`):
+the latency harness, the reference scenario (`cargo xtask memcheck`) and the soak, on the three
+OS (Linux under Xvfb). A person at
+a display checks what only a window manager and a keyboard show. Start `ferrum` (it starts
+`ferrumd`); on first launch it creates a project over the home directory with one session.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-08-1 | A real shell runs (macOS: run through the test script on the maintainer's Mac, `docs/evidence/wp08/shell.png`): type commands, `Ctrl+C` interrupts, `Ctrl+D` exits (the session shows as exited in the sidebar), colors and Unicode render; close and reopen `ferrum`: the session is still there with its screen (`FR-SESS-001/002`) | pending | pending | pending |
+| MV-08-2 | `vim` (macOS: started, edited and quit through the test script, `docs/evidence/wp08/vim.png`): insert, `Esc`, arrows, `:wq`; the alternate screen is restored; the wheel scrolls (alternate scroll) | pending | pending | pending |
+| MV-08-3 | `htop` (macOS: started and quit through the test script, `docs/evidence/wp08/htop.png`): refreshes, F-keys and arrows work, mouse clicks select rows (SGR mouse), `q` quits; resize the window while it runs: it redraws at the new size | pending | pending | pending |
+| MV-08-4 | Custom titlebar (`FR-UI-012`): drag moves the window, double-click maximizes and restores, minimize/maximize/close (Linux, Windows: close turns red on hover), right-click opens the window menu where the platform has one, 6 px edges and corners resize; macOS: traffic lights work over the transparent titlebar; `--native-titlebar` and *Titlebar style: Native* show the platform's titlebar instead | pending | pending | pending |
+| MV-08-5 | IME (`FR-UI-016`): Japanese and Chinese input (ibus and fcitx5 on X11 and Wayland, macOS Kotoeri/Pinyin, Windows TSF): the composition shows underlined at the cursor, the candidate window sits at the cursor, committing types the text | pending | pending | pending |
+| MV-08-6 | Keyboard layouts: macOS Option-as-Alt left/right/both/none (`terminal.option_as_alt`); Windows AltGr on German, Spanish and US-International layouts types `@ € \ { }` and is not a shortcut; Linux: shortcuts on a Cyrillic layout | pending | pending | pending |
+| MV-08-9 | Kitty keyboard protocol: a kitty-protocol program (`kitten show_key -m kitty`) reports the expected codes, keypad keys included | pending | pending | pending |
+| MV-08-7 | HiDPI (`FR-UI-013`, Q-36): at scale 1.25, 1.5 and 2.0 the chrome and the terminal text are crisp, 13 pt text is 13 logical px; moving the window to a monitor of another scale relayouts | pending | pending | pending |
+| MV-08-8 | Status bar: project, branch (`.git/HEAD`), cwd (after changing directory, with shell integration), session count, and Ferrum's memory refreshing at most every 2 s with activity while visible, and not when minimized | pending | pending | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, OS drag and drop, installers and signing are added with WP-11,

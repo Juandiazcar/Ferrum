@@ -91,7 +91,39 @@ fn a_client_of_the_same_user_connects_and_talks() {
     assert!(connection.is_peer_owner().unwrap(), "the peer runs as this user");
     connection.write_all(b"back").unwrap();
     assert_eq!(&answer.join().unwrap().unwrap(), b"back");
+    // One endpoint per test binary: the Windows pipe is named after the user, not the directory.
+    server_pid_is_the_daemons(&dir, &mut poll, listener.as_mut());
     drop(connection);
     drop(listener);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The UI's client (`interprocess`, Q-32) connects to [`ipc::endpoint`] and reads the daemon's
+/// pid with [`ipc::server_pid`]; here the "daemon" is this process.
+fn server_pid_is_the_daemons(
+    dir: &std::path::Path,
+    poll: &mut Poll,
+    listener: &mut dyn ipc::Listener,
+) {
+    let endpoint = ipc::endpoint(dir).unwrap();
+    #[cfg(unix)]
+    let client = {
+        let ipc::Endpoint::Socket(path) = endpoint else { panic!("Unix uses a socket") };
+        std::os::unix::net::UnixStream::connect(path).unwrap()
+    };
+    #[cfg(windows)]
+    let client = {
+        let ipc::Endpoint::Pipe(name) = endpoint else { panic!("Windows uses a pipe") };
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(format!(r"\\.\pipe\{name}"))
+            .unwrap()
+    };
+    let _server = accept(poll, listener);
+    #[cfg(unix)]
+    let pid = ipc::server_pid(std::os::fd::AsFd::as_fd(&client)).unwrap();
+    #[cfg(windows)]
+    let pid = ipc::server_pid(std::os::windows::io::AsHandle::as_handle(&client)).unwrap();
+    assert_eq!(pid, std::process::id());
 }

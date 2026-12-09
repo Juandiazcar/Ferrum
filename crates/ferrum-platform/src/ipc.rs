@@ -13,15 +13,21 @@
 //! pipe client only after reading from it) and closes the connection when it is `false`.
 //! [`connect`] is the blocking client the tests and the measurement tools use; it verifies the
 //! server too (Windows: the pipe server process runs as the current user). The UI's client is
-//! `interprocess` (Q-32, WP-08).
+//! `interprocess` (Q-32, WP-08); its IPC thread reads with [`read_or_wake`], so the main thread can
+//! wake it with a [`Waker`].
 
 use std::io::{self, Read, Write};
 use std::path::Path;
 
+mod client;
 #[cfg(unix)]
 mod unix;
+mod waker;
 #[cfg(windows)]
 mod windows;
+
+pub use client::{Endpoint, endpoint, server_pid};
+pub use waker::{Readout, Waker, read_or_wake};
 
 /// File name of the socket in the run directory (Unix).
 pub const SOCKET_FILE: &str = "ferrumd.sock";

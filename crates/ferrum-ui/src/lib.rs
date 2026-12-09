@@ -10,6 +10,7 @@
 //! - [`Theme`] and [`tokens`]: colors and design tokens, passed down (no globals).
 //! - [`input`]: keyboard (legacy and kitty protocol), mouse and focus encoding per terminal mode.
 //! - [`Action`], [`Command`] and [`Keymap`]: the action system and the shortcuts of `docs/09` §7.
+//! - [`TextInput`]: the one-line text input with IME preedit, selection, clipboard and undo.
 //!
 //! Allowed internal dependencies: ferrum-render, ferrum-proto, ferrum-config, ferrum-project.
 //! Must never depend on: ferrum-daemon, ferrum-pty, winit, softbuffer.
@@ -23,6 +24,7 @@ pub mod input;
 mod keymap;
 pub mod layout;
 pub mod strings;
+mod text_input;
 mod theme;
 pub mod tokens;
 
@@ -30,4 +32,5 @@ pub use action::{Action, COMMANDS, Command, CommandInfo, CursorIcon, Direction};
 pub use error::UiError;
 pub use geometry::{Point, Scale};
 pub use keymap::{Keymap, press_of};
+pub use text_input::{Preedit, TextInput, TextOutcome};
 pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme};

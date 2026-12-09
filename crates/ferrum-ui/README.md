@@ -4,8 +4,8 @@
 terminal pane, input mapping and theme application (`docs/02` §7).
 
 **Status:** WP-08, built up across its stack of PRs. This version: geometry, the window layout
-engine, the theme and the design tokens, the input encoding, and the action system with the
-keymap.
+engine, the theme and the design tokens, the input encoding, the action system with the
+keymap, and the text input widget.
 
 | | |
 |---|---|
@@ -36,6 +36,8 @@ The crate is pure: it never opens a window, file or socket.
   its `keybindings.toml` name, palette title and default chords per platform family (Ctrl+Shift
   on Linux/Windows, Cmd on macOS, `docs/11` §5); the user's bindings rebind or unbind. Widgets
   return `Action`s that `ferrum-app` interprets (command pattern).
+- **Text input** (`TextInput`): one line with selection, clipboard (copy and cut return the text,
+  paste asks the caller), single-level undo and IME preedit.
 - **Strings** (`strings`): every user-facing string, English (`docs/09` §11).
 
 ## Tests

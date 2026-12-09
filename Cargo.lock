@@ -577,6 +577,7 @@ dependencies = [
  "ferrum-render",
  "thiserror 2.0.21",
  "tracing",
+ "unicode-width",
 ]
 
 [[package]]

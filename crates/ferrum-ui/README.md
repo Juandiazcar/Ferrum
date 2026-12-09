@@ -5,13 +5,13 @@ terminal pane, input mapping and theme application (`docs/02` §7).
 
 **Status:** WP-08, built up across its stack of PRs. This version: geometry, the window layout
 engine, the theme and the design tokens, the input encoding, the action system with the
-keymap, and the text input widget.
+keymap, the text input widget, and the terminal pane.
 
 | | |
 |---|---|
 | Allowed internal dependencies | ferrum-render, ferrum-proto, ferrum-config, ferrum-project |
 | Must never depend on | ferrum-daemon, ferrum-pty, winit, softbuffer |
-| External dependencies | `thiserror` |
+| External dependencies | `thiserror`, `unicode-width` (the width of IME composition characters) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
 The crate is pure: it never opens a window, file or socket.
@@ -38,13 +38,20 @@ The crate is pure: it never opens a window, file or socket.
   return `Action`s that `ferrum-app` interprets (command pattern).
 - **Text input** (`TextInput`): one line with selection, clipboard (copy and cut return the text,
   paste asks the caller), single-level undo and IME preedit.
+- **Terminal pane** (`terminal`): the viewport cache (the attached session's visible rows decoded
+  into render cells, the scroll-back window of history rows, `Damage` scrolling), color
+  resolution (palette, bold-is-bright, dim, inverse, hidden, reverse video), and the
+  `TerminalView` widget (grid from the pane and the padding settings, key/mouse/wheel/focus/IME,
+  hollow cursor when unfocused, the IME composition drawn over the cursor row, damage-limited
+  painting through `ferrum-render`'s `Painter`).
 - **Strings** (`strings`): every user-facing string, English (`docs/09` §11).
 
 ## Tests
 
 Unit tests in every module (layout of the reference window, HiDPI, 1×1 windows, resize edges;
 the theme's design tokens and the xterm palette), and round trips of the key and mouse
-encodings (`input/tests.rs`, `docs/08` §6 item 4).
+encodings (`input/tests.rs`, `docs/08` §6 item 4), the viewport cache (snapshots, damage with
+scrolling, wide cells and clusters, history rows and the end of the history, reverse video).
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

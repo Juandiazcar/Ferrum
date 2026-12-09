@@ -25,6 +25,23 @@
   read while another writes.
 - `memory` (WP-06): `MemoryRelease`, freed heap memory back to the OS (`docs/03` §3 rule 7):
   `malloc_trim(0)` on glibc, `mi_collect(true)` for `mimalloc` on macOS, `HeapCompact` on Windows.
+- `ipc::endpoint` and `ipc::server_pid` (WP-08): the address the UI's `interprocess` client
+  connects to (the socket path, or the pipe name), and the process id of the daemon serving a
+  connection after checking it runs as the current user (`SO_PEERCRED`, `LOCAL_PEERPID`,
+  `GetNamedPipeServerProcessId` plus the server's token), for the live memory of the status bar.
+- `ipc::Waker` and `ipc::read_or_wake` (WP-08): the UI's IPC thread reads its connection or is
+  woken from another thread (requests, writes to send, shutdown) without a timer: `poll` on the
+  socket and a socket pair on Unix (rustix); an overlapped `ReadFile` and an event with
+  `WaitForMultipleObjects`, the read cancelled by `CancelIoEx`, on Windows.
+- `memory::process_memory` (WP-08): a process's memory with the metric of `docs/03` §1 (PSS of
+  `/proc/<pid>/smaps_rollup`, `proc_pid_rusage` `ri_phys_footprint`, the private working set of
+  `K32GetProcessMemoryInfo`, or on Windows builds before 20348 that do not fill it, PDH's
+  `\Process(*)\Working Set - Private` of the instance whose `ID Process` is the pid), for the
+  status bar (`FR-UI-005`, `docs/11`).
+- `autostart::spawn_daemon` (WP-08): starts `ferrumd` detached (Unix: `setsid` in the child;
+  Windows: `DETACHED_PROCESS` in a new process group), `FR-SESS-003`, `docs/11` §2; and
+  `autostart::terminate_daemon`, which stops a daemon that refused the UI's protocol version
+  when the user restarts it (`docs/02` §4): `SIGTERM`, or `TerminateProcess`.
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.
@@ -33,7 +50,7 @@
 |---|---|
 | Allowed internal dependencies | none (leaf service) |
 | Must never depend on | any other ferrum crate; pure crates never import it |
-| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` in `src/ipc/unix.rs`, `src/shells/passwd.rs` and `src/memory.rs`, each block with `// SAFETY:` |
+| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` and `LOCAL_PEERPID` in `src/ipc/unix.rs`, `src/shells/passwd.rs`, `src/memory.rs`, and the `setsid` and `TerminateProcess` of `src/autostart.rs`, each block with `// SAFETY:` |
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

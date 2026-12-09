@@ -11,6 +11,7 @@
 
 #![deny(unsafe_code)] // docs/05 §4: unsafe only in audited modules, each with `// SAFETY:`
 
+pub mod autostart;
 mod dirs;
 pub mod instance;
 pub mod ipc;

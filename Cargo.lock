@@ -572,9 +572,11 @@ dependencies = [
 name = "ferrum-ui"
 version = "0.1.0"
 dependencies = [
+ "dhat",
  "ferrum-config",
  "ferrum-proto",
  "ferrum-render",
+ "ferrum-testkit",
  "thiserror 2.0.21",
  "tracing",
  "unicode-width",

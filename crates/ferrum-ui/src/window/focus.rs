@@ -1,0 +1,126 @@
+//! Keyboard focus in the chrome (`docs/09` §10: "focus ring visible for keyboard navigation",
+//! "Everything reachable by keyboard; Tab order is logical; `Esc` closes overlays").
+//!
+//! The terminal has the keyboard until the `focus_chrome` command gives it to the chrome, at its
+//! first stop. Then Tab and Shift+Tab walk the stops in reading order (the titlebar's palette
+//! button and window controls, then the sidebar's projects, sessions and *New project*,
+//! wrapping), Enter or Space acts on the focused stop as a click does, and `Esc` or any pointer
+//! press gives the keyboard back to the terminal. The focused stop shows the focus ring.
+
+use super::WindowView;
+use crate::action::Action;
+use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
+use crate::widgets::sidebar::SidebarRow;
+use crate::widgets::titlebar::TitleHit;
+
+/// A place in the chrome the keyboard can be on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FocusStop {
+    /// The palette button or a window control.
+    Title(TitleHit),
+    /// A sidebar row.
+    Row(SidebarRow),
+}
+
+/// Which way Tab moves the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Forward,
+    Backward,
+}
+
+impl WindowView {
+    /// Where the keyboard is in the chrome; `None` while the terminal has it.
+    pub fn chrome_focus(&self) -> Option<FocusStop> {
+        self.focus
+    }
+
+    /// Gives the keyboard to the chrome's first stop.
+    pub(super) fn focus_chrome(&mut self) {
+        let first = self.stops().next();
+        self.set_focus(first);
+    }
+
+    /// A key the keymap did not take: the chrome's while it has the keyboard, else the
+    /// terminal's.
+    pub(super) fn unbound_key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
+        if self.focus.is_some() {
+            self.chrome_key(event, out);
+        } else {
+            self.terminal.key(event, out);
+        }
+    }
+
+    /// A pointer button went down: the pointer takes over, the keyboard goes back to the
+    /// terminal and the ring away.
+    pub(super) fn pointer_took_over(&mut self, out: &mut Vec<Action>) {
+        if self.focus.is_some() {
+            self.set_focus(None);
+            out.push(Action::Redraw);
+        }
+    }
+
+    /// A key the keymap did not take while the chrome has the keyboard: Tab and Shift+Tab move,
+    /// Enter and Space act, `Esc` returns to the terminal; other keys do nothing.
+    fn chrome_key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
+        if event.state == KeyState::Released {
+            return;
+        }
+        match event.key {
+            Key::Named(NamedKey::Tab) if event.modifiers.contains(Modifiers::SHIFT) => {
+                self.step(Step::Backward);
+            }
+            Key::Named(NamedKey::Tab) => self.step(Step::Forward),
+            Key::Named(NamedKey::Enter) | Key::Char(' ') => self.activate(out),
+            Key::Named(NamedKey::Escape) => self.set_focus(None),
+            _ => return,
+        }
+        out.push(Action::Redraw);
+    }
+
+    /// Moves the keyboard to `stop` (`None`: back to the terminal) and its ring with it.
+    pub(super) fn set_focus(&mut self, stop: Option<FocusStop>) {
+        self.focus = stop;
+        self.titlebar.set_focus(match stop {
+            Some(FocusStop::Title(hit)) => Some(hit),
+            _ => None,
+        });
+        self.sidebar.set_focus(match stop {
+            Some(FocusStop::Row(row)) => Some(row),
+            _ => None,
+        });
+    }
+
+    /// The stops in Tab order: the titlebar's (when Ferrum draws one), then the sidebar's.
+    fn stops(&self) -> impl Iterator<Item = FocusStop> + '_ {
+        let title: &[TitleHit] =
+            if self.layout.titlebar.height > 0 { self.titlebar.stops() } else { &[] };
+        title
+            .iter()
+            .map(|hit| FocusStop::Title(*hit))
+            .chain(self.sidebar.stops(&self.model).map(FocusStop::Row))
+    }
+
+    fn step(&mut self, step: Step) {
+        let count = self.stops().count();
+        if count == 0 {
+            return;
+        }
+        let at = self.focus.and_then(|focus| self.stops().position(|stop| stop == focus));
+        let next = match (at, step) {
+            (None, _) => 0,
+            (Some(at), Step::Forward) => (at + 1) % count,
+            (Some(at), Step::Backward) => (at + count - 1) % count,
+        };
+        let target = self.stops().nth(next);
+        self.set_focus(target);
+    }
+
+    fn activate(&mut self, out: &mut Vec<Action>) {
+        match self.focus {
+            Some(FocusStop::Title(hit)) => self.titlebar.activate(hit, out),
+            Some(FocusStop::Row(row)) => self.sidebar.click(&self.model, row, out),
+            None => {}
+        }
+    }
+}

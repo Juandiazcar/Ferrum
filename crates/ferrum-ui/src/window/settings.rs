@@ -1,0 +1,49 @@
+//! The settings a window reads, taken from [`Settings`] once at creation.
+
+use std::time::Duration;
+
+use ferrum_config::{Chrome, Settings, StatusBar as StatusSettings};
+use ferrum_render::font::FontSpec;
+
+use crate::widgets::sidebar::RowDensity;
+
+/// The settings the window reads, taken from [`Settings`].
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct WindowSettings {
+    pub(super) sidebar_width: u32,
+    pub(super) chrome: Chrome,
+    pub(super) density: RowDensity,
+    pub(super) padding: (u32, u32),
+    pub(super) ui_scale: u16,
+    pub(super) status: StatusSettings,
+    pub(super) double_click: Duration,
+    pub(super) cursor_blink: Duration,
+    pub(super) scroll_speed: u16,
+    pub(super) font: FontSpec,
+}
+
+impl WindowSettings {
+    pub(super) fn of(settings: &Settings) -> Self {
+        let appearance = &settings.appearance;
+        Self {
+            sidebar_width: u32::from(appearance.sidebar_width.get()),
+            chrome: appearance.chrome,
+            density: match appearance.sidebar_density {
+                ferrum_config::Density::Compact => RowDensity::Compact,
+                _ => RowDensity::Comfortable,
+            },
+            padding: (u32::from(appearance.padding_x.get()), u32::from(appearance.padding_y.get())),
+            ui_scale: appearance.ui_scale.get(),
+            status: settings.window.status_bar,
+            double_click: Duration::from_millis(u64::from(settings.window.double_click_ms.get())),
+            cursor_blink: Duration::from_millis(u64::from(appearance.cursor_blink_ms.get())),
+            scroll_speed: settings.terminal.scroll_speed.get(),
+            font: FontSpec {
+                size_px: appearance.font_size.get(),
+                scale_factor: 1.0,
+                line_height: appearance.line_height.get(),
+                letter_spacing_px: appearance.letter_spacing.get(),
+            },
+        }
+    }
+}

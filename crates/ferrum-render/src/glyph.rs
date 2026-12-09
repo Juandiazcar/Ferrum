@@ -161,6 +161,12 @@ impl Glyphs {
         &self.fonts
     }
 
+    /// Whether the fonts need the system fonts for a character they lack
+    /// ([`Fonts::wants_system_fonts`]).
+    pub fn wants_system_fonts(&self) -> bool {
+        self.fonts.wants_system_fonts()
+    }
+
     /// Sets how text is antialiased from now on (glyphs are cached per mode).
     pub fn set_antialias(&mut self, antialias: Antialias) {
         if self.antialias != antialias {

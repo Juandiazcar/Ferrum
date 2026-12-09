@@ -26,7 +26,7 @@ mod bus;
 mod client;
 mod clock;
 mod config;
-mod cwd;
+pub mod cwd;
 mod encode;
 mod error;
 pub mod frame;

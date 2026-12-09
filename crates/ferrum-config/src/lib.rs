@@ -32,6 +32,7 @@ mod settings;
 pub mod store;
 mod theme;
 mod value;
+mod window_state;
 
 pub use error::{ArchiveError, ConfigError};
 pub use keybindings::{
@@ -45,3 +46,6 @@ pub use theme::{
     Variant,
 };
 pub use value::Rgb;
+pub use window_state::{
+    WINDOW_STATE_FILE, WINDOW_STATE_SCHEMA, WindowHeight, WindowState, WindowWidth,
+};

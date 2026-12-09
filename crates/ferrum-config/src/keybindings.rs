@@ -91,6 +91,27 @@ impl Chord {
     pub fn key(&self) -> &str {
         &self.key
     }
+
+    /// The modifiers, as the bits [`Chord::CTRL`], [`Chord::ALT`], [`Chord::SHIFT`] and
+    /// [`Chord::SUPER`].
+    ///
+    /// ```
+    /// use ferrum_config::Chord;
+    /// let chord = Chord::parse("Cmd+Shift+P").unwrap();
+    /// assert_eq!(chord.modifiers(), Chord::SUPER | Chord::SHIFT);
+    /// ```
+    pub fn modifiers(&self) -> u8 {
+        self.modifiers
+    }
+
+    /// Bit of Ctrl in [`Chord::modifiers`].
+    pub const CTRL: u8 = CTRL;
+    /// Bit of Alt (Option) in [`Chord::modifiers`].
+    pub const ALT: u8 = ALT;
+    /// Bit of Shift in [`Chord::modifiers`].
+    pub const SHIFT: u8 = SHIFT;
+    /// Bit of Super (Cmd, the Windows key) in [`Chord::modifiers`].
+    pub const SUPER: u8 = SUPER;
 }
 
 impl fmt::Display for Chord {
@@ -156,6 +177,13 @@ pub struct Binding {
     /// Its new chord; `None` unbinds the action.
     #[serde(default)]
     pub keys: Option<Chord>,
+}
+
+impl Binding {
+    /// Binds `action` to `keys`, or unbinds it with `None`.
+    pub fn new(action: ActionName, keys: Option<Chord>) -> Self {
+        Self { action, keys }
+    }
 }
 
 /// All user changes to the default shortcuts.

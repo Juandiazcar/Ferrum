@@ -167,6 +167,9 @@ pub struct Terminal {
     pub paste_confirmation: bool,
     /// Honor bracketed paste mode 2004 (`FR-TERM-006`; default on, it is the safe mode).
     pub bracketed_paste: bool,
+    /// Name a session after the title its program sets (OSC 0/2) when the user gave it no name
+    /// (`docs/09` §2 "if 'use program title' is on"). Default on: the title says what runs.
+    pub use_program_title: bool,
     /// Extra word characters for double-click selection.
     pub word_characters: String,
     /// URL schemes allowed to open on click.
@@ -207,6 +210,7 @@ impl Default for Terminal {
             smart_copy: false,
             paste_confirmation: true,
             bracketed_paste: true,
+            use_program_title: true,
             word_characters: DEFAULT_WORD_CHARACTERS.to_owned(),
             url_schemes: DEFAULT_URL_SCHEMES.map(str::to_owned).to_vec(),
             editor_command: EditorCommand::default(),

@@ -1,11 +1,13 @@
-//! `cargo xtask memcheck --daemon-only` (ADR 0022, `docs/12` WP-06): the daemon side of the
-//! reference scenario of `docs/03` §1 against the daemon allowance of `docs/03` §2.
+//! `cargo xtask memcheck` (ADR 0022, `docs/03` §1, §6): the reference scenario's memory.
 //!
-//! It builds a release `ferrumd` and runs the scenario test `ferrum-daemon/tests/memcheck.rs`
-//! against it (`FERRUM_TEST_FERRUMD`): ten sessions of 10 000 retained lines of the reference mix
-//! at 200x55, 10 s idle, the daemon's memory read with the OS metric (PSS, `phys_footprint`,
-//! Private Working Set). The test holds the gate and prints the `MEMCHECK` line with the number. The
-//! full scenario with the UI (`memcheck` without `--daemon-only`) arrives with WP-08.
+//! - `--daemon-only` (WP-06): a release `ferrumd` runs the scenario test
+//!   `ferrum-daemon/tests/memcheck.rs` against the daemon allowance of `docs/03` §2.
+//! - Without it (WP-08): release `ferrum` and `ferrumd` run `ferrum-daemon/tests/memcheck_ui.rs`:
+//!   the full scenario with the UI showing a session against the 50 MB gate (`AC-MEM-01`), on
+//!   each OS with its own metric (`docs/03` §6; Linux CI under Xvfb), and the UI's process base
+//!   with the accounting of `docs/03` §2 (the `UI-BASE` line).
+//!
+//! The tests hold the gates and print the `MEMCHECK` and `UI-BASE` lines with the numbers.
 
 use std::path::PathBuf;
 
@@ -14,40 +16,96 @@ use cargo_metadata::MetadataCommand;
 
 use crate::out;
 
-/// The scenario test, run alone and with its output shown.
-const TEST_ARGS: &[&str] = &[
-    "test",
-    "--locked",
-    "-p",
-    "ferrum-daemon",
-    "--test",
-    "memcheck",
-    "--",
-    "--ignored",
-    "--exact",
-    "daemon_memory_in_the_reference_scenario",
-    "--nocapture",
-    "--test-threads",
-    "1",
-];
+/// The daemon-only scenario test.
+const DAEMON_TEST: &str = "memcheck";
+const DAEMON_CASES: &[&str] = &["daemon_memory_in_the_reference_scenario"];
+/// The scenario with the UI.
+const UI_TEST: &str = "memcheck_ui";
+const UI_CASES: &[&str] = &["ui_and_daemon_memory_in_the_reference_scenario"];
 
-/// Runs the daemon-only scenario; `Ok(true)` when it is within the allowance.
-pub(crate) fn run_daemon_only() -> Result<bool> {
+/// What `memcheck` measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// Both processes.
+    Full,
+    /// `--daemon-only`.
+    DaemonOnly,
+}
+
+/// Release binaries of the workspace.
+pub(crate) struct Binaries {
+    pub(crate) daemon: String,
+    pub(crate) ui: Option<String>,
+}
+
+/// Builds release `ferrumd` (and `ferrum` with [`Ui::With`](crate::Ui::With)) and returns their
+/// paths.
+pub(crate) fn build(ui: crate::Ui) -> Result<Binaries> {
     let metadata = MetadataCommand::new().no_deps().exec().context("cargo metadata failed")?;
-    let target = PathBuf::from(metadata.target_directory.as_std_path());
-    let build =
-        ["cargo", "build", "--release", "--locked", "-p", "ferrum-daemon", "--bin", "ferrumd"];
-    if !crate::tools::run(&build, &[])? {
-        out::error("xtask memcheck: the release ferrumd did not build");
-        return Ok(false);
+    let release = PathBuf::from(metadata.target_directory.as_std_path()).join("release");
+    let mut build =
+        vec!["cargo", "build", "--release", "--locked", "-p", "ferrum-daemon", "--bin", "ferrumd"];
+    if ui == crate::Ui::With {
+        build.extend(["-p", "ferrum-app", "--bin", "ferrum"]);
     }
-    let daemon = target.join("release").join(format!("ferrumd{}", std::env::consts::EXE_SUFFIX));
-    let daemon = daemon.to_str().context("the target directory is not valid UTF-8")?;
-    out::info(&format!("xtask memcheck --daemon-only: {daemon}"));
-    let argv: Vec<&str> = std::iter::once("cargo").chain(TEST_ARGS.iter().copied()).collect();
-    let passed = crate::tools::run(&argv, &[("FERRUM_TEST_FERRUMD", daemon)])?;
+    anyhow::ensure!(crate::tools::run(&build, &[])?, "the release binaries did not build");
+    let path = |name: &str| -> Result<String> {
+        let exe = release.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        Ok(exe.to_str().context("the target directory is not valid UTF-8")?.to_owned())
+    };
+    let ui = if ui == crate::Ui::With { Some(path("ferrum")?) } else { None };
+    Ok(Binaries { daemon: path("ferrumd")?, ui })
+}
+
+/// Runs the cases of the ignored test binary `test` of `ferrum-daemon` against `binaries`, one
+/// at a time with their output shown; `Ok(true)` when all pass.
+pub(crate) fn run_cases(
+    test: &str,
+    cases: &[&str],
+    binaries: &Binaries,
+    extra: &[(&str, &str)],
+) -> Result<bool> {
+    let mut envs: Vec<(&str, &str)> = vec![("FERRUM_TEST_FERRUMD", binaries.daemon.as_str())];
+    if let Some(ui) = &binaries.ui {
+        envs.push(("FERRUM_TEST_FERRUM", ui.as_str()));
+    }
+    envs.extend_from_slice(extra);
+    let mut passed = true;
+    for case in cases {
+        let argv = [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "ferrum-daemon",
+            "--test",
+            test,
+            "--",
+            "--ignored",
+            "--exact",
+            case,
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ];
+        passed &= crate::tools::run(&argv, &envs)?;
+    }
+    Ok(passed)
+}
+
+/// Runs the scenario; `Ok(true)` when every gate holds.
+pub(crate) fn run(scope: Scope) -> Result<bool> {
+    let (label, ui, test, cases) = match scope {
+        Scope::Full => ("memcheck", crate::Ui::With, UI_TEST, UI_CASES),
+        Scope::DaemonOnly => {
+            ("memcheck --daemon-only", crate::Ui::Without, DAEMON_TEST, DAEMON_CASES)
+        }
+    };
+    let binaries = build(ui)?;
+    out::info(&format!("xtask {label}: {}", binaries.ui.as_deref().unwrap_or(&binaries.daemon)));
+    let passed = run_cases(test, cases, &binaries, &[])?;
     if !passed {
-        out::error("xtask memcheck --daemon-only: FAILED (see the MEMCHECK line above)");
+        out::error(&format!("xtask {label}: FAILED (see the MEMCHECK lines above)"));
     }
     Ok(passed)
 }

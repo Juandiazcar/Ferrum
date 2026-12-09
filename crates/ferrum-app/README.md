@@ -63,8 +63,12 @@ Binary: `ferrum` (`src/main.rs`, no library target). Option `--native-titlebar`;
 
 ## Tests
 
-`state` unit tests. The window logic is tested headless in `ferrum-ui`. Window behavior a display
-shows is in `docs/manual-verification.md` (MV-08-*).
+`state` and `script` unit tests. The system tests run this binary (release, driven by its test
+script) with a real `ferrumd`, from `ferrum-daemon/tests/`: `latency.rs` (`cargo xtask latency`,
+`NFR-PERF-01`: keystroke to frame-ready with a fake PTY echo), `memcheck_ui.rs`
+(`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2) and `soak.rs`
+(`cargo xtask soak`, `AC-MEM-05`). Window behavior a display shows is in
+`docs/manual-verification.md` (MV-08-*).
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

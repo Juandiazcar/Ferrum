@@ -9,6 +9,7 @@ use ferrum_pty::{PtyError, PtyReader, Readiness};
 
 use super::capture::Sequence;
 use super::reader::{ChunkSink, READ_BUFFER_BYTES, spawn_reader_thread};
+use super::resources::GATES_MEMORY;
 use super::{CURSOR_QUERY, CURSOR_REPLY, Startup};
 use super::{
     Capture, DEFAULT_COLS, DEFAULT_ROWS, FLOOD_LINE_BYTES, Harness, LineCheck, contains,
@@ -218,7 +219,7 @@ pub fn large_output_integrity(h: &Harness<'_>) {
     assert_eq!(check.end, Some(check.next), "lines lost or end marker missing");
     assert!(check.next * FLOOD_LINE_BYTES >= LARGE_FLOOD_BYTES, "too few lines: {}", check.next);
     let delta = after.saturating_sub(before);
-    assert!(delta < READER_MEMORY_BYTES, "memory grew by {delta} bytes");
+    assert!(!GATES_MEMORY || delta < READER_MEMORY_BYTES, "memory grew by {delta} bytes");
 }
 
 /// PT-19: no read returns more than the buffer given, up to the daemon's 64 KiB.

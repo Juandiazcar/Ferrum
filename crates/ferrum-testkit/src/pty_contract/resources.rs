@@ -19,6 +19,13 @@ const PER_SESSION_BYTES: u64 = 110_000;
 const SESSIONS: u64 = 10;
 const START: Duration = Duration::from_secs(10);
 
+/// Whether the memory gates (PT-18, PT-23) are checked. They measure the product allocator: under
+/// `AddressSanitizer` (`--cfg ferrum_asan`, set by the nightly `asan` job) freed blocks wait in its
+/// quarantine and every block carries redzones and shadow, so the process grows with what the
+/// sanitizer keeps, not with what the code holds. The cases still run there; the gates run in
+/// `ci.yml` on the three OS.
+pub(super) const GATES_MEMORY: bool = !cfg!(ferrum_asan);
+
 /// Memory of the current process in bytes (see the module documentation for the metric).
 ///
 /// # Errors
@@ -85,7 +92,10 @@ pub fn ten_sessions_memory(h: &Harness<'_>) {
     }
     let delta = after.saturating_sub(before);
     report_memory(before, after);
-    assert!(delta < TEN_SESSIONS_BYTES, "ten sessions grew the process by {delta} bytes");
+    assert!(
+        !GATES_MEMORY || delta < TEN_SESSIONS_BYTES,
+        "ten sessions grew the process by {delta} bytes"
+    );
 }
 
 /// PT-23 records the measured numbers in the test output.

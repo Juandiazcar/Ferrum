@@ -35,7 +35,7 @@ Versions below were **verified on 2026-11-20** against crates.io (`max_stable_ve
 | libc (fallback) | `libc` | 0.2.191 (2026-11-24, latest stable; `default-features = false`) | platform, pty (macOS) | only for what `rustix` lacks (e.g., `mallopt`, `malloc_trim`; in `ferrum-platform` on Unix, `getpwuid_r` for the login shell and `malloc_trim(0)` on glibc; in `ferrum-pty`, the macOS process table `proc_listallpids`/`proc_pidinfo` to find the processes attached to a terminal; in `ferrum-platform`, macOS `getpeereid` for the IPC peer check, `docs/10` §2) |
 | Event loop I/O | `mio` | 1.2.5 (2026-11-24, latest stable) | daemon, pty (Windows), platform | no async runtime; `ferrum-platform`'s IPC endpoint is a `mio` source (Unix `UnixListener`, Windows `NamedPipe`) so the daemon loop polls clients with its PTYs (`docs/02` §5); on Windows `ferrum-pty`'s single I/O thread serves every ConPTY session's overlapped named pipe through it (`mio::windows::NamedPipe`, Q-31, see `docs/11`) |
 | IPC sockets/pipes | `interprocess` | 2.4.9 | app | UDS + Windows named pipes with a uniform API, for the UI's blocking IPC thread; the daemon serves the endpoint with `mio` (maintainer decision Q-32) |
-| Serialization | `serde` | 1.0.229 (re-verified 2026-11-24, latest stable) | all | derive only where needed; `default-features = false`, `std` + `derive` |
+| Serialization | `serde` | 1.0.230 (re-verified 2026-12-09, latest stable) | all | derive only where needed; `default-features = false`, `std` + `derive` |
 | Wire format | `postcard` | 1.2.0 (2026-11-24, latest stable; MSRV 1.88) | proto | compact, no-std friendly, deterministic; `default-features = false`, `use-std` (`to_io` into a reused buffer). Brings `cobs` (unused by the plain encoding) |
 | Config format | `toml` | 1.2.2 (re-verified 2026-11-24, latest stable) | config, xtask | serde-based; atomic writes by us; `default-features = false` with `std`, `serde`, `parse`, `display` |
 | Compression (scrollback) | `lz4_flex` | 0.14.2 | scrollback | pure Rust, `default-features = false`, `safe-encode`/`safe-decode` |
@@ -60,7 +60,7 @@ Versions below were **verified on 2026-11-20** against crates.io (`max_stable_ve
 | CLI args | `lexopt` | 0.3.2 | app, daemon | tiny; `clap` is only used in `xtask` |
 | xtask CLI | `clap` | 4.6.9 (verified 2026-11-21) | xtask only | derive parser for `cargo xtask`; never in shipped binaries |
 | xtask graph check | `cargo_metadata` | 0.23.1 (verified 2026-11-21) | xtask only | typed `cargo metadata` for `check-deps`; brings `serde_json`, build tooling only |
-| xtask bench baselines | `serde_json` | 1.0.154 (verified 2026-11-22, latest stable) | xtask only | reads criterion `estimates.json` and reads/writes `benches/baselines/*.json`; already compiled as a dependency of `cargo_metadata`, never in shipped binaries |
+| xtask bench baselines | `serde_json` | 1.0.157 (verified 2026-12-09, latest stable) | xtask only | reads criterion `estimates.json` and reads/writes `benches/baselines/*.json`; already compiled as a dependency of `cargo_metadata`, never in shipped binaries |
 | Unique ids | `uuid` | 1.29.3 (verified 2026-11-24, latest stable; MSRV 1.89) | project, proto | One row for both uses: project ids (`ProjectId`, a random UUID so imported projects never collide, maintainer decision Q-29, `docs/04` §4; WP-04) and protocol ids (WP-03). The workspace entry is `default-features = false` without features; each crate enables what it uses (`ferrum-project`: `v4` + `serde`, which pulls `getrandom` 0.4 for OS randomness). Phase 2 uses the same crate |
 | OS randomness | `getrandom` | 0.4.3 (verified 2026-11-24, latest stable; `default-features = false`; already compiled through `uuid`) | platform | the 32-byte handshake nonce of the daemon (`docs/10` §2); a direct dependency instead of drawing bytes from UUIDs |
 | mimalloc control | `libmimalloc-sys` | 0.1.49 (verified 2026-11-25, latest stable; already compiled under `mimalloc`; MIT) | platform (macOS) | `default-features = false`, `extended`: `mi_collect(true)` returns freed memory of the macOS allocator when the daemon is idle (`docs/03` §3 rule 7, ADR 0016) |
@@ -96,7 +96,7 @@ Used only by throwaway packages under `spikes/` (own workspace and lockfile, exc
 | KDF | `argon2` | 0.6.0 | passphrase for export |
 | Zeroing | `zeroize` | 1.9.2 | secrets in memory |
 | Time | `jiff` | 1.0.1 | usage windows/resets |
-| JSON | `serde_json` | 1.0.154 | provider APIs, MCP |
+| JSON | `serde_json` | 1.0.157 | provider APIs, MCP |
 | Async runtime | `tokio` 1.54.1 **or** blocking threads + `ureq` | — | decided in an ADR at P2-01; **banned in v1.0** (`deny.toml`) |
 
 ## 3. Evaluated and rejected

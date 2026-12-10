@@ -58,6 +58,7 @@
 | Q-34 | WP-06: the daemon flood gate's comparison against base | Maintainer decision 2026-11-25: in the daemon flood gate, the ±10 % comparison against base uses p50; the p99 keeps only its absolute limit of ≤ 10 ms. |
 | Q-35 | WP-07: where NFR-PERF-03 is measured | Maintainer decision 2026-11-26: **NFR-PERF-03 (Q-19) is measured on the maintainer's Mac (Apple Silicon; the agent measures it on that machine) and on the GitHub-hosted runners of all three OS.** The i5-9400 run is no longer a merge condition; MV-07-1 is updated to match. |
 | Q-36 | WP-07: how a font size in points becomes pixels | Maintainer decision 2026-11-26: **a font size in points maps to logical pixels 1:1 (13 pt = 13 logical px), scaled by the window's HiDPI factor**, identical on every OS. |
+| Q-37 | MV-S3-1 on a real Mac: macOS UI memory against the 4.5 MB process-base allowance (Q-20) | Maintainer decision 2026-11-30: macOS UI memory after the real-Mac run (MV-S3-1, Apple M2, 1440×900 at scale 1.0): window created 12.7 MiB `phys_footprint`, 24 MiB after 4 presents, 26–39 MiB idle, against the 4.5 MB process-base allowance. The allowance is unchanged on macOS: WP-08 must meet 4.5 MB on all three OS. |
 
 *Note on Flatpak/Snap:* they are sandboxed Linux packaging formats. A terminal must reach the user's real shells, files and tools, and sandboxing fights that, so Ferrum ships `.deb`, `.rpm`, AppImage, tar.gz and an AUR package instead.
 

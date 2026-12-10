@@ -34,7 +34,7 @@ use placement::placed;
 const TITLE: &str = "Ferrum";
 
 /// What a window event changed that the application follows.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum WindowChange {
     /// Nothing.
     None,
@@ -44,6 +44,14 @@ pub(crate) enum WindowChange {
     Visibility(Visibility),
     /// The window got the keyboard focus.
     Focused,
+    /// A file or folder was dropped on the window (`FR-PROJ-002`: folders dropped on the
+    /// sidebar create a project), with where, when the platform tells it.
+    Dropped {
+        /// What was dropped.
+        path: std::path::PathBuf,
+        /// Where, in physical pixels of the window.
+        at: Option<Point>,
+    },
     /// A normal (not maximized) window moved or was resized: logical size, outer position.
     Placed {
         /// Inner size in logical pixels.
@@ -158,6 +166,10 @@ impl AppWindow {
             WindowEvent::Occluded(occluded) => {
                 let seen = if *occluded { Visibility::Hidden } else { Visibility::Visible };
                 return self.occlusion(seen, glyphs, out);
+            }
+            WindowEvent::DroppedFile(path) => {
+                let at = drop_point(&self.window);
+                return WindowChange::Dropped { path: path.clone(), at };
             }
             WindowEvent::Focused(focused) => {
                 let focus = if *focused { WindowFocus::Focused } else { WindowFocus::Unfocused };
@@ -347,4 +359,24 @@ fn cursor(icon: CursorIcon) -> WinitCursor {
         CursorIcon::Resize(ResizeEdge::SouthEast) => WinitCursor::SeResize,
         CursorIcon::Resize(ResizeEdge::SouthWest) => WinitCursor::SwResize,
     }
+}
+
+/// Where a drop happened in `window`, in physical pixels: `winit` reports a drop without its
+/// place, so the pointer's place on the desktop is asked when the drop arrives
+/// (`ferrum_platform::pointer`, `docs/14` Q-46) and the window's inner origin taken off. `None`
+/// where the platform does not tell (Linux) or the pointer is outside the window.
+fn drop_point(window: &Window) -> Option<Point> {
+    use ferrum_platform::pointer::{PointerUnit, pointer_position};
+    let pointer = pointer_position()?;
+    let origin = window.inner_position().ok()?;
+    let scale = match pointer.unit {
+        PointerUnit::Points => window.scale_factor(),
+        PointerUnit::Pixels => 1.0,
+    };
+    let x = pointer.x.mul_add(scale, -f64::from(origin.x));
+    let y = pointer.y.mul_add(scale, -f64::from(origin.y));
+    let inside = |value: f64| (0.0..f64::from(u32::MAX)).contains(&value);
+    // INVARIANT: both are in `0..u32::MAX` (checked), so the casts keep them.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "range checked")]
+    (inside(x) && inside(y)).then(|| Point::new(x as u32, y as u32))
 }

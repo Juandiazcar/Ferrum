@@ -120,7 +120,7 @@ impl Lcg {
 /// least [`KEYS_PER_ROUND`] × [`TYPING_INTERVAL`]).
 fn ui_script(duration: Duration, latency: &Path, random: &mut Lcg) -> Vec<String> {
     let [new_session, first_session, next_session] = SHORTCUTS;
-    let mut steps = vec!["wait-text READY".to_owned()];
+    let mut steps = vec!["quick-terminal".to_owned(), "wait-text READY".to_owned()];
     steps.extend((1..SESSIONS).map(|_| format!("chord {new_session}")));
     let round = TYPING_INTERVAL * u32::try_from(KEYS_PER_ROUND).unwrap();
     let rounds = duration.as_millis().div_ceil(round.as_millis());

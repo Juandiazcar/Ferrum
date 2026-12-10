@@ -1,0 +1,97 @@
+//! The folder-picker helper (ADR 0025 decision 3, `docs/14` Q-06): `ferrum --pick-folder
+//! <token>`, started by the UI's IPC thread, opens the native folder dialog (`rfd`), prints the
+//! chosen folders (none when cancelled) and exits, so the dialog's libraries never stay resident
+//! in the UI process. The paths are printed as the OS holds them, never converted: on Unix their
+//! bytes, on Windows their UTF-16 units (little-endian), each path followed by a zero unit.
+
+use std::io::Write as _;
+use std::path::PathBuf;
+
+use anyhow::Context as _;
+
+/// What the helper answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Picked {
+    /// The chosen folders; none when the dialog was cancelled.
+    Folders(Vec<PathBuf>),
+    /// No answer: the helper could not start, failed, or was ended.
+    Failed,
+}
+
+/// Runs the helper (the token only names the request in the UI).
+///
+/// # Errors
+/// The output could not be written.
+pub(crate) fn run(_token: u64) -> anyhow::Result<()> {
+    let picked = rfd::FileDialog::new().pick_folders().unwrap_or_default();
+    let mut out = std::io::stdout().lock();
+    out.write_all(&encode(&picked)).context("the folders could not be printed")?;
+    out.flush().context("the folders could not be printed")
+}
+
+/// `paths`, each followed by a zero unit (a path never holds one).
+#[cfg(unix)]
+pub(crate) fn encode(paths: &[PathBuf]) -> Vec<u8> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut bytes = Vec::new();
+    for path in paths {
+        bytes.extend_from_slice(path.as_os_str().as_bytes());
+        bytes.push(0);
+    }
+    bytes
+}
+
+/// The paths of [`encode`]'s output (a last path without its zero is kept too).
+#[cfg(unix)]
+pub(crate) fn decode(bytes: &[u8]) -> Vec<PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    bytes
+        .split(|&byte| byte == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(std::ffi::OsStr::from_bytes(path)))
+        .collect()
+}
+
+/// `paths` as UTF-16 units, little-endian, each followed by a zero unit.
+#[cfg(windows)]
+pub(crate) fn encode(paths: &[PathBuf]) -> Vec<u8> {
+    use std::os::windows::ffi::OsStrExt as _;
+    let units = paths.iter().flat_map(|path| path.as_os_str().encode_wide().chain([0]));
+    units.flat_map(u16::to_le_bytes).collect()
+}
+
+/// The paths of [`encode`]'s output.
+#[cfg(windows)]
+pub(crate) fn decode(bytes: &[u8]) -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStringExt as _;
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .filter_map(|pair| <[u8; 2]>::try_from(pair).ok())
+        .map(u16::from_le_bytes)
+        .collect();
+    units
+        .split(|&unit| unit == 0)
+        .filter(|path| !path.is_empty())
+        .map(|path| PathBuf::from(std::ffi::OsString::from_wide(path)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_round_trip_unchanged() {
+        let paths = vec![PathBuf::from("/w/front"), PathBuf::from("/w/back side/ü")];
+        assert_eq!(decode(&encode(&paths)), paths);
+        assert_eq!(decode(&[]), Vec::<PathBuf>::new(), "cancelled");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_utf8_round_trips_unchanged() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = PathBuf::from(std::ffi::OsStr::from_bytes(b"/w/\xff\xfe"));
+        assert_eq!(decode(&encode(std::slice::from_ref(&path))), [path]);
+    }
+}

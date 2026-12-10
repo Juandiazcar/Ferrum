@@ -11,6 +11,9 @@
 //! - the system font scan; the git branch of a directory (`FR-PROJ-004`: asked on session focus,
 //!   cwd change and window focus); the test script's files and memory samples
 //!   ([`crate::script::Chore`]);
+//! - what dropped, picked or typed paths name and their branches, the branches of the sidebar's
+//!   session chips, and the folder-picker helper process, started here and waited on in the same
+//!   wait as the daemon's bytes (WP-09, [`chores`]);
 //! - the live memory of the status bar, sampled at most every 2 s while the window is visible
 //!   (`docs/09` §1), only when the thread is awake for another reason.
 //!
@@ -18,6 +21,7 @@
 //! daemon that refuses this UI's protocol version is not retried until the user restarts it
 //! ([`Ipc::reconnect`], `docs/02` §4); a refused nonce is read again and retried with backoff.
 
+mod chores;
 mod pacing;
 mod wire;
 mod worker;
@@ -33,6 +37,7 @@ use ferrum_proto::MAX_FRAME_LEN;
 
 use crate::app::UserEvent;
 use crate::script::Chore;
+pub(crate) use chores::{HelperPicker, PICK_FOLDER_OPTION, Picker};
 pub(crate) use wire::{Connector, DaemonConnector, Wire};
 use worker::Worker;
 
@@ -98,6 +103,12 @@ struct Requests {
     scan_fonts: AtomicBool,
     branch: Mutex<Option<PathBuf>>,
     script: Mutex<VecDeque<Chore>>,
+    /// Paths whose kind and branch to read (`Action::InspectPaths`).
+    inspect: Mutex<Vec<PathBuf>>,
+    /// Directories whose branch to read (the sidebar's session chips).
+    branches: Mutex<Vec<PathBuf>>,
+    /// Folder pickers to start, by token.
+    pick: Mutex<Vec<u64>>,
     outbox: Mutex<Outbox>,
     /// The current connection, whose read a wake ends.
     wire: Mutex<Option<Arc<dyn Wire>>>,
@@ -119,7 +130,7 @@ impl Ipc {
     /// # Errors
     /// The OS error of spawning the thread.
     pub(crate) fn start(
-        connector: Box<dyn Connector>,
+        (connector, picker): (Box<dyn Connector>, Box<dyn Picker>),
         meter: MeterSetting,
         events: impl Events,
     ) -> io::Result<Self> {
@@ -129,7 +140,7 @@ impl Ipc {
         let thread = std::thread::Builder::new()
             .name("ipc".into())
             .stack_size(IPC_STACK)
-            .spawn(move || Worker::new(connector, meter, shared, events).run())?;
+            .spawn(move || Worker::new((connector, picker), meter, shared, events).run())?;
         Ok(Self { requests, thread: Some(thread) })
     }
 
@@ -147,6 +158,30 @@ impl Ipc {
     /// Reads the branch of `dir`.
     pub(crate) fn read_branch(&self, dir: PathBuf) {
         *lock(&self.requests.branch) = Some(dir);
+        self.wake();
+    }
+
+    /// Reads what `paths` name and their branches.
+    pub(crate) fn inspect(&self, paths: Vec<PathBuf>) {
+        lock(&self.requests.inspect).extend(paths);
+        self.wake();
+    }
+
+    /// Reads the branch of each directory of `dirs` (the sidebar's session chips).
+    pub(crate) fn read_branches(&self, dirs: Vec<PathBuf>) {
+        let mut asked = lock(&self.requests.branches);
+        for dir in dirs {
+            if !asked.contains(&dir) {
+                asked.push(dir);
+            }
+        }
+        drop(asked);
+        self.wake();
+    }
+
+    /// Starts a folder-picker helper answering with `token`.
+    pub(crate) fn pick_folders(&self, token: u64) {
+        lock(&self.requests.pick).push(token);
         self.wake();
     }
 
@@ -206,5 +241,24 @@ impl Drop for Ipc {
     }
 }
 
+/// The first frame of a connection: `Hello` with the daemon's `nonce` (`docs/10` §2).
+///
+/// # Errors
+/// An encoding error (none for a well-formed hello).
+fn hello_frame(nonce: [u8; ferrum_proto::NONCE_LEN]) -> io::Result<Vec<u8>> {
+    use ferrum_proto::{ClientKind, ClientMessage, Hello, Nonce, PROTOCOL_VERSION};
+    let hello = Hello {
+        protocol_version: PROTOCOL_VERSION,
+        client_kind: ClientKind::Ui,
+        nonce: Nonce(nonce),
+    };
+    let mut frame = Vec::new();
+    ferrum_proto::encode_frame(&ClientMessage::Hello(hello), &mut frame)
+        .map_err(io::Error::other)?;
+    Ok(frame)
+}
+
+#[cfg(test)]
+pub(crate) mod fakes;
 #[cfg(test)]
 mod tests;

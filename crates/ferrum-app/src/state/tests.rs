@@ -88,7 +88,7 @@ fn session_events_update_names_states_and_cwd() {
     let entry = &model.projects[0].sessions[0];
     assert_eq!((entry.name.as_str(), entry.state), ("htop", SessionState::Bell));
     assert_eq!(model.status.cwd.as_deref(), Some(CWD), "the path of the OSC 7 URI");
-    assert_eq!(state.branch_dir(SessionId(1)), Some(CWD));
+    assert_eq!(state.branch_dir(SessionId(1)), Some(Path::new(CWD)));
     state.mark_seen(SessionId(1));
     state.apply(&event(1, SessionEvent::Exited { code: Some(0) }));
     let model = state.model((Some(PROJECT), None), Extras::default());
@@ -118,4 +118,100 @@ fn program_titles_name_sessions_only_when_the_setting_allows() {
     state.apply(&session(2, None, ""));
     let model = state.model((Some(PROJECT), None), Extras::default());
     assert_eq!(model.projects[0].sessions[0].name, "zsh · work", "clearing keeps the naming");
+}
+
+#[test]
+fn branch_entries_follow_the_live_sessions_and_stay_bounded() {
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    state.apply(&project(&[]));
+    state.apply(&session(1, None, ""));
+    for n in 0..1_000 {
+        let uri = if cfg!(windows) {
+            format!("file://host/C:/d{n}")
+        } else {
+            format!("file://host/d{n}")
+        };
+        state.apply(&event(1, SessionEvent::CwdChanged(Text::new(uri))));
+        let asked = state.branch_dirs_to_read();
+        state.set_branches(asked.into_iter().map(|dir| (dir, Some("main".to_owned()))).collect());
+        assert!(state.branch_entries() <= 2, "the session's directory and the project's root");
+    }
+    state.apply(&event(1, SessionEvent::Closed));
+    let _none = state.branch_dirs_to_read();
+    // The fixture's root `/home/me/work` is absolute (kept) on Unix only.
+    let root = usize::from(Path::new("/home/me/work").is_absolute());
+    assert_eq!(state.branch_entries(), root, "a closed session's directory goes; the root stays");
+    for id in 2..(2 + chips::MAX_BRANCH_DIRS as u64 + 50) {
+        state.apply(&session(id, None, ""));
+        let uri = if cfg!(windows) {
+            format!("file://host/C:/s{id}")
+        } else {
+            format!("file://host/s{id}")
+        };
+        state.apply(&event(id, SessionEvent::CwdChanged(Text::new(uri))));
+    }
+    assert!(state.branch_dirs_to_read().len() <= chips::MAX_BRANCH_DIRS, "capped");
+    assert!(state.branch_entries() <= chips::MAX_BRANCH_DIRS);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cwd_that_is_not_utf8_keeps_its_bytes_for_branches_and_roots() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    state.apply(&project(&[]));
+    state.apply(&session(1, None, ""));
+    state.apply(&event(1, SessionEvent::CwdChanged(Text::new("file://host/w/%FF"))));
+    let raw = Path::new(std::ffi::OsStr::from_bytes(b"/w/\xff"));
+    assert_eq!(state.cwd_of(SessionId(1)), Some(raw), "the OS path, not U+FFFD");
+    assert!(state.branch_dirs_to_read().iter().any(|dir| dir == raw), "its branch is read there");
+}
+
+/// Rows and damage, the messages of every keystroke's echo, allocate nothing on the chips' path
+/// with sessions present (`docs/03` §3 rule 8). `dhat` counts every thread, so this measures only
+/// where each test has its own process (nextest, as `cargo xtask check` and CI run it).
+#[test]
+fn rows_and_damage_allocate_nothing_on_the_chips_path() {
+    if std::env::var_os("NEXTEST_RUN_ID").is_none() {
+        return; // `cargo test` runs tests on parallel threads: the count would include theirs
+    }
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    state.apply(&project(&[]));
+    for id in 1..=4 {
+        state.apply(&session(id, None, "title"));
+        state.apply(&event(id, SessionEvent::CwdChanged(Text::new(CWD_URI))));
+    }
+    let _asked = state.branch_dirs_to_read();
+    let rows = DaemonMessage::Rows {
+        session_id: SessionId(1),
+        region: ferrum_proto::RowRegion::Screen,
+        rows: ferrum_proto::RowBlock::default(),
+    };
+    let cursor = ferrum_proto::Cursor {
+        col: 0,
+        row: 0,
+        shape: ferrum_proto::CursorShape::Block,
+        is_blinking: false,
+        is_visible: true,
+    };
+    let damage = DaemonMessage::Damage(ferrum_proto::Damage {
+        session_id: SessionId(1),
+        rows: ferrum_proto::RowBlock::default(),
+        cursor,
+        scroll_delta: 0,
+        modes: None,
+        has_more: false,
+    });
+    let _profiler = dhat::Profiler::builder().testing().build();
+    let before = dhat::HeapStats::get().total_blocks;
+    for _ in 0..100 {
+        for message in [&rows, &damage] {
+            state.apply(message);
+            if changes_dirs(message) {
+                let _asked = state.branch_dirs_to_read();
+            }
+        }
+    }
+    let blocks = dhat::HeapStats::get().total_blocks - before;
+    assert_eq!(blocks, 0, "{blocks} allocations over 200 rows and damage messages");
 }

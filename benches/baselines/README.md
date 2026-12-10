@@ -58,7 +58,8 @@ the machine they were taken on.
   changed rows, no target in `docs/03` §4, so no ceiling, gated +10 % like the rest). Measured on
   a GitHub-hosted Windows runner (AMD EPYC 9V74, rustc 1.100.0, release profile; run 45852750336,
   three runs, the median of their medians), as the agents measure under Q-27 as amended and
-  Q-35: dense 3.196 ms, typical 1.324 ms, dense at 2x 6.074 ms, four rows 215.4 µs.
+  Q-35: dense 0.909 ms, typical 0.428 ms, dense at 2x 2.254 ms, four rows 68.4 µs (before the
+  `perf(render)` commit of the same run: 3.196 ms, 1.324 ms, 6.074 ms, 215.4 µs).
 
 **Filled by:** WP-01 (`ferrum-scrollback`: push, read, spilled read, search, in `windows.json`),
 WP-02 (`ferrum-vt`: parse and reflow, no baseline until the reference-machine run, Q-27 as

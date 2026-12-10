@@ -85,9 +85,16 @@ pub(crate) enum Job {
     Search(Box<SearchJob>),
     Close(Box<dyn PtyChild>),
     Write(Write),
+    /// Delete a project file (the project was removed).
+    Remove(std::path::PathBuf),
     /// A message to broadcast once every job queued before it is done (an echo of a mutation
     /// goes out only after its project file is on disk).
     Announce(Box<DaemonMessage>),
+    /// A message to one client once every job queued before it is done (`Answered`).
+    Reply {
+        client: u64,
+        message: Box<DaemonMessage>,
+    },
 }
 
 /// A finished job the I/O thread must act on.
@@ -110,6 +117,10 @@ pub(crate) enum Done {
         cancel: Arc<AtomicBool>,
     },
     Announced(Box<DaemonMessage>),
+    Replied {
+        client: u64,
+        message: Box<DaemonMessage>,
+    },
 }
 
 /// The I/O thread's end of the worker.
@@ -181,6 +192,7 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
             Some(Done::Searched { session, client, found: found.ok(), cancel })
         }
         Job::Announce(message) => Some(Done::Announced(message)),
+        Job::Reply { client, message } => Some(Done::Replied { client, message }),
         Job::Close(child) => {
             close(child);
             None
@@ -188,6 +200,16 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
         Job::Write(Write { path, text }) => {
             if let Err(error) = ferrum_config::store::write_atomic(&path, text.as_bytes()) {
                 tracing::error!(kind = error.kind(), "a project file could not be saved");
+            }
+            None
+        }
+        Job::Remove(path) => {
+            match std::fs::remove_file(&path) {
+                // Never written (removed right after its creation): nothing to delete.
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    tracing::error!(kind = ?error.kind(), "a project file could not be deleted");
+                }
+                _ => {}
             }
             None
         }

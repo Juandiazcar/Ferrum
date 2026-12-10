@@ -24,6 +24,8 @@ use ferrum_proto::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+#[path = "support/projects_1_3.rs"]
+mod projects_1_3;
 #[path = "support/sample.rs"]
 mod sample;
 
@@ -66,7 +68,13 @@ fn project() -> ProjectInfo {
 }
 
 fn client_messages() -> Vec<(&'static str, ClientMessage)> {
-    [client_view_messages(), client_session_messages(), client_project_messages()].concat()
+    [
+        client_view_messages(),
+        client_session_messages(),
+        client_project_messages(),
+        projects_1_3::client(),
+    ]
+    .concat()
 }
 
 /// The handshake and what the UI asks about the session it shows.
@@ -127,7 +135,13 @@ fn client_project_messages() -> Vec<(&'static str, ClientMessage)> {
 }
 
 fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
-    [daemon_screen_messages(), daemon_session_events(), daemon_project_messages()].concat()
+    [
+        daemon_screen_messages(),
+        daemon_session_events(),
+        daemon_project_messages(),
+        projects_1_3::daemon(),
+    ]
+    .concat()
 }
 
 /// The handshake answers and the screen of a session.
@@ -327,10 +341,16 @@ fn view_values() -> Vec<Golden> {
         ("block", SelectionKind::Block),
     ];
     let axes = vec![("horizontal", Axis::Horizontal), ("vertical", Axis::Vertical)];
-    [bare("cursor_shape", shapes), bare("selection_kind", kinds), bare("axis", axes)]
-        .into_iter()
-        .flatten()
-        .collect()
+    let arrangements = projects_1_3::arrangements();
+    [
+        bare("cursor_shape", shapes),
+        bare("selection_kind", kinds),
+        bare("axis", axes),
+        bare("arrangement", arrangements),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Enums of a session's lifecycle and of row messages.

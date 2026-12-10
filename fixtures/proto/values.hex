@@ -7,6 +7,8 @@ selection_kind_line 02
 selection_kind_block 03
 axis_horizontal 00
 axis_vertical 01
+arrangement_single 00
+arrangement_side_by_side 01
 progress_state_remove 00
 progress_state_normal 01
 progress_state_error 02

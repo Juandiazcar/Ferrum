@@ -65,3 +65,6 @@ pub const WEIGHT_LABEL: u16 = 600;
 pub const WEIGHT_PROJECT: u16 = 700;
 /// Emphasis: the brand wordmark, primary buttons (`docs/09` §9).
 pub const WEIGHT_EMPHASIS: u16 = 800;
+/// The drop indicator of a sidebar drag, in logical pixels (`docs/09` §2: "drop indicator is a
+/// 2 px accent line").
+pub const DROP_LINE: u32 = 2;

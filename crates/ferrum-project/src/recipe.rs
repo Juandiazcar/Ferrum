@@ -80,6 +80,11 @@ pub struct SessionLaunch {
 }
 
 impl Recipe {
+    /// A recipe of `sessions` arranged per `arrangement`, checked with its project.
+    pub fn new(sessions: Vec<RecipeSession>, arrangement: Arrangement) -> Self {
+        Self { sessions, arrangement }
+    }
+
     /// Preset "One terminal" (`docs/09` §3): one session in the first root, named after it.
     pub fn one_terminal(first_root: &Path) -> Self {
         Self {

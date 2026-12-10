@@ -59,6 +59,12 @@ impl App {
             Step::Latency { count, path } => return self.latency(*count, path),
             Step::Ready(path) => self.ipc.script(Chore::Write(path.clone(), Vec::new())),
             Step::Report(path) => self.report(path),
+            Step::QuickTerminal => {
+                if !self.state.is_synced {
+                    return false;
+                }
+                self.quick_terminal();
+            }
             Step::Resize(width, height) => {
                 let size = LogicalSize::new(f64::from(*width), f64::from(*height));
                 let _pending = window.window.request_inner_size(size);

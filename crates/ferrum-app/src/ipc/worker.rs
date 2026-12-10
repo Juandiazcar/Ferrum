@@ -7,16 +7,13 @@ use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use ferrum_project::{GitError, Head, read_head};
-use ferrum_proto::{
-    ClientKind, ClientMessage, DaemonMessage, Hello, Nonce, PROTOCOL_VERSION, Refusal,
-    RefusalReason,
-};
+use ferrum_proto::{DaemonMessage, Refusal, RefusalReason};
 use ferrum_render::font::SystemFonts;
 
 use super::pacing::{Backoff, Meter};
 use super::{
-    Connector, Events, KEEP_OUTBOX, Link, MeterSetting, Requests, SHORT_ID, Visibility, Wire, lock,
-    wire,
+    Connector, Events, KEEP_OUTBOX, Link, MeterSetting, Picker, Requests, SHORT_ID, Visibility,
+    Wire, lock, wire,
 };
 use crate::app::UserEvent;
 use crate::script::Recorder;
@@ -49,6 +46,7 @@ fn outcome_after(message: &DaemonMessage, before: Outcome) -> Outcome {
 /// The thread's own state.
 pub(super) struct Worker<E> {
     connector: Box<dyn Connector>,
+    picker: Box<dyn Picker>,
     meter_setting: MeterSetting,
     requests: Arc<Requests>,
     events: E,
@@ -62,7 +60,7 @@ pub(super) struct Worker<E> {
 
 impl<E: Events> Worker<E> {
     pub(super) fn new(
-        connector: Box<dyn Connector>,
+        (connector, picker): (Box<dyn Connector>, Box<dyn Picker>),
         meter_setting: MeterSetting,
         requests: Arc<Requests>,
         events: E,
@@ -71,6 +69,7 @@ impl<E: Events> Worker<E> {
         let (daemon_pid, sending) = (None, Vec::new());
         Self {
             connector,
+            picker,
             meter_setting,
             requests,
             events,
@@ -136,15 +135,7 @@ impl<E: Events> Worker<E> {
     fn handshake(&mut self) -> io::Result<Arc<dyn Wire>> {
         let _span = tracing::info_span!("ipc_handshake").entered();
         let (wire, nonce) = self.connector.connect()?;
-        let hello = Hello {
-            protocol_version: PROTOCOL_VERSION,
-            client_kind: ClientKind::Ui,
-            nonce: Nonce(nonce),
-        };
-        let mut frame = Vec::new();
-        ferrum_proto::encode_frame(&ClientMessage::Hello(hello), &mut frame)
-            .map_err(io::Error::other)?;
-        wire.write_all(&frame)?;
+        wire.write_all(&super::hello_frame(nonce)?)?;
         Ok(wire)
     }
 
@@ -158,6 +149,9 @@ impl<E: Events> Worker<E> {
         let outcome =
             if self.events.send(connected) { self.read(wire.as_ref()) } else { Outcome::Dropped };
         *lock(&self.requests.wire) = None;
+        // Between connections nothing watches a running picker: it ends now (`Failed`).
+        let aborted = self.picker.abort();
+        self.report_pick(aborted);
         self.renew_link();
         self.daemon_pid = None;
         let _gone = self.events.send(UserEvent::Disconnected); // exiting: nothing to tell
@@ -180,7 +174,16 @@ impl<E: Events> Worker<E> {
                 tracing::debug!(kind = ?error.kind(), "writing to the daemon failed");
                 break;
             }
-            let Ok(messages) = reader.read(wire) else { break };
+            let watch = self.picker.watch();
+            let messages = match reader.read(wire, watch) {
+                Ok(wire::Frames::Messages(messages)) => messages,
+                Ok(wire::Frames::Watched) => {
+                    let finished = self.picker.finish();
+                    self.report_pick(finished);
+                    continue;
+                }
+                Err(_) => break,
+            };
             for message in messages {
                 outcome = outcome_after(&message, outcome);
                 if !self.events.send(UserEvent::Daemon(Box::new(message))) {
@@ -218,7 +221,36 @@ impl<E: Events> Worker<E> {
             let branch = branch_of(&dir);
             let _gone = self.events.send(UserEvent::Branch { dir, branch });
         }
+        self.project_chores();
         self.sample_memory();
+    }
+
+    /// WP-09: the folder pickers asked for start (the one already running is watched by the
+    /// read; between connections its exit is polled here), the paths asked about are checked, and
+    /// the branches asked for are read.
+    fn project_chores(&mut self) {
+        let picks = std::mem::take(&mut *lock(&self.requests.pick));
+        for token in picks {
+            let refused = self.picker.start(token);
+            self.report_pick(refused);
+        }
+        let exited = self.picker.poll();
+        self.report_pick(exited);
+        let paths = std::mem::take(&mut *lock(&self.requests.inspect));
+        if !paths.is_empty() {
+            let _gone = self.events.send(UserEvent::Inspected(super::chores::inspect(&paths)));
+        }
+        let dirs = std::mem::take(&mut *lock(&self.requests.branches));
+        if !dirs.is_empty() {
+            let _gone = self.events.send(UserEvent::Branches(super::chores::branches(&dirs)));
+        }
+    }
+
+    /// Tells the main thread a picker's answer.
+    fn report_pick(&self, answer: Option<(u64, crate::pick::Picked)>) {
+        if let Some((token, picked)) = answer {
+            let _gone = self.events.send(UserEvent::Picked { token, picked }); // exiting
+        }
     }
 
     fn script_chores(&mut self) {
@@ -255,7 +287,7 @@ impl<E: Events> Worker<E> {
 }
 
 /// The git branch of `dir` (`FR-PROJ-004`): the branch or ref name, or a short commit id.
-fn branch_of(dir: &std::path::Path) -> Option<String> {
+pub(super) fn branch_of(dir: &std::path::Path) -> Option<String> {
     match read_head(dir) {
         Ok(Some(head)) => match head.head {
             Head::Branch(name) | Head::OtherRef(name) => Some(name),

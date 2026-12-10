@@ -3,7 +3,7 @@
 //! only timer, armed only while the cursor blinks (`NFR-PERF-06`).
 
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_config::WindowState;
 use ferrum_ui::layout::Platform;
@@ -21,6 +21,15 @@ impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         let StartCause::ResumeTimeReached { .. } = cause else { return };
         let now = Instant::now();
+        if self.pending.tooltip_at.is_some_and(|at| at <= now) {
+            self.pending.tooltip_at = None;
+            let unix = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+            if let Some(window) = &mut self.window
+                && window.view.timer(unix)
+            {
+                window.window.request_redraw();
+            }
+        }
         if self.next_blink.is_some_and(|at| at <= now) {
             self.next_blink = None;
             if let Some(window) = &mut self.window
@@ -64,6 +73,17 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Fonts(system) => self.system_fonts(*system),
             UserEvent::Sampled(stage) => self.sampled(stage, event_loop),
+            UserEvent::Inspected(results) => {
+                if let Some(window) = &mut self.window {
+                    window.view.paths_inspected(&results);
+                    window.window.request_redraw();
+                }
+            }
+            UserEvent::Branches(read) => {
+                self.state.set_branches(read);
+                self.refresh_model();
+            }
+            UserEvent::Picked { token, picked } => self.picked(token, picked),
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);
@@ -89,7 +109,8 @@ impl ApplicationHandler<UserEvent> for App {
             self.next_blink = None;
         }
         let script = self.script.as_ref().and_then(|script| script.resume_at);
-        event_loop.set_control_flow(control_flow(self.next_blink.into_iter().chain(script)));
+        let timers = self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at);
+        event_loop.set_control_flow(control_flow(timers));
     }
 }
 
@@ -144,11 +165,12 @@ impl App {
         self.frame_presented();
     }
 
-    fn disconnected(&mut self) {
+    pub(super) fn disconnected(&mut self) {
         self.held.clear(); // messages of the connection that ended
         self.state.clear();
-        (self.link, self.focused, self.creating) = (None, None, None);
+        (self.link, self.focused) = (None, None);
         self.protocol_minor = None;
+        self.pending.reset();
         if self.extras.refused.is_none() {
             self.daemon_pid = None; // a refusing daemon's pid stays, for its restart
         }
@@ -164,10 +186,20 @@ impl App {
         match change {
             WindowChange::Close => event_loop.exit(),
             WindowChange::Visibility(visibility) => self.ipc.set_visibility(visibility),
-            WindowChange::Focused => self.request_branch(),
+            WindowChange::Focused => {
+                self.request_branch();
+                self.state.forget_branches();
+                self.read_branches();
+            }
             WindowChange::Placed { size, position } => {
                 let sidebar = self.window_state.sidebar_width.map(|width| u32::from(width.get()));
                 self.window_state = WindowState::new(size, position, sidebar);
+            }
+            WindowChange::Dropped { path, at } => {
+                if let Some(window) = &mut self.window {
+                    window.view.drop_paths(&[path], at, &mut self.actions);
+                    window.window.request_redraw();
+                }
             }
             WindowChange::None => {}
         }

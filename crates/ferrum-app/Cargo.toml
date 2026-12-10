@@ -26,6 +26,7 @@ ferrum-render = { workspace = true }
 ferrum-ui = { workspace = true }
 interprocess = { workspace = true }
 lexopt = { workspace = true }
+rfd = { workspace = true }
 softbuffer = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
@@ -33,3 +34,6 @@ winit = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mimalloc = { workspace = true }
+
+[dev-dependencies]
+ferrum-testkit = { workspace = true }

@@ -18,6 +18,7 @@
 //! | `restore` | restores the window; once a frame is presented again, samples the memory (`Restored`) |
 //! | `wait-fonts` | until a character the embedded font lacks is drawn with the system fonts |
 //! | `quit` | closes the window |
+//! | `quick-terminal` | a quick terminal (the empty state's button), once the daemon's state arrived |
 //!
 //! `minimize` and `restore` give up after [`WINDOW_WAIT`] when the window manager does not act
 //! (a display without one), with no sample. The files and the memory samples are [`Chore`]s of

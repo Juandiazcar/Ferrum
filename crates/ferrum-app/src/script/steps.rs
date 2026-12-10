@@ -36,6 +36,9 @@ pub(crate) enum Step {
     WaitFonts,
     /// Close the window.
     Quit,
+    /// Start a quick terminal (the empty state's button, `docs/09` §2), once the daemon's state
+    /// arrived.
+    QuickTerminal,
 }
 
 impl Step {
@@ -66,6 +69,7 @@ impl Step {
             "restore" => Self::Restore,
             "wait-fonts" => Self::WaitFonts,
             "quit" => Self::Quit,
+            "quick-terminal" => Self::QuickTerminal,
             _ => {
                 tracing::error!("a test script step is unknown");
                 return None;
@@ -92,5 +96,6 @@ mod tests {
         assert_eq!(Step::parse("restore"), Some(Step::Restore));
         assert_eq!(Step::parse("quit"), Some(Step::Quit));
         assert_eq!(Step::parse("wait-fonts"), Some(Step::WaitFonts));
+        assert_eq!(Step::parse("quick-terminal"), Some(Step::QuickTerminal));
     }
 }

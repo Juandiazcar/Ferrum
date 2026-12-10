@@ -2,6 +2,112 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-09 Projects and sidebar (stacked PRs on WP-08: project → proto → daemon → config → ui → app → docs)
+
+Done: `ferrum-project` marks the synthetic *Scratch* project (`kind = "scratch"`), builds a
+recipe from its parts and tells a usable icon (`is_icon`: one glyph, at most `MAX_ICON_BYTES`).
+`ferrum-proto` 1.3 (`PROJECTS_MINOR`): `NewProject` (color, icon, startup recipe), `RemoveProject`,
+`OpenProject`, `QuickTerminal`, `DuplicateLayout`, `ProjectChange::SetRoots`,
+`ProjectEvent::Removed`, `SessionEvent::Started` (pid, start, profile); the requests that show a
+session carry a request id and the daemon answers the asking client with `Answered` (the session
+to show, or none) after the events the request caused; a 1.3 daemon leaves the new messages out
+for older clients. `ferrum-daemon`: a new project opens with its recipe (names, profiles, roots,
+the layout of its arrangement, the startup command typed with Enter), a project without sessions
+opens with its recipe or one session, quick terminals share one Scratch project (found by kind
+after a rename or a restart), removal closes the sessions and deletes the file, Duplicate layout
+copies the split tree with new sessions, project files are named `<id>.toml` and the
+`<id>.toml.toml` files of earlier builds are renamed when loaded (the newer valid one wins when
+both exist; tested from a data directory in `main`'s layout through update, removal and restart).
+`ferrum-config`: `window.tooltip_delay_ms`, `window.drag_threshold`,
+`appearance.chrome.dialog_width` (Q-30). `ferrum-ui`: rename in place (double-click, `F2` on the
+keyboard's row, the menu; a header's double-click does not collapse it), drag and drop of headers
+and sessions with the 2 px drop line and the same moves from the keyboard, the project menu (`…`,
+right-click, the Menu key, `Shift+F10`; items a 1.2 daemon cannot do shown disabled with the
+reason), the color/icon picker, middle-click close, the session tooltip, the session chips
+(branch when it differs from the project's, the running command from the title, the exit code),
+the new-project and add-directory dialogs (branches, *not a folder*, *not usable* for paths the
+daemon cannot store, picker and path field, swatches and `#rrggbb`, icon, recipe presets and
+sessions; *Create* only once every field is valid; the body scrolls with the most directories and
+recipe sessions the limits allow), the quick switch (`Ctrl/Cmd+P`, fuzzy with the best alignment
+and full lowercase), the empty state; every overlay control and the empty state's buttons are
+Tab/Shift+Tab stops with hover, pressed and focus looks; overlays are laid out on events, not
+while painting, and a shrinking one repaints what it uncovered. `ferrum-app`: the actions sent to
+the daemon (a 1.2 daemon gets the 1.0 forms: one Scratch project reused, the new project's color
+and icon after it is created), the window shows the session a request names and nothing else, a
+project opens on an explicit show and at startup only when no session was ever started (closing
+every session starts none), folders dropped on the sidebar (the pointer is read at the drop,
+Q-46), next/previous project, `projects.new_session_root`, the chips' branches read by the IPC
+thread, and the folder picker as the helper process of ADR 0025 decision 3: `ferrum
+--pick-folder <token>` (`rfd` 0.18.0) prints the chosen folders as the OS holds them and exits;
+the IPC thread starts it (one at a time, `MAX_PICKERS`) and its read of the daemon also waits on
+the helper (`ferrum_platform::ipc::read_or_wake`'s watch: the output pipe on Unix, the process
+handle on Windows), so the answer arrives with no other thread and no timer; a helper that fails,
+or the connection ending, tells the dialog to use its path field. Paths stay `PathBuf` up to the
+protocol, which takes only UTF-8 (`docs/11` §4). On macOS Enter on a sidebar item with keyboard
+focus renames it (`docs/09` §7, the macOS column of *Rename session*).
+
+PROVISIONAL (no chord in `docs/09` §7; `FR-UI-014` asks for one): `project_menu` `Shift+F10`;
+`move_item_up`/`move_item_down` `Alt+Shift+Up/Down` (`Cmd+Opt+Shift+Up/Down` on macOS);
+`move_to_previous_project`/`move_to_next_project` `Alt+Shift+Left/Right`
+(`Cmd+Opt+Shift+Left/Right`). All rebindable in `keybindings.toml`.
+
+Exit clauses of `docs/12` WP-09 ("AC-PROJ-01, AC-UI-01 (logic part)"):
+
+| Clause | Covered by |
+|---|---|
+| `AC-PROJ-01` two roots, sessions grouped, layout persisted across restart | `ferrum-daemon` `tests/projects_files.rs` |
+| `AC-PROJ-01` branch shown | `ferrum-app` `app/projects/tests/branches.rs`: the IPC thread reads each session's branch, the sidebar model's chip shows it |
+| `AC-UI-01` rename | `ferrum-ui` `widgets/sidebar/tests.rs`, `window/keyboard_tests.rs` |
+| `AC-UI-01` reorder, move between projects via DnD | `ferrum-ui` `widgets/sidebar/tests.rs` (and by keyboard, `window/keyboard_tests.rs`) |
+| `AC-UI-01` split, resize, zoom | pending for WP-10 (`docs/12` "Splits and layouts": split tree, resize, zoom) |
+
+Measured on the maintainer's Mac (Apple M2, release builds) on 2026-12-10, the WP-08 tip
+`bc435a4` measured in the same session, runs alternating between the two trees:
+
+| Measurement | WP-09 | WP-08 tip |
+|---|---|---|
+| Sidebar paint path (`ferrum-ui` `tests/alloc_sidebar.rs`, `dhat`) | 0 allocations over 100 hover frames, 100 drag frames, and 100 whole frames each with the menu, the quick switch, the new-project dialog, the tooltip and a rename | — |
+| Steady-state frames (`tests/alloc_frame.rs`, `dhat`) | 0 allocations over 100 frames | 0 |
+| Folder picker helper with `NSOpenPanel` open (MV-09-4, 2 runs) | peak RSS 48.0 / 48.1 MiB, `phys_footprint` 15 / 14 MB | — |
+| `cargo xtask memcheck` (`AC-MEM-01`, `phys_footprint`, 3 alternating pairs) | UI 50.56 / 50.68 / 50.48 MB, daemon 12.53 / 12.29 / 12.30 MB, combined 63.10 / 62.97 / 62.78 MB | UI 48.48 / 45.61 / 45.04 MB, daemon 12.22 / 12.85 / 12.39 MB, combined 60.70 / 58.46 / 57.43 MB |
+| `cargo xtask memcheck --daemon-only` | 10.99 MB | 10.98 MB |
+| `cargo xtask memcheck` against the final WP-08 tip `8953b1b` (2 alternating pairs, after the rebase) | UI 50.81 / 49.94 MB, daemon 12.32 / 12.47 MB, combined 63.13 / 62.41 MB | UI 44.43 / 55.02 MB, daemon 12.40 / 12.58 MB, combined 56.84 / 67.60 MB |
+| `cargo xtask latency --against bc435a4` (6 alternating pairs, 300 keys each) | p50 1.73–1.81 ms, p99 8.9–19.3 ms | p50 1.72–1.81 ms, p99 8.2–14.9 ms |
+| Paired latency ratios WP-09 / WP-08 (pooled; 95 % lower bound) | p50 1.011 (0.994), p99 1.121 (0.964): not regressed (the lower bounds are under 1.10, Q-45) | — |
+| Release `ferrum` / `ferrumd` (macOS arm64, `NFR-SIZE-01`) | 3.41 MB / 2.45 MB | 3.20 MB / 2.40 MB |
+
+The memcheck gate fails on this Mac for both trees (Q-38, open since WP-08), and the p99 target
+for both (Q-42). The daemon is unchanged: a first measurement of this stack showed +0.56 MB in
+`ferrumd`, bisected to `ferrum-platform` linking Core Graphics into every binary; the pointer
+query now looks Core Graphics up at runtime and the daemon is back to WP-08's figure. The UI
+process ends the reference scenario 2.1 MB higher at the median (WP-08's runs this session and
+earlier ones range from 43.96 to 53.71 MB, WP-09's from 50.48 to 54.26 MB with one 39.67 MB
+outlier). The scenario starts differently: WP-08 showed a session at startup (a project over the
+home directory), WP-09 shows the empty state's card (title-size text) and then the quick
+terminal's session; the glyph cache is the same (0.095–0.098 MB) and no WP-09 path allocates per
+frame (`dhat` above). Drawing the card's title at body size instead brings the UI to 46.20 / 44.66 MB (2 runs), so
+the difference is the first title-size text drawn (Q-47).
+
+Open items / not verified:
+- Q-46 (maintainer decision 2026-12-11, delegated to the lead: A + B + D): `winit` 0.30.13
+  gives no drop position and no drops on Wayland; macOS and Windows read the pointer at the drop,
+  X11 uses the pointer's last place in the window until WP-11 reads it with `XQueryPointer` (A);
+  Ferrum moves to `winit` 0.31 when it is stable (B); Wayland receiving no drops is listed in
+  `docs/11` §5 until `winit` delivers them (D).
+- Quick switch `Ctrl/Cmd+Enter` shows the session; opening it in a split needs WP-10's splits.
+- The folder dialog's memory on Linux (xdg-portal) and Windows, and a selection round trip on
+  every OS, need a person at a display (MV-09-4, MV-S3-3): the hosted runners have none.
+- Q-47: the UI process's +2.1 MB median in the memcheck scenario against the WP-08 tip comes
+  from the empty state's title-size text (at body size the UI measures 46.20 / 44.66 MB); the
+  cost sits outside the glyph cache, in `ferrum-render`. Maintainer decision 2026-12-11
+  (delegated to the lead, option A): the memory work item right after WP-09 finds and bounds the
+  per-size text state (target: the M2 scenario at or under 45 MB); WP-09 keeps the title size.
+- Q-38 (memcheck on this Mac) and Q-42 (hosted macOS latency) are WP-08's and unchanged.
+- The window behaviors a person must see are MV-09-1 to MV-09-6 (`docs/manual-verification.md`).
+
+Next: WP-10 splits and layouts.
+
+
 ## WP-08 `ferrum-ui` core + `ferrum-app` walking skeleton (stacked PRs #120 → #121 → #122 → #123 → #124 → #125 → #126 → #127)
 
 Done: `ferrum-ui` (pure, no window): logical/physical geometry and the window layout engine

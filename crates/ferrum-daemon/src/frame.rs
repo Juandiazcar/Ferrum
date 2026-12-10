@@ -52,7 +52,37 @@ struct DamageHead {
 enum Out<'a, S: EventSink> {
     Snapshot { term: &'a Terminal<S>, id: SessionId, history: u16 },
     Rows { id: SessionId, region: RowRegion },
+    Window { id: SessionId, start: u32, total: u32, more: bool },
     Damage(DamageHead),
+}
+
+/// How history rows go out: as `Rows` (a snapshot's history, and scrolling for 1.0–1.1 clients)
+/// or as `HistoryWindow` (scrolling for clients at protocol 1.2 and later).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryForm {
+    /// `Rows` of `RowRegion::History`, `y` being the history index.
+    Rows,
+    /// `HistoryWindow`, sent even when empty.
+    Window(Tail),
+}
+
+/// How a view's owed history rows go out ([`HistoryForm`] without the step).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HistoryReply {
+    /// `Rows` (a snapshot's history, scrolling for clients before 1.2).
+    #[default]
+    Rows,
+    /// `HistoryWindow` (scrolling for clients at 1.2 and later).
+    Window,
+}
+
+/// Whether more rows of the same history window follow in a later step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tail {
+    /// More steps follow.
+    More,
+    /// This step ends the window.
+    Last,
 }
 
 /// One row to append to a block.
@@ -74,6 +104,13 @@ impl FrameEncoder {
                 DaemonMessage::Rows { session_id: id, region: RowRegion::Screen, rows }
             }
             Out::Rows { id, region } => DaemonMessage::Rows { session_id: id, region, rows },
+            Out::Window { id, start, total, more } => DaemonMessage::HistoryWindow {
+                session_id: id,
+                start,
+                total,
+                rows,
+                has_more: has_more || more,
+            },
             Out::Damage(head) => DaemonMessage::Damage(Damage {
                 session_id: head.id,
                 rows,
@@ -124,6 +161,7 @@ impl FrameEncoder {
         }
         self.emit(&out, false, send);
         view.history = (history > 0).then_some(0..u32::from(history));
+        view.history_form = HistoryReply::Rows;
         view.dirty.clear();
         view.cursor = Some(encode::cursor(term));
         view.modes = Some(encode::modes(term));
@@ -131,22 +169,31 @@ impl FrameEncoder {
         std::mem::swap(&mut view.hashes, &mut self.hashes);
     }
 
-    /// History rows `range` (0 is the row just above the screen, counting up) as `Rows`.
+    /// History rows `range` (0 is the row just above the screen, counting up) in `form`.
     pub fn history_rows<S: EventSink>(
         &mut self,
         term: &Terminal<S>,
-        id: SessionId,
+        (id, form): (SessionId, HistoryForm),
         range: std::ops::Range<u32>,
         send: Outbox<'_>,
     ) {
-        let out = Out::<S>::Rows { id, region: RowRegion::History };
         let len = term.scrollback().len();
+        let out = match form {
+            HistoryForm::Rows => Out::<S>::Rows { id, region: RowRegion::History },
+            HistoryForm::Window(tail) => Out::Window {
+                id,
+                start: range.start,
+                total: u32::try_from(len).unwrap_or(u32::MAX),
+                more: tail == Tail::More,
+            },
+        };
+        let base = if form == HistoryForm::Rows { 0 } else { range.start };
         self.block.clear();
         for y in range {
             let Some(index) = usize::try_from(y).ok().and_then(|y| len.checked_sub(y + 1)) else {
                 break;
             };
-            let y = clamp_u16(usize::try_from(y).unwrap_or(usize::MAX));
+            let y = clamp_u16(usize::try_from(y - base).unwrap_or(usize::MAX));
             let mut row = |b: &mut RowBlock, s: &mut RowScratch, cursor: &mut LineCursor| {
                 match term.scrollback().read_line(index, cursor) {
                     Ok(Some(line)) => encode::push_history_row(b, &HistoryRow { y, line }, term, s),
@@ -155,7 +202,8 @@ impl FrameEncoder {
             };
             self.push(&out, &mut row, send);
         }
-        if !self.block.is_empty() {
+        // A window is answered even when it holds no rows, so the client learns the history's end.
+        if !self.block.is_empty() || matches!(form, HistoryForm::Window(_)) {
             self.emit(&out, false, send);
         }
     }

@@ -173,6 +173,16 @@ fn daemon_screen_messages() -> Vec<(&'static str, DaemonMessage)> {
                 backup: text("/cfg/settings.toml.bad-1"),
             },
         ),
+        (
+            "history_window",
+            M::HistoryWindow {
+                session_id: SESSION,
+                start: 70_000,
+                total: 1_000_000,
+                rows: sample_block(),
+                has_more: true,
+            },
+        ),
     ]
 }
 

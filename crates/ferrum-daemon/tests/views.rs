@@ -179,3 +179,40 @@ fn a_long_reflow_yields_and_the_session_output_is_read_meanwhile() {
     }
     kill(&mut daemon);
 }
+
+/// FR-TERM-005 over the wire (protocol 1.2): a scroll is answered with `HistoryWindow` rows
+/// addressed by a `u32` start and the history's length, even when it lies past the end.
+#[test]
+fn a_scroll_is_answered_with_a_history_window() {
+    let home = Home::new("window");
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let session = wide_session(&mut client, &home);
+    client.send(&ClientMessage::Scroll { session_id: session, offset: 100 });
+    let window = client.wait_for("a history window", |m| {
+        matches!(m, DaemonMessage::HistoryWindow { has_more: false, .. })
+    });
+    let DaemonMessage::HistoryWindow { start, total, rows, .. } = window else { unreachable!() };
+    // LINES lines and the prompts, less the screen rows still on the screen.
+    assert!(total as usize > LINES - 100, "the whole history is counted: {total}");
+    assert_eq!(start, 100 - u32::from(client.mirrors[&session].rows));
+    assert!(!rows.is_empty());
+    client.send(&ClientMessage::Scroll { session_id: session, offset: u32::MAX });
+    let past = client.wait_for(
+        "an empty window past the end",
+        |m| matches!(m, DaemonMessage::HistoryWindow { start, .. } if *start > 100),
+    );
+    let DaemonMessage::HistoryWindow { rows, total: end, .. } = past else { unreachable!() };
+    assert!(rows.is_empty(), "nothing past the end");
+    assert_eq!(end, total);
+    // A client at 1.1 does not know `HistoryWindow`: it gets the rows as `Rows`.
+    let older = ferrum_proto::ProtocolVersion { major: 1, minor: 1 };
+    let mut old = Home::connect_at(&home.run_dir(), older);
+    old.attach(session, 0);
+    old.wait_for("the snapshot", |m| matches!(m, DaemonMessage::Snapshot(_)));
+    old.send(&ClientMessage::Scroll { session_id: session, offset: 100 });
+    old.wait_for("history rows", |m| {
+        matches!(m, DaemonMessage::Rows { region: ferrum_proto::RowRegion::History, .. })
+    });
+    kill(&mut daemon);
+}

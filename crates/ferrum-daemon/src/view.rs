@@ -71,6 +71,8 @@ pub struct View {
     /// History rows still owed (0 is the row just above the screen), sent a step at a time while
     /// the client keeps up (`docs/02` §4: nothing unbounded is queued for a client).
     pub(crate) history: Option<std::ops::Range<u32>>,
+    /// How the owed history rows go out.
+    pub(crate) history_form: crate::frame::HistoryReply,
 }
 
 impl View {

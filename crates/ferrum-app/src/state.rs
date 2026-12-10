@@ -10,7 +10,9 @@ use ferrum_proto::{
     DaemonMessage, ProjectEvent, ProjectId, ProjectInfo, SessionEvent, SessionId, SessionStatus,
 };
 use ferrum_render::Rgb;
-use ferrum_ui::model::{Model, ProjectEntry, SessionEntry, SessionState, StatusLine};
+use ferrum_ui::model::{
+    Model, ProjectEntry, SessionChips, SessionDetails, SessionEntry, SessionState, StatusLine,
+};
 use ferrum_ui::strings;
 
 /// A session as the UI shows it.
@@ -256,14 +258,28 @@ impl ClientState {
             .iter()
             .filter_map(|id| {
                 let session = self.sessions.get(id)?;
+                let details = SessionDetails {
+                    cwd: session.cwd.clone(),
+                    profile: self.naming.profile.clone(),
+                    process: None,
+                };
                 Some(SessionEntry {
                     id: *id,
                     name: name_of(project, session, &self.naming),
                     state: session.state,
+                    details,
+                    chips: SessionChips::default(),
                 })
             })
             .collect();
-        ProjectEntry { id: project.id, name: project.name.clone(), color: project.color, sessions }
+        ProjectEntry {
+            id: project.id,
+            name: project.name.clone(),
+            color: project.color,
+            icon: None,
+            roots: project.roots.clone(),
+            sessions,
+        }
     }
 }
 

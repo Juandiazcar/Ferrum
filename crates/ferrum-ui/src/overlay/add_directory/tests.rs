@@ -1,0 +1,81 @@
+//! The directory list and the add-directory dialog: keyboard reach, paths the daemon cannot
+//! store, and byte caps.
+
+use std::path::PathBuf;
+
+use ferrum_project::MAX_TEXT_BYTES;
+
+use super::*;
+#[cfg(unix)]
+use crate::edit::DirInfo;
+use crate::input::{Key, Modifiers, NamedKey};
+use crate::layout::Platform;
+use crate::widgets::form::Rows;
+use ferrum_proto::Uuid;
+
+fn dialog() -> AddDirectory {
+    AddDirectory::new(ProjectId(Uuid::from_u128(5)), vec!["/w/a".into()])
+}
+
+fn key(dialog: &mut AddDirectory, key: Key, modifiers: Modifiers, out: &mut Vec<Action>) -> Reply {
+    dialog.key(&KeyEvent::press(key, modifiers), &mut Ctx { platform: Platform::Other, out })
+}
+
+#[test]
+fn every_control_is_reachable_by_keyboard_both_ways() {
+    let mut out = Vec::new();
+    let mut dialog = dialog();
+    dialog
+        .dirs
+        .add(&[PathBuf::from("/w/b")], &mut Ctx { platform: Platform::Other, out: &mut out });
+    let mut body = Vec::new();
+    let mut rows = Rows::new(Rect::new(0, 0, 400, 400), 10, 1);
+    dialog.dirs.layout(&crate::overlay::tests::frame(800), &mut rows, (&mut body, Id::Dir));
+    body.extend([Id::Cancel, Id::Add].map(|id| Element::Control { rect: Rect::default(), id }));
+    dialog.controls.elements = body;
+    let mut seen = Vec::new();
+    for _ in 0..7 {
+        let _keep = key(&mut dialog, Key::Named(NamedKey::Tab), Modifiers::NONE, &mut out);
+        seen.push(dialog.controls.ui.focused.unwrap());
+    }
+    let expected = [
+        Id::Dir(DirId::Add),
+        Id::Cancel,
+        Id::Add,
+        Id::Dir(DirId::Up(0)),
+        Id::Dir(DirId::Down(0)),
+        Id::Dir(DirId::Remove(0)),
+        Id::Dir(DirId::Choose),
+    ];
+    assert_eq!(seen, expected, "from the path field, in layout order, wrapping");
+    let _keep = key(&mut dialog, Key::Named(NamedKey::Enter), Modifiers::NONE, &mut out);
+    let picked = Action::PickFolders(PickPurpose::AddDirectory(dialog.project));
+    assert_eq!(out.last(), Some(&picked), "Enter acts on Choose folder(s)");
+    let _keep = key(&mut dialog, Key::Named(NamedKey::Tab), Modifiers::SHIFT, &mut out);
+    assert_eq!(dialog.controls.ui.focused, Some(Id::Dir(DirId::Remove(0))), "Shift+Tab goes back");
+    let _keep = key(&mut dialog, Key::Char(' '), Modifiers::NONE, &mut out);
+    assert!(dialog.dirs.entries.is_empty(), "Space acts on Remove");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_marked_and_blocks_add() {
+    use std::os::unix::ffi::OsStrExt as _;
+    let mut out = Vec::new();
+    let mut dialog = dialog();
+    let path = PathBuf::from(std::ffi::OsStr::from_bytes(b"/w/\xff"));
+    dialog
+        .dirs
+        .add(std::slice::from_ref(&path), &mut Ctx { platform: Platform::Other, out: &mut out });
+    assert_eq!(out, [Action::InspectPaths(vec![path.clone()])], "kept as the OS gave it");
+    dialog.dirs.inspected(&path, &DirInfo::Directory(None));
+    assert_eq!(dialog.dirs.entries[0].info, DirInfo::NotUsable);
+    assert!(!dialog.dirs.is_ready(), "the daemon could not store it: Add stays disabled");
+}
+
+#[test]
+fn the_path_field_takes_bytes_up_to_the_models_cap() {
+    let mut list = DirList::default();
+    list.path_input().paste(&"é".repeat(MAX_TEXT_BYTES));
+    assert_eq!(list.path_input().text().len(), MAX_TEXT_BYTES, "bytes, not characters");
+}

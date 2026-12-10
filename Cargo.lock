@@ -818,6 +818,7 @@ version = "0.1.0"
 dependencies = [
  "dhat",
  "ferrum-config",
+ "ferrum-project",
  "ferrum-proto",
  "ferrum-render",
  "ferrum-testkit",

@@ -8,8 +8,8 @@ use std::time::UNIX_EPOCH;
 
 use ferrum_config::{ConfigError, MaxRoots, ProjectLimits, Rgb, Source, store};
 use ferrum_project::{
-    Axis, Layout, PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectError, ProjectId, ProjectParts,
-    Recipe, SessionEntry, SessionKey,
+    Axis, Layout, PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectError, ProjectId, ProjectKind,
+    ProjectParts, Recipe, SessionEntry, SessionKey,
 };
 use ferrum_testkit::temp::TempDir;
 
@@ -65,6 +65,19 @@ fn minimal_file_gets_defaults() {
     assert_eq!(project.color(), ferrum_project::DEFAULT_COLOR);
     assert!(project.sessions().is_empty() && project.layout().is_none());
     assert_eq!(project.default_root(), root.as_path());
+    assert_eq!(project.kind(), ProjectKind::Regular, "files of earlier builds are regular");
+}
+
+#[test]
+fn the_scratch_kind_round_trips() {
+    let mut parts = two_root_parts();
+    parts.kind = ProjectKind::Scratch;
+    let project = Project::try_from(parts).unwrap();
+    let table = toml::Table::try_from(&project).unwrap();
+    assert_eq!(table.get("kind").and_then(toml::Value::as_str), Some("scratch"));
+    let text = toml::to_string(&PROJECT_SCHEMA.stamp(table)).unwrap();
+    let (loaded, _) = store::parse::<Project>(&text, &PROJECT_SCHEMA).unwrap();
+    assert_eq!(loaded.kind(), ProjectKind::Scratch);
 }
 
 /// A change that makes valid parts invalid.

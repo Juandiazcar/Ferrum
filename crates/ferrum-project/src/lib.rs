@@ -29,7 +29,7 @@ pub use error::{GitError, ProjectError};
 pub use git::{GitHead, Head, MAX_GIT_FILE_BYTES, read_head};
 pub use layout::{Axis, Layout, MAX_LAYOUT_DEPTH, RATIO_SCALE};
 pub use project::{
-    DEFAULT_COLOR, MAX_ICON_BYTES, PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectParts,
-    SessionEntry, SessionKey, suggest_name,
+    DEFAULT_COLOR, MAX_ICON_BYTES, PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind,
+    ProjectParts, SessionEntry, SessionKey, suggest_name,
 };
 pub use recipe::{Arrangement, MAX_TEXT_BYTES, Recipe, RecipeSession, SessionLaunch};

@@ -101,6 +101,27 @@ bounded!(
     default = 500
 );
 
+bounded!(
+    /// How long the pointer rests on a sidebar item before its tooltip shows, in milliseconds
+    /// (`docs/09` §2: "Hover tooltip"). Default 500: the Windows default (`TTDT_INITIAL`), close
+    /// to the GNOME and macOS defaults. Bounds: 100 ms is about a passing pointer; 5 000 ms is
+    /// past the time a person waits for one.
+    TooltipDelayMs(u16),
+    min = 100,
+    max = 5_000,
+    default = 500
+);
+bounded!(
+    /// How far the pointer moves, in logical pixels, with the button down before a press on a
+    /// sidebar item becomes a drag (`FR-UI-003`). Default 4: the Windows default
+    /// (`SM_CXDRAG`) and one spacing step (`docs/09` §9). Bounds: 1 px makes every click a drag
+    /// on a trembling hand; past 32 px a drag feels stuck.
+    DragThreshold(u16),
+    min = 1,
+    max = 32,
+    default = 4
+);
+
 /// Window section.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -118,6 +139,10 @@ pub struct Window {
     pub keep_sessions_on_close: KeepSessions,
     /// Double-click time.
     pub double_click_ms: DoubleClickMs,
+    /// Tooltip delay.
+    pub tooltip_delay_ms: TooltipDelayMs,
+    /// Drag threshold.
+    pub drag_threshold: DragThreshold,
 }
 
 /// Root a new session starts in when none is chosen ("default roots behavior", `docs/09` §8).
@@ -167,5 +192,19 @@ impl Default for Projects {
             recent_projects: RecentProjects::default(),
             limits: ProjectLimits::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sidebar_interaction_settings_have_defaults_and_bounds() {
+        let window: Window = toml::from_str("").unwrap();
+        assert_eq!((window.tooltip_delay_ms.get(), window.drag_threshold.get()), (500, 4));
+        assert!(toml::from_str::<Window>("tooltip_delay_ms = 50").is_err());
+        assert!(toml::from_str::<Window>("drag_threshold = 0").is_err());
+        assert!(toml::from_str::<Window>("drag_threshold = 33").is_err());
     }
 }

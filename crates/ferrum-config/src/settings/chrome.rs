@@ -137,6 +137,17 @@ bounded!(
     default = 16
 );
 
+bounded!(
+    /// Width of the dialogs and the quick switch in logical pixels (`docs/09` §3, §6). Default
+    /// 520: the new-project dialog's widest row (a directory path, its branch and three buttons)
+    /// at the 13 px body size, on the 4 px scale. Bounds: 360 px keeps a session row of the
+    /// recipe readable; 960 px is past the widest path a person reads at once.
+    DialogWidth(u16),
+    min = 360,
+    max = 960,
+    default = 520
+);
+
 /// The chrome metrics (`appearance.chrome`).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -172,6 +183,8 @@ pub struct Chrome {
     pub row_hover_tint: RowHoverTint,
     /// Selected and pressed tint.
     pub selected_tint: SelectedTint,
+    /// Dialog and quick-switch width.
+    pub dialog_width: DialogWidth,
 }
 
 #[cfg(test)]
@@ -191,5 +204,7 @@ mod tests {
         assert!(toml::from_str::<Chrome>("sidebar_grip = 17").is_err());
         assert!(toml::from_str::<Chrome>("focus_ring = 0").is_err());
         assert!(toml::from_str::<Chrome>("focus_ring = 5").is_err());
+        assert_eq!(chrome.dialog_width.get(), 520);
+        assert!(toml::from_str::<Chrome>("dialog_width = 200").is_err());
     }
 }

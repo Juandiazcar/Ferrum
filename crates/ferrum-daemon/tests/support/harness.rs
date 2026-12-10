@@ -25,7 +25,8 @@ use std::time::{Duration, Instant};
 use ferrum_config::{Profile, Settings};
 use ferrum_proto::{
     ClientKind, ClientMessage, DaemonMessage, Hello, List, Nonce, PROTOCOL_VERSION, ProjectId,
-    RowBlock, RowRegion, SessionId, Text, Viewport, decode_message, encode_frame, split_frame,
+    ProtocolVersion, RowBlock, RowRegion, SessionId, Text, Viewport, decode_message, encode_frame,
+    split_frame,
 };
 use ferrum_testkit::temp::TempDir;
 
@@ -112,12 +113,18 @@ impl Home {
 
     /// Connects to the daemon of `run_dir`.
     pub fn connect_to(run_dir: &Path) -> Client {
+        Self::connect_at(run_dir, PROTOCOL_VERSION)
+    }
+
+    /// Connects to the daemon of `run_dir` speaking protocol `version`.
+    #[allow(dead_code, reason = "used by some test binaries only")]
+    pub fn connect_at(run_dir: &Path, version: ProtocolVersion) -> Client {
         let start = Instant::now();
         loop {
             if let Ok(nonce) = ferrum_platform::instance::read_nonce(run_dir)
                 && let Ok(stream) = ferrum_platform::ipc::connect(run_dir)
             {
-                return Client::handshake(stream, nonce);
+                return Client::handshake(stream, nonce, version);
             }
             assert!(start.elapsed() < DEADLINE, "the daemon never accepted a connection");
             std::thread::yield_now();
@@ -277,7 +284,11 @@ pub struct Client {
 }
 
 impl Client {
-    fn handshake(stream: ferrum_platform::ipc::ClientStream, nonce: [u8; 32]) -> Self {
+    fn handshake(
+        stream: ferrum_platform::ipc::ClientStream,
+        nonce: [u8; 32],
+        protocol_version: ProtocolVersion,
+    ) -> Self {
         let (tx, messages) = sync_channel(MESSAGE_QUEUE);
         let mut reader = stream.reader;
         let thread = std::thread::Builder::new()
@@ -292,11 +303,7 @@ impl Client {
             mirrors: HashMap::new(),
             state: Vec::new(),
         };
-        let hello = Hello {
-            protocol_version: PROTOCOL_VERSION,
-            client_kind: ClientKind::Ui,
-            nonce: Nonce(nonce),
-        };
+        let hello = Hello { protocol_version, client_kind: ClientKind::Ui, nonce: Nonce(nonce) };
         client.send(&ClientMessage::Hello(hello));
         client.wait_for("welcome", |m| matches!(m, DaemonMessage::Welcome { .. }));
         let mut state = Vec::new();

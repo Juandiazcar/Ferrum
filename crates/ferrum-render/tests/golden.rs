@@ -6,12 +6,13 @@
 //! the rasterizer uses IEEE arithmetic, so the tolerance is zero. A scene that does not match is
 //! handed to `insta`, which fails and writes the new image for review (`cargo insta review`).
 //!
-//! Not under Miri: the scenes exceed the nightly Miri job's budget (`docs/05` §4, "Miri where
-//! feasible"; one 60-minute job). Measured with `cargo +nightly miri test` on an Apple M2, test
-//! time per scene: box frame 56 s, the four cursors 154 s, box-drawing sheet 433 s and 852 s at
-//! 2×, text styles 390 s and 1 518 s at 2×, LCD text 297 s: about 3 700 s together, more than
-//! the whole job. On the job's hosted Linux runner (run 45852750336) the steps before this crate
-//! already take 89 minutes (`ferrum-scrollback` 1 645 s, `ferrum-vt` 3 719 s).
+//! Under Miri the scenes run in nightly jobs of their own, each within its 60 minutes (`docs/05`
+//! §4, "Miri where feasible"). Measured with `cargo +nightly miri test` on an Apple M2, test time
+//! per scene: box frame 56 s, the four cursors 154 s, box-drawing sheet 433 s and 852 s at 2×,
+//! text styles 390 s and 1 518 s at 2×, LCD text 297 s. On the hosted Linux runner (nightly run
+//! 48459175082), test time per job: text styles and LCD text 769 s, text styles at 2× 1 727 s,
+//! box-drawing sheet, cursors and box frame 624 s, box-drawing sheet at 2× 1 099 s. Only the
+//! chrome tiles stay out of Miri (a tiny-skia limitation, on the test).
 
 #![allow(
     clippy::unwrap_used,
@@ -213,28 +214,24 @@ fn cluster_rows(lines: &[Vec<Cell>]) -> Vec<Row<'_>> {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "over the nightly Miri budget: measurements in the module docs")]
 fn text_styles_decorations_cursor_and_selection() {
     let (lines, overlay) = text_scene();
     check("text_styles", &paint(&cluster_rows(&lines), 32, overlay, ONE_X));
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "over the nightly Miri budget: measurements in the module docs")]
 fn text_styles_at_2x() {
     let (lines, overlay) = text_scene();
     check("text_styles_2x", &paint(&cluster_rows(&lines), 32, overlay, TWO_X));
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "over the nightly Miri budget: measurements in the module docs")]
 fn lcd_text_on_an_opaque_background() {
     let (lines, overlay) = text_scene();
     check("text_styles_lcd", &paint(&cluster_rows(&lines), 32, overlay, LCD));
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "over the nightly Miri budget: measurements in the module docs")]
 fn cursor_shapes() {
     let line = text("block bar under hollow", FG, TextStyle::REGULAR);
     let rows = [Row { cells: &line, clusters: "" }];
@@ -266,7 +263,6 @@ fn box_rows() -> Vec<Vec<Cell>> {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "over the nightly Miri budget: measurements in the module docs")]
 fn box_drawing_blocks_and_powerline() {
     let lines = box_rows();
     let rows: Vec<Row<'_>> = lines.iter().map(|cells| Row { cells, clusters: "" }).collect();
@@ -274,7 +270,6 @@ fn box_drawing_blocks_and_powerline() {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "over the nightly Miri budget: measurements in the module docs")]
 fn box_drawing_at_2x() {
     let lines = box_rows();
     let rows: Vec<Row<'_>> = lines.iter().map(|cells| Row { cells, clusters: "" }).collect();
@@ -282,7 +277,6 @@ fn box_drawing_at_2x() {
 }
 
 #[test]
-#[cfg_attr(miri, ignore = "over the nightly Miri budget: measurements in the module docs")]
 fn a_box_drawn_frame_is_seamless() {
     let frame =
         ["╭──┬──╮", "│  │  │", "├──┼──┤", "╞══╪══╡", "╰──┴──╯", "┏━┳━┓ ", "┗━┻━┛ ", "▀▄█▌▐░"];

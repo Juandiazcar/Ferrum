@@ -92,7 +92,25 @@ jobs:
           - { crate: ferrum-config, args: "" }
           - { crate: ferrum-project, args: "" }
           - { crate: ferrum-ui, args: "" }
-          - { crate: ferrum-render, args: "" }
+          # ferrum-render: the golden scenes (`tests/golden.rs`, minutes each under Miri) in jobs of
+          # their own, the rest of the crate in one.
+          - crate: ferrum-render
+            args: >-
+              -- --exact --skip text_styles_decorations_cursor_and_selection --skip text_styles_at_2x
+              --skip lcd_text_on_an_opaque_background --skip cursor_shapes --skip box_drawing_blocks_and_powerline
+              --skip box_drawing_at_2x --skip a_box_drawn_frame_is_seamless
+          - crate: ferrum-render
+            part: ferrum-render golden text
+            args: --test golden -- --exact text_styles_decorations_cursor_and_selection lcd_text_on_an_opaque_background
+          - crate: ferrum-render
+            part: ferrum-render golden text 2x
+            args: --test golden -- --exact text_styles_at_2x
+          - crate: ferrum-render
+            part: ferrum-render golden box
+            args: --test golden -- --exact box_drawing_blocks_and_powerline cursor_shapes a_box_drawn_frame_is_seamless
+          - crate: ferrum-render
+            part: ferrum-render golden box 2x
+            args: --test golden -- --exact box_drawing_at_2x
     env:
       # Isolation off: the spill tests create files in the temp directory.
       MIRIFLAGS: -Zmiri-disable-isolation

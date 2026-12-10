@@ -7,6 +7,8 @@
 //! write. A session's key in its project file is its daemon session id, so ids are stable across
 //! daemon restarts (FR-SESS-008).
 
+mod legacy;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
@@ -56,6 +58,7 @@ impl Projects {
     /// [`ConfigError`] when the directory cannot be listed (a missing one is empty).
     pub(crate) fn load(data_dir: &Path) -> Result<Self, ConfigError> {
         let dir = data_dir.join(PROJECTS_DIR);
+        legacy::migrate(&dir);
         let order_path = data_dir.join(ORDER_FILE);
         let mut items = HashMap::new();
         let mut set_aside = Vec::new();
@@ -132,7 +135,7 @@ impl Projects {
 
     fn file_of(&self, id: ProjectId) -> Option<Write> {
         let project = self.items.get(&id)?;
-        let path = self.dir.join(format!("{}.{PROJECT_EXTENSION}", id.file_name()));
+        let path = self.dir.join(id.file_name());
         match store::to_toml_string(project, &PROJECT_SCHEMA) {
             Ok(text) => Some(Write { path, text }),
             Err(error) => {

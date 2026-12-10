@@ -4,7 +4,7 @@ Handoff document so a new AI session (or a human) can pick up the work exactly w
 It is updated at every milestone (merge, WP state change, agent launch) and before a session's
 context runs out. `PROGRESS.md` remains the per-WP record; this file is the "how to resume" view.
 
-Last update: 2026-11-25: WP-00..WP-06 merged; WP-07 `ferrum-render` in progress.
+Last update: 2026-12-10: WP-00..WP-07 merged; WP-08 `ferrum-ui` + `ferrum-app` in audit fixes.
 
 ## 1. How to resume (paste into a new Claude Code session, working directory `Ferrum/`)
 
@@ -22,7 +22,7 @@ Opus subagents implement. Ask the maintainer only on real doubts.
 - Spec: `docs/spec/`. Work order: `docs/spec/docs/12-build-order.md`.
 - Agent manual: `CLAUDE.md`. Project skills: `.claude/skills/ferrum-{wp,audit,git,deps}`.
 - ADRs: `docs/adr/` (0001, 0016, 0022–0028). Resolved decisions: `docs/spec/docs/14-risks-and-decisions.md` §2
-  (next free open-question number: Q-35).
+  (next free open-question number: Q-38; the WP-08 stack proposes Q-38 and Q-40, so check `docs/14` on `main` first).
 
 ## 3. Workflow (agreed with the maintainer)
 
@@ -55,7 +55,8 @@ Opus subagents implement. Ask the maintainer only on real doubts.
   real maintainer decisions are recorded (`docs/14` §2).
 - Every user-facing value the spec does not fix is a setting; internal caps are named constants with a reason,
   all listed in the Q-30 row (Q-30).
-- The maintainer does not run benches: agents measure on hosted runners (Q-27 amended).
+- The maintainer does not run benches: agents measure on hosted runners (Q-27 amended) and on the maintainer's
+  Mac, Apple M2 (Q-35).
 
 ### Technical rules checked in every audit
 
@@ -75,29 +76,44 @@ merge, never the rebased one), push, wait for CI, merge. A PR BEHIND `main` is r
 checked out in another worktree is detached there first. Never loop the chain blindly. Each subagent gets its own
 scratch folder (shared ones got overwritten).
 
-## 4. Status (2026-11-25)
+## 4. Status (2026-12-10)
 
 Done and on `main` (CI green): WP-00 bootstrap, spikes S1–S4, WP-01 `ferrum-scrollback` (#9–#16), WP-02 `ferrum-vt`
 (#36–#53, #55), WP-04 `ferrum-config` + `ferrum-project` (#57–#60), WP-05 `ferrum-pty` (#62–#64), WP-03
-`ferrum-proto` (#65–#67), dhat harness fix (#89), WP-06 `ferrum-daemon` (#90–#96, last commit `a071f25`).
+`ferrum-proto` (#65–#67), dhat harness fix (#89), WP-06 `ferrum-daemon` (#90–#96), WP-07 `ferrum-render`
+(#99, #108, #100–#103, #109, #104, #105), serde/serde_json advisories bump (#117), daemon grace-test fix (#112),
+ASan PTY memory-gate fix (#118), Q-37 record (#113).
 
 Measured: S1 0.68 MB/session · S2 system allocator on Linux/Windows, mimalloc on macOS · S3 repaint ~1.0 ms
 typical / ~2.6–2.8 ms dense (i5-9400) · S4 direct ConPTY via windows-sys · WP-06 `memcheck --daemon-only`
-10.5 / 10.7 / 10.3 MB (Linux / macOS / Windows, allowance 18 MB), flood echo p99 ≤ 2.8 ms (gate 10 ms).
+10.5 / 10.7 / 10.3 MB (Linux / macOS / Windows, allowance 18 MB), flood echo p99 ≤ 2.8 ms (gate 10 ms) · WP-07
+dense 200×60 repaint 0.91 / 1.11 / 1.02 ms (Windows / Linux / macOS runners), 0.89 ms on the maintainer's M2 ·
+MV-S3-1 on the M2: UI `phys_footprint` 12.7 MiB after window creation, 26–39 MiB idle.
 
 Decisions taken in WP-02..WP-06: Q-28 (NFR-PERF-02 accepted as measured), Q-29 ProjectId = UUID, Q-30 settings vs
 constants, Q-31 one overlapped `pty-io` thread on Windows, Q-32 daemon IPC on mio / `interprocess` only in the UI,
-Q-33 Windows child exit on a named `pty-exit` thread, Q-34 flood gate p50 ±10 % (paired runs), p99 absolute.
+Q-33 Windows child exit on a named `pty-exit` thread, Q-34 flood gate p50 ±10 % (paired runs), p99 absolute,
+Q-35 NFR-PERF-03 measured on the maintainer's Mac + hosted runners, Q-36 1 pt = 1 logical px × HiDPI, Q-37 the
+UI process base stays 4.5 MB on all three OS (WP-08 must meet it).
 
 ## 5. Exact resume point
 
-- **WP-07 `ferrum-render`**: Opus implementer in worktree `Ferrum-wt-wp07` (started 2026-11-25). Next: single-pass
-  audit of its PRs → fixes → ONE verification → stacked merge.
-- Then WP-08 `ferrum-ui` + `ferrum-app`. **Before WP-08: the maintainer measures on a real Mac (MV-S3-1, Q-20).**
+- **WP-08 `ferrum-ui` + `ferrum-app`**: Opus implementer in worktree `Ferrum-wt-wp08`, stacked PRs #120–#127.
+  The single-pass audit found 63 blockers (A-01..A-19, B-01..B-14, C-01..C-30), which went back with binding
+  rulings. Next: the fixes → ONE verification → stacked merge.
+- Waiting on the maintainer:
+  - Q-38: UI memory against Q-37, to be re-measured with the `docs/03` accounting.
+  - Q-40: the duplicate `Cmd+Opt+Up/Down` in `docs/09` §7.
+  - The `Ctrl/Cmd+B` vs `Ctrl+Shift+B` duplicate in `docs/09`.
+  - The ConPTY resize race that loses a history row (~2 % of Windows runs of
+    `views::a_resize_repaint_does_not_enter_the_history`). Options: reconcile on the repaint, hold input until
+    the repaint arrives, or the undocumented resize-quirk flag.
+- Open fix PR #115 (Miri nightly, one job per crate): its render golden scenes must run under Miri now that each
+  crate has its own 60-minute job.
 
-## 6. What remains (21 WPs total; 13 left)
+## 6. What remains (21 WPs total; 13 left: WP-08..WP-20)
 
-- Stage 3: WP-07 `ferrum-render` (2.5 ms dense on i5/CI — Q-19), WP-08 `ferrum-ui` + `ferrum-app`.
+- Stage 3: WP-08 `ferrum-ui` + `ferrum-app`.
 - Stage 4: WP-09 to WP-15. Stage 5: WP-16 to WP-20 (release candidate; WP-20 needs the maintainer).
 - Known nit: the vt and scrollback fuzz crates' path deps lack `version = "0.1.0"`.
 

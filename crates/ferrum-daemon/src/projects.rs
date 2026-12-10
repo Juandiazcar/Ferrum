@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use ferrum_config::store::{self, Source};
 use ferrum_config::{ConfigError, Schema};
-use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectParts};
+use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
 /// File of the sidebar order.
@@ -49,6 +49,12 @@ pub(crate) struct Projects {
 pub(crate) struct Write {
     pub(crate) path: PathBuf,
     pub(crate) text: String,
+}
+
+/// What removing a project does on disk: its file goes, the order file is written again.
+pub(crate) struct Removal {
+    pub(crate) file: PathBuf,
+    pub(crate) order: Write,
 }
 
 impl Projects {
@@ -125,6 +131,18 @@ impl Projects {
         Ok(self.file_of(id))
     }
 
+    /// The synthetic project of quick terminals, if there is one (`docs/09` §2).
+    pub(crate) fn scratch(&self) -> Option<ProjectId> {
+        self.ordered().find(|p| p.kind() == ProjectKind::Scratch).map(Project::id)
+    }
+
+    /// Forgets a project; `None` when it is unknown.
+    pub(crate) fn remove(&mut self, id: ProjectId) -> Option<Removal> {
+        self.items.remove(&id)?;
+        self.order.retain(|&known| known != id);
+        Some(Removal { file: self.path_of(id), order: self.order_file() })
+    }
+
     /// Moves a project to `index` in the sidebar (clamped).
     pub(crate) fn reorder(&mut self, id: ProjectId, index: usize) -> Option<Write> {
         let from = self.order.iter().position(|&known| known == id)?;
@@ -135,7 +153,7 @@ impl Projects {
 
     fn file_of(&self, id: ProjectId) -> Option<Write> {
         let project = self.items.get(&id)?;
-        let path = self.dir.join(id.file_name());
+        let path = self.path_of(id);
         match store::to_toml_string(project, &PROJECT_SCHEMA) {
             Ok(text) => Some(Write { path, text }),
             Err(error) => {
@@ -143,6 +161,10 @@ impl Projects {
                 None
             }
         }
+    }
+
+    fn path_of(&self, id: ProjectId) -> PathBuf {
+        self.dir.join(id.file_name())
     }
 
     fn order_file(&self) -> Write {

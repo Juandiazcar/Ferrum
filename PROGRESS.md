@@ -2,6 +2,44 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-07 `ferrum-render` (stacked PRs #99 → #108 → #100 → #101 → #102 → #103 → #109 → #104 → #105)
+
+Rebuilt after the single-pass audit of 2026-11-26 (37 items, Q-35, Q-36). Done: the embedded
+JetBrains Mono 2.304 subset and system families through `fontdb` (no fontconfig; the coverage of
+system faces read only when a fallback is first needed), `CellMetrics` with 13 pt = 13 logical px
+(Q-36) times the scale factor (#99); the LCD text setting, off by default (#108); the fallback
+chain with at most 64 least-recently-used fallback faces, Unicode `Emoji_Presentation` with
+VS15/VS16, the glyph cache (key face, glyph, size, subpixel position, weight, synthesis,
+antialiasing; a real memory cap with `dhat` proof; oversize glyphs drawn uncached), grayscale
+and LCD antialiasing, color emoji, SSE2/AVX2/NEON kernels equal to the scalar one bit for bit,
+one `Glyphs` per process (#100); box drawing, blocks and powerline on the cell grid, wide cells
+spanning both columns (#101); the `Painter` with row hashes (selection colors included), the
+glyph generation in the layout, saturating geometry, cursors spanning wide cells, shaped
+clusters (#102); the repaint benches (#103); padded glyph rows, rectangle blends, the ASCII
+table and the three-word cell hash (#109); chrome tiles with clipped shadows (#104). The
+critical C1 bug (garbled glyphs in the goldens) was swash reusing the rasterizer's buffer
+without clearing it; fixed, with a test, and every golden regenerated and checked by eye.
+Constants and settings are in the Q-30 row.
+
+| Criterion | Result |
+|---|---|
+| NFR-PERF-03 (dense 200×60 ≤ 2.5 ms, Q-19, Q-35) | Windows EPYC 9V74 0.91 ms, Linux EPYC 7763 1.11 ms, macOS M1 virtual 1.02 ms (hosted, run 45852750336, medians of three runs); the maintainer's Mac (Apple M2) 0.89 ms. Before the perf commit: 3.20 / 3.69 / 4.03 / 2.82 ms |
+| Other benches (same run, after) | typical 0.43 / 0.55 / 0.61 ms, M2 0.42 ms; dense at scale 2 2.25 / 3.02 / 3.52 ms, M2 2.39 ms; four changed rows 68 / 85 / 83 µs, M2 66 µs |
+| Zero steady-state allocations | `tests/alloc_paint.rs` (`dhat`, `harness = false`): 0 blocks over 100 frames after 8 warm-up frames |
+| Glyph cache cap | `tests/glyph_cache_memory.rs` (`dhat`): heap growth within the cap |
+| Golden images | 11 `insta` binary snapshots in `fixtures/render/`, identical bit for bit on the three OS (run 45852750336), so compared exactly |
+| Miri (local, Apple M2; the nightly job does not reach this crate yet) | `cargo +nightly miri test -p ferrum-render --lib`: 95 passed, 14 skipped (fixture-font tests: fontdb maps files; tiles built by `tiny-skia`: it compares function pointers, which Miri gives distinct addresses, ruled a tool limitation), 313 s. Golden scenes not under Miri: 56–1 518 s each, about 3 700 s together, over the nightly job's 60 minutes |
+
+Open items / not verified:
+- HiDPI on real displays, color emoji with the system fonts and system families by eye: MV-07-2
+  to MV-07-4 (the window arrives with WP-08).
+- The nightly Miri job on `main` is cancelled at 60 minutes before reaching `ferrum-render`
+  (`ferrum-scrollback` 1 645 s and `ferrum-vt` 3 719 s on the hosted runner).
+
+Next: WP-08 `ferrum-ui` + `ferrum-app` (one `Glyphs` for the process, rows converted into `Cell`s,
+`SystemFonts::scan` off the UI thread, the LCD setting mapped to `Glyphs::set_antialias` on opaque
+backgrounds, `Painter::paint`'s damage presented with `present_with_damage`).
+
 ## WP-06 `ferrum-daemon` (stacked PRs #90 → #91 → #92 → #93 → #94 → #95 → #96)
 
 Done: protocol 1.1 (`SearchResults`, `SessionEvent::Failed`/`SessionStatus::Failed` with the

@@ -94,6 +94,7 @@ const FILLED_MARK: &str = "scenario-filled";
 /// for the filled scenario, minimize and restore (each sampled), report again, signal.
 fn ui_script(startup: &Path, filled: &Path) -> Vec<String> {
     vec![
+        "quick-terminal".to_owned(),
         "wait-text READY".to_owned(),
         format!("report {}", startup.display()),
         format!("type title {STARTUP_TITLE}"),

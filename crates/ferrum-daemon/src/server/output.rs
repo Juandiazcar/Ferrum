@@ -164,7 +164,8 @@ impl Daemon {
 
     /// Remembers a session's working directory in its project (FR-SESS-008).
     fn remember_cwd(&mut self, id: SessionId, uri: &str) {
-        let Some(path) = cwd::from_uri(uri) else { return };
+        // A project file stores UTF-8 paths only: another cwd is not remembered (as before).
+        let Some(path) = cwd::from_uri(uri).filter(|path| path.to_str().is_some()) else { return };
         let Some(project) = self.projects.owner_of(id.0) else { return };
         if self.projects.session_cwd(project, id.0) == Some(path.as_path()) {
             return; // shells report it at every prompt: write only changes

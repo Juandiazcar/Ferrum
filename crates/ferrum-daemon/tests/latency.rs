@@ -56,6 +56,7 @@ const REPORT_VAR: &str = "FERRUM_LATENCY_REPORT";
 fn ui_script(dir: &Path) -> (Vec<String>, PathBuf) {
     let (warm_up, timed) = (dir.join("latency-warm-up.txt"), dir.join("latency.txt"));
     let steps = vec![
+        "quick-terminal".to_owned(),
         format!("latency {WARM_UP_KEYS} {}", warm_up.display()),
         format!("latency {KEYS} {}", timed.display()),
         "quit".to_owned(),

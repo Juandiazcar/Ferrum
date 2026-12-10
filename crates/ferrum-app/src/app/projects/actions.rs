@@ -1,0 +1,214 @@
+//! The sidebar's and the dialogs' actions as protocol messages (`docs/09` §2–3). A daemon older
+//! than protocol 1.3 gets the 1.0 messages that do the same: `CreateProject` for a new project
+//! (then its color and icon), one *Scratch* project reused by every quick terminal (`docs/09`
+//! §2), `CreateSession` to open a project. What it cannot do at all (*Remove*, *Duplicate
+//! layout*, *Add directory*) the menu shows disabled with the reason (`ferrum-ui`). Paths reach
+//! the protocol only as UTF-8 (`docs/11` §4: never lossily): another path is refused here.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use ferrum_proto::{
+    Arrangement, ClientMessage, List, NewProject, ProjectChange, ProjectId, RecipeEntry,
+    RecipeSpec, Rgb, Text,
+};
+use ferrum_ui::edit::{DraftArrangement, PickPurpose, ProjectDraft, ProjectEdit};
+use ferrum_ui::{Action, strings};
+
+use super::Awaiting;
+use crate::app::App;
+use crate::pick::Picked;
+
+/// The protocol form of a color.
+pub(super) fn rgb(color: ferrum_render::Rgb) -> Rgb {
+    let [_, r, g, b] = color.pixel().to_be_bytes();
+    Rgb { r, g, b }
+}
+
+fn optional(text: &str) -> Option<Text> {
+    (!text.is_empty()).then(|| Text::new(text))
+}
+
+/// `paths` as protocol texts; `None` when one is not UTF-8 (the dialogs never let one through).
+pub(super) fn path_texts(paths: &[PathBuf]) -> Option<List<Text>> {
+    let texts: Option<Vec<Text>> = paths.iter().map(|path| path.to_str().map(Text::new)).collect();
+    // The model caps roots far below the list cap; past it the list is refused.
+    List::new(texts?).ok()
+}
+
+/// The protocol form of a draft (`docs/09` §3), as request `request`.
+pub(super) fn new_project(draft: &ProjectDraft, request: u64) -> Option<NewProject> {
+    let entry = |s: &ferrum_ui::edit::DraftSession| RecipeEntry {
+        name: Text::new(&s.name),
+        profile: optional(&s.profile),
+        root: s.root,
+        command: optional(&s.command),
+    };
+    let arrangement = match draft.arrangement {
+        DraftArrangement::SideBySide => Arrangement::SideBySide,
+        DraftArrangement::Single => Arrangement::Single,
+    };
+    let sessions = List::new(draft.recipe.iter().map(entry).collect()).ok()?;
+    let recipe = (!draft.recipe.is_empty()).then_some(RecipeSpec { sessions, arrangement });
+    Some(NewProject {
+        request,
+        name: Text::new(&draft.name),
+        roots: path_texts(&draft.roots)?,
+        color: rgb(draft.color),
+        icon: draft.icon.as_deref().map(Text::new),
+        recipe,
+    })
+}
+
+impl App {
+    /// Runs an action of the sidebar or its dialogs; returns the others.
+    pub(in crate::app) fn project_action(&mut self, action: Action) -> Option<Action> {
+        match action {
+            Action::RenameSession { session, name } => {
+                self.send(&ClientMessage::RenameSession {
+                    session_id: session,
+                    name: Text::new(name),
+                });
+            }
+            Action::CloseSession(session_id) => {
+                self.send(&ClientMessage::CloseSession { session_id });
+            }
+            Action::MoveSession { session, project, index } => {
+                let message =
+                    ClientMessage::MoveSession { session_id: session, project_id: project, index };
+                self.send(&message);
+            }
+            Action::ReorderProject { project, index } => {
+                self.send(&ClientMessage::ReorderProject { project_id: project, index });
+            }
+            Action::EditProject(project, edit) => self.edit_project(project, edit),
+            Action::CreateProject(draft) => self.create_project(&draft),
+            Action::QuickTerminal => self.quick_terminal(),
+            Action::PickFolders(purpose) => self.pick(purpose),
+            Action::InspectPaths(paths) => self.ipc.inspect(paths),
+            Action::OpenInSplit(session) => {
+                tracing::debug!("splits arrive with WP-10 (docs/12); the session is shown");
+                self.focus(session);
+            }
+            Action::StartTimer(delay) => self.pending.tooltip_at = Some(Instant::now() + delay),
+            other => return Some(other),
+        }
+        None
+    }
+
+    fn create_project(&mut self, draft: &ProjectDraft) {
+        if self.is_projects_daemon() {
+            let request = self.request();
+            if let Some(spec) = new_project(draft, request) {
+                self.send(&ClientMessage::NewProject(spec));
+            } else {
+                tracing::warn!("a new project's directory is not UTF-8; refused");
+            }
+            return;
+        }
+        let Some(roots) = path_texts(&draft.roots) else {
+            return tracing::warn!("a new project's directory is not UTF-8; refused");
+        };
+        self.pending.awaiting = Some(Awaiting::Project {
+            name: draft.name.clone(),
+            color: Some(rgb(draft.color)),
+            icon: draft.icon.clone(),
+        });
+        self.send(&ClientMessage::CreateProject { name: Text::new(&draft.name), roots });
+    }
+
+    fn edit_project(&mut self, project_id: ProjectId, edit: ProjectEdit) {
+        let change = |change| ClientMessage::UpdateProject { project_id, change };
+        let newer = self.is_projects_daemon();
+        match edit {
+            ProjectEdit::Rename(name) => self.send(&change(ProjectChange::Rename(Text::new(name)))),
+            ProjectEdit::Recolor(color) => self.send(&change(ProjectChange::Recolor(rgb(color)))),
+            ProjectEdit::SetIcon(icon) => {
+                self.send(&change(ProjectChange::SetIcon(icon.map(Text::new))));
+            }
+            ProjectEdit::SetRoots(roots) if newer => {
+                if let Some(roots) = path_texts(&roots) {
+                    self.send(&change(ProjectChange::SetRoots(roots)));
+                } else {
+                    tracing::warn!("a directory is not UTF-8; refused");
+                }
+            }
+            ProjectEdit::NewSessionIn(root) => self.create_session(project_id, root),
+            ProjectEdit::DuplicateLayout(name) if newer => {
+                let request = self.request();
+                let name = Text::new(name);
+                self.send(&ClientMessage::DuplicateLayout { project_id, name, request });
+            }
+            ProjectEdit::CloseAllSessions => {
+                let sessions = self.state.sessions_of(project_id).to_vec();
+                for session_id in sessions {
+                    self.send(&ClientMessage::CloseSession { session_id });
+                }
+            }
+            ProjectEdit::Remove if newer => self.send(&ClientMessage::RemoveProject { project_id }),
+            ProjectEdit::Show => self.show_project(project_id),
+            _ => tracing::warn!("the running daemon is too old for this action (protocol 1.3)"),
+        }
+    }
+
+    /// A quick terminal in the synthetic Scratch project, rooted at the home directory
+    /// (`docs/09` §2): the daemon finds or makes the project; an older one is given the
+    /// session in the project named *Scratch*, made once.
+    pub(in crate::app) fn quick_terminal(&mut self) {
+        let home =
+            std::env::home_dir().or_else(|| std::env::current_dir().ok()).unwrap_or_default();
+        let Some(root) = home.to_str().map(Text::new) else {
+            return tracing::warn!("the home directory is not UTF-8: no quick terminal");
+        };
+        let name = Text::new(strings::SCRATCH);
+        if self.is_projects_daemon() {
+            let request = self.request();
+            return self.send(&ClientMessage::QuickTerminal { name, root, request });
+        }
+        if let Some(scratch) = self.state.project_named(strings::SCRATCH) {
+            return self.create_session(scratch, 0);
+        }
+        let roots = List::new(vec![root]).unwrap_or_default();
+        let awaiting =
+            Awaiting::Project { name: strings::SCRATCH.to_owned(), color: None, icon: None };
+        self.pending.awaiting = Some(awaiting);
+        self.send(&ClientMessage::CreateProject { name, roots });
+    }
+
+    /// Starts the folder-picker helper for `purpose` (ADR 0025); while one runs, the dialog is
+    /// told to use its path field.
+    fn pick(&mut self, purpose: PickPurpose) {
+        if self.pending.pick.is_some() {
+            return self.picker_failed(purpose);
+        }
+        self.pending.last_token = self.pending.last_token.wrapping_add(1);
+        let token = self.pending.last_token;
+        self.pending.pick = Some((token, purpose));
+        self.ipc.pick_folders(token);
+    }
+
+    /// The helper answered (or could not).
+    pub(in crate::app) fn picked(&mut self, token: u64, picked: Picked) {
+        let Some((known, purpose)) = self.pending.pick else { return };
+        if known != token {
+            return;
+        }
+        self.pending.pick = None;
+        match picked {
+            Picked::Folders(paths) => {
+                if let Some(window) = &mut self.window {
+                    window.view.folders_picked(purpose, &paths, &mut self.actions);
+                    window.window.request_redraw();
+                }
+            }
+            Picked::Failed => self.picker_failed(purpose),
+        }
+    }
+
+    fn picker_failed(&mut self, purpose: PickPurpose) {
+        if let Some(window) = &mut self.window {
+            window.view.picker_failed(purpose, &mut self.actions);
+            window.window.request_redraw();
+        }
+    }
+}

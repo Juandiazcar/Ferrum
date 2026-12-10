@@ -56,4 +56,4 @@ pub use types::{
     TerminalModes, Viewport,
 };
 pub use uuid::Uuid;
-pub use version::{PROTOCOL_VERSION, ProtocolVersion};
+pub use version::{HISTORY_WINDOW_MINOR, PROTOCOL_VERSION, ProtocolVersion};

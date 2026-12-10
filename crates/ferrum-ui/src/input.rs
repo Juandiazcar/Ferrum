@@ -19,6 +19,8 @@ pub use mouse::{Focus, MouseAction, MouseButton, MouseEvent, encode_focus, encod
 
 use ferrum_proto::{Modes, TerminalModes};
 
+pub(crate) use mouse::tracking as mouse_tracking;
+
 /// Escape.
 const ESC: u8 = 0x1B;
 /// Control Sequence Introducer (7-bit).

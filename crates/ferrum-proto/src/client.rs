@@ -140,6 +140,97 @@ pub enum ClientMessage {
     ReservedUsage(Bytes),
     /// Reserved for Phase 2 vault messages.
     ReservedVault(Bytes),
+    /// Create a project with every field the creation dialog sets, and open it: its startup
+    /// recipe starts (protocol 1.3, `FR-PROJ-002`, `FR-PROJ-007`, `docs/09` §3). Answered with
+    /// `Answered`.
+    NewProject(NewProject),
+    /// Remove a project: its sessions are closed and its file is deleted (protocol 1.3,
+    /// `docs/09` §2 *Remove project*).
+    RemoveProject {
+        /// The project.
+        project_id: ProjectId,
+    },
+    /// The window opens a project: when it has no session, its startup recipe starts, or one
+    /// session in its first root when it has none (protocol 1.3, `FR-PROJ-007`). Answered with
+    /// `Answered`.
+    OpenProject {
+        /// The project.
+        project_id: ProjectId,
+        /// The client's number for this request, echoed in `Answered`.
+        request: u64,
+    },
+    /// Start a quick terminal in the synthetic project that holds them, which is created named
+    /// `name` over `root` when there is none (protocol 1.3, `docs/09` §2 empty states). Answered
+    /// with `Answered`.
+    QuickTerminal {
+        /// Name of the synthetic project if it must be created.
+        name: Text,
+        /// Its root directory if it must be created.
+        root: Text,
+        /// The client's number for this request, echoed in `Answered`.
+        request: u64,
+    },
+    /// Create a project named `name` with the roots, color, icon and recipe of `project_id`,
+    /// whose layout has the same shape with a new session in each pane, started where the
+    /// session it copies started (protocol 1.3, `docs/09` §2 *Duplicate layout*). Answered with
+    /// `Answered`.
+    DuplicateLayout {
+        /// The project copied.
+        project_id: ProjectId,
+        /// The new project's name.
+        name: Text,
+        /// The client's number for this request, echoed in `Answered`.
+        request: u64,
+    },
+}
+
+/// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewProject {
+    /// The client's number for this request, echoed in `Answered`.
+    pub request: u64,
+    /// Name; empty: named after the first root (`FR-PROJ-002`).
+    pub name: Text,
+    /// Root directories.
+    pub roots: List<Text>,
+    /// Color.
+    pub color: Rgb,
+    /// Icon glyph, or none.
+    pub icon: Option<Text>,
+    /// Startup recipe, or none.
+    pub recipe: Option<RecipeSpec>,
+}
+
+/// A startup recipe (`FR-PROJ-007`, `docs/09` §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipeSpec {
+    /// The sessions, in sidebar order.
+    pub sessions: List<RecipeEntry>,
+    /// How they are arranged.
+    pub arrangement: Arrangement,
+}
+
+/// One session of a recipe: name, profile, root and startup command (`docs/09` §3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecipeEntry {
+    /// Session name.
+    pub name: Text,
+    /// Shell profile name; none: the default profile.
+    pub profile: Option<Text>,
+    /// Index of the project root it starts in.
+    pub root: u16,
+    /// Command typed into the shell once it starts.
+    pub command: Option<Text>,
+}
+
+/// How a recipe's sessions are arranged (the presets of `docs/09` §3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Arrangement {
+    /// The first session is shown ("One terminal").
+    Single,
+    /// All side by side ("Front + back").
+    SideBySide,
 }
 
 /// A selection change (`FR-TERM-014`).
@@ -169,4 +260,6 @@ pub enum ProjectChange {
     Recolor(Rgb),
     /// New icon glyph, or none.
     SetIcon(Option<Text>),
+    /// New root directories, 1 or more (protocol 1.3, `docs/09` §2 *Add directory*).
+    SetRoots(List<Text>),
 }

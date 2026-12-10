@@ -33,7 +33,9 @@ mod types;
 mod version;
 
 pub use block::{MAX_ROW_BLOCK_BYTES, ROW_BLOCK_HEADROOM, RowBlock};
-pub use client::{ClientMessage, ProjectChange, SelectAction};
+pub use client::{
+    Arrangement, ClientMessage, NewProject, ProjectChange, RecipeEntry, RecipeSpec, SelectAction,
+};
 pub use daemon::{
     DaemonMessage, Damage, ProjectEvent, ProjectInfo, SearchMatch, SessionEvent, SessionInfo,
     Snapshot,
@@ -56,4 +58,4 @@ pub use types::{
     TerminalModes, Viewport,
 };
 pub use uuid::Uuid;
-pub use version::{HISTORY_WINDOW_MINOR, PROTOCOL_VERSION, ProtocolVersion};
+pub use version::{HISTORY_WINDOW_MINOR, PROJECTS_MINOR, PROTOCOL_VERSION, ProtocolVersion};

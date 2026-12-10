@@ -19,6 +19,30 @@ pub enum SessionState {
     Failed,
 }
 
+/// What a session item's tooltip shows besides its name (`docs/09` §2: "full name, cwd,
+/// profile, PID, uptime").
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct SessionDetails {
+    /// Working directory, when known.
+    pub cwd: Option<String>,
+    /// Shell profile.
+    pub profile: String,
+    /// The process id and its start in seconds since the Unix epoch, when known.
+    pub process: Option<(u32, u64)>,
+}
+
+/// The chips after a session item's name (`docs/09` §2: "git branch (if different from
+/// project default), running-command hint, exit code if exited").
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+pub struct SessionChips {
+    /// The branch the session works on, when it differs from the project's (its first root's).
+    pub branch: Option<String>,
+    /// What runs in it, from its title, while a command runs.
+    pub hint: Option<String>,
+    /// How its program exited, once it has.
+    pub exit_code: Option<i32>,
+}
+
 /// A session in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SessionEntry {
@@ -28,6 +52,10 @@ pub struct SessionEntry {
     pub name: String,
     /// Its state.
     pub state: SessionState,
+    /// Its tooltip's details.
+    pub details: SessionDetails,
+    /// Its chips.
+    pub chips: SessionChips,
 }
 
 /// A project in the sidebar.
@@ -39,6 +67,10 @@ pub struct ProjectEntry {
     pub name: String,
     /// Its color chip.
     pub color: Rgb,
+    /// Its icon glyph, if any.
+    pub icon: Option<String>,
+    /// Its root directories.
+    pub roots: Vec<String>,
     /// Its sessions, in order.
     pub sessions: Vec<SessionEntry>,
 }
@@ -80,6 +112,18 @@ impl Model {
     /// The project shown, if any.
     pub fn shown_project(&self) -> Option<&ProjectEntry> {
         let id = self.shown?;
+        self.project(id)
+    }
+
+    /// The project `id`.
+    pub fn project(&self, id: ProjectId) -> Option<&ProjectEntry> {
         self.projects.iter().find(|project| project.id == id)
+    }
+
+    /// The session `id` and the index of its project.
+    pub fn session(&self, id: SessionId) -> Option<(usize, &SessionEntry)> {
+        self.projects.iter().enumerate().find_map(|(index, project)| {
+            project.sessions.iter().find(|s| s.id == id).map(|session| (index, session))
+        })
     }
 }

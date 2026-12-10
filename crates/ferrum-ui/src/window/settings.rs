@@ -20,6 +20,11 @@ pub(super) struct WindowSettings {
     pub(super) cursor_blink: Duration,
     pub(super) scroll_speed: u16,
     pub(super) font: FontSpec,
+    pub(super) tooltip_delay: Duration,
+    /// Drag threshold in logical pixels.
+    pub(super) drag_threshold: u32,
+    /// Longest project or session name (`projects.limits.max_name_chars`).
+    pub(super) name_chars: usize,
 }
 
 impl WindowSettings {
@@ -38,6 +43,9 @@ impl WindowSettings {
             double_click: Duration::from_millis(u64::from(settings.window.double_click_ms.get())),
             cursor_blink: Duration::from_millis(u64::from(appearance.cursor_blink_ms.get())),
             scroll_speed: settings.terminal.scroll_speed.get(),
+            tooltip_delay: Duration::from_millis(u64::from(settings.window.tooltip_delay_ms.get())),
+            drag_threshold: u32::from(settings.window.drag_threshold.get()),
+            name_chars: usize::from(settings.projects.limits.max_name_chars.get()),
             font: FontSpec {
                 size_px: appearance.font_size.get(),
                 scale_factor: 1.0,

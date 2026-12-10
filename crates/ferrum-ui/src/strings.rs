@@ -131,6 +131,18 @@ pub const MAXIMIZE_WINDOW: &str = "Maximize or restore window";
 pub const CLOSE_WINDOW: &str = "Close window";
 /// Command title.
 pub const FOCUS_CHROME: &str = "Focus the window controls and sidebar";
+/// A session chip: the exit code follows (`docs/09` §2 "exit code if exited").
+pub const EXIT_CHIP: &str = "exit ";
+/// Command palette title.
+pub const PROJECT_MENU: &str = "Open the project menu";
+/// Command palette title.
+pub const MOVE_ITEM_UP: &str = "Move the focused project or session up";
+/// Command palette title.
+pub const MOVE_ITEM_DOWN: &str = "Move the focused project or session down";
+/// Command palette title.
+pub const MOVE_TO_PREVIOUS_PROJECT: &str = "Move the focused session to the previous project";
+/// Command palette title.
+pub const MOVE_TO_NEXT_PROJECT: &str = "Move the focused session to the next project";
 
 /// Fills [`COUNT`] in `template` with `count`, into `out` (cleared first).
 pub fn fill(template: &str, count: impl std::fmt::Display, out: &mut String) {
@@ -145,6 +157,128 @@ pub fn fill(template: &str, count: impl std::fmt::Display, out: &mut String) {
     let _ = write!(out, "{count}");
     out.push_str(tail);
 }
+
+/// Project header menu (`docs/09` §2).
+pub const MENU_RENAME: &str = "Rename";
+/// Project header menu.
+pub const MENU_COLOR_ICON: &str = "Change color/icon";
+/// Project header menu.
+pub const MENU_ADD_DIRECTORY: &str = "Add directory";
+/// Project header menu.
+pub const MENU_OPEN_DIRECTORIES: &str = "Open directories in new session";
+/// Project header menu.
+pub const MENU_DUPLICATE_LAYOUT: &str = "Duplicate layout";
+/// Project header menu.
+pub const MENU_CLOSE_ALL: &str = "Close all sessions";
+/// Project header menu.
+pub const MENU_REMOVE: &str = "Remove project";
+/// The second step of *Open directories in new session*: one item per root; [`DIR`] stands for
+/// the directory.
+pub const MENU_OPEN_IN: &str = "New session in {dir}";
+/// The confirmation of *Close all sessions*; [`COUNT`] stands for the sessions.
+pub const CONFIRM_CLOSE_ALL: &str = "Close {n} sessions";
+/// The confirmation of *Remove project*; [`COUNT`] stands for its sessions, which close.
+pub const CONFIRM_REMOVE: &str = "Remove the project and close {n} sessions";
+/// Cancels a menu's confirmation or a dialog.
+pub const CANCEL: &str = "Cancel";
+/// The name of a project made by *Duplicate layout*; [`NAME`] stands for the original's.
+pub const COPY_OF: &str = "{name} copy";
+/// The placeholder of [`COPY_OF`].
+pub const NAME: &str = "{name}";
+/// The `…` menu button of a hovered project header (three periods: see [`SEARCH_OR_RUN`]).
+pub const MORE: &str = "...";
+
+/// Empty state (`docs/09` §2): the card's title.
+pub const FIRST_PROJECT: &str = "Create your first project";
+/// Empty state and the new-project dialog: opens the folder picker.
+pub const CHOOSE_FOLDERS: &str = "Choose folder(s)...";
+/// Empty state: a terminal without a project.
+pub const QUICK_TERMINAL: &str = "Quick terminal (no project)";
+/// The synthetic project that holds quick terminals (`docs/09` §2).
+pub const SCRATCH: &str = "Scratch";
+
+/// New-project dialog (`docs/09` §3): the title.
+pub const DIALOG_NEW_PROJECT: &str = "New project";
+/// The add-directory dialog's title.
+pub const DIALOG_ADD_DIRECTORY: &str = "Add directory";
+/// Field label.
+pub const FIELD_NAME: &str = "Name";
+/// Field label.
+pub const FIELD_DIRECTORIES: &str = "Directories";
+/// Field label.
+pub const FIELD_COLOR: &str = "Color";
+/// Field label.
+pub const FIELD_ICON: &str = "Icon";
+/// Field label.
+pub const FIELD_RECIPE: &str = "Startup recipe";
+/// Adds the typed path.
+pub const ADD: &str = "Add";
+/// Moves a directory up.
+pub const MOVE_UP: &str = "Up";
+/// Moves a directory down.
+pub const MOVE_DOWN: &str = "Down";
+/// Removes a directory or a recipe session.
+pub const REMOVE: &str = "Remove";
+/// Shown after a path that is not a directory.
+pub const NOT_A_FOLDER: &str = "not a folder";
+/// Shown after a path the daemon cannot store: not valid Unicode, or longer than the model's
+/// cap (`ferrum-project` `MAX_TEXT_BYTES`).
+pub const NOT_USABLE: &str = "path not usable (not valid Unicode, or too long)";
+/// Shown in the dialogs when the folder picker gave no answer (ADR 0025: the path field is the
+/// fallback).
+pub const PICK_FAILED: &str = "The folder dialog is not available: type the path below";
+/// Shown after a menu item the running daemon is too old for (protocol 1.3).
+pub const NEEDS_NEWER_DAEMON: &str = "(needs a newer daemon)";
+/// Recipe preset: no recipe.
+pub const PRESET_NONE: &str = "None";
+/// Recipe preset (`docs/09` §3).
+pub const PRESET_ONE: &str = "One terminal";
+/// Recipe preset (`docs/09` §3).
+pub const PRESET_FRONT_BACK: &str = "Front + back";
+/// Adds a recipe session.
+pub const ADD_SESSION: &str = "+ Add session";
+/// Recipe session field hints, in column order: name, profile, command.
+pub const HINT_SESSION: &str = "session name";
+/// Recipe session field hint.
+pub const HINT_PROFILE: &str = "default profile";
+/// Recipe session field hint.
+pub const HINT_COMMAND: &str = "startup command";
+/// Path field hint.
+pub const HINT_PATH: &str = "/absolute/path";
+/// Icon field hint.
+pub const HINT_ICON: &str = "one glyph";
+/// Color field hint.
+pub const HINT_COLOR: &str = "#rrggbb";
+/// Creates the project.
+pub const CREATE: &str = "Create";
+
+/// Quick switch (`docs/09` §6): a session row; [`NAME`] stands for the session, [`PROJECT`] for
+/// its project.
+pub const SWITCH_SESSION: &str = "{name}   {project}";
+/// The project placeholder of [`SWITCH_SESSION`].
+pub const PROJECT: &str = "{project}";
+/// Quick switch input hint.
+pub const HINT_SWITCH: &str = "Go to a project or session";
+
+/// Session tooltip lines (`docs/09` §2): [`DIR`] stands for the working directory.
+pub const TOOLTIP_CWD: &str = "cwd: {dir}";
+/// Tooltip line; [`PROFILE`] stands for the profile.
+pub const TOOLTIP_PROFILE: &str = "profile: {profile}";
+/// Tooltip line; [`COUNT`] stands for the process id.
+pub const TOOLTIP_PID: &str = "PID: {n}";
+/// Tooltip line; [`COUNT`] stands for the uptime ([`UPTIME_HMS`]).
+pub const TOOLTIP_UPTIME: &str = "uptime: {n}";
+/// The uptime: hours, minutes and seconds as `1h 02m 03s`; [`HOURS`], [`MINUTES`], [`SECONDS`]
+/// stand for them.
+pub const UPTIME_HMS: &str = "{h}h {m}m {s}s";
+/// Placeholder of [`UPTIME_HMS`].
+pub const HOURS: &str = "{h}";
+/// Placeholder of [`UPTIME_HMS`].
+pub const MINUTES: &str = "{m}";
+/// Placeholder of [`UPTIME_HMS`].
+pub const SECONDS: &str = "{s}";
+/// What a tooltip shows for a value not known yet.
+pub const UNKNOWN: &str = "-";
 
 #[cfg(test)]
 mod tests {

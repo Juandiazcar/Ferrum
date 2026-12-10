@@ -14,7 +14,9 @@ use ferrum_render::{Glyphs, Rgb, Target};
 use super::*;
 use crate::input::{Key, KeyEvent, NamedKey};
 use crate::layout;
-use crate::model::{ProjectEntry, SessionEntry, SessionState, StatusLine};
+use crate::model::{
+    ProjectEntry, SessionChips, SessionDetails, SessionEntry, SessionState, StatusLine,
+};
 use crate::widgets::{Click, PointerButton};
 use crate::{Command, CursorIcon, Keymap, Theme};
 
@@ -39,8 +41,20 @@ fn window(platform: Platform) -> (WindowView, Glyphs) {
 
 fn model() -> Model {
     let sessions = vec![
-        SessionEntry { id: SessionId(1), name: "backend".into(), state: SessionState::Running },
-        SessionEntry { id: SessionId(2), name: "logs".into(), state: SessionState::Activity },
+        SessionEntry {
+            id: SessionId(1),
+            name: "backend".into(),
+            state: SessionState::Running,
+            details: SessionDetails::default(),
+            chips: SessionChips::default(),
+        },
+        SessionEntry {
+            id: SessionId(2),
+            name: "logs".into(),
+            state: SessionState::Activity,
+            details: SessionDetails::default(),
+            chips: SessionChips::default(),
+        },
     ];
     let id = ProjectId(Uuid::from_u128(9));
     Model {
@@ -48,6 +62,8 @@ fn model() -> Model {
             id,
             name: "Helpdesk".into(),
             color: Rgb::new(232, 89, 12),
+            icon: None,
+            roots: vec!["/work/helpdesk".into()],
             sessions,
         }],
         shown: Some(id),

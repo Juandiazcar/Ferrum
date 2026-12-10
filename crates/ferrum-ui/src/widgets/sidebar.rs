@@ -1,21 +1,28 @@
 //! The sidebar (`FR-UI-001`, `docs/09` §1–2): the *PROJECTS* header, each project as a
-//! collapsible group (disclosure arrow, color chip, name, session count) with its sessions as
-//! items (status dot, name), and the *New project* button; collapsed to the 48 px icon rail it
-//! shows the project chips only. Renaming, drag and drop and menus arrive with WP-09.
+//! collapsible group (disclosure arrow, color chip, icon, name, session count, the `…` menu
+//! button on hover) with its sessions as items (status dot, name), and the *New project*
+//! button; collapsed to the 48 px icon rail it shows the project chips only.
+//!
+//! Interaction: a click toggles a group or focuses a session; a double-click renames in place
+//! (`rename`); a press that moves past the drag threshold drags a header (reorder) or a session
+//! (reorder or move to another project) with a 2 px accent drop line (`drag`, `FR-UI-003`).
+//! Menus, the tooltip and the dialogs are the window's overlays.
+
+mod drag;
+mod paint;
+mod rename;
+
+use std::time::{Duration, Instant};
 
 use ferrum_config::Chrome;
 use ferrum_proto::ProjectId;
 use ferrum_render::Rect;
 
 use crate::action::{Action, Command, CursorIcon};
-use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::geometry::{Point, Scale, split_top};
-use crate::icons::{self, Disclosure};
-use crate::layout::SidebarMode;
-use crate::model::{Model, SessionState};
-use crate::strings;
-use crate::theme::blend;
-use crate::tokens;
+use crate::model::Model;
+
+pub(crate) use rename::RenameTarget;
 
 /// Row density (`appearance.sidebar_density`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,10 +32,6 @@ pub enum RowDensity {
     /// `appearance.chrome.row_height_compact` rows.
     Compact,
 }
-
-/// The rail shows a project's chip at this many times the status dot, so it reads as the
-/// project's icon (`docs/09` §1: "icon rail").
-const RAIL_CHIP_DOTS: u32 = 2;
 
 /// One row of the sidebar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -43,12 +46,64 @@ pub enum SidebarRow {
     NewProject,
 }
 
+/// A press on a row that may become a drag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Press {
+    row: SidebarRow,
+    at: Point,
+}
+
+/// What a release did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Released {
+    /// Nothing (released elsewhere, or a drop with no effect).
+    Nothing,
+    /// A click on the row.
+    Clicked(SidebarRow),
+    /// The second click of a double-click on the row.
+    DoubleClicked(SidebarRow),
+    /// A drag ended.
+    Dropped,
+}
+
+/// How far a press must move to become a drag, and the double-click time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Gestures {
+    /// Drag threshold in physical pixels.
+    pub drag_threshold: u32,
+    /// Double-click time.
+    pub double_click: Duration,
+}
+
+/// Where the sidebar is: its rectangle and its row height, in physical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Place {
+    /// The sidebar's rectangle.
+    pub area: Rect,
+    /// Row height.
+    pub height: u32,
+}
+
+/// A release of the left button.
+#[derive(Debug, Clone, Copy)]
+pub struct Release {
+    /// The row under the pointer.
+    pub row: Option<SidebarRow>,
+    /// When.
+    pub at: Instant,
+    /// The gesture settings.
+    pub gestures: Gestures,
+}
+
 /// The sidebar's own state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Sidebar {
     collapsed: Vec<ProjectId>,
     hovered: Option<SidebarRow>,
-    pressed: Option<SidebarRow>,
+    press: Option<Press>,
+    drag: Option<drag::Drag>,
+    rename: Option<rename::Rename>,
+    last_click: Option<(SidebarRow, Instant)>,
     /// The row with keyboard focus, which shows the focus ring (`docs/09` §10).
     focused: Option<SidebarRow>,
 }
@@ -79,6 +134,11 @@ impl Sidebar {
         self.focused = row;
     }
 
+    /// The row with keyboard focus.
+    pub fn focused_row(&self) -> Option<SidebarRow> {
+        self.focused
+    }
+
     /// The rows top to bottom.
     fn order<'a>(&'a self, model: &'a Model) -> impl Iterator<Item = SidebarRow> + 'a {
         let projects = model.projects.iter().enumerate().flat_map(move |(index, project)| {
@@ -100,6 +160,17 @@ impl Sidebar {
         self.rows(model, area, height).find(|(_, rect)| point.is_in(*rect)).map(|(row, _)| row)
     }
 
+    /// The rectangle of `row`.
+    pub fn rect_of(&self, model: &Model, place: Place, row: SidebarRow) -> Option<Rect> {
+        self.rows(model, place.area, place.height).find(|(r, _)| *r == row).map(|(_, rect)| rect)
+    }
+
+    /// Whether `point` is on the `…` menu button of a project header's `rect` (a square at its
+    /// right end, `docs/09` §2).
+    pub fn on_more(rect: Rect, point: Point) -> bool {
+        point.is_in(rect) && point.x >= rect.right().saturating_sub(rect.height)
+    }
+
     /// The pointer moved over `row`; `true` when the look changed.
     pub fn hover(&mut self, row: Option<SidebarRow>, out: &mut Vec<Action>) -> bool {
         let clickable = !matches!(row, None | Some(SidebarRow::Header));
@@ -115,29 +186,86 @@ impl Sidebar {
         changed
     }
 
-    /// The left button went down on `row`: it shows pressed until the release.
-    pub fn press(&mut self, row: SidebarRow) {
-        self.pressed = (row != SidebarRow::Header).then_some(row);
+    /// The row the pointer is over.
+    pub fn hovered(&self) -> Option<SidebarRow> {
+        self.hovered
     }
 
-    /// The left button went up over `row`: a row pressed and released over itself acts.
-    pub fn release(&mut self, model: &Model, row: Option<SidebarRow>, out: &mut Vec<Action>) {
-        let pressed = self.pressed.take();
-        if let Some(row) = row.filter(|row| pressed == Some(*row)) {
-            self.click(model, row, out);
+    /// The left button went down on `row` at `at`: it shows pressed until the release, and may
+    /// become a drag.
+    pub fn press(&mut self, row: SidebarRow, at: Point) {
+        self.press = (row != SidebarRow::Header).then_some(Press { row, at });
+    }
+
+    /// The pointer moved to `point` with the button down; `true` when the look changed.
+    pub fn drag_to(&mut self, model: &Model, point: Point, gestures: Gestures) -> bool {
+        let Some(press) = self.press else { return false };
+        if self.drag.is_none() {
+            let moved = press.at.x.abs_diff(point.x).max(press.at.y.abs_diff(point.y));
+            if moved < gestures.drag_threshold || !drag::can_drag(model, press.row) {
+                return false;
+            }
         }
+        let next = Some(drag::Drag { source: press.row, point });
+        let changed = self.drag != next;
+        self.drag = next;
+        changed
+    }
+
+    /// Whether a drag is under way.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// The left button went up over `row` at `click`: a drop, a click or a double-click.
+    pub fn release(
+        &mut self,
+        model: &Model,
+        place: Place,
+        release: Release,
+        out: &mut Vec<Action>,
+    ) -> Released {
+        let press = self.press.take();
+        if let Some(dragged) = self.drag.take() {
+            out.extend(drag::drop_action(self, model, place, dragged));
+            return Released::Dropped;
+        }
+        let Some(row) = release.row.filter(|row| press.map(|p| p.row) == Some(*row)) else {
+            return Released::Nothing;
+        };
+        let double = self.last_click.is_some_and(|(last, when)| {
+            last == row
+                && release.at.saturating_duration_since(when) <= release.gestures.double_click
+        });
+        if double {
+            self.last_click = None;
+            if let SidebarRow::Project(index) = row {
+                // The pair's first click toggled the group: a double-click only renames.
+                self.toggle_collapsed(model, index);
+            }
+            return Released::DoubleClicked(row);
+        }
+        self.last_click = Some((row, release.at));
+        self.click(model, row, out);
+        Released::Clicked(row)
+    }
+
+    /// Collapses or expands project `index`; `false` when there is none.
+    fn toggle_collapsed(&mut self, model: &Model, index: usize) -> bool {
+        let Some(project) = model.projects.get(index) else { return false };
+        if let Some(at) = self.collapsed.iter().position(|id| *id == project.id) {
+            self.collapsed.swap_remove(at);
+        } else {
+            self.collapsed.push(project.id);
+        }
+        true
     }
 
     /// A left click on `row`.
     pub fn click(&mut self, model: &Model, row: SidebarRow, out: &mut Vec<Action>) {
         match row {
             SidebarRow::Project(index) => {
-                if let Some(project) = model.projects.get(index) {
-                    if let Some(at) = self.collapsed.iter().position(|id| *id == project.id) {
-                        self.collapsed.swap_remove(at);
-                    } else {
-                        self.collapsed.push(project.id);
-                    }
+                if self.toggle_collapsed(model, index) {
                     out.push(Action::Redraw);
                 }
             }
@@ -152,177 +280,9 @@ impl Sidebar {
         }
     }
 
-    /// Paints the sidebar into `area`.
-    pub fn paint(
-        &self,
-        canvas: &mut Canvas<'_, '_>,
-        area: Rect,
-        model: &Model,
-        look: (SidebarMode, u32),
-    ) {
-        let (mode, height) = look;
-        let chrome = canvas.theme.chrome;
-        canvas.fill(area, chrome.chrome_bg);
-        let hairline = canvas.scale.line(1);
-        canvas.fill(
-            Rect { x: area.right().saturating_sub(hairline), width: hairline, ..area },
-            chrome.border,
-        );
-        let inner = Rect { width: area.width.saturating_sub(hairline), ..area };
-        let metrics = canvas.metrics;
-        for (row, rect) in self.rows(model, inner, height) {
-            if self.pressed == Some(row) {
-                let tint = metrics.selected_tint.get();
-                canvas.fill(rect, blend(chrome.accent, chrome.chrome_bg, tint));
-            } else if self.hovered == Some(row) && row != SidebarRow::Header {
-                let tint = metrics.row_hover_tint.get();
-                canvas.fill(rect, blend(chrome.text, chrome.chrome_bg, tint));
-            }
-            match mode {
-                SidebarMode::Rail => paint_rail_row(canvas, rect, model, row),
-                SidebarMode::Expanded(_) => self.paint_row(canvas, rect, model, row),
-            }
-            if self.focused == Some(row) {
-                canvas.focus_ring(rect);
-            }
-        }
-    }
-
-    fn paint_row(&self, canvas: &mut Canvas<'_, '_>, rect: Rect, model: &Model, row: SidebarRow) {
-        let chrome = canvas.theme.chrome;
-        let scale = canvas.scale;
-        let pad = scale.px(tokens::SPACING * 3);
-        let text = |size, weight, color| TextStyleSpec { size, weight, color };
-        match row {
-            SidebarRow::Header => {
-                let style = text(TextSize::Caption, tokens::WEIGHT_LABEL, chrome.muted);
-                canvas.text(strings::PROJECTS, rect.x.saturating_add(pad), rect, style);
-            }
-            SidebarRow::Project(index) => self.paint_project(canvas, rect, model, index),
-            SidebarRow::Session(project, session) => {
-                paint_session(canvas, rect, model, (project, session));
-            }
-            SidebarRow::NewProject => {
-                let style = text(TextSize::Body, tokens::WEIGHT_LABEL, chrome.muted);
-                canvas.text(strings::NEW_PROJECT_BUTTON, rect.x.saturating_add(pad), rect, style);
-            }
-        }
-    }
-
-    fn paint_project(&self, canvas: &mut Canvas<'_, '_>, rect: Rect, model: &Model, index: usize) {
-        let Some(project) = model.projects.get(index) else { return };
-        let chrome = canvas.theme.chrome;
-        let scale = canvas.scale;
-        let pad = scale.px(tokens::SPACING * 3);
-        let state = if self.collapsed.contains(&project.id) {
-            Disclosure::Collapsed
-        } else {
-            Disclosure::Expanded
-        };
-        let metrics = canvas.metrics;
-        let arrow_side = canvas.metric(metrics.disclosure_arrow.get());
-        let arrow =
-            Rect { x: rect.x.saturating_add(pad), width: scale.px(tokens::SPACING * 3), ..rect };
-        icons::disclosure(canvas.target, arrow, state, chrome.muted, arrow_side);
-        let dot = u32::from(metrics.dot_size.get());
-        let chip = Rect {
-            x: arrow.right().saturating_add(scale.px(tokens::SPACING)),
-            width: scale.px(dot),
-            ..rect
-        };
-        canvas.dot(chip, dot, project.color);
-        let name_x = chip.right().saturating_add(scale.px(tokens::SPACING * 2));
-        let count = project.sessions.len().to_string();
-        let count_width = canvas.text.width(&count, TextSize::Small);
-        let count_x = rect.right().saturating_sub(pad).saturating_sub(count_width);
-        let name_area = Rect { width: count_x.saturating_sub(name_x), ..rect };
-        let name = TextStyleSpec {
-            size: TextSize::Body,
-            weight: tokens::WEIGHT_PROJECT,
-            color: chrome.text,
-        };
-        canvas.text(&project.name, name_x, name_area, name);
-        let muted = TextStyleSpec {
-            size: TextSize::Small,
-            weight: tokens::WEIGHT_BODY,
-            color: chrome.muted,
-        };
-        canvas.text(&count, count_x, rect, muted);
-    }
-}
-
-fn paint_session(
-    canvas: &mut Canvas<'_, '_>,
-    rect: Rect,
-    model: &Model,
-    (project, session): (usize, usize),
-) {
-    let Some(entry) = model.projects.get(project).and_then(|p| p.sessions.get(session)) else {
-        return;
-    };
-    let chrome = canvas.theme.chrome;
-    let scale = canvas.scale;
-    let metrics = canvas.metrics;
-    if model.focused == Some(entry.id) {
-        canvas.fill(rect, blend(chrome.accent, chrome.chrome_bg, metrics.selected_tint.get()));
-    }
-    let diameter = u32::from(metrics.dot_size.get());
-    let dot = Rect {
-        x: rect.x.saturating_add(canvas.metric(metrics.item_indent.get())),
-        width: scale.px(diameter),
-        ..rect
-    };
-    let color = match entry.state {
-        SessionState::Running => chrome.muted,
-        SessionState::Activity => chrome.success,
-        SessionState::Bell => chrome.warning,
-        SessionState::Exited => chrome.border,
-        SessionState::Failed => chrome.danger,
-    };
-    canvas.dot(dot, diameter, color);
-    let x = dot.right().saturating_add(scale.px(tokens::SPACING * 2));
-    let pad = scale.px(tokens::SPACING * 3);
-    let area = Rect { width: rect.right().saturating_sub(pad).saturating_sub(x), x, ..rect };
-    let style =
-        TextStyleSpec { size: TextSize::Body, weight: tokens::WEIGHT_SESSION, color: chrome.text };
-    canvas.text(&entry.name, x, area, style);
-}
-
-fn paint_rail_row(canvas: &mut Canvas<'_, '_>, rect: Rect, model: &Model, row: SidebarRow) {
-    let chrome = canvas.theme.chrome;
-    let dot = u32::from(canvas.metrics.dot_size.get());
-    {
-        match row {
-            SidebarRow::Project(index) => {
-                if let Some(project) = model.projects.get(index) {
-                    canvas.dot(rect, dot.saturating_mul(RAIL_CHIP_DOTS), project.color);
-                }
-            }
-            SidebarRow::Session(project, session) => {
-                let Some(entry) = model.projects.get(project).and_then(|p| p.sessions.get(session))
-                else {
-                    return;
-                };
-                let color =
-                    if model.focused == Some(entry.id) { chrome.accent } else { chrome.muted };
-                canvas.dot(rect, dot, color);
-            }
-            SidebarRow::NewProject => {
-                let style = TextStyleSpec {
-                    size: TextSize::Title,
-                    weight: tokens::WEIGHT_LABEL,
-                    color: chrome.muted,
-                };
-                let width = canvas.text.width(strings::NEW_PROJECT_RAIL, TextSize::Title);
-                canvas.text(
-                    strings::NEW_PROJECT_RAIL,
-                    rect.x.saturating_add(rect.width.saturating_sub(width) / 2),
-                    rect,
-                    style,
-                );
-            }
-            SidebarRow::Header => {}
-        }
+    /// Cancels a press or drag in progress (the pointer was captured elsewhere).
+    pub fn cancel_press(&mut self) {
+        (self.press, self.drag) = (None, None);
     }
 }
 
@@ -336,61 +296,4 @@ pub fn row_height(density: RowDensity, metrics: &Chrome, scale: Scale) -> u32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::{ProjectEntry, SessionEntry};
-    use ferrum_proto::{SessionId, Uuid};
-    use ferrum_render::Rgb;
-
-    fn model() -> Model {
-        let sessions = (1..=2)
-            .map(|id| SessionEntry {
-                id: SessionId(id),
-                name: format!("s{id}"),
-                state: SessionState::Running,
-            })
-            .collect();
-        let project = ProjectEntry {
-            id: ProjectId(Uuid::from_u128(1)),
-            name: "p".into(),
-            color: Rgb::BLACK,
-            sessions,
-        };
-        Model { projects: vec![project], ..Model::default() }
-    }
-
-    #[test]
-    fn rows_stack_and_clicks_act() {
-        let mut sidebar = Sidebar::default();
-        let model = model();
-        let area = Rect::new(0, 36, 248, 840);
-        let at = |sidebar: &Sidebar, y| sidebar.hit(&model, area, 28, Point::new(10, y));
-        assert_eq!(at(&sidebar, 36), Some(SidebarRow::Header));
-        assert_eq!(at(&sidebar, 64), Some(SidebarRow::Project(0)));
-        assert_eq!(at(&sidebar, 92 + 28), Some(SidebarRow::Session(0, 1)));
-        assert_eq!(at(&sidebar, 36 + 4 * 28), Some(SidebarRow::NewProject));
-        assert_eq!(at(&sidebar, 700), None);
-        let mut out = Vec::new();
-        sidebar.press(SidebarRow::Session(0, 0));
-        sidebar.release(&model, Some(SidebarRow::Session(0, 1)), &mut out);
-        assert!(out.is_empty(), "released over another row: nothing");
-        sidebar.press(SidebarRow::Session(0, 1));
-        assert_eq!(sidebar.pressed, Some(SidebarRow::Session(0, 1)), "painted pressed");
-        sidebar.release(&model, Some(SidebarRow::Session(0, 1)), &mut out);
-        assert_eq!(sidebar.pressed, None);
-        sidebar.click(&model, SidebarRow::NewProject, &mut out);
-        assert_eq!(out, [Action::FocusSession(SessionId(2)), Action::Command(Command::NewProject)]);
-        out.clear();
-        sidebar.click(&model, SidebarRow::Project(0), &mut out);
-        assert_eq!(at(&sidebar, 92), Some(SidebarRow::NewProject), "collapsed: no session rows");
-        sidebar.click(&model, SidebarRow::Project(0), &mut out);
-        assert_eq!(at(&sidebar, 92), Some(SidebarRow::Session(0, 0)));
-    }
-
-    #[test]
-    fn row_heights_follow_the_density() {
-        let metrics = Chrome::default();
-        assert_eq!(row_height(RowDensity::Comfortable, &metrics, Scale::ONE), 28);
-        assert_eq!(row_height(RowDensity::Compact, &metrics, Scale::new(2.0).unwrap()), 48);
-    }
-}
+mod tests;

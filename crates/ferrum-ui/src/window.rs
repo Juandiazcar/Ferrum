@@ -9,13 +9,15 @@
 
 mod events;
 mod focus;
+mod overlays;
 mod paint;
 mod settings;
+mod sidebar_events;
 
 use std::time::Duration;
 
 use ferrum_config::{Settings, SidebarState};
-use ferrum_proto::{DaemonMessage, ProtoError};
+use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
 use ferrum_render::font::{CellMetrics, FontSpec};
 use ferrum_render::{Glyphs, Rect};
 
@@ -27,13 +29,16 @@ use crate::input::{KittyKeyboard, Modifiers};
 use crate::keymap::Keymap;
 use crate::layout::{LayoutSpec, Platform, SidebarMode, TitlebarStyle, WindowLayout, WindowState};
 use crate::model::Model;
+use crate::overlay::Overlay;
 use crate::terminal::{BoldIsBright, Resolver, TerminalView, Update};
 use crate::theme::Theme;
 use crate::tokens;
 use crate::widgets::RegionHistory;
+use crate::widgets::empty::EmptyButton;
 use crate::widgets::sidebar::Sidebar;
 use crate::widgets::status_bar::StatusBar;
 use crate::widgets::titlebar::Titlebar;
+use crate::widgets::tooltip::Tooltip;
 
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
@@ -81,6 +86,27 @@ pub struct WindowView {
     tiles: Tiles,
     damage: Vec<Rect>,
     terminal_metrics: Option<(CellMetrics, u64, u32)>,
+    platform: Platform,
+    layers: Layers,
+    /// What the daemon can do with projects (its protocol minor): the menu disables the rest.
+    protocol: crate::overlay::Protocol,
+}
+
+/// What the window draws over its regions, and its state.
+#[derive(Debug, Default)]
+struct Layers {
+    /// The menu, picker, dialog or quick switch open.
+    overlay: Option<Overlay>,
+    /// The session tooltip shown, and where.
+    tooltip: Option<(Tooltip, Rect)>,
+    /// The session item the pointer rests on, waiting for the tooltip delay.
+    tooltip_pending: Option<SessionId>,
+    /// The empty state's button under the pointer.
+    empty_hover: Option<EmptyButton>,
+    /// The empty state's button with the keyboard.
+    empty_focus: Option<EmptyButton>,
+    /// Something drawn over other regions went away: the next frame repaints everything.
+    repaint_all: bool,
 }
 
 /// Which way the window is drawn.
@@ -142,6 +168,9 @@ impl WindowView {
             tiles: Tiles::default(),
             damage: Vec::new(),
             terminal_metrics: None,
+            platform: style.platform,
+            layers: Layers::default(),
+            protocol: crate::overlay::Protocol::default(),
         }
     }
 
@@ -198,6 +227,9 @@ impl WindowView {
     pub fn set_model(&mut self, model: Model) -> bool {
         let changed = self.model != model;
         self.model = model;
+        if changed {
+            self.layout_overlay();
+        }
         changed
     }
 
@@ -211,6 +243,11 @@ impl WindowView {
     /// [`TerminalView::set_protocol_minor`]).
     pub fn set_protocol_minor(&mut self, minor: u16) {
         self.terminal.set_protocol_minor(minor);
+        self.protocol = if minor >= ferrum_proto::PROJECTS_MINOR {
+            crate::overlay::Protocol::Projects
+        } else {
+            crate::overlay::Protocol::Older
+        };
     }
 
     /// Detaches the terminal view from its session.
@@ -233,7 +270,11 @@ impl WindowView {
     /// # Errors
     /// [`UiError::Font`] when the fonts cannot draw at the size.
     pub fn prepare(&mut self, glyphs: &Glyphs, out: &mut Vec<Action>) -> Result<(), UiError> {
+        let text = self.text.key();
         self.text.update(glyphs, self.spec.scale)?;
+        if self.text.key() != text {
+            self.layout_overlay(); // the chrome's text widths changed
+        }
         let hidpi = self.spec.scale.get() * 100.0 / f32::from(self.settings.ui_scale.max(1));
         let key = (glyphs.generation(), hidpi.to_bits());
         let metrics = match self.terminal_metrics {
@@ -258,8 +299,13 @@ impl WindowView {
     fn relayout(&mut self) {
         self.layout = WindowLayout::compute(&self.spec);
         self.regions.iter_mut().for_each(RegionHistory::clear);
+        self.layout_overlay();
     }
 }
 
+#[cfg(test)]
+mod keyboard_tests;
+#[cfg(test)]
+mod sidebar_tests;
 #[cfg(test)]
 mod tests;

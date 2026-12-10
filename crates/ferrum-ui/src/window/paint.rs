@@ -10,7 +10,7 @@ use super::WindowView;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::strings;
 use crate::tokens;
-use crate::widgets::sidebar::row_height;
+use crate::widgets::sidebar::{Place, row_height};
 
 /// A chrome region with its own damage history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,11 +52,23 @@ impl WindowView {
         buffer_age: u8,
     ) -> &[Rect] {
         self.damage.clear();
+        let buffer_age = if std::mem::take(&mut self.layers.repaint_all) { 0 } else { buffer_age };
         let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
+        let card = self.empty_card();
         self.paint_bars(glyphs, target, repaint);
         self.paint_borders(target, repaint);
         let terminal = self.terminal.paint(glyphs, target, buffer_age);
         self.damage.extend_from_slice(terminal);
+        let mut canvas = Canvas {
+            target,
+            glyphs,
+            tiles: &mut self.tiles,
+            text: &self.text,
+            scale: self.spec.scale,
+            theme: &self.theme,
+            metrics: self.settings.chrome,
+        };
+        super::overlays::paint_layers(&self.layers, card, &mut canvas, &mut self.damage);
         &self.damage
     }
 
@@ -79,8 +91,8 @@ impl WindowView {
         }
         if repaint.has(Region::Sidebar) {
             let height = row_height(self.settings.density, &self.settings.chrome, self.spec.scale);
-            let look = (self.spec.sidebar, height);
-            self.sidebar.paint(&mut canvas, layout.sidebar, &self.model, look);
+            let place = Place { area: layout.sidebar, height };
+            self.sidebar.paint(&mut canvas, place, &self.model, self.spec.sidebar);
             self.damage.push(layout.sidebar);
         }
         if repaint.has(Region::Status) {

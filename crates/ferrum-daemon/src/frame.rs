@@ -37,6 +37,34 @@ pub struct FrameEncoder {
     hasher: RandomState,
     /// The first message of the current snapshot or frame went out.
     opened: bool,
+    /// The cursor of a program that set no style (DECSCUSR).
+    default_cursor: DefaultCursor,
+}
+
+/// The cursor style used while the program sets none: the user's `appearance.cursor_style` and
+/// `appearance.cursor_blink` (`docs/09` §8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultCursor {
+    /// The shape.
+    pub shape: ferrum_proto::CursorShape,
+    /// Whether it blinks.
+    pub blink: Blink,
+}
+
+/// Whether a cursor blinks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blink {
+    /// Steady.
+    Steady,
+    /// Blinking.
+    Blinking,
+}
+
+impl Default for DefaultCursor {
+    /// The settings' defaults: a blinking block.
+    fn default() -> Self {
+        Self { shape: ferrum_proto::CursorShape::Block, blink: Blink::Blinking }
+    }
 }
 
 /// The fixed part of the `Damage` messages of one frame.
@@ -90,6 +118,11 @@ type PushRow<'a> =
     &'a mut dyn FnMut(&mut RowBlock, &mut RowScratch, &mut LineCursor) -> Result<(), ProtoError>;
 
 impl FrameEncoder {
+    /// An encoder that sends `default_cursor` while a program sets no cursor style.
+    pub fn new(default_cursor: DefaultCursor) -> Self {
+        Self { default_cursor, ..Self::default() }
+    }
+
     /// Sends the block as `out` (`has_more` when rows follow) and takes its buffer back. Only
     /// the first message of a snapshot is a `Snapshot`, only the first `Damage` of a frame
     /// carries the scroll.
@@ -97,9 +130,9 @@ impl FrameEncoder {
         let rows = std::mem::take(&mut self.block);
         let first = !std::mem::replace(&mut self.opened, true);
         let message = match *out {
-            Out::Snapshot { term, id, history } if first => {
-                DaemonMessage::Snapshot(snapshot_header(term, (id, history), rows, has_more))
-            }
+            Out::Snapshot { term, id, history } if first => DaemonMessage::Snapshot(
+                snapshot_header(term, (id, history), (rows, has_more), self.default_cursor),
+            ),
             Out::Snapshot { id, .. } => {
                 DaemonMessage::Rows { session_id: id, region: RowRegion::Screen, rows }
             }
@@ -163,7 +196,7 @@ impl FrameEncoder {
         view.history = (history > 0).then_some(0..u32::from(history));
         view.history_form = HistoryReply::Rows;
         view.dirty.clear();
-        view.cursor = Some(encode::cursor(term));
+        view.cursor = Some(encode::cursor(term, self.default_cursor));
         view.modes = Some(encode::modes(term));
         self.hash_rows(term, view, &mut |_| true);
         std::mem::swap(&mut view.hashes, &mut self.hashes);
@@ -217,7 +250,7 @@ impl FrameEncoder {
         view: &mut View,
         send: Outbox<'_>,
     ) {
-        let cursor = encode::cursor(term);
+        let cursor = encode::cursor(term, self.default_cursor);
         let modes = encode::modes(term);
         if view.dirty.is_clean() && view.cursor == Some(cursor) && view.modes == Some(modes) {
             return;
@@ -283,14 +316,14 @@ impl FrameEncoder {
 fn snapshot_header<S: EventSink>(
     term: &Terminal<S>,
     (id, history): (SessionId, u16),
-    rows: RowBlock,
-    has_more: bool,
+    (rows, has_more): (RowBlock, bool),
+    default_cursor: DefaultCursor,
 ) -> Snapshot {
     let grid = term.grid();
     Snapshot {
         session_id: id,
         viewport: Viewport { cols: clamp_u16(grid.cols()), rows: clamp_u16(grid.lines()) },
-        cursor: encode::cursor(term),
+        cursor: encode::cursor(term, default_cursor),
         modes: encode::modes(term),
         title: Text::new(term.title()),
         rows,

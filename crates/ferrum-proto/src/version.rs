@@ -19,11 +19,19 @@ pub struct ProtocolVersion {
 /// The version this build speaks: 1.0 was the first protocol; 1.1 adds `SearchResults`,
 /// `FileSetAside`, the failed session state (`SessionEvent::Failed`, `SessionStatus::Failed`) and
 /// `SessionEvent::SpillDisabled`; 1.2 adds `HistoryWindow` (history rows of a scroll position
-/// addressed with `u32` and the history's length, so scrollback past 65 535 lines can be shown).
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
+/// addressed with `u32` and the history's length, so scrollback past 65 535 lines can be shown);
+/// 1.3 adds the project messages of the sidebar (`NewProject`, `RemoveProject`, `OpenProject`,
+/// `QuickTerminal`, `DuplicateLayout`, `ProjectChange::SetRoots`, `ProjectEvent::Removed`),
+/// `SessionEvent::Started`, and `Answered` (the end of a client's request).
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 3 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
+
+/// The first minor version with the messages 1.3 adds (see [`PROTOCOL_VERSION`]). A peer that
+/// negotiated less never receives them: the daemon leaves them out, the UI falls back to the 1.0
+/// messages.
+pub const PROJECTS_MINOR: u16 = 3;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

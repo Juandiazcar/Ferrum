@@ -1,0 +1,300 @@
+//! The window's events (converted from the windowing system by `ferrum-app`) and how they reach
+//! the widgets: pointer events by region (resize edges first), keys through the keymap and then
+//! to the terminal, IME and focus to the terminal.
+
+use super::{Capture, PassThrough, WindowView};
+use crate::action::{Action, Command, CursorIcon};
+use crate::draw::TextSize;
+use crate::geometry::{Point, Scale};
+use crate::input::{KeyEvent, Modifiers, MouseAction, MouseButton, ScrollDirection};
+use crate::layout::{self, ResizeEdge, SidebarMode, WindowState};
+use crate::strings;
+use crate::terminal::WindowFocus;
+use crate::widgets::sidebar::row_height;
+use crate::widgets::{Click, PointerButton};
+
+/// Pressed or released.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ButtonState {
+    /// Went down.
+    Pressed,
+    /// Went up.
+    Released,
+}
+
+/// How far the wheel turned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WheelDelta {
+    /// Notches (mouse wheels); positive is up.
+    Lines(f32),
+    /// Pixels (touchpads); positive is up.
+    Pixels(f64),
+}
+
+/// A window event.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum UiEvent<'a> {
+    /// The window's size (physical pixels) or `HiDPI` factor changed.
+    Resized {
+        /// Size in physical pixels.
+        size: (u32, u32),
+        /// `HiDPI` factor.
+        scale_factor: f64,
+    },
+    /// Maximized/fullscreen or normal.
+    State(WindowState),
+    /// The pointer moved.
+    PointerMoved(Point),
+    /// The pointer left the window.
+    PointerLeft,
+    /// A button went down or up.
+    Button(Click, ButtonState),
+    /// The wheel turned.
+    Wheel(WheelDelta),
+    /// A key.
+    Key(KeyEvent<'a>),
+    /// The held modifiers changed.
+    Modifiers(Modifiers),
+    /// The IME composition changed (empty: ended).
+    Preedit(&'a str),
+    /// The IME committed text.
+    Commit(&'a str),
+    /// The window gained or lost focus.
+    Focus(WindowFocus),
+}
+
+impl WindowView {
+    /// Handles `event`, pushing the actions for `ferrum-app` into `out`.
+    pub fn handle(&mut self, event: &UiEvent<'_>, out: &mut Vec<Action>) {
+        match *event {
+            UiEvent::Resized { size, scale_factor } => {
+                self.spec.size = size;
+                self.spec.scale = Scale::of_window(scale_factor, self.settings.ui_scale);
+                self.relayout();
+                out.push(Action::Redraw);
+            }
+            UiEvent::State(state) => {
+                self.spec.state = state;
+                out.push(Action::Redraw);
+            }
+            UiEvent::PointerMoved(point) => self.pointer_moved(point, out),
+            UiEvent::PointerLeft => {
+                self.pointer = None;
+                if self.titlebar.hover(None, out) | self.sidebar.hover(None, out) {
+                    out.push(Action::Redraw);
+                }
+            }
+            UiEvent::Button(click, ButtonState::Pressed) => self.pressed(click, out),
+            UiEvent::Button(click, ButtonState::Released) => self.released(click, out),
+            UiEvent::Wheel(delta) => self.wheel(delta, out),
+            UiEvent::Key(key) => self.key(&key, out),
+            UiEvent::Modifiers(modifiers) => self.modifiers = modifiers,
+            UiEvent::Preedit(text) => {
+                self.terminal.set_preedit(text);
+                out.push(Action::Redraw);
+            }
+            UiEvent::Commit(text) => {
+                out.extend(self.terminal.commit(text));
+                out.push(Action::Redraw);
+            }
+            UiEvent::Focus(focus) => {
+                out.extend(self.terminal.set_focus(focus));
+                out.push(Action::Redraw);
+            }
+        }
+    }
+
+    fn search_text_width(&self) -> u32 {
+        self.text.width(strings::SEARCH_OR_RUN, TextSize::Small)
+    }
+
+    fn pointer_moved(&mut self, point: Point, out: &mut Vec<Action>) {
+        self.pointer = Some(point);
+        if self.capture == Some(Capture::Terminal) {
+            self.terminal.mouse(MouseAction::Motion(None), point, self.modifiers, out);
+            return;
+        }
+        if self.capture == Some(Capture::SidebarGrip) {
+            self.drag_sidebar(point.x, out);
+            return;
+        }
+        if let Some(edge) = layout::resize_edge(&self.spec, point) {
+            out.push(Action::SetCursor(CursorIcon::Resize(edge)));
+            return;
+        }
+        if layout::on_sidebar_grip(&self.layout, &self.spec, point) {
+            out.push(Action::SetCursor(CursorIcon::Resize(ResizeEdge::East)));
+            return;
+        }
+        let layout = self.layout;
+        let title =
+            self.titlebar.hit(layout.titlebar, self.spec.scale, self.search_text_width(), point);
+        let row = self.sidebar.hit(&self.model, layout.sidebar, self.row_height(), point);
+        if self.titlebar.hover(title, out) | self.sidebar.hover(row, out) {
+            out.push(Action::Redraw);
+        }
+        if point.is_in(layout.terminal) {
+            out.push(Action::SetCursor(CursorIcon::Text));
+            self.terminal.mouse(MouseAction::Motion(None), point, self.modifiers, out);
+        }
+    }
+
+    fn pressed(&mut self, click: Click, out: &mut Vec<Action>) {
+        self.pointer_took_over(out);
+        let point = click.point;
+        if click.button == PointerButton::Left
+            && let Some(edge) = layout::resize_edge(&self.spec, point)
+        {
+            out.push(Action::ResizeWindow(edge));
+            return;
+        }
+        if click.button == PointerButton::Left
+            && self.model.refused.is_some()
+            && point.is_in(self.layout.status)
+        {
+            out.push(Action::Command(Command::RestartDaemon));
+            return;
+        }
+        if click.button == PointerButton::Left
+            && layout::on_sidebar_grip(&self.layout, &self.spec, point)
+        {
+            self.capture = Some(Capture::SidebarGrip);
+            return;
+        }
+        let layout = self.layout;
+        if let Some(hit) =
+            self.titlebar.hit(layout.titlebar, self.spec.scale, self.search_text_width(), point)
+        {
+            self.capture = Some(Capture::Titlebar);
+            self.titlebar.press(hit, click, self.settings.double_click, out);
+            return;
+        }
+        if click.button == PointerButton::Left
+            && let Some(row) =
+                self.sidebar.hit(&self.model, layout.sidebar, self.row_height(), point)
+        {
+            self.capture = Some(Capture::Sidebar);
+            self.sidebar.press(row);
+            out.push(Action::Redraw);
+            return;
+        }
+        if point.is_in(layout.terminal) {
+            self.capture = Some(Capture::Terminal);
+            let button = mouse_button(click.button);
+            self.terminal.mouse(MouseAction::Press(button), point, self.modifiers, out);
+        }
+    }
+
+    fn released(&mut self, click: Click, out: &mut Vec<Action>) {
+        match self.capture.take() {
+            Some(Capture::Terminal) => {
+                let button = mouse_button(click.button);
+                self.terminal.mouse(MouseAction::Release(button), click.point, self.modifiers, out);
+            }
+            Some(Capture::Titlebar) => {
+                let width = self.search_text_width();
+                let hit =
+                    self.titlebar.hit(self.layout.titlebar, self.spec.scale, width, click.point);
+                self.titlebar.release(hit, out);
+                out.push(Action::Redraw);
+            }
+            Some(Capture::Sidebar) => {
+                let (area, height) = (self.layout.sidebar, self.row_height());
+                let row = self.sidebar.hit(&self.model, area, height, click.point);
+                self.sidebar.release(&self.model, row, out);
+                out.push(Action::Redraw);
+            }
+            Some(Capture::SidebarGrip) => {
+                out.push(Action::SidebarResized(self.settings.sidebar_width));
+            }
+            None => {}
+        }
+    }
+
+    fn row_height(&self) -> u32 {
+        row_height(self.settings.density, &self.settings.chrome, self.spec.scale)
+    }
+
+    /// The sidebar's edge was dragged to physical `x`: 160–420 px (`docs/09` §1).
+    fn drag_sidebar(&mut self, x: u32, out: &mut Vec<Action>) {
+        let width = layout::sidebar_width_at(&self.layout, &self.spec, x);
+        if self.spec.sidebar != SidebarMode::Expanded(width) {
+            self.settings.sidebar_width = width;
+            self.spec.sidebar = SidebarMode::Expanded(width);
+            self.relayout();
+            out.push(Action::Redraw);
+        }
+    }
+
+    fn wheel(&mut self, delta: WheelDelta, out: &mut Vec<Action>) {
+        let Some(point) = self.pointer.filter(|point| point.is_in(self.layout.terminal)) else {
+            return;
+        };
+        let speed = f64::from(self.settings.scroll_speed);
+        let lines = match delta {
+            WheelDelta::Lines(notches) => f64::from(notches) * speed,
+            WheelDelta::Pixels(pixels) => {
+                self.wheel_pixels += pixels;
+                let height = self.terminal_metrics.map_or(1, |(metrics, ..)| metrics.height.max(1));
+                let lines = (self.wheel_pixels / f64::from(height)).trunc();
+                self.wheel_pixels -= lines * f64::from(height);
+                lines
+            }
+        };
+        // `as` saturates; a wheel never turns billions of lines.
+        #[allow(clippy::cast_possible_truncation, reason = "saturating")]
+        let lines = lines.round() as i32;
+        if lines != 0 {
+            self.terminal.wheel(lines, point, self.modifiers, out);
+            out.push(Action::Redraw);
+        }
+    }
+
+    fn key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
+        let command = self.keymap.lookup(event);
+        if self.pass_through == PassThrough::On && command != Some(Command::PassThrough) {
+            self.terminal.key(event, out);
+            return;
+        }
+        match command {
+            Some(Command::PassThrough) => {
+                self.pass_through = match self.pass_through {
+                    PassThrough::On => PassThrough::Off,
+                    PassThrough::Off => PassThrough::On,
+                };
+            }
+            Some(Command::ScrollPageUp) => self.terminal.page(ScrollDirection::Up, out),
+            Some(Command::ScrollPageDown) => self.terminal.page(ScrollDirection::Down, out),
+            Some(Command::WindowMenu) => {
+                // At the pointer, else at the titlebar's origin (keyboard: `docs/09` §1.1).
+                let origin = Point::new(self.layout.titlebar.x, self.layout.titlebar.bottom());
+                out.push(Action::WindowMenu(self.pointer.unwrap_or(origin)));
+            }
+            Some(Command::MinimizeWindow) => out.push(Action::Minimize),
+            Some(Command::MaximizeWindow) => out.push(Action::ToggleMaximize),
+            Some(Command::CloseWindow) => out.push(Action::CloseWindow),
+            Some(Command::FocusChrome) => self.focus_chrome(),
+            Some(Command::ToggleSidebar) => {
+                self.spec.sidebar = match self.spec.sidebar {
+                    SidebarMode::Rail => SidebarMode::Expanded(self.settings.sidebar_width),
+                    SidebarMode::Expanded(_) => SidebarMode::Rail,
+                };
+                self.relayout();
+            }
+            Some(command) => out.push(Action::Command(command)),
+            None => {
+                self.unbound_key(event, out);
+                return;
+            }
+        }
+        out.push(Action::Redraw);
+    }
+}
+
+fn mouse_button(button: PointerButton) -> MouseButton {
+    match button {
+        PointerButton::Left => MouseButton::Left,
+        PointerButton::Middle => MouseButton::Middle,
+        PointerButton::Right => MouseButton::Right,
+    }
+}

@@ -12,6 +12,7 @@ mod frames;
 mod lend;
 mod lifecycle;
 mod mutations;
+mod opening;
 mod output;
 mod requests;
 mod state;
@@ -95,6 +96,9 @@ pub struct Daemon {
     projects: Projects,
     /// `FileSetAside` for every file set aside at start, told to every client.
     set_aside: Vec<DaemonMessage>,
+    /// Replies to one client, sent after the turn's events (`Answered` follows what its
+    /// request caused).
+    replies: Vec<(u64, DaemonMessage)>,
     worker: Worker,
     backlog: Backlog,
     bus: EventBus,
@@ -141,6 +145,7 @@ impl Daemon {
             next_session: 1,
             projects,
             set_aside,
+            replies: Vec::new(),
             worker,
             backlog: Backlog::default(),
             bus: EventBus::default(),
@@ -240,6 +245,7 @@ impl Daemon {
         self.send_frames();
         self.dispatch_resizes();
         self.deliver_events();
+        self.deliver_replies();
         self.flush_clients();
         self.send_backlog();
         self.update_idle();

@@ -75,6 +75,7 @@ image             = { version = "0.25.10", default-features = false, features = 
 
 # app glue
 lexopt            = "0.3.2"
+rfd               = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }  # app: the folder-picker helper (ADR 0025)
 clap              = { version = "4.6.9", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }  # xtask only (docs/07)
 cargo_metadata    = "0.23.1"                                                                                                       # xtask only (check-deps)
 serde_json        = { version = "1.0.157", default-features = false, features = ["std"] }                                      # xtask only (bench baselines)

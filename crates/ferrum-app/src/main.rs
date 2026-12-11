@@ -9,8 +9,9 @@
 //! writing the frames, `.git/HEAD`, the system font scan, a test script's files; the live memory
 //! when it is awake anyway.
 //!
-//! Options: `--native-titlebar` (`docs/09` §1.1: the platform's titlebar). The `FERRUM_*_DIR`
-//! variables move the per-user directories (`docs/11` §1).
+//! Options: `--native-titlebar` (`docs/09` §1.1: the platform's titlebar); `--pick-folder
+//! <token>` runs the folder-picker helper instead of the UI (ADR 0025, the UI starts it). The
+//! `FERRUM_*_DIR` variables move the per-user directories (`docs/11` §1).
 
 #![forbid(unsafe_code)]
 
@@ -19,6 +20,7 @@ mod ipc;
 mod keys;
 mod logging;
 mod paint;
+mod pick;
 mod script;
 mod state;
 mod window;
@@ -35,14 +37,21 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 pub(crate) struct Options {
     /// `--native-titlebar`.
     pub(crate) native_titlebar: bool,
+    /// `--pick-folder <token>`: run as the folder-picker helper.
+    pub(crate) pick_folder: Option<u64>,
 }
 
 fn parse_options() -> anyhow::Result<Options> {
+    use lexopt::ValueExt as _;
     let mut options = Options::default();
     let mut parser = lexopt::Parser::from_env();
+    let pick = ipc::PICK_FOLDER_OPTION.trim_start_matches('-');
     while let Some(arg) = parser.next()? {
         match arg {
             lexopt::Arg::Long("native-titlebar") => options.native_titlebar = true,
+            lexopt::Arg::Long(name) if name == pick => {
+                options.pick_folder = Some(parser.value()?.parse()?);
+            }
             other => return Err(other.unexpected().into()),
         }
     }
@@ -50,7 +59,10 @@ fn parse_options() -> anyhow::Result<Options> {
 }
 
 fn main() -> ExitCode {
-    let result = parse_options().and_then(app::run);
+    let result = parse_options().and_then(|options| match options.pick_folder {
+        Some(token) => pick::run(token),
+        None => app::run(options),
+    });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

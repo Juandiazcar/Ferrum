@@ -3,19 +3,22 @@
 **Responsibility:** composition root of the `ferrum` binary: `winit` glue, event loop and wiring
 of all crates (`docs/02` §1).
 
-**Status:** WP-08 walking skeleton: one window with the custom titlebar, the sidebar with the
-project, one terminal pane and the status bar with Ferrum's live memory.
+**Status:** WP-08 walking skeleton (one window with the custom titlebar, the sidebar, one
+terminal pane and the status bar with Ferrum's live memory) and WP-09 projects: the sidebar's
+actions, dialogs and quick switch sent to the daemon, the empty state, dropped folders and the
+folder-picker helper.
 
 | | |
 |---|---|
 | Allowed internal dependencies | ferrum-vt, ferrum-scrollback, ferrum-proto, ferrum-pty, ferrum-daemon, ferrum-render, ferrum-ui, ferrum-config, ferrum-project, ferrum-platform |
 | Used | ferrum-ui, ferrum-render, ferrum-proto, ferrum-config, ferrum-project, ferrum-platform, ferrum-daemon (its rotating log file only) |
-| External dependencies | `winit`, `softbuffer`, `interprocess` (the UI's IPC client, Q-32), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
+| External dependencies | `winit`, `softbuffer`, `interprocess` (the UI's IPC client, Q-32), `rfd` (the folder-picker helper only, ADR 0025), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
 | Must never depend on | ferrum-testkit (except as a dev-dependency) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
-Binary: `ferrum` (`src/main.rs`, no library target). Option `--native-titlebar`; the
-`FERRUM_*_DIR` variables move the per-user directories (`docs/11` §1).
+Binary: `ferrum` (`src/main.rs`, no library target). Options `--native-titlebar` and
+`--pick-folder <token>` (the folder-picker helper, started by the UI); the `FERRUM_*_DIR`
+variables move the per-user directories (`docs/11` §1).
 
 ## Model
 
@@ -26,7 +29,8 @@ Binary: `ferrum` (`src/main.rs`, no library target). Option `--native-titlebar`;
   `EventLoopProxy`. Every blocking call is made there: the main thread wakes the read
   (`ferrum_platform::ipc::read_or_wake`) to have the frames written, `.git/HEAD` read (on
   session focus, cwd change and window focus), the system fonts scanned or a test script's
-  files written; the memory of both processes is sampled at most every 2 s while the window is
+  files written, and (WP-09) what dropped, picked or typed paths name with their branches, and
+  the folder-picker helper started and reaped; the memory of both processes is sampled at most every 2 s while the window is
   visible, only when the thread is awake anyway, so an idle app has no timer (`NFR-PERF-06`). A
   daemon refusing this UI's protocol version (`docs/02` §4) is shown in the status bar, which
   offers its restart; a refused nonce is retried with backoff. Dropping the app wakes and joins
@@ -34,9 +38,10 @@ Binary: `ferrum` (`src/main.rs`, no library target). Option `--native-titlebar`;
 - **Startup**: settings, keybindings and the window state (`window.toml`) are read before the
   event loop runs; the window opens at the saved size (first run: 1440×900 logical pixels) and
   place, fitted inside the display holding the saved place (else the primary display); after the daemon's state
-  (`Synced`) the window shows the first project (one is created over the home directory, named
-  after it, when there is none) and its first session (created when missing), attached at the
-  pane's grid size. The window state (size, place, sidebar width) is written after the loop.
+  (`Synced`) the window shows the first project and its first session, opening the project when
+  it has none (`OpenProject`: its startup recipe, or one session); with no project it shows the
+  empty state (`docs/09` §2), whose *Quick terminal* starts a session in the synthetic Scratch
+  project. The session is attached at the pane's grid size. The window state (size, place, sidebar width) is written after the loop.
 - **One `Glyphs` per process** (`docs/03` §2: one glyph cache), shared by every window. The
   embedded font only at start; the system fonts are scanned lazily, on the `ipc` thread, when a
   character needs them or another family is configured. LCD text follows `appearance.lcd_text`
@@ -52,18 +57,33 @@ Binary: `ferrum` (`src/main.rs`, no library target). Option `--native-titlebar`;
   damage rectangles; nothing is presented when nothing changed. A frame from the daemon is
   painted when it arrives (the daemon paces frames); the surface is released while the window
   is minimized or covered (`docs/03` §5).
-- **Cursor blink**: the only timer, armed while a blinking cursor shows in a focused window.
+- **Projects** (`app/projects.rs`, `app/projects/actions.rs`, WP-09): the shown project and
+  focused session, the sidebar's and the dialogs' actions as protocol messages (the 1.0 forms to
+  a daemon older than protocol 1.3), the session a request's `Answered` names shown (nothing
+  else takes the window), a project opened only on an explicit show or at a first startup,
+  next/previous project, the sidebar chips' branches, and the folder picker's answer handed to
+  the dialog that asked.
+- **Folder picker** (`pick.rs`, `ipc/chores.rs`, ADR 0025 decision 3, `docs/14` Q-06): `ferrum
+  --pick-folder <token>` opens the native dialog (`rfd`), prints the chosen folders (each path as
+  the OS holds it, then a zero unit) and exits; the IPC thread starts it, one at a time, and
+  waits on its output pipe (Unix) or process handle (Windows) in the same wait as its read of
+  the daemon. The dialog's libraries never load in the UI process; the dialogs' path field is
+  the fallback when the helper cannot answer.
+- **Timers**: the cursor blink, armed while a blinking cursor shows in a focused window, and the
+  sidebar tooltip's one-shot delay, armed when the pointer comes to rest on a session item.
 - **State** (`state.rs`): projects and sessions from the daemon's events, the sidebar model and
   `docs/09` §2 name resolution (user name, program title when `terminal.use_program_title`,
   profile name and directory).
 - **Test script** (`script.rs`, `FERRUM_TEST_SCRIPT`): steps that drive the real app for the
   system tests and measurements (wait for text, type, keys, snapshots as BMP, keystroke latency
-  to frame-ready, the startup memory report, resize, quit). Unset, nothing of it runs.
+  to frame-ready, the startup memory report, resize, quit, a quick terminal). Unset, nothing of it
+runs.
 - **Log**: `ferrum.log` in the state directory, `warn`, 1 MB × 3, no content or paths.
 
 ## Tests
 
-`state` and `script` unit tests. The system tests run this binary (release, driven by its test
+`state`, `script`, `ipc` (the chores: path checks, helpers started on the IPC thread) and
+`app/projects` (drafts, the 1.0 forms) unit tests. The system tests run this binary (release, driven by its test
 script) with a real `ferrumd`, from `ferrum-daemon/tests/`: `latency.rs` (`cargo xtask latency`,
 `NFR-PERF-01`: keystroke to frame-ready with a fake PTY echo), `memcheck_ui.rs`
 (`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2) and `soak.rs`

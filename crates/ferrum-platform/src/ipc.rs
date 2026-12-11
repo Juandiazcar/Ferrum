@@ -27,7 +27,7 @@ mod waker;
 mod windows;
 
 pub use client::{Endpoint, endpoint, server_pid};
-pub use waker::{Readout, Waker, read_or_wake};
+pub use waker::{Readout, Waker, Watch, read_or_wake};
 
 /// File name of the socket in the run directory (Unix).
 pub const SOCKET_FILE: &str = "ferrumd.sock";

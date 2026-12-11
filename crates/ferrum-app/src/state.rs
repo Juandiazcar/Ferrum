@@ -7,11 +7,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use ferrum_proto::{
-    DaemonMessage, ProjectEvent, ProjectId, ProjectInfo, SessionEvent, SessionId, SessionStatus,
+    DaemonMessage, ProjectChange, ProjectEvent, ProjectId, ProjectInfo, SessionEvent, SessionId,
+    SessionStatus,
 };
 use ferrum_render::Rgb;
 use ferrum_ui::model::{
-    Model, ProjectEntry, SessionChips, SessionDetails, SessionEntry, SessionState, StatusLine,
+    Model, ProjectEntry, SessionDetails, SessionEntry, SessionState, StatusLine,
 };
 use ferrum_ui::strings;
 
@@ -23,6 +24,12 @@ struct Session {
     title: String,
     cwd: Option<String>,
     state: SessionState,
+    /// Its process id and start (seconds since the Unix epoch), and its profile when not the
+    /// default (protocol 1.3 `Started`).
+    process: Option<(u32, u64)>,
+    profile: Option<String>,
+    /// How its program exited, once it has.
+    exit_code: Option<i32>,
 }
 
 /// A project as the UI shows it.
@@ -31,6 +38,7 @@ struct Project {
     id: ProjectId,
     name: String,
     color: Rgb,
+    icon: Option<String>,
     roots: Vec<String>,
     sessions: Vec<SessionId>,
 }
@@ -74,6 +82,8 @@ pub(crate) struct ClientState {
     naming: Naming,
     /// The daemon sent its whole state (`Synced`).
     pub(crate) is_synced: bool,
+    /// The branches of the directories sessions work in (`chips.rs`).
+    branches: chips::Branches,
 }
 
 impl ClientState {
@@ -103,17 +113,11 @@ impl ClientState {
         match event {
             ProjectEvent::Created(info) => self.add_project(info),
             ProjectEvent::Updated { project_id, change } => {
-                if let (Some(project), ferrum_proto::ProjectChange::Rename(name)) =
-                    (self.projects.iter_mut().find(|p| p.id == *project_id), change)
-                {
-                    name.as_str().clone_into(&mut project.name);
-                }
-                if let (Some(project), ferrum_proto::ProjectChange::Recolor(color)) =
-                    (self.projects.iter_mut().find(|p| p.id == *project_id), change)
-                {
-                    project.color = Rgb::new(color.r, color.g, color.b);
+                if let Some(project) = self.projects.iter_mut().find(|p| p.id == *project_id) {
+                    project.change(change);
                 }
             }
+            ProjectEvent::Removed { project_id } => self.projects.retain(|p| p.id != *project_id),
             ProjectEvent::SessionMoved { session_id, project_id, index } => {
                 self.projects.iter_mut().for_each(|p| p.sessions.retain(|id| id != session_id));
                 if let Some(project) = self.projects.iter_mut().find(|p| p.id == *project_id) {
@@ -142,7 +146,8 @@ impl ClientState {
             id: info.project_id,
             name: info.name.as_str().to_owned(),
             color: Rgb::new(info.color.r, info.color.g, info.color.b),
-            roots: info.roots.as_slice().iter().map(|root| root.as_str().to_owned()).collect(),
+            icon: info.icon.as_ref().map(|icon| icon.as_str().to_owned()),
+            roots: texts(&info.roots),
             sessions: info.sessions.as_slice().to_vec(),
         });
     }
@@ -155,6 +160,12 @@ impl ClientState {
                 title: info.title.as_str().to_owned(),
                 cwd: None,
                 state: state_of(&info.status),
+                process: None,
+                profile: None,
+                exit_code: match info.status {
+                    SessionStatus::Exited { code } => code,
+                    _ => None,
+                },
             };
             self.sessions.insert(id, session);
             if let Some(project) = self.projects.iter_mut().find(|p| p.id == info.project_id)
@@ -178,10 +189,16 @@ impl ClientState {
                 session.cwd = ferrum_daemon::cwd::from_uri(uri.as_str())
                     .map(|path| path.to_string_lossy().into_owned());
             }
-            SessionEvent::Exited { .. } | SessionEvent::Killed => {
+            SessionEvent::Exited { code } => {
                 session.state = SessionState::Exited;
+                session.exit_code = *code;
             }
+            SessionEvent::Killed => session.state = SessionState::Exited,
             SessionEvent::Failed { .. } => session.state = SessionState::Failed,
+            SessionEvent::Started { pid, started_at, profile } => {
+                session.process = Some((*pid, *started_at));
+                session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
+            }
             SessionEvent::Bell if session.state == SessionState::Running => {
                 session.state = SessionState::Bell;
             }
@@ -197,9 +214,44 @@ impl ClientState {
         self.projects.first().map(|p| p.id)
     }
 
+    /// The projects in sidebar order.
+    pub(crate) fn project_ids(&self) -> impl Iterator<Item = ProjectId> + '_ {
+        self.projects.iter().map(|p| p.id)
+    }
+
+    /// Whether `project` exists.
+    pub(crate) fn has_project(&self, project: ProjectId) -> bool {
+        self.projects.iter().any(|p| p.id == project)
+    }
+
+    /// The root directories of `project`.
+    pub(crate) fn roots_of(&self, project: ProjectId) -> &[String] {
+        self.projects.iter().find(|p| p.id == project).map_or(&[], |p| p.roots.as_slice())
+    }
+
+    /// The working directory of `session`, when known.
+    pub(crate) fn cwd_of(&self, session: SessionId) -> Option<&str> {
+        self.sessions.get(&session)?.cwd.as_deref()
+    }
+
     /// The sessions of `project`, in order.
     pub(crate) fn sessions_of(&self, project: ProjectId) -> &[SessionId] {
         self.projects.iter().find(|p| p.id == project).map_or(&[], |p| p.sessions.as_slice())
+    }
+
+    /// The project of `session`.
+    pub(crate) fn project_of(&self, session: SessionId) -> Option<ProjectId> {
+        self.sessions.get(&session).map(|s| s.project)
+    }
+
+    /// Whether any session exists.
+    pub(crate) fn has_any_session(&self) -> bool {
+        !self.sessions.is_empty()
+    }
+
+    /// The first project named `name`.
+    pub(crate) fn project_named(&self, name: &str) -> Option<ProjectId> {
+        self.projects.iter().find(|p| p.name == name).map(|p| p.id)
     }
 
     /// Whether `session` exists.
@@ -258,17 +310,18 @@ impl ClientState {
             .iter()
             .filter_map(|id| {
                 let session = self.sessions.get(id)?;
+                let profile = session.profile.as_ref().unwrap_or(&self.naming.profile);
                 let details = SessionDetails {
                     cwd: session.cwd.clone(),
-                    profile: self.naming.profile.clone(),
-                    process: None,
+                    profile: profile.clone(),
+                    process: session.process,
                 };
                 Some(SessionEntry {
                     id: *id,
                     name: name_of(project, session, &self.naming),
                     state: session.state,
                     details,
-                    chips: SessionChips::default(),
+                    chips: self.chips(project, session),
                 })
             })
             .collect();
@@ -276,7 +329,7 @@ impl ClientState {
             id: project.id,
             name: project.name.clone(),
             color: project.color,
-            icon: None,
+            icon: project.icon.clone(),
             roots: project.roots.clone(),
             sessions,
         }
@@ -303,6 +356,25 @@ fn name_of(project: &Project, session: &Session, naming: &Naming) -> String {
         .replace(strings::DIR, &basename)
 }
 
+impl Project {
+    /// Applies a change the daemon announced.
+    fn change(&mut self, change: &ProjectChange) {
+        match change {
+            ProjectChange::Rename(name) => name.as_str().clone_into(&mut self.name),
+            ProjectChange::Recolor(color) => self.color = Rgb::new(color.r, color.g, color.b),
+            ProjectChange::SetIcon(icon) => {
+                self.icon = icon.as_ref().map(|icon| icon.as_str().to_owned());
+            }
+            ProjectChange::SetRoots(roots) => self.roots = texts(roots),
+            _ => {}
+        }
+    }
+}
+
+fn texts(list: &ferrum_proto::List<ferrum_proto::Text>) -> Vec<String> {
+    list.as_slice().iter().map(|text| text.as_str().to_owned()).collect()
+}
+
 fn state_of(status: &SessionStatus) -> SessionState {
     match status {
         SessionStatus::Running => SessionState::Running,
@@ -311,5 +383,6 @@ fn state_of(status: &SessionStatus) -> SessionState {
     }
 }
 
+mod chips;
 #[cfg(test)]
 mod tests;

@@ -3,8 +3,8 @@
 //!
 //! Startup (`FR-SESS-002`, `FR-SESS-003`): the files are read before the event loop runs, the IPC
 //! thread connects (starting `ferrumd` if needed); after the daemon's state (`Synced`) the window
-//! shows the first project, creating one over the home directory when there is none (Q-30: named
-//! after its directory), and its first session, creating one when the project has none; the
+//! shows the first project and its first session, opening the project when it has none (its
+//! startup recipe, `FR-PROJ-007`); with no project it shows the empty state (`docs/09` §2). The
 //! session is attached at the pane's grid size. The window state is written after the loop ends.
 
 use std::path::{Path, PathBuf};
@@ -14,8 +14,8 @@ use anyhow::Context as _;
 use ferrum_config::{Keybindings, Settings, Titlebar, WindowState};
 use ferrum_platform::Dirs;
 use ferrum_proto::{
-    ClientMessage, DaemonMessage, List, ProjectId, Refusal, RefusalReason, SessionEvent, SessionId,
-    SessionKind, Text, Viewport,
+    ClientMessage, DaemonMessage, ProjectId, Refusal, RefusalReason, SessionEvent, SessionId,
+    Viewport,
 };
 use ferrum_render::font::{Family, Fonts, SystemFonts};
 use ferrum_render::{Antialias, Glyphs};
@@ -26,11 +26,12 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 mod commands;
 mod handler;
+mod projects;
 mod scripted;
 mod startup;
 
 use crate::Options;
-use crate::ipc::{DaemonConnector, Ipc, Link, MeterSetting};
+use crate::ipc::{DaemonConnector, HelperPicker, Ipc, Link, MeterSetting};
 use crate::script::Script;
 use crate::state::{ClientState, Extras};
 use crate::window::AppWindow;
@@ -68,6 +69,17 @@ pub(crate) enum UserEvent {
     Fonts(Box<SystemFonts>),
     /// A test script's memory sample was taken.
     Sampled(crate::script::Stage),
+    /// What paths name (`Action::InspectPaths`).
+    Inspected(Vec<(PathBuf, ferrum_ui::edit::DirInfo)>),
+    /// The branches of directories (the sidebar's session chips).
+    Branches(Vec<(PathBuf, Option<String>)>),
+    /// A folder picker answered (ADR 0025).
+    Picked {
+        /// The token of the request.
+        token: u64,
+        /// The answer.
+        picked: crate::pick::Picked,
+    },
 }
 
 /// Runs the UI until its window closes.
@@ -87,7 +99,9 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     } else {
         MeterSetting::Off
     };
-    let ipc = Ipc::start(Box::new(connector), meter, event_loop.create_proxy())
+    let exe = std::env::current_exe().context("the ferrum executable is unknown")?;
+    let picker = HelperPicker { exe, running: None };
+    let ipc = Ipc::start((Box::new(connector), Box::new(picker)), meter, event_loop.create_proxy())
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
     let result = event_loop.run_app(&mut app).context("the event loop failed");
@@ -100,13 +114,6 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
 fn daemon_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.parent()?.join(format!("ferrumd{}", std::env::consts::EXE_SUFFIX)))
-}
-
-/// What the UI asked the daemon to create.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Creating {
-    Project,
-    Session,
 }
 
 struct App {
@@ -126,8 +133,8 @@ struct App {
     shown: Option<ProjectId>,
     focused: Option<SessionId>,
     extras: Extras,
-    /// A project or session creation on its way (one at a time).
-    creating: Option<Creating>,
+    /// What the window waits for from the daemon (`projects.rs`).
+    pending: projects::Pending,
     has_system_fonts: bool,
     actions: Vec<Action>,
     /// When the cursor blinks next (`appearance.cursor_blink_ms`, only while it blinks).
@@ -172,7 +179,7 @@ impl App {
             shown: None,
             focused: None,
             extras: Extras::default(),
-            creating: None,
+            pending: projects::Pending::default(),
             has_system_fonts: false,
             actions: Vec::new(),
             next_blink: None,
@@ -211,6 +218,7 @@ impl App {
 
     fn daemon_message(&mut self, message: &DaemonMessage) {
         self.state.apply(message);
+        self.project_message(message);
         if let Some(version) = refused_version(message) {
             self.extras.refused = Some(version);
         }
@@ -223,6 +231,7 @@ impl App {
         self.apply_to_view(message);
         if self.state.is_synced {
             self.ensure_session();
+            self.read_branches();
         }
         if let DaemonMessage::SessionEvent { session_id, event: SessionEvent::CwdChanged(_) } =
             message
@@ -258,41 +267,7 @@ impl App {
         }
     }
 
-    /// Shows the first project and its first session, creating them when missing.
-    fn ensure_session(&mut self) {
-        if self.focused.is_some_and(|session| self.state.has_session(session)) {
-            return;
-        }
-        let Some(project) = self.state.first_project() else {
-            if self.creating.is_none() {
-                self.creating = Some(Creating::Project);
-                self.create_project();
-            }
-            return;
-        };
-        self.shown = Some(project);
-        let Some(&session) = self.state.sessions_of(project).first() else {
-            if self.creating != Some(Creating::Session) {
-                self.creating = Some(Creating::Session);
-                let kind = SessionKind::Terminal;
-                self.send(&ClientMessage::CreateSession { project_id: project, kind, root: 0 });
-            }
-            return;
-        };
-        self.creating = None;
-        self.focus(session);
-    }
-
-    fn create_project(&mut self) {
-        let home =
-            std::env::home_dir().or_else(|| std::env::current_dir().ok()).unwrap_or_default();
-        let name =
-            home.file_name().map_or_else(|| home.to_string_lossy(), |name| name.to_string_lossy());
-        let Ok(roots) = List::new(vec![Text::new(home.to_string_lossy())]) else { return };
-        self.send(&ClientMessage::CreateProject { name: Text::new(name), roots });
-    }
-
-    fn focus(&mut self, session: SessionId) {
+    pub(super) fn focus(&mut self, session: SessionId) {
         if self.focused == Some(session) {
             return;
         }

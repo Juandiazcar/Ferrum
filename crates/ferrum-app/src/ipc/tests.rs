@@ -1,134 +1,19 @@
 //! The IPC thread against a fake daemon: event order, refusals, backoff, requests served with no
 //! daemon traffic, no wake-ups while idle, and the shutdown path (`docs/05` §5).
 
-use std::sync::Condvar;
-use std::sync::atomic::AtomicUsize;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
-
-use ferrum_platform::ipc::Readout;
-use std::collections::VecDeque;
 use std::time::Instant;
 
-use ferrum_proto::{
-    DaemonMessage, PROTOCOL_VERSION, ProtocolVersion, Refusal, RefusalReason, encode_frame,
-};
+use ferrum_proto::{DaemonMessage, PROTOCOL_VERSION, ProtocolVersion, Refusal, RefusalReason};
 
+use super::fakes::{Channel, DEADLINE, FakeConnector, FakePicker, FakeWire, start};
 use super::pacing::{Backoff, METER_PERIOD, Meter, RETRY_FIRST, RETRY_MAX};
-use super::wire::Greeting;
 use super::*;
+use crate::pick::Picked;
 
-/// How long a test waits for something that must happen: a failure deadline, never a pause.
-const DEADLINE: Duration = Duration::from_secs(30);
 /// Longer than the meter's period: a periodic timer would fire within it.
 const IDLE_WINDOW: Duration = Duration::from_millis(2_500);
-
-#[derive(Debug, Default)]
-struct Fake {
-    bytes: VecDeque<u8>,
-    closed: bool,
-    woken: bool,
-    written: Vec<u8>,
-}
-
-/// A connection whose bytes the test queues; reads block until bytes arrive, it closes or it is
-/// woken. It counts its reads and keeps what is written.
-#[derive(Debug, Default)]
-struct FakeWire {
-    state: Mutex<Fake>,
-    ready: Condvar,
-    reads: AtomicUsize,
-}
-
-impl FakeWire {
-    fn push(&self, message: &DaemonMessage) {
-        let mut frame = Vec::new();
-        encode_frame(message, &mut frame).unwrap();
-        self.state.lock().unwrap().bytes.extend(frame);
-        self.ready.notify_all();
-    }
-
-    fn close(&self) {
-        self.state.lock().unwrap().closed = true;
-        self.ready.notify_all();
-    }
-
-    /// Waits until what was written ends with `tail`; returns everything written.
-    fn written_until(&self, tail: &[u8]) -> Vec<u8> {
-        let state = self.state.lock().unwrap();
-        let (state, timeout) = self
-            .ready
-            .wait_timeout_while(state, DEADLINE, |state| !state.written.ends_with(tail))
-            .unwrap();
-        assert!(!timeout.timed_out(), "the frame was never written");
-        state.written.clone()
-    }
-}
-
-impl Wire for FakeWire {
-    fn read(&self, buffer: &mut [u8]) -> io::Result<Readout> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
-        let mut state = self.state.lock().unwrap();
-        while state.bytes.is_empty() && !state.closed && !state.woken {
-            state = self.ready.wait(state).unwrap();
-        }
-        if std::mem::take(&mut state.woken) {
-            return Ok(Readout::Woken);
-        }
-        let count = buffer.len().min(state.bytes.len());
-        for (slot, byte) in buffer.iter_mut().zip(state.bytes.drain(..count)) {
-            *slot = byte;
-        }
-        Ok(Readout::Bytes(count))
-    }
-
-    fn write_all(&self, frame: &[u8]) -> io::Result<()> {
-        self.state.lock().unwrap().written.extend_from_slice(frame);
-        self.ready.notify_all();
-        Ok(())
-    }
-
-    fn wake(&self) -> io::Result<()> {
-        self.state.lock().unwrap().woken = true;
-        self.ready.notify_all();
-        Ok(())
-    }
-
-    fn daemon_pid(&self) -> u32 {
-        std::process::id()
-    }
-}
-
-/// Hands out the wires the test prepared; fails when none is left.
-struct FakeConnector {
-    wires: Arc<Mutex<VecDeque<Arc<FakeWire>>>>,
-}
-
-impl Connector for FakeConnector {
-    fn connect(&mut self) -> io::Result<Greeting> {
-        let wire = self.wires.lock().unwrap().pop_front();
-        let wire = wire.ok_or_else(|| io::Error::from(io::ErrorKind::ConnectionRefused))?;
-        Ok((wire, [0; ferrum_proto::NONCE_LEN]))
-    }
-
-    fn start_daemon(&mut self) {}
-}
-
-struct Channel(Mutex<Sender<UserEvent>>);
-
-impl Events for Channel {
-    fn send(&self, event: UserEvent) -> bool {
-        self.0.lock().unwrap().send(event).is_ok()
-    }
-}
-
-fn start(wires: &[Arc<FakeWire>], meter: MeterSetting) -> (Ipc, Receiver<UserEvent>) {
-    let (sender, receiver) = channel();
-    let queue = wires.iter().cloned().collect();
-    let connector = FakeConnector { wires: Arc::new(Mutex::new(queue)) };
-    let ipc = Ipc::start(Box::new(connector), meter, Channel(Mutex::new(sender))).unwrap();
-    (ipc, receiver)
-}
 
 /// The next event's name, failing after [`DEADLINE`].
 fn next(events: &Receiver<UserEvent>) -> &'static str {
@@ -165,6 +50,9 @@ fn name(event: &UserEvent) -> &'static str {
         UserEvent::Branch { .. } => "branch",
         UserEvent::Fonts(_) => "fonts",
         UserEvent::Sampled(_) => "sampled",
+        UserEvent::Inspected(_) => "inspected",
+        UserEvent::Branches(_) => "branches",
+        UserEvent::Picked { .. } => "picked",
     }
 }
 
@@ -208,6 +96,69 @@ fn requests_are_served_with_no_daemon_traffic() {
     assert!(!written.windows(5).any(|bytes| bytes == b"stale"), "an old link's frame is dropped");
     assert_eq!(std::fs::read(&file).unwrap(), b"written", "the earlier chore ran first");
     std::fs::remove_file(&file).unwrap();
+    drop(ipc);
+}
+
+fn with_picker(picker: FakePicker) -> (Ipc, Receiver<UserEvent>) {
+    let wire = welcomed();
+    let (sender, events) = channel();
+    let connector = FakeConnector { wires: Arc::new(Mutex::new([wire].into())) };
+    let boxes: (Box<dyn Connector>, Box<dyn Picker>) = (Box::new(connector), Box::new(picker));
+    let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
+    assert_eq!(names(&events, 2), ["connected", "welcome"]);
+    (ipc, events)
+}
+
+fn picked(events: &Receiver<UserEvent>) -> (u64, Picked) {
+    match events.recv_timeout(DEADLINE) {
+        Ok(UserEvent::Picked { token, picked }) => (token, picked),
+        other => panic!("expected a picker's answer, got {:?}", other.map(|e| name(&e))),
+    }
+}
+
+#[test]
+fn pickers_and_path_checks_are_served_with_no_daemon_traffic() {
+    let picker = FakePicker::default();
+    let started = Arc::clone(&picker.started);
+    let (ipc, events) = with_picker(picker);
+    ipc.pick_folders(7);
+    ipc.inspect(vec!["relative".into()]);
+    assert_eq!(next(&events), "inspected", "served at once, the daemon silent");
+    assert_eq!(*started.lock().unwrap(), [7], "the helper started first, on the IPC thread");
+    ipc.pick_folders(8);
+    assert_eq!(picked(&events), (8, Picked::Failed), "one picker at a time (MAX_PICKERS)");
+    drop(ipc);
+}
+
+#[test]
+fn a_helper_that_exits_without_an_answer_is_reported() {
+    let (ipc, events) =
+        with_picker(FakePicker { answer: Some(Picked::Failed), ..FakePicker::default() });
+    ipc.pick_folders(3);
+    assert_eq!(picked(&events), (3, Picked::Failed), "reported, the dialog falls back");
+    drop(ipc);
+}
+
+#[test]
+fn a_running_helper_ends_with_the_connection() {
+    let wire = welcomed();
+    let (sender, events) = channel();
+    let connector = FakeConnector { wires: Arc::new(Mutex::new([Arc::clone(&wire)].into())) };
+    let boxes: (Box<dyn Connector>, Box<dyn Picker>) =
+        (Box::new(connector), Box::new(FakePicker::default()));
+    let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
+    assert_eq!(names(&events, 2), ["connected", "welcome"]);
+    ipc.pick_folders(5);
+    ipc.inspect(vec!["relative".into()]);
+    assert_eq!(next(&events), "inspected", "the helper is running");
+    wire.close();
+    let mut seen = Vec::new();
+    while !seen.iter().any(|(_, picked)| *picked == Picked::Failed) {
+        if let UserEvent::Picked { token, picked } = events.recv_timeout(DEADLINE).unwrap() {
+            seen.push((token, picked));
+        }
+    }
+    assert_eq!(seen, [(5, Picked::Failed)], "ended with the connection, reported once");
     drop(ipc);
 }
 

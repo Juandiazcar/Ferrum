@@ -1,0 +1,248 @@
+//! Projects in the window (WP-09, `docs/09` §2–3): which project is shown and which session is
+//! focused, opening a project (`FR-PROJ-007`: on an explicit show, and at startup when no session
+//! was ever started; never because the user closed its sessions), and the session a request
+//! shows. A protocol 1.3 request carries an id and the daemon answers it (`Answered`) after the
+//! events it caused, naming the session to show; a daemon older than 1.3 gets the 1.0 messages
+//! (`actions.rs`) and the window follows the one session or project they create.
+
+use std::path::Path;
+use std::time::Instant;
+
+use ferrum_config::NewSessionRoot;
+use ferrum_proto::{
+    ClientMessage, DaemonMessage, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId, Rgb,
+    SessionEvent, SessionId, SessionKind, Text,
+};
+use ferrum_ui::edit::PickPurpose;
+
+use super::App;
+
+mod actions;
+#[cfg(test)]
+mod tests;
+
+/// What the window waits for from the daemon to show a session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Awaiting {
+    /// A 1.3 request: its `Answered` names the session.
+    Request(u64),
+    /// A 1.0 `CreateSession` in this project: its next `Created` there.
+    SessionIn(ProjectId),
+    /// A 1.0 `CreateProject` of this name: its `Created` is shown (and opened), and gets the
+    /// color and icon the older daemon could not take with it.
+    Project { name: String, color: Option<Rgb>, icon: Option<String> },
+}
+
+/// What the window waits for from the daemon and the IPC thread.
+#[derive(Debug, Default)]
+pub(crate) struct Pending {
+    /// The one request whose session is shown when it arrives (a newer one replaces it).
+    awaiting: Option<Awaiting>,
+    /// The last request id: unique in this process (`Answered` names it).
+    last_request: u64,
+    /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
+    pick: Option<(u64, PickPurpose)>,
+    /// The last picker token: unique in this process.
+    last_token: u64,
+    /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
+    opened_at_startup: bool,
+    /// When the sidebar tooltip's delay ends (`Action::StartTimer`).
+    pub(crate) tooltip_at: Option<Instant>,
+}
+
+impl Pending {
+    /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
+    /// (the IPC thread ends it and reports it), and ids stay unique.
+    pub(crate) fn reset(&mut self) {
+        *self = Self {
+            pick: self.pick,
+            last_token: self.last_token,
+            last_request: self.last_request,
+            ..Self::default()
+        };
+    }
+}
+
+impl App {
+    /// Whether the daemon speaks protocol 1.3 (`PROJECTS_MINOR`).
+    fn is_projects_daemon(&self) -> bool {
+        self.protocol_minor.is_some_and(|minor| minor >= PROJECTS_MINOR)
+    }
+
+    /// A new request id; its answer is the one awaited.
+    fn request(&mut self) -> u64 {
+        self.pending.last_request = self.pending.last_request.wrapping_add(1);
+        self.pending.awaiting = Some(Awaiting::Request(self.pending.last_request));
+        self.pending.last_request
+    }
+
+    /// Follows the daemon's messages about projects: the awaited session or project, and what
+    /// ends the wait.
+    pub(super) fn project_message(&mut self, message: &DaemonMessage) {
+        match message {
+            DaemonMessage::Answered { request, session } => self.answered(*request, *session),
+            DaemonMessage::Synced => self.pending.awaiting = None,
+            DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(info) }
+                if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
+            {
+                self.pending.awaiting = None;
+                self.shown = Some(info.project_id);
+                self.focus(*session_id);
+            }
+            DaemonMessage::ProjectEvent(ProjectEvent::Created(info)) => {
+                let awaited = matches!(&self.pending.awaiting,
+                    Some(Awaiting::Project { name, .. }) if name == info.name.as_str());
+                if awaited
+                    && let Some(Awaiting::Project { color, icon, .. }) =
+                        self.pending.awaiting.take()
+                {
+                    self.finish_older_project(info.project_id, color, icon);
+                }
+            }
+            DaemonMessage::ProjectEvent(ProjectEvent::Removed { project_id })
+                if self.pending.awaiting == Some(Awaiting::SessionIn(*project_id)) =>
+            {
+                self.pending.awaiting = None;
+            }
+            _ => {}
+        }
+    }
+
+    fn answered(&mut self, request: u64, session: Option<SessionId>) {
+        if self.pending.awaiting != Some(Awaiting::Request(request)) {
+            return; // an older request, or another window's
+        }
+        self.pending.awaiting = None;
+        let Some(session) = session.filter(|s| self.state.has_session(*s)) else { return };
+        self.shown = self.state.project_of(session).or(self.shown);
+        self.focus(session);
+    }
+
+    /// An older daemon created the project a 1.0 `CreateProject` asked for: it gets its color
+    /// and icon, then it is shown and opened.
+    fn finish_older_project(
+        &mut self,
+        project_id: ProjectId,
+        color: Option<Rgb>,
+        icon: Option<String>,
+    ) {
+        let change = |change| ClientMessage::UpdateProject { project_id, change };
+        if let Some(color) = color {
+            self.send(&change(ProjectChange::Recolor(color)));
+        }
+        if let Some(icon) = icon {
+            self.send(&change(ProjectChange::SetIcon(Some(Text::new(icon)))));
+        }
+        self.show_project(project_id);
+    }
+
+    /// Keeps a shown project and a focused session that exist: a session that went away gives
+    /// way to another of the project, else the project stays shown with none (the user closed
+    /// them: nothing starts, `docs/09` §2 *Close all sessions*). With no project, the empty
+    /// state. At startup with no session at all, the first project opens (`FR-PROJ-007`).
+    pub(super) fn ensure_session(&mut self) {
+        if self.focused.is_some_and(|session| self.state.has_session(session)) {
+            self.pending.opened_at_startup = true;
+            return;
+        }
+        if self.focused.take().is_some()
+            && let Some(window) = &mut self.window
+        {
+            window.view.clear_terminal();
+        }
+        let shown = self.shown.filter(|project| self.state.has_project(*project));
+        let Some(project) = shown.or_else(|| self.state.first_project()) else {
+            // No project at startup: the empty state; a project made later opens by its own
+            // request, not as the startup's.
+            self.shown = None;
+            self.pending.opened_at_startup = true;
+            return;
+        };
+        self.shown = Some(project);
+        if let Some(&session) = self.state.sessions_of(project).first() {
+            self.focus(session);
+        } else if !self.pending.opened_at_startup && !self.state.has_any_session() {
+            self.open_project(project);
+        }
+        self.pending.opened_at_startup = true;
+    }
+
+    /// Shows `project` (the user chose it): its first session, or it opens.
+    pub(super) fn show_project(&mut self, project: ProjectId) {
+        self.shown = Some(project);
+        if let Some(&session) = self.state.sessions_of(project).first() {
+            self.focus(session);
+            return;
+        }
+        if self.focused.take().is_some()
+            && let Some(window) = &mut self.window
+        {
+            window.view.clear_terminal();
+        }
+        self.open_project(project);
+    }
+
+    /// Opens `project_id`: its recipe or one session (`OpenProject`), or on an older daemon one
+    /// session in its first root.
+    fn open_project(&mut self, project_id: ProjectId) {
+        if self.is_projects_daemon() {
+            let request = self.request();
+            self.send(&ClientMessage::OpenProject { project_id, request });
+        } else {
+            self.create_session(project_id, 0);
+        }
+    }
+
+    /// A session in root `root` of `project_id` (1.0), shown when it is created.
+    fn create_session(&mut self, project_id: ProjectId, root: u16) {
+        self.pending.awaiting = Some(Awaiting::SessionIn(project_id));
+        self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });
+    }
+
+    /// The root a new session of `project` starts in (`FR-PROJ-003`, `projects.new_session_root`):
+    /// the first, or the one the focused session works in.
+    pub(super) fn new_session_root(&self, project: ProjectId) -> u16 {
+        if self.settings.projects.new_session_root != NewSessionRoot::FocusedSessionRoot {
+            return 0;
+        }
+        let cwd = self.focused.and_then(|session| self.state.cwd_of(session));
+        cwd.and_then(|cwd| root_index(self.state.roots_of(project), cwd)).unwrap_or(0)
+    }
+
+    /// Next or previous project (`docs/09` §7), wrapping around.
+    pub(super) fn cycle_project(&mut self, forward: Direction) {
+        let ids: Vec<ProjectId> = self.state.project_ids().collect();
+        let count = ids.len().max(1);
+        let current = self.shown.and_then(|id| ids.iter().position(|p| *p == id)).unwrap_or(0);
+        let next = match forward {
+            Direction::Forward => (current + 1) % count,
+            Direction::Backward => (current + count - 1) % count,
+        };
+        if let Some(&project) = ids.get(next) {
+            self.show_project(project);
+        }
+    }
+
+    /// Asks the IPC thread for the branches the sidebar's chips still need.
+    pub(super) fn read_branches(&mut self) {
+        let dirs = self.state.branch_dirs_to_read();
+        if !dirs.is_empty() {
+            self.ipc.read_branches(dirs);
+        }
+    }
+}
+
+/// The index of the root that holds `cwd` (the deepest one when roots nest).
+fn root_index(roots: &[String], cwd: &str) -> Option<u16> {
+    let cwd = Path::new(cwd);
+    let holds = roots.iter().enumerate().filter(|(_, root)| cwd.starts_with(root));
+    let deepest = holds.max_by_key(|(_, root)| root.len())?;
+    u16::try_from(deepest.0).ok()
+}
+
+/// Which way to cycle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Direction {
+    Forward,
+    Backward,
+}

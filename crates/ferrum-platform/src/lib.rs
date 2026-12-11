@@ -12,10 +12,12 @@
 #![deny(unsafe_code)] // docs/05 §4: unsafe only in audited modules, each with `// SAFETY:`
 
 pub mod autostart;
+pub mod child_output;
 mod dirs;
 pub mod instance;
 pub mod ipc;
 pub mod memory;
+pub mod pointer;
 pub mod private_fs;
 mod shells;
 #[cfg(windows)]

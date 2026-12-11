@@ -1,0 +1,38 @@
+# Ferrum Dark, the default theme (docs/09 §9). The background, sidebar, foreground and accent are
+# the design tokens of docs/09 §9; border, muted chrome, status colors and the chrome background
+# come from docs/spec/docs/design/brand.md. The ANSI palette is Ferrum's own; green, red and
+# yellow are the brand's ok/error/warn colors. Colors 1-15 are at least 4.5:1 against the
+# background (docs/09 §9; 5.4:1 to 17.2:1). Black (color 0) is at least 4.5:1 as text on colors
+# 1-7 (4.57:1 on red, 7.20:1 on green, 7.66:1 on cyan) and 1.18:1 on the background: no color
+# meets both, so this value is the PROVISIONAL default of an open question in docs/14.
+schema_version = 1
+
+[meta]
+name = "Ferrum Dark"
+author = "Ferrum"
+variant = "dark"
+
+[colors]
+foreground = "#d7dae0"
+background = "#101214"
+cursor = "#e8590c"
+cursor_text = "#101214"
+selection_bg = "#3a2a20"
+selection_fg = "#d7dae0"
+ansi = [
+  "#1f2227", "#f0524d", "#4cc38a", "#e5b567", "#5c9cf5", "#c678dd", "#56c2d6", "#c4c9d1",
+  "#8b939e", "#ff7a6e", "#6ee0a6", "#f2cd87", "#84b8ff", "#dc9cf0", "#7fdcec", "#f3f5f8",
+]
+
+[ui]
+sidebar_bg = "#0b0d0f"
+sidebar_fg = "#d7dae0"
+accent = "#e8590c"
+border = "#23272d"
+status_bg = "#0b0d0f"
+status_fg = "#9aa1ac"
+danger = "#f0524d"
+warning = "#e5b567"
+success = "#4cc38a"
+muted = "#9aa1ac"
+tertiary = "#7c8591"

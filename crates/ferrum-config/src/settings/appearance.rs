@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::chrome::Chrome;
 use crate::value::{Rgb, bounded};
 
 /// Name of the default theme (`docs/09` §9).
@@ -71,6 +72,25 @@ bounded!(
     default = 100
 );
 
+bounded!(
+    /// How long the cursor stays on, then off, while it blinks, in milliseconds (`FR-TERM-017`:
+    /// blink configurable). Default 600: xterm's `cursorOnTime`. Bounds: 100 ms is a flicker,
+    /// 2 000 ms is barely a blink.
+    CursorBlinkMs(u16),
+    min = 100,
+    max = 2_000,
+    default = 600
+);
+bounded!(
+    /// Intensity of dim (faint, SGR 2) text: percent of the way from the background to its color.
+    /// Default 66: the faint intensity of xterm and Alacritty (`DIM_FACTOR` 0.66). Bounds: 10 % is
+    /// still readable on a dark theme; 90 % is barely dimmer than normal text.
+    DimText(u8),
+    min = 10,
+    max = 90,
+    default = 66
+);
+
 /// Cursor shape (`FR-TERM-017`). Default block: the xterm default shape that `DECSCUSR 0`
 /// restores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -128,6 +148,12 @@ pub struct Appearance {
     /// Blink the cursor while the window is focused (`FR-TERM-017`). Default on: the conventional
     /// terminal default; it costs nothing when unfocused or idle (`NFR-PERF-06`).
     pub cursor_blink: bool,
+    /// Blink period half (on time, then off time).
+    pub cursor_blink_ms: CursorBlinkMs,
+    /// Dim text intensity.
+    pub dim_text: DimText,
+    /// Sizes and tints of the window chrome.
+    pub chrome: Chrome,
     /// Cursor color; `None` uses the theme's cursor color (themes own colors, `docs/09` §9).
     pub cursor_color: Option<Rgb>,
     /// Horizontal padding.
@@ -164,6 +190,9 @@ impl Default for Appearance {
             ligature_fonts: Vec::new(),
             cursor_style: CursorStyle::default(),
             cursor_blink: true,
+            cursor_blink_ms: CursorBlinkMs::default(),
+            dim_text: DimText::default(),
+            chrome: Chrome::default(),
             cursor_color: None,
             padding_x: PaddingX::default(),
             padding_y: PaddingY::default(),

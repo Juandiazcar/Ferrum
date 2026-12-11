@@ -10,3 +10,8 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+ferrum-config = { workspace = true }
+ferrum-render = { workspace = true }
+thiserror = { workspace = true }

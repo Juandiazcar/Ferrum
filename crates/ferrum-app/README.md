@@ -1,16 +1,74 @@
 # ferrum-app
 
-**Responsibility:** composition root of the ferrum binary: winit glue, event loop and wiring of all crates.
+**Responsibility:** composition root of the `ferrum` binary: `winit` glue, event loop and wiring
+of all crates (`docs/02` §1).
 
-**Status:** skeleton (WP-00). No public API yet. Binary targets: see below.
+**Status:** WP-08 walking skeleton: one window with the custom titlebar, the sidebar with the
+project, one terminal pane and the status bar with Ferrum's live memory.
 
 | | |
 |---|---|
 | Allowed internal dependencies | ferrum-vt, ferrum-scrollback, ferrum-proto, ferrum-pty, ferrum-daemon, ferrum-render, ferrum-ui, ferrum-config, ferrum-project, ferrum-platform |
+| Used | ferrum-ui, ferrum-render, ferrum-proto, ferrum-config, ferrum-project, ferrum-platform, ferrum-daemon (its rotating log file only) |
+| External dependencies | `winit`, `softbuffer`, `interprocess` (the UI's IPC client, Q-32), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
 | Must never depend on | ferrum-testkit (except as a dev-dependency) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
+Binary: `ferrum` (`src/main.rs`, no library target). Option `--native-titlebar`; the
+`FERRUM_*_DIR` variables move the per-user directories (`docs/11` §1).
+
+## Model
+
+- **Threads** (`docs/02` §5, `docs/05` §5): the main thread runs the event loop, input and
+  painting, and queues frames to the daemon (bounded). The `ipc` thread connects (starting
+  `ferrumd` from next to `ferrum` on demand, retrying with backoff that grows until a `Welcome`,
+  `docs/02` §10), makes the blocking reads, decodes frames and forwards them through the
+  `EventLoopProxy`. Every blocking call is made there: the main thread wakes the read
+  (`ferrum_platform::ipc::read_or_wake`) to have the frames written, `.git/HEAD` read (on
+  session focus, cwd change and window focus), the system fonts scanned or a test script's
+  files written; the memory of both processes is sampled at most every 2 s while the window is
+  visible, only when the thread is awake anyway, so an idle app has no timer (`NFR-PERF-06`). A
+  daemon refusing this UI's protocol version (`docs/02` §4) is shown in the status bar, which
+  offers its restart; a refused nonce is retried with backoff. Dropping the app wakes and joins
+  the thread.
+- **Startup**: settings, keybindings and the window state (`window.toml`) are read before the
+  event loop runs; the window opens at the saved size (first run: 1440×900 logical pixels) and
+  place, fitted inside the display holding the saved place (else the primary display); after the daemon's state
+  (`Synced`) the window shows the first project (one is created over the home directory, named
+  after it, when there is none) and its first session (created when missing), attached at the
+  pane's grid size. The window state (size, place, sidebar width) is written after the loop.
+- **One `Glyphs` per process** (`docs/03` §2: one glyph cache), shared by every window. The
+  embedded font only at start; the system fonts are scanned lazily, on the `ipc` thread, when a
+  character needs them or another family is configured. LCD text follows `appearance.lcd_text`
+  (the renderer applies it over opaque backgrounds only, `docs/02` §6).
+- **Window** (`window.rs`): decorations off (Linux, Windows) or the transparent titlebar with
+  the native traffic lights (macOS, `docs/11` §4.1), or the native titlebar
+  (`--native-titlebar`, `window.titlebar = native`); `winit` events become `ferrum-ui` events and
+  window actions (drag, resize, minimize, maximize, window menu, cursor, fullscreen) act on the
+  window; IME is on and its candidate window follows the cursor.
+- **Keys** (`keys.rs`): the key without modifiers, the text, the base-layout key (kitty), and
+  the per-OS rules of `docs/11`: macOS Option-as-Alt (§3), Windows AltGr (§4).
+- **Presenting** (`paint.rs`): `softbuffer`'s buffer is painted in place and presented with the
+  damage rectangles; nothing is presented when nothing changed. A frame from the daemon is
+  painted when it arrives (the daemon paces frames); the surface is released while the window
+  is minimized or covered (`docs/03` §5).
+- **Cursor blink**: the only timer, armed while a blinking cursor shows in a focused window.
+- **State** (`state.rs`): projects and sessions from the daemon's events, the sidebar model and
+  `docs/09` §2 name resolution (user name, program title when `terminal.use_program_title`,
+  profile name and directory).
+- **Test script** (`script.rs`, `FERRUM_TEST_SCRIPT`): steps that drive the real app for the
+  system tests and measurements (wait for text, type, keys, snapshots as BMP, keystroke latency
+  to frame-ready, the startup memory report, resize, quit). Unset, nothing of it runs.
+- **Log**: `ferrum.log` in the state directory, `warn`, 1 MB × 3, no content or paths.
+
+## Tests
+
+`state` and `script` unit tests. The system tests run this binary (release, driven by its test
+script) with a real `ferrumd`, from `ferrum-daemon/tests/`: `latency.rs` (`cargo xtask latency`,
+`NFR-PERF-01`: keystroke to frame-ready with a fake PTY echo), `memcheck_ui.rs`
+(`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2) and `soak.rs`
+(`cargo xtask soak`, `AC-MEM-05`). Window behavior a display shows is in
+`docs/manual-verification.md` (MV-08-*).
+
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.
-
-Binary: `ferrum` (`src/main.rs`, no library target).

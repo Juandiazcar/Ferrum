@@ -37,6 +37,34 @@ pub struct FrameEncoder {
     hasher: RandomState,
     /// The first message of the current snapshot or frame went out.
     opened: bool,
+    /// The cursor of a program that set no style (DECSCUSR).
+    default_cursor: DefaultCursor,
+}
+
+/// The cursor style used while the program sets none: the user's `appearance.cursor_style` and
+/// `appearance.cursor_blink` (`docs/09` §8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DefaultCursor {
+    /// The shape.
+    pub shape: ferrum_proto::CursorShape,
+    /// Whether it blinks.
+    pub blink: Blink,
+}
+
+/// Whether a cursor blinks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blink {
+    /// Steady.
+    Steady,
+    /// Blinking.
+    Blinking,
+}
+
+impl Default for DefaultCursor {
+    /// The settings' defaults: a blinking block.
+    fn default() -> Self {
+        Self { shape: ferrum_proto::CursorShape::Block, blink: Blink::Blinking }
+    }
 }
 
 /// The fixed part of the `Damage` messages of one frame.
@@ -52,7 +80,37 @@ struct DamageHead {
 enum Out<'a, S: EventSink> {
     Snapshot { term: &'a Terminal<S>, id: SessionId, history: u16 },
     Rows { id: SessionId, region: RowRegion },
+    Window { id: SessionId, start: u32, total: u32, more: bool },
     Damage(DamageHead),
+}
+
+/// How history rows go out: as `Rows` (a snapshot's history, and scrolling for 1.0–1.1 clients)
+/// or as `HistoryWindow` (scrolling for clients at protocol 1.2 and later).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryForm {
+    /// `Rows` of `RowRegion::History`, `y` being the history index.
+    Rows,
+    /// `HistoryWindow`, sent even when empty.
+    Window(Tail),
+}
+
+/// How a view's owed history rows go out ([`HistoryForm`] without the step).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HistoryReply {
+    /// `Rows` (a snapshot's history, scrolling for clients before 1.2).
+    #[default]
+    Rows,
+    /// `HistoryWindow` (scrolling for clients at 1.2 and later).
+    Window,
+}
+
+/// Whether more rows of the same history window follow in a later step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tail {
+    /// More steps follow.
+    More,
+    /// This step ends the window.
+    Last,
 }
 
 /// One row to append to a block.
@@ -60,6 +118,11 @@ type PushRow<'a> =
     &'a mut dyn FnMut(&mut RowBlock, &mut RowScratch, &mut LineCursor) -> Result<(), ProtoError>;
 
 impl FrameEncoder {
+    /// An encoder that sends `default_cursor` while a program sets no cursor style.
+    pub fn new(default_cursor: DefaultCursor) -> Self {
+        Self { default_cursor, ..Self::default() }
+    }
+
     /// Sends the block as `out` (`has_more` when rows follow) and takes its buffer back. Only
     /// the first message of a snapshot is a `Snapshot`, only the first `Damage` of a frame
     /// carries the scroll.
@@ -67,13 +130,20 @@ impl FrameEncoder {
         let rows = std::mem::take(&mut self.block);
         let first = !std::mem::replace(&mut self.opened, true);
         let message = match *out {
-            Out::Snapshot { term, id, history } if first => {
-                DaemonMessage::Snapshot(snapshot_header(term, (id, history), rows, has_more))
-            }
+            Out::Snapshot { term, id, history } if first => DaemonMessage::Snapshot(
+                snapshot_header(term, (id, history), (rows, has_more), self.default_cursor),
+            ),
             Out::Snapshot { id, .. } => {
                 DaemonMessage::Rows { session_id: id, region: RowRegion::Screen, rows }
             }
             Out::Rows { id, region } => DaemonMessage::Rows { session_id: id, region, rows },
+            Out::Window { id, start, total, more } => DaemonMessage::HistoryWindow {
+                session_id: id,
+                start,
+                total,
+                rows,
+                has_more: has_more || more,
+            },
             Out::Damage(head) => DaemonMessage::Damage(Damage {
                 session_id: head.id,
                 rows,
@@ -124,29 +194,39 @@ impl FrameEncoder {
         }
         self.emit(&out, false, send);
         view.history = (history > 0).then_some(0..u32::from(history));
+        view.history_form = HistoryReply::Rows;
         view.dirty.clear();
-        view.cursor = Some(encode::cursor(term));
+        view.cursor = Some(encode::cursor(term, self.default_cursor));
         view.modes = Some(encode::modes(term));
         self.hash_rows(term, view, &mut |_| true);
         std::mem::swap(&mut view.hashes, &mut self.hashes);
     }
 
-    /// History rows `range` (0 is the row just above the screen, counting up) as `Rows`.
+    /// History rows `range` (0 is the row just above the screen, counting up) in `form`.
     pub fn history_rows<S: EventSink>(
         &mut self,
         term: &Terminal<S>,
-        id: SessionId,
+        (id, form): (SessionId, HistoryForm),
         range: std::ops::Range<u32>,
         send: Outbox<'_>,
     ) {
-        let out = Out::<S>::Rows { id, region: RowRegion::History };
         let len = term.scrollback().len();
+        let out = match form {
+            HistoryForm::Rows => Out::<S>::Rows { id, region: RowRegion::History },
+            HistoryForm::Window(tail) => Out::Window {
+                id,
+                start: range.start,
+                total: u32::try_from(len).unwrap_or(u32::MAX),
+                more: tail == Tail::More,
+            },
+        };
+        let base = if form == HistoryForm::Rows { 0 } else { range.start };
         self.block.clear();
         for y in range {
             let Some(index) = usize::try_from(y).ok().and_then(|y| len.checked_sub(y + 1)) else {
                 break;
             };
-            let y = clamp_u16(usize::try_from(y).unwrap_or(usize::MAX));
+            let y = clamp_u16(usize::try_from(y - base).unwrap_or(usize::MAX));
             let mut row = |b: &mut RowBlock, s: &mut RowScratch, cursor: &mut LineCursor| {
                 match term.scrollback().read_line(index, cursor) {
                     Ok(Some(line)) => encode::push_history_row(b, &HistoryRow { y, line }, term, s),
@@ -155,7 +235,8 @@ impl FrameEncoder {
             };
             self.push(&out, &mut row, send);
         }
-        if !self.block.is_empty() {
+        // A window is answered even when it holds no rows, so the client learns the history's end.
+        if !self.block.is_empty() || matches!(form, HistoryForm::Window(_)) {
             self.emit(&out, false, send);
         }
     }
@@ -169,7 +250,7 @@ impl FrameEncoder {
         view: &mut View,
         send: Outbox<'_>,
     ) {
-        let cursor = encode::cursor(term);
+        let cursor = encode::cursor(term, self.default_cursor);
         let modes = encode::modes(term);
         if view.dirty.is_clean() && view.cursor == Some(cursor) && view.modes == Some(modes) {
             return;
@@ -235,14 +316,14 @@ impl FrameEncoder {
 fn snapshot_header<S: EventSink>(
     term: &Terminal<S>,
     (id, history): (SessionId, u16),
-    rows: RowBlock,
-    has_more: bool,
+    (rows, has_more): (RowBlock, bool),
+    default_cursor: DefaultCursor,
 ) -> Snapshot {
     let grid = term.grid();
     Snapshot {
         session_id: id,
         viewport: Viewport { cols: clamp_u16(grid.cols()), rows: clamp_u16(grid.lines()) },
-        cursor: encode::cursor(term),
+        cursor: encode::cursor(term, default_cursor),
         modes: encode::modes(term),
         title: Text::new(term.title()),
         rows,

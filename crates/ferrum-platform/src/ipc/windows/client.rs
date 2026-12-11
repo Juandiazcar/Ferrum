@@ -2,20 +2,25 @@
 //! read while another writes: on a synchronous handle Windows serializes the two on the shared
 //! file object, and a reader waiting for the daemon's answer would block the request it answers.
 //! Each direction waits for its own operation with its own event, so the calls stay blocking for
-//! the caller.
+//! the caller. The UI's read ([`read_or_wake`]) also waits for a wake event.
 
-#![allow(unsafe_code, reason = "docs/05 §4: overlapped ReadFile/WriteFile, each with SAFETY")]
+#![allow(unsafe_code, reason = "docs/05 §4: overlapped pipe I/O and events, each with SAFETY")]
 
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
 
 use windows_sys::Win32::Foundation::{
-    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_PIPE_NOT_CONNECTED,
+    ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, ERROR_PIPE_NOT_CONNECTED, HANDLE,
+    WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
-use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
-use windows_sys::Win32::System::Threading::CreateEventW;
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Threading::{
+    CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects,
+};
+
+use crate::ipc::Readout;
 
 /// One direction of an overlapped pipe handle shared by both directions.
 pub(super) struct Half {
@@ -26,15 +31,7 @@ pub(super) struct Half {
 impl Half {
     /// A direction of `pipe`, which must have been opened with `FILE_FLAG_OVERLAPPED`.
     pub(super) fn new(pipe: Arc<std::fs::File>) -> io::Result<Self> {
-        // SAFETY: plain call creating a manual-reset, initially unsignaled, unnamed event; the
-        // result is checked for null.
-        let raw = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
-        if raw.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: a new event handle owned by nobody else.
-        let event = unsafe { OwnedHandle::from_raw_handle(raw) };
-        Ok(Self { pipe, event })
+        Ok(Self { pipe, event: event(1)? })
     }
 
     /// Starts one operation with `start` and waits for it; the end of the pipe reads as 0 bytes.
@@ -102,4 +99,94 @@ impl io::Write for Half {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// The events of one reader of [`read_or_wake`]: `wake` (auto-reset) is set by a wake and taken
+/// by the read it ends; `read` (manual-reset) signals the read's completion.
+#[derive(Debug)]
+pub(in crate::ipc) struct Waker {
+    wake: OwnedHandle,
+    read: OwnedHandle,
+}
+
+/// A new unnamed event, unsignaled.
+fn event(manual_reset: i32) -> io::Result<OwnedHandle> {
+    // SAFETY: plain call creating an unnamed event; the result is checked for null.
+    let raw = unsafe { CreateEventW(std::ptr::null(), manual_reset, 0, std::ptr::null()) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a new event handle owned by nobody else.
+    Ok(unsafe { OwnedHandle::from_raw_handle(raw) })
+}
+
+impl Waker {
+    pub(in crate::ipc) fn new() -> io::Result<Self> {
+        Ok(Self { wake: event(0)?, read: event(1)? })
+    }
+
+    pub(in crate::ipc) fn wake(&self) -> io::Result<()> {
+        // SAFETY: `wake` is an open event handle owned by `self`.
+        if unsafe { SetEvent(self.wake.as_raw_handle()) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+/// One overlapped read of `pipe` into `buffer`, ended early by a wake (see `ipc::waker`).
+pub(in crate::ipc) fn read_or_wake(
+    pipe: &impl AsRawHandle,
+    waker: &Waker,
+    buffer: &mut [u8],
+) -> io::Result<Readout> {
+    let handle = pipe.as_raw_handle();
+    // SAFETY: OVERLAPPED is plain data; all-zero is its documented initial state.
+    let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
+    overlapped.hEvent = waker.read.as_raw_handle();
+    let (ptr, count) = (buffer.as_mut_ptr(), len(buffer.len()));
+    // SAFETY: `ptr` is valid for `count` writable bytes and `overlapped` lives on this frame;
+    // both stay in place until the operation completes, which `GetOverlappedResult` below
+    // waits for on every path after a successful start.
+    let started =
+        unsafe { ReadFile(handle, ptr, count, std::ptr::null_mut(), &raw mut overlapped) };
+    let mut woken = false;
+    if started == 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() != i32::try_from(ERROR_IO_PENDING).ok() {
+            return ended(error).map(Readout::Bytes);
+        }
+        woken = wait_read_or_wake(handle, waker, &overlapped);
+    }
+    let mut done = 0;
+    // SAFETY: `overlapped` is the structure of the operation started on `handle`; `bWait` =
+    // TRUE returns only once it completed (or was cancelled), so nothing refers to it after.
+    if unsafe { GetOverlappedResult(handle, &raw const overlapped, &raw mut done, 1) } == 0 {
+        let error = io::Error::last_os_error();
+        if woken && error.raw_os_error() == i32::try_from(ERROR_OPERATION_ABORTED).ok() {
+            return Ok(Readout::Woken);
+        }
+        return ended(error).map(Readout::Bytes);
+    }
+    if woken {
+        // The read completed before the cancel took effect: the wake stays for the next read.
+        waker.wake()?;
+    }
+    Ok(Readout::Bytes(usize::try_from(done).unwrap_or(0)))
+}
+
+/// Waits for the read or a wake; on a wake (or a failed wait, then reported as a wake) the read
+/// is cancelled. Returns whether it was cancelled.
+fn wait_read_or_wake(handle: HANDLE, waker: &Waker, overlapped: &OVERLAPPED) -> bool {
+    let events = [waker.read.as_raw_handle(), waker.wake.as_raw_handle()];
+    let count = u32::try_from(events.len()).unwrap_or(0);
+    // SAFETY: `events` holds `count` open event handles owned by `waker`; any one ends the wait.
+    let which = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, INFINITE) };
+    if which == WAIT_OBJECT_0 {
+        return false;
+    }
+    // SAFETY: `overlapped` is the pending read's structure on `handle`; cancelling only that
+    // request. A failure means it already completed, which the caller's wait then reports.
+    let _cancelled = unsafe { CancelIoEx(handle, overlapped) };
+    true
 }

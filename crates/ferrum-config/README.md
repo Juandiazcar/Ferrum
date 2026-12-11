@@ -24,13 +24,20 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   has a default, so a partial file (or no file) is valid. Unknown keys are ignored (forward
   compatibility). Numeric settings are range-checked newtypes (`ScrollbackLines` 0–1 000 000,
   `UiScale` 75–200 %, …); an out-of-range value makes the file invalid instead of reaching the
-  program.
+  program. `appearance.chrome` holds the window chrome's sizes and tints `docs/09` leaves open
+  (status bar and row heights, indents, dots, the focus border within 1–2 px, glyph sizes, the
+  ruler tick, the sidebar's resize grip, the keyboard focus ring, hover and selection tints); `appearance` also has `cursor_blink_ms` and
+  `dim_text`, and `terminal` has `use_program_title` (`docs/09` §2).
 - **`Keybindings`** (`keybindings.toml`, `KEYBINDINGS_SCHEMA`) holds the user's changes to the
   default shortcuts of `docs/09` §7: `[[bindings]] action = "…" keys = "Ctrl+Shift+T"` (no `keys`
-  unbinds). Chords and action names are validated while parsing.
+  unbinds). Chords and action names are validated while parsing; `Chord::modifiers` gives the
+  modifier bits to the UI's keymap.
+- **`WindowState`** (`window.toml` in the state directory, `WINDOW_STATE_SCHEMA`, `docs/02` §8):
+  the window's size, position and sidebar width the UI restores (range-checked; a corrupt file
+  gives the defaults, the reference 1440×900 window).
 - **`Theme`** (`themes/<name>.toml`, `THEME_SCHEMA`) is the `docs/09` §9 format: `[meta]`
-  (dark variant only in v1.0), `[colors]` with the 16-color `ansi` palette, `[ui]`, optional
-  `[fonts]`.
+  (dark variant only in v1.0), `[colors]` with the 16-color `ansi` palette, `[ui]` (with the
+  optional secondary and tertiary text, `muted` and `tertiary`), optional `[fonts]`.
 - **`Schema`** versions one file kind. Every file has a top-level integer `schema_version`
   (missing = 0). A `Migration` is a pure function over the parsed `toml::Table` that upgrades
   version `n` to `n + 1`; `Schema::migrate` applies the steps in order before the typed value is

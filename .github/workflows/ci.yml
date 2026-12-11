@@ -110,19 +110,72 @@ jobs:
       - run: cargo hack check --workspace --each-feature --locked
 
   memcheck:
-    # ADR 0022: WP-06 adds `memcheck --daemon-only` (the daemon of the docs/03 §1 reference
-    # scenario against its docs/03 §2 allowance, each OS with its own metric); the full scenario
-    # with the UI under Xvfb and the required `memcheck (linux)` check arrive with WP-08.
+    # ADR 0022, docs/03 §6 ("CI on 3 OS (Linux gated automatically; macOS/Windows gated with their
+    # own metric)"), docs/11 §6: `memcheck --daemon-only` (WP-06) and, from WP-08, the full
+    # docs/03 §1 reference scenario with the UI (`AC-MEM-01`, 50 MB gate, warning at 45 MB) on
+    # each OS with its own metric: PSS under Xvfb on Linux, phys_footprint on macOS, Private
+    # Working Set on Windows (the runners' display sessions). The UI-BASE line reports the UI's
+    # process base with the docs/03 §2 accounting (window surface and glyph cache apart).
+    name: memcheck (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - { os: ubuntu-latest, name: linux }
+          - { os: macos-latest, name: macos }
+          - { os: windows-latest, name: windows }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup-rust
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo xtask memcheck --daemon-only
+      - name: X server and the libraries winit loads (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+      - name: Reference scenario with the UI under Xvfb (AC-MEM-01)
+        if: matrix.name == 'linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask memcheck
+      - name: Reference scenario with the UI (AC-MEM-01)
+        if: matrix.name != 'linux'
+        run: cargo xtask memcheck
+
+  latency:
+    # NFR-PERF-01 / AC-PERF-01: keystroke to frame-ready of the real ferrum and ferrumd (the fake PTY
+    # echo inside ferrumd, docs/03 §4), compared with the base commit on the same runner (docs/03
+    # §6, docs/08 §8): 6 interleaved runs per revision, every timed key pooled; fails when the head
+    # is more than 10 % slower at p50 or p99 with 95 % confidence (a seeded bootstrap over the runs),
+    # or above the ceiling of twice the target (8 ms p50, 20 ms p99). A base without the harness is
+    # reported as not comparable and only the ceiling applies. Linux under Xvfb; macOS and Windows
+    # on the runners' display sessions.
+    name: latency (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux }
+          - { os: macos-latest, name: macos }
+          - { os: windows-latest, name: windows }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: X server and the libraries winit loads (Linux)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+      - name: Latency under Xvfb, compared with the base commit
+        if: matrix.name == 'linux'
+        run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask latency --against ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+      - name: Latency, compared with the base commit
+        if: matrix.name != 'linux'
+        run: cargo xtask latency --against ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
 
   daemon-flood:
     # NFR-PERF-04 at the daemon level against a release ferrumd: the absolute limit (the test, also

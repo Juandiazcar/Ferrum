@@ -11,6 +11,9 @@
 through `Ports` as traits (ADR 0023): the `PtyBackend` and `ExitWatch` of `ferrum-pty`, the IPC
 `Listener` and `MemoryRelease` of `ferrum-platform`, a `SpillFactory` and a `Clock`. Only
 `src/main.rs` names the real implementations (spill files in the run directory included).
+`echo_pty::EchoBackend` is the fake PTY echo of the latency measurement (`docs/03` §4): every
+byte written comes back as output in the daemon's process, no terminal and no child; `ferrumd`
+uses it only when `FERRUM_TEST_ECHO_PTY` is set at startup, which only `tests/latency.rs` does.
 
 | Module | What it does |
 |---|---|
@@ -21,7 +24,7 @@ through `Ports` as traits (ADR 0023): the `PtyBackend` and `ExitWatch` of `ferru
 | `view`, `frame`, `encode` | per-client views with their own dirty rows and row hashes; `Snapshot`, `Rows` and `Damage` (with `scroll_delta`: rows a scroll brings are not resent), at most one frame per frame interval (`max_fps`) and session, leading edge, input included, a congested client gets the latest state; no allocation per frame (`tests/alloc_frame.rs`) |
 | `search` | literal or regular-expression search (Unicode case folding, compiled on the worker with bounded sizes) over history and screen, soft-wrapped rows joined into logical lines matched in bounded windows that keep their left context |
 | `projects`, `layout` | the authoritative project store (`data_dir/ferrum/projects/<id>.toml`, sidebar order in `project-order.toml`), layout conversion; a mutation is echoed only after its file is written; files set aside at start are reported to every client (`FileSetAside`) |
-| `logging` | `ferrumd.log` in the state directory, 1 MB x 3, no content, paths or environment values |
+| `logging` | `ferrumd.log` in the state directory, 1 MB x 3, no content, paths or environment values; `RotatingFile::open_named` gives the UI its own `ferrum.log` the same way |
 
 Session ids are the session keys of the project files, so a restarted daemon (FR-SESS-008)
 respawns each session under the same id in its last working directory (from OSC 7).
@@ -45,5 +48,14 @@ AC-SESS-01/02 and the idle exit (never with a client connected, after the grace)
 compares with an earlier daemon, `docs/08` §8); `views.rs`: reflow on the worker that yields (output read meanwhile) and gives way to a newer size,
 search across rewrapped rows, and the `ConPTY` resize repaint kept out of the history (ADR 0026
 W6); `alloc_frame.rs`: damage frames allocate nothing (`dhat`); `memcheck.rs`: the reference
-scenario run by `cargo xtask memcheck --daemon-only`. `benches/search.rs`: the search path over
+scenario run by `cargo xtask memcheck --daemon-only`; `memcheck_ui.rs`: the same scenario with the
+real `ferrum` showing a session, on the three OS with their own metric (`cargo xtask memcheck`,
+`AC-MEM-01`), and the UI's process base without the window surface and the glyph cache
+(`UI-BASE`, `docs/03` §2); `latency.rs`: keystroke to frame-ready of the real `ferrum` against
+`ferrumd` on the fake PTY echo (`cargo xtask latency [--against <rev>]`, `NFR-PERF-01`,
+`docs/08` §8); `soak.rs`: `ferrum` and `ferrumd` for an hour, the test driving random output,
+resizes and attach/detach on the daemon side and the UI's script resizing its window, opening
+and switching sessions and typing (`cargo xtask soak`, `AC-MEM-05`). The UI tests drive
+`ferrum` with its test script (`support/ui_process.rs`) and wait on events only: daemon
+messages and titles the script makes a session's helper set, or the UI's exit. `benches/search.rs`: the search path over
 10 000 lines (`docs/03` §4: at most 15 ms).

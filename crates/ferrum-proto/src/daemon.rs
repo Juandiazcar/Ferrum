@@ -100,6 +100,24 @@ pub enum DaemonMessage {
         /// Where it was moved.
         backup: Text,
     },
+    /// The history rows of a scroll position (protocol 1.2, the answer to `Scroll`): rows
+    /// `start ..` of the history, row `y` of `rows` being history row `start + y` (history row 0
+    /// is the line just above the screen), and the history's length then. Sent even when the
+    /// window lies past the end of the history (no rows), so the UI always learns where it ends;
+    /// a window that does not fit one frame goes out as several, all but the last with
+    /// `has_more`. Clients that negotiated 1.1 get `Rows` of `RowRegion::History` instead.
+    HistoryWindow {
+        /// The session.
+        session_id: SessionId,
+        /// History index of row `y = 0` of `rows`.
+        start: u32,
+        /// History rows the session holds.
+        total: u32,
+        /// The rows, `y` relative to `start`.
+        rows: RowBlock,
+        /// More rows of the same window follow.
+        has_more: bool,
+    },
 }
 
 /// One match of a search: from `start` to `end` (exclusive column), in the line coordinates of

@@ -12,7 +12,7 @@ use ferrum_vt::Mode;
 use super::Daemon;
 use crate::client::Client;
 use crate::encode::Term;
-use crate::frame::FrameEncoder;
+use crate::frame::{FrameEncoder, HistoryForm, HistoryReply, Tail};
 use crate::view::View;
 
 /// Longest time synchronized output holds damage back; a program that never ends its update
@@ -141,6 +141,11 @@ fn send_history(
         }
         let step = range.start..range.end.min(range.start.saturating_add(HISTORY_STEP_ROWS));
         view.history = Some(step.end..range.end);
-        encoder.history_rows(term, id, step, &mut |message| client.send(message));
+        let form = match view.history_form {
+            HistoryReply::Rows => HistoryForm::Rows,
+            HistoryReply::Window if step.end < range.end => HistoryForm::Window(Tail::More),
+            HistoryReply::Window => HistoryForm::Window(Tail::Last),
+        };
+        encoder.history_rows(term, (id, form), step, &mut |message| client.send(message));
     }
 }

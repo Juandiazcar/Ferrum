@@ -10,3 +10,20 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+ferrum-config = { workspace = true }
+ferrum-proto = { workspace = true }
+ferrum-render = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+unicode-width = { workspace = true }
+
+[dev-dependencies]
+dhat = { workspace = true }
+ferrum-testkit = { workspace = true }
+
+# `dhat` counts every thread: run on the main thread (ferrum-testkit `single_test`).
+[[test]]
+name = "alloc_frame"
+harness = false

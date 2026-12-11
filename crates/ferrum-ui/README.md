@@ -1,14 +1,97 @@
 # ferrum-ui
 
-**Responsibility:** minimal widget toolkit, layout engine, sidebar/splits/status bar, input mapping and theme application.
+**Responsibility:** minimal widget toolkit, layout engine, sidebar/titlebar/status bar, the
+terminal pane, input mapping and theme application (`docs/02` §7).
 
-**Status:** skeleton (WP-00). No public API yet.
+**Status:** WP-08 core: everything the walking skeleton window shows. Settings panels, the
+palette, dialogs, splits and drag and drop arrive with WP-09 to WP-13.
 
 | | |
 |---|---|
 | Allowed internal dependencies | ferrum-render, ferrum-proto, ferrum-config, ferrum-project |
 | Must never depend on | ferrum-daemon, ferrum-pty, winit, softbuffer |
+| External dependencies | `thiserror`, `unicode-width` (the width of IME composition characters) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
+
+The crate is pure: it never opens a window, file or socket. `ferrum-app` turns windowing events
+into [`UiEvent`]s, calls `WindowView::handle`, interprets the returned `Action`s (command
+pattern) and gives `WindowView::paint` the window buffer.
+
+## Model
+
+- **Geometry and layout** (`geometry`, `layout`): logical pixels times the window's scale factor
+  and the UI scale setting give physical pixels; everything saturates (1×1 and huge windows).
+  `WindowLayout::compute` splits the window into titlebar (36 px, 38 px on macOS, none with the
+  native titlebar), status bar (its height setting), sidebar (its width, 160–420 px, or the 48 px
+  rail) and terminal area (`docs/09` §1), inside the 1 px border of a client-drawn normal window
+  (`docs/09` §1.1); `resize_edge` finds the 6 px edge and corner hit areas of a client-drawn window
+  on Linux and Windows (macOS resizes its native frame), `on_sidebar_grip` the sidebar's edge.
+- **Theme** (`Theme`, `tokens`): resolved colors (the 256-color palette from the theme's 16 ANSI
+  colors plus the xterm cube and gray ramp; the chrome colors, with the brand's secondary and
+  tertiary text from the theme) and the values `docs/09` fixes, each a constant citing its clause
+  (4 px spacing, 6 px radius, titlebar heights, control and resize widths, rail and sidebar
+  bounds, 11–18 px type scale, weights 400–800). Sizes and tints the spec leaves open are the
+  `appearance.chrome` settings (Q-30), read through the `Canvas`. The default theme, Ferrum Dark,
+  is `assets/themes/ferrum-dark.toml`, compiled in; ANSI colors 1–15 are at least 4.5:1 on its
+  background and black (color 0) at least 4.5:1 as text on colors 1–7, not on the background
+  (`docs/09` §9; no color meets both, a PROVISIONAL default of an open question in `docs/14`;
+  tested).
+- **Input** (`input`): platform-neutral key events; the legacy xterm encoding (application
+  cursor and keypad modes, the keypad's Enter, F1–F20, modifier parameters, Alt as ESC, Ctrl
+  codes) and the kitty keyboard protocol flags 1, 2, 4, 8 and 16 (disambiguate with the keypad's
+  own codes, event types, alternate keys, all keys as escapes, associated text) per the modes the
+  daemon reports. Not in WP-08: the lock modifiers (Caps Lock, Num Lock) are never reported; the
+  rest of the protocol belongs to WP-15 (`docs/12`). Mouse reports (X10, normal, button, any;
+  legacy and SGR) and focus reports; alternate scroll.
+- **Actions** (`Action`, `Command`, `COMMANDS`, `Keymap`): every user command of `docs/09` §7 with
+  its `keybindings.toml` name, palette title and default chords per platform family (Ctrl+Shift
+  on Linux/Windows, Cmd on macOS, `docs/11` §5; quick switch `Ctrl/Cmd+P` per FR-PROJ-006; the
+  window menu `Alt+Space` on Linux/Windows); the user's bindings rebind or unbind (a chord naming
+  an unknown key is logged and left unbound). Lookup falls back to the shifted symbol and to the
+  US-layout key, so shortcuts work on other layouts.
+- **Text input** (`TextInput`): one line with selection, clipboard (copy and cut return the text,
+  paste asks the caller), single-level undo and IME preedit.
+- **Terminal pane** (`terminal`): the viewport cache (the screen rows kept in the protocol's row
+  encoding and only the rows on view decoded into render cells, live or scrolled back, about
+  369 KB per 200×55 session against the 375 KB share of `docs/03` §2; history rows on view
+  filled from `HistoryWindow` replies, whose `total` bounds the scroll, and asked for again when
+  a reply moves the view back to the history's end; with a daemon below protocol 1.2, which
+  never says where the history ends, the view stays on the live screen
+  (`WindowView::set_protocol_minor`); split frames held until their last part; `Damage`
+  scrolling), color resolution (palette, bold-is-bright on the normal default
+  only, dim per `appearance.dim_text`, inverse, hidden, reverse video), the cursor (blinking only
+  while the window is focused), and the
+  `TerminalView` widget (grid from the pane and the padding settings, key/mouse/wheel/focus/IME,
+  hollow cursor when unfocused, the IME composition drawn over the cursor row, damage-limited
+  painting through `ferrum-render`'s `Painter`).
+- **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
+  drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
+  new-project button, the rail), the status bar (project, branch, cwd, session count, extension
+  `StatusItem` slots for Phase 2, Ferrum's memory with the brand's 50-tick ruler, the refusal of
+  a daemon of another protocol version with its restart offer). Every control and row has hover
+  and pressed looks and a focus ring (`docs/09` §10); a row or control acts when released over
+  itself.
+- **Window** (`WindowView`, `UiEvent`): the composition. Pointer events go by region (resize edges
+  first, then the sidebar's edge, dragged within 160–420 px and reported for `window.toml`), keys
+  through the keymap then to the terminal, IME and focus to the terminal. The `focus_chrome`
+  command (no default chord: `docs/09` §7 lists none) gives the keyboard to the chrome: Tab and
+  Shift+Tab walk the palette button, the window controls, the sidebar rows and *New project*,
+  Enter or Space acts, `Esc` or a click returns to the terminal (`FocusStop`,
+  `WindowView::chrome_focus`). Painting
+  repaints a chrome region only when its look differs from what the buffer of that age holds
+  (`RegionHistory`) and returns the damage rectangles for `present_with_damage`.
+- **Strings** (`strings`): every user-facing string, English, whole phrases with placeholders
+  (`docs/09` §11).
+
+## Tests
+
+Unit tests in every module, the terminal view headless (`terminal/view/tests.rs`: input,
+resizes, mouse, wheel, focus, IME), the viewport cache (`terminal/viewport/tests.rs`), the window
+logic headless (`window/tests.rs`: titlebar controls,
+double-click, resize edges, sidebar clicks, keymap then terminal, wheel, IME, damage-limited
+painting into a buffer with the embedded font), round trips of the key and mouse encodings
+(`input/tests.rs`, `docs/08` §6 item 4), and `tests/alloc_frame.rs` (`dhat`, `harness = false`):
+0 allocations over 100 steady-state frames of damage applied and painted.
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

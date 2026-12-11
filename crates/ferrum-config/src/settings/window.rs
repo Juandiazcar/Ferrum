@@ -90,8 +90,19 @@ impl Default for StatusBar {
     }
 }
 
+bounded!(
+    /// Longest time between two clicks of a double-click in milliseconds (the titlebar's
+    /// double-click to maximize, `docs/09` §1.1). Default 500: the Windows default
+    /// (`GetDoubleClickTime`), which GNOME and macOS defaults are close to. Bounds: under 100 ms
+    /// no person double-clicks; past 2 000 ms two separate clicks become one double-click.
+    DoubleClickMs(u16),
+    min = 100,
+    max = 2_000,
+    default = 500
+);
+
 /// Window section.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct Window {
@@ -105,6 +116,8 @@ pub struct Window {
     pub open_project_in: OpenProjectIn,
     /// Close behavior.
     pub keep_sessions_on_close: KeepSessions,
+    /// Double-click time.
+    pub double_click_ms: DoubleClickMs,
 }
 
 /// Root a new session starts in when none is chosen ("default roots behavior", `docs/09` §8).

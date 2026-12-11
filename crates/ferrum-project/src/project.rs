@@ -97,6 +97,21 @@ impl SessionEntry {
     }
 }
 
+/// Whether a project is one the user made or the synthetic *Scratch* project that holds quick
+/// terminals (`docs/09` §2 empty states: "A synthetic project \"Scratch\" holds quick
+/// terminals"). There is at most one scratch project; the daemon creates it on the first quick
+/// terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum ProjectKind {
+    /// Made by the user.
+    #[default]
+    Regular,
+    /// The synthetic project of quick terminals.
+    Scratch,
+}
+
 /// The editable form of a project; [`Project::try_from`] checks it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -122,6 +137,9 @@ pub struct ProjectParts {
     /// Sessions to create when the project is opened (`FR-PROJ-007`).
     #[serde(default)]
     pub recipe: Option<Recipe>,
+    /// Regular, or the synthetic scratch project.
+    #[serde(default)]
+    pub kind: ProjectKind,
 }
 
 fn default_color() -> Rgb {
@@ -149,6 +167,7 @@ impl Project {
             sessions: Vec::new(),
             layout: None,
             recipe: None,
+            kind: ProjectKind::Regular,
         })
     }
 
@@ -190,6 +209,11 @@ impl Project {
     /// Startup recipe.
     pub fn recipe(&self) -> Option<&Recipe> {
         self.0.recipe.as_ref()
+    }
+
+    /// Regular or scratch.
+    pub fn kind(&self) -> ProjectKind {
+        self.0.kind
     }
 
     /// Root for a new session when none is chosen (`FR-PROJ-003`: the first root).
@@ -288,6 +312,17 @@ pub(crate) fn check_profile(profile: Option<&str>) -> Result<(), ProjectError> {
 
 pub(crate) fn check_root_index(index: u16, roots: usize) -> Result<(), ProjectError> {
     if usize::from(index) < roots { Ok(()) } else { Err(ProjectError::UnknownRoot(index)) }
+}
+
+/// Whether `icon` is a usable project icon: one glyph (a single grapheme cluster), no control
+/// characters, at most [`MAX_ICON_BYTES`] bytes. Editors check it before they ask for the change.
+///
+/// ```
+/// assert!(ferrum_project::is_icon("λ"));
+/// assert!(!ferrum_project::is_icon("ab"));
+/// ```
+pub fn is_icon(icon: &str) -> bool {
+    check_icon(icon).is_ok()
 }
 
 fn check_icon(icon: &str) -> Result<(), ProjectError> {

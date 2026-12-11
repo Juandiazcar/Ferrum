@@ -8,6 +8,7 @@
 //! type (maintainer decision Q-30, `docs/14` §2).
 
 mod appearance;
+mod chrome;
 mod import_export;
 mod performance;
 mod project_limits;
@@ -22,8 +23,13 @@ use std::time::SystemTime;
 use serde::{Deserialize, Serialize};
 
 pub use appearance::{
-    Appearance, CursorStyle, DEFAULT_FONT_FAMILY, DEFAULT_THEME, Density, FontSize, LetterSpacing,
-    LineHeight, PaddingX, PaddingY, SidebarWidth, UiScale,
+    Appearance, CursorBlinkMs, CursorStyle, DEFAULT_FONT_FAMILY, DEFAULT_THEME, Density, DimText,
+    FontSize, LetterSpacing, LineHeight, PaddingX, PaddingY, SidebarWidth, UiScale,
+};
+pub use chrome::{
+    ButtonHeight, Chrome, ControlGlyph, DisclosureArrow, DotSize, FocusBorder, FocusRing,
+    HoverTint, ItemIndent, RowHeight, RowHeightCompact, RowHoverTint, RulerTick, SelectedTint,
+    SidebarGrip, StatusBarHeight,
 };
 pub use import_export::{ArchiveMaxEntries, ArchiveMaxTotalMib, ImportExport};
 pub use performance::{
@@ -38,8 +44,8 @@ pub use terminal::{
     ScrollbackLines, Terminal, TitleReporting,
 };
 pub use window::{
-    KeepSessions, NewSessionRoot, OpenProjectIn, Projects, RecentProjects, SidebarState, StatusBar,
-    Titlebar, Window,
+    DoubleClickMs, KeepSessions, NewSessionRoot, OpenProjectIn, Projects, RecentProjects,
+    SidebarState, StatusBar, Titlebar, Window,
 };
 
 use crate::error::ConfigError;

@@ -104,6 +104,8 @@ pub struct Fonts {
     text_fallbacks: Vec<FaceId>,
     emoji_fallbacks: Vec<FaceId>,
     memo: FxHashMap<resolve::MemoKey, Glyph>,
+    /// A character was not found and there are no system fonts to look in.
+    wants_system: bool,
 }
 
 impl Fonts {
@@ -128,6 +130,7 @@ impl Fonts {
             text_fallbacks: Vec::new(),
             emoji_fallbacks: Vec::new(),
             memo: FxHashMap::default(),
+            wants_system: false,
         };
         if let Family::System(name) = family {
             fonts.family = Some(name.to_owned());
@@ -148,6 +151,13 @@ impl Fonts {
         let face = self.face(self.regular).ok_or(RenderError::UnreadableFont)?;
         face.with_font(self.system.as_ref(), |font| CellMetrics::of(font, spec))
             .ok_or(RenderError::UnreadableFont)?
+    }
+
+    /// Whether a character was drawn as `.notdef` for want of system fonts: the caller scans them
+    /// ([`SystemFonts::scan`], off the UI thread) and passes them to new [`Fonts`]. System fonts
+    /// are scanned only when needed (`docs/07` §5).
+    pub fn wants_system_fonts(&self) -> bool {
+        self.wants_system
     }
 
     /// Whether a system color emoji font was found.

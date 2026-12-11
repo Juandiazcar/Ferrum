@@ -12,6 +12,7 @@ use ferrum_proto::{
 use ferrum_scrollback::{DecodedLine, Style as Words, StyleTable};
 use ferrum_vt::{CellFlags, CellStyle, ColorKind, EventSink, ExtraId, Extras, Mode, Terminal};
 
+use crate::frame::{Blink, DefaultCursor};
 use crate::session::sink::Sink;
 
 /// The terminal of a session.
@@ -158,21 +159,21 @@ fn fill_history(scratch: &mut RowScratch, line: &DecodedLine, styles: &StyleTabl
     }
 }
 
-/// The cursor of the visible screen, with its DECSCUSR style (block, steady by default).
-pub(crate) fn cursor<S: EventSink>(term: &Terminal<S>) -> Cursor {
+/// The cursor of the visible screen, with its DECSCUSR style; while the program sets none, the
+/// user's default, blinking also when the program turned blinking on (DEC mode 12).
+pub(crate) fn cursor<S: EventSink>(term: &Terminal<S>, default: DefaultCursor) -> Cursor {
     let position = term.cursor();
     let modes = term.modes();
-    let (shape, is_blinking) = term.cursor_style().map_or(
-        (CursorShape::Block, modes.contains(Mode::CURSOR_BLINK)),
-        |style| {
+    let default_blinks = default.blink == Blink::Blinking || modes.contains(Mode::CURSOR_BLINK);
+    let (shape, is_blinking) =
+        term.cursor_style().map_or((default.shape, default_blinks), |style| {
             let shape = match style.shape {
                 ferrum_vt::CursorShape::Underline => CursorShape::Underline,
                 ferrum_vt::CursorShape::Bar => CursorShape::Bar,
                 _ => CursorShape::Block,
             };
             (shape, style.blinking)
-        },
-    );
+        });
     Cursor {
         col: clamp_u16(position.x),
         row: clamp_u16(position.y),
@@ -210,4 +211,30 @@ pub(crate) fn modes<S: EventSink>(term: &Terminal<S>) -> TerminalModes {
 /// `u16::MAX`.
 pub(crate) fn clamp_u16(value: usize) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use ferrum_proto::CursorShape;
+    use ferrum_scrollback::{Scrollback, ScrollbackConfig};
+    use ferrum_vt::{Size, Terminal};
+
+    use super::*;
+
+    #[test]
+    fn the_settings_style_holds_until_the_program_sets_one() {
+        let scrollback = Scrollback::new(ScrollbackConfig::default());
+        let mut term = Terminal::new(Size::new(10, 2), scrollback, Sink::default());
+        let bar = DefaultCursor { shape: CursorShape::Bar, blink: Blink::Steady };
+        let cursor = cursor(&term, bar);
+        assert_eq!((cursor.shape, cursor.is_blinking), (CursorShape::Bar, false));
+        term.parse(b"\x1b[?12h");
+        assert!(super::cursor(&term, bar).is_blinking, "DEC mode 12 turns blinking on");
+        term.parse(b"\x1b[2 q");
+        let set = super::cursor(&term, bar);
+        assert_eq!((set.shape, set.is_blinking), (CursorShape::Block, false), "DECSCUSR 2 wins");
+        term.parse(b"\x1b[0 q");
+        let blinking = DefaultCursor::default();
+        assert_eq!(super::cursor(&term, blinking).shape, CursorShape::Block);
+    }
 }

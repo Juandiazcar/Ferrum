@@ -10,7 +10,8 @@
 //! background = "#101214"
 //! # cursor, cursor_text, selection_bg, selection_fg, ansi = [16 colors], bright_foreground
 //! [ui]
-//! # sidebar_bg, sidebar_fg, accent, border, status_bg, status_fg, danger, warning, success
+//! # sidebar_bg, sidebar_fg, accent, border, status_bg, status_fg, danger, warning, success,
+//! # muted, tertiary (optional)
 //! [fonts]          # optional
 //! family = "JetBrains Mono"
 //! ```
@@ -102,6 +103,13 @@ pub struct UiColors {
     pub warning: Rgb,
     /// Success states.
     pub success: Rgb,
+    /// Secondary chrome text; `None` derives it from `sidebar_fg` (themes from other terminals
+    /// have no such color).
+    #[serde(default)]
+    pub muted: Option<Rgb>,
+    /// Tertiary chrome text; `None` derives it from `sidebar_fg`.
+    #[serde(default)]
+    pub tertiary: Option<Rgb>,
 }
 
 /// `[fonts]`: optional font overrides of a theme.

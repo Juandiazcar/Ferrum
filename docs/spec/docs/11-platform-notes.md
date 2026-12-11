@@ -84,6 +84,7 @@ A custom titlebar costs no meaningful memory (it is a few widgets). It is an are
 | Memory metric | PSS | phys_footprint | Private Working Set |
 | Menus | none | native app menu | none |
 | Decorations | server/client side | native | native |
+| Folders dropped on the window (`FR-PROJ-002`) | X11: received; Wayland: not received until `winit` delivers them (`docs/14` Q-46, maintainer decision 2026-12-11, delegated to the lead) | received | received |
 
 ## 6. CI matrix
 

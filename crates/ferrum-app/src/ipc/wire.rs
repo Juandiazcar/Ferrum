@@ -104,7 +104,9 @@ impl Wire for Socket {
     fn read(&self, buffer: &mut [u8]) -> io::Result<Readout> {
         use std::os::fd::AsFd as _;
         match &self.stream {
-            Stream::UdSocket(socket) => ipc::read_or_wake(socket.as_fd(), &self.waker, buffer),
+            Stream::UdSocket(socket) => {
+                ipc::read_or_wake(socket.as_fd(), (&self.waker, None), buffer)
+            }
         }
     }
 
@@ -112,7 +114,9 @@ impl Wire for Socket {
     fn read(&self, buffer: &mut [u8]) -> io::Result<Readout> {
         use std::os::windows::io::AsHandle as _;
         match &self.stream {
-            Stream::NamedPipe(pipe) => ipc::read_or_wake(pipe.as_handle(), &self.waker, buffer),
+            Stream::NamedPipe(pipe) => {
+                ipc::read_or_wake(pipe.as_handle(), (&self.waker, None), buffer)
+            }
         }
     }
 
@@ -176,7 +180,8 @@ impl FrameReader {
     pub(super) fn read(&mut self, wire: &dyn Wire) -> io::Result<Vec<DaemonMessage>> {
         self.chunk.resize(READ_CHUNK, 0);
         let read = match wire.read(&mut self.chunk)? {
-            Readout::Woken => return Ok(Vec::new()),
+            // Nothing is watched yet: a watch's readiness reads nothing, like a wake.
+            Readout::Woken | Readout::Watched => return Ok(Vec::new()),
             Readout::Bytes(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Readout::Bytes(read) => read,
         };

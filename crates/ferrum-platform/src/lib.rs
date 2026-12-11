@@ -16,6 +16,7 @@ mod dirs;
 pub mod instance;
 pub mod ipc;
 pub mod memory;
+pub mod pointer;
 pub mod private_fs;
 mod shells;
 #[cfg(windows)]

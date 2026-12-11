@@ -137,7 +137,7 @@ impl Waker {
 /// One overlapped read of `pipe` into `buffer`, ended early by a wake (see `ipc::waker`).
 pub(in crate::ipc) fn read_or_wake(
     pipe: &impl AsRawHandle,
-    waker: &Waker,
+    (waker, watch): (&Waker, Option<crate::ipc::Watch<'_>>),
     buffer: &mut [u8],
 ) -> io::Result<Readout> {
     let handle = pipe.as_raw_handle();
@@ -150,43 +150,67 @@ pub(in crate::ipc) fn read_or_wake(
     // waits for on every path after a successful start.
     let started =
         unsafe { ReadFile(handle, ptr, count, std::ptr::null_mut(), &raw mut overlapped) };
-    let mut woken = false;
+    let mut ended_by = Ended::Read;
     if started == 0 {
         let error = io::Error::last_os_error();
         if error.raw_os_error() != i32::try_from(ERROR_IO_PENDING).ok() {
             return ended(error).map(Readout::Bytes);
         }
-        woken = wait_read_or_wake(handle, waker, &overlapped);
+        ended_by = wait_read_or_wake(handle, (waker, watch), &overlapped);
     }
+    let woken = ended_by != Ended::Read;
     let mut done = 0;
     // SAFETY: `overlapped` is the structure of the operation started on `handle`; `bWait` =
     // TRUE returns only once it completed (or was cancelled), so nothing refers to it after.
     if unsafe { GetOverlappedResult(handle, &raw const overlapped, &raw mut done, 1) } == 0 {
         let error = io::Error::last_os_error();
         if woken && error.raw_os_error() == i32::try_from(ERROR_OPERATION_ABORTED).ok() {
-            return Ok(Readout::Woken);
+            return Ok(if ended_by == Ended::Watched { Readout::Watched } else { Readout::Woken });
         }
         return ended(error).map(Readout::Bytes);
     }
-    if woken {
-        // The read completed before the cancel took effect: the wake stays for the next read.
+    if ended_by == Ended::Woken {
+        // The read completed before the cancel took effect: the wake stays for the next read
+        // (a watched process handle stays signaled by itself).
         waker.wake()?;
     }
     Ok(Readout::Bytes(usize::try_from(done).unwrap_or(0)))
 }
 
-/// Waits for the read or a wake; on a wake (or a failed wait, then reported as a wake) the read
-/// is cancelled. Returns whether it was cancelled.
-fn wait_read_or_wake(handle: HANDLE, waker: &Waker, overlapped: &OVERLAPPED) -> bool {
-    let events = [waker.read.as_raw_handle(), waker.wake.as_raw_handle()];
-    let count = u32::try_from(events.len()).unwrap_or(0);
-    // SAFETY: `events` holds `count` open event handles owned by `waker`; any one ends the wait.
+/// What ended the wait of a read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ended {
+    /// The read completed.
+    Read,
+    /// A wake (or a failed wait, reported as one).
+    Woken,
+    /// The watched handle was signaled.
+    Watched,
+}
+
+/// The index of the watched handle in the waited events.
+const WATCH_INDEX: u32 = 2;
+
+/// Waits for the read, a wake or the watched handle; on anything but the read the read is
+/// cancelled.
+fn wait_read_or_wake(
+    handle: HANDLE,
+    (waker, watch): (&Waker, Option<crate::ipc::Watch<'_>>),
+    overlapped: &OVERLAPPED,
+) -> Ended {
+    let read = waker.read.as_raw_handle();
+    let watched = watch.map_or(read, |watch| watch.as_raw_handle());
+    let events = [read, waker.wake.as_raw_handle(), watched];
+    let count = if watch.is_some() { WATCH_INDEX + 1 } else { WATCH_INDEX };
+    // SAFETY: the first `count` entries of `events` are open handles (the events owned by
+    // `waker`, and the borrowed watched handle, alive for this call); any one ends the wait.
     let which = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, INFINITE) };
     if which == WAIT_OBJECT_0 {
-        return false;
+        return Ended::Read;
     }
+    let ended = if which == WAIT_OBJECT_0 + WATCH_INDEX { Ended::Watched } else { Ended::Woken };
     // SAFETY: `overlapped` is the pending read's structure on `handle`; cancelling only that
     // request. A failure means it already completed, which the caller's wait then reports.
     let _cancelled = unsafe { CancelIoEx(handle, overlapped) };
-    true
+    ended
 }

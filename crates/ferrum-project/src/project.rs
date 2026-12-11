@@ -314,6 +314,17 @@ pub(crate) fn check_root_index(index: u16, roots: usize) -> Result<(), ProjectEr
     if usize::from(index) < roots { Ok(()) } else { Err(ProjectError::UnknownRoot(index)) }
 }
 
+/// Whether `icon` is a usable project icon: one glyph (a single grapheme cluster), no control
+/// characters, at most [`MAX_ICON_BYTES`] bytes. Editors check it before they ask for the change.
+///
+/// ```
+/// assert!(ferrum_project::is_icon("λ"));
+/// assert!(!ferrum_project::is_icon("ab"));
+/// ```
+pub fn is_icon(icon: &str) -> bool {
+    check_icon(icon).is_ok()
+}
+
 fn check_icon(icon: &str) -> Result<(), ProjectError> {
     let one_glyph = icon.graphemes(true).count() == 1 && !icon.chars().any(char::is_control);
     if one_glyph && icon.len() <= MAX_ICON_BYTES {

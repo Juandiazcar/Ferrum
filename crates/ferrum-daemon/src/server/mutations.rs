@@ -13,7 +13,6 @@ use ferrum_proto::{
 
 use super::Daemon;
 use super::lifecycle::Start;
-use super::state::project_info;
 use crate::layout;
 use crate::session::SessionKind;
 use crate::worker::Job;
@@ -24,11 +23,13 @@ fn key(id: ProjectId) -> ProjectKey {
 
 impl Daemon {
     /// Handles a mutation request.
-    pub(super) fn handle_mutation(&mut self, message: ClientMessage) {
+    pub(super) fn handle_mutation(&mut self, client: u64, message: ClientMessage) {
         match message {
             ClientMessage::CreateSession { project_id, kind, root } => {
                 match SessionKind::from_proto(kind) {
-                    Some(kind) => self.create_session(project_id, kind, root),
+                    Some(kind) => {
+                        let _session = self.create_session(project_id, kind, root);
+                    }
                     None => {
                         tracing::warn!("a session of a kind this daemon cannot run was refused");
                     }
@@ -56,6 +57,11 @@ impl Daemon {
             ClientMessage::SaveLayout { project_id, layout } => {
                 self.save_layout(project_id, &layout);
             }
+            ClientMessage::RemoveProject { project_id } => self.remove_project(project_id),
+            message @ (ClientMessage::NewProject(_)
+            | ClientMessage::OpenProject { .. }
+            | ClientMessage::QuickTerminal { .. }
+            | ClientMessage::DuplicateLayout { .. }) => self.handle_opening(client, message),
             // Reserved for Phase 2 (`docs/02` §9); a v1 client never sends them.
             _ => tracing::warn!("a client sent a message this daemon does not handle"),
         }
@@ -71,7 +77,7 @@ impl Daemon {
     }
 
     /// Applies `change` to a project and persists it; false when refused.
-    fn change_project(
+    pub(super) fn change_project(
         &mut self,
         project: ProjectId,
         change: impl FnOnce(&mut ferrum_project::ProjectParts) -> Result<(), ProjectError>,
@@ -94,30 +100,30 @@ impl Daemon {
         }
     }
 
-    fn create_session(&mut self, project_id: ProjectId, kind: SessionKind, root: u16) {
-        let Some(project) = self.projects.get(key(project_id)) else { return };
-        let Some(cwd) = project.roots().get(usize::from(root)).cloned() else { return };
+    /// Starts a session in root `root` of a project; the session, none when it was refused.
+    pub(super) fn create_session(
+        &mut self,
+        project_id: ProjectId,
+        kind: SessionKind,
+        root: u16,
+    ) -> Option<SessionId> {
+        let project = self.projects.get(key(project_id))?;
+        let cwd = project.roots().get(usize::from(root)).cloned()?;
         let id = SessionId(self.next_session);
         let added = self.change_project(project_id, |parts| {
             parts.sessions.push(SessionEntry::new(SessionKey(id.0), root));
             Ok(())
         });
         if !added {
-            return;
+            return None;
         }
         self.next_session = self.next_session.saturating_add(1);
         let start = Start { id, project: project_id, kind, profile: None, cwd };
-        let session = self.start_session(&start);
-        self.sessions.insert(id, session);
-        if let Some(info) = self.session_info(id) {
-            self.announce(DaemonMessage::SessionEvent {
-                session_id: id,
-                event: SessionEvent::Created(info),
-            });
-        }
+        self.launch(&start, None);
+        Some(id)
     }
 
-    fn close_session(&mut self, id: SessionId) {
+    pub(super) fn close_session(&mut self, id: SessionId) {
         let Some(mut session) = self.sessions.remove(&id) else { return };
         self.drop_pty(&mut session);
         for client in self.clients.values_mut() {
@@ -142,7 +148,7 @@ impl Daemon {
         }
     }
 
-    fn broadcast_layout(&mut self, project_id: ProjectId) {
+    pub(super) fn broadcast_layout(&mut self, project_id: ProjectId) {
         let Some(project) = self.projects.get(key(project_id)) else { return };
         let layout = layout::to_proto(project.layout());
         self.announce(DaemonMessage::LayoutEvent { project_id, layout });
@@ -195,14 +201,25 @@ impl Daemon {
         });
         match built {
             Ok(project) => {
-                let info = project_info(&project);
-                for write in self.projects.insert(project) {
-                    self.submit(Job::Write(write));
-                }
-                self.announce(DaemonMessage::ProjectEvent(ProjectEvent::Created(info)));
+                let _id = self.add_project(project); // the client learns it from `Created`
             }
             Err(error) => tracing::warn!(%error, "a project was not created"),
         }
+    }
+
+    /// Closes a project's sessions, forgets it and deletes its file (`docs/09` §2 *Remove
+    /// project*).
+    fn remove_project(&mut self, project_id: ProjectId) {
+        let Some(project) = self.projects.get(key(project_id)) else { return };
+        let sessions: Vec<SessionId> =
+            project.sessions().iter().map(|entry| SessionId(entry.key.0)).collect();
+        for session in sessions {
+            self.close_session(session);
+        }
+        let Some(removal) = self.projects.remove(key(project_id)) else { return };
+        self.submit(Job::Write(removal.order));
+        self.submit(Job::Remove(removal.file));
+        self.announce(DaemonMessage::ProjectEvent(ProjectEvent::Removed { project_id }));
     }
 
     fn update_project(&mut self, project_id: ProjectId, change: ProjectChange) {
@@ -214,6 +231,10 @@ impl Daemon {
                 }
                 ProjectChange::SetIcon(icon) => {
                     parts.icon = icon.as_ref().map(|icon| icon.as_str().to_owned());
+                }
+                ProjectChange::SetRoots(roots) => {
+                    parts.roots =
+                        roots.as_slice().iter().map(|root| PathBuf::from(root.as_str())).collect();
                 }
                 _ => {}
             }

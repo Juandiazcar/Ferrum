@@ -60,9 +60,13 @@ impl Daemon {
         let Some(c) = self.clients.get_mut(&client) else { return };
         if !c.allow_mutation(now) || self.is_backlog_full() {
             tracing::warn!("a client sent requests too fast; one was dropped");
+            // A dropped request is still answered, so the client stops waiting for it.
+            if let Some(request) = request_of(&message) {
+                self.answer(client, request, None);
+            }
             return;
         }
-        self.handle_mutation(message);
+        self.handle_mutation(client, message);
     }
 
     fn attach(&mut self, client: u64, id: SessionId, viewport: Viewport, history: u16) {
@@ -75,7 +79,7 @@ impl Daemon {
     }
 
     /// Writes input to the session's child; its echo is paced like any output.
-    fn input(&mut self, id: SessionId, bytes: &[u8]) {
+    pub(super) fn input(&mut self, id: SessionId, bytes: &[u8]) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let Some(input) = session.pty.as_mut().and_then(|p| p.input.as_mut()) else {
             return; // the session exited: input goes nowhere
@@ -148,5 +152,16 @@ impl Daemon {
             matches,
             is_truncated: found.is_truncated,
         });
+    }
+}
+
+/// The request number of a 1.3 request that is answered with `Answered`.
+fn request_of(message: &ClientMessage) -> Option<u64> {
+    match message {
+        ClientMessage::NewProject(spec) => Some(spec.request),
+        ClientMessage::OpenProject { request, .. }
+        | ClientMessage::QuickTerminal { request, .. }
+        | ClientMessage::DuplicateLayout { request, .. } => Some(*request),
+        _ => None,
     }
 }

@@ -9,8 +9,8 @@
 
 use ferrum_project::Project;
 use ferrum_proto::{
-    DaemonMessage, List, ProjectEvent, ProjectId, ProjectInfo, ProtocolVersion, Rgb, SessionEvent,
-    SessionId, SessionInfo, SessionStatus, Text,
+    DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
+    ProtocolVersion, Rgb, SessionEvent, SessionId, SessionInfo, SessionStatus, Text,
 };
 
 use super::Daemon;
@@ -51,6 +51,17 @@ impl Daemon {
         });
     }
 
+    /// Sends each reply to its client, if it is still connected and understands it.
+    pub(super) fn deliver_replies(&mut self) {
+        for (client, message) in std::mem::take(&mut self.replies) {
+            let Some(c) = self.clients.get_mut(&client) else { continue };
+            let Some(version) = c.version() else { continue };
+            if let Some(message) = downgrade(&message, version) {
+                c.send(&message);
+            }
+        }
+    }
+
     /// Sends a message to every accepted client, in the form its version understands.
     pub(super) fn broadcast(&mut self, message: &DaemonMessage) {
         for client in self.clients.values_mut() {
@@ -83,10 +94,21 @@ impl Daemon {
         // Until the bus delivers it, `send_state` leaves the session out (no second `Created`).
         session.created_queued = true;
         let held = std::mem::take(&mut session.held);
+        let started = self.started_event(session_id);
         self.bus.publish(session_id, SessionEvent::Created(info));
-        for event in held {
+        for event in started.into_iter().chain(held) {
             self.bus.publish(session_id, event);
         }
+    }
+
+    /// `SessionEvent::Started` of a session whose process runs: its pid, start and profile.
+    fn started_event(&self, id: SessionId) -> Option<SessionEvent> {
+        let session = self.sessions.get(&id)?;
+        let (pid, started_at) = session.pty.as_ref()?.started?;
+        let project = self.projects.get(ferrum_project::ProjectId(session.project.0));
+        let entry = project.and_then(|p| p.sessions().iter().find(|entry| entry.key.0 == id.0));
+        let profile = entry.and_then(|entry| entry.profile.as_deref()).map(Text::new);
+        Some(SessionEvent::Started { pid, started_at, profile })
     }
 
     /// The listing of a session.
@@ -120,6 +142,9 @@ impl Daemon {
             {
                 let event = SessionEvent::Created(info);
                 messages.push(DaemonMessage::SessionEvent { session_id: id, event });
+                if let Some(event) = self.started_event(id) {
+                    messages.push(DaemonMessage::SessionEvent { session_id: id, event });
+                }
             }
         }
         messages.extend(self.set_aside.iter().cloned());
@@ -153,6 +178,9 @@ pub(super) fn project_info(project: &Project) -> ProjectInfo {
 
 /// The form of `event` a client at `version` understands; `None` when it has none.
 fn downgrade_event(event: &SessionEvent, version: ProtocolVersion) -> Option<SessionEvent> {
+    if matches!(event, SessionEvent::Started { .. }) && version.minor < PROJECTS_MINOR {
+        return None;
+    }
     if version.minor >= MINOR_WITH_FAILED {
         return Some(event.clone());
     }
@@ -178,6 +206,20 @@ fn downgrade(message: &DaemonMessage, version: ProtocolVersion) -> Option<Daemon
         {
             None
         }
+        _ if version.minor < PROJECTS_MINOR && is_projects_message(message) => None,
         other => Some(other.clone()),
     }
+}
+
+/// Whether `message` is one protocol 1.3 added (`PROJECTS_MINOR`), which no older client
+/// decodes: it has no older form, so it is left out.
+fn is_projects_message(message: &DaemonMessage) -> bool {
+    matches!(
+        message,
+        DaemonMessage::Answered { .. }
+            | DaemonMessage::ProjectEvent(
+                ProjectEvent::Removed { .. }
+                    | ProjectEvent::Updated { change: ProjectChange::SetRoots(_), .. }
+            )
+    )
 }

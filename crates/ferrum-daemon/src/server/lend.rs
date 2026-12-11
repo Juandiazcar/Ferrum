@@ -122,6 +122,7 @@ impl Daemon {
                     self.searched(session, client, found, &cancel);
                 }
                 Done::Announced(message) => self.announced(*message),
+                Done::Replied { client, message } => self.replies.push((client, *message)),
             }
         }
     }

@@ -7,13 +7,15 @@
 //! write. A session's key in its project file is its daemon session id, so ids are stable across
 //! daemon restarts (FR-SESS-008).
 
+mod legacy;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use ferrum_config::store::{self, Source};
 use ferrum_config::{ConfigError, Schema};
-use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectParts};
+use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
 /// File of the sidebar order.
@@ -49,6 +51,12 @@ pub(crate) struct Write {
     pub(crate) text: String,
 }
 
+/// What removing a project does on disk: its file goes, the order file is written again.
+pub(crate) struct Removal {
+    pub(crate) file: PathBuf,
+    pub(crate) order: Write,
+}
+
 impl Projects {
     /// Reads the projects under `data_dir`.
     ///
@@ -56,6 +64,7 @@ impl Projects {
     /// [`ConfigError`] when the directory cannot be listed (a missing one is empty).
     pub(crate) fn load(data_dir: &Path) -> Result<Self, ConfigError> {
         let dir = data_dir.join(PROJECTS_DIR);
+        legacy::migrate(&dir);
         let order_path = data_dir.join(ORDER_FILE);
         let mut items = HashMap::new();
         let mut set_aside = Vec::new();
@@ -122,6 +131,18 @@ impl Projects {
         Ok(self.file_of(id))
     }
 
+    /// The synthetic project of quick terminals, if there is one (`docs/09` §2).
+    pub(crate) fn scratch(&self) -> Option<ProjectId> {
+        self.ordered().find(|p| p.kind() == ProjectKind::Scratch).map(Project::id)
+    }
+
+    /// Forgets a project; `None` when it is unknown.
+    pub(crate) fn remove(&mut self, id: ProjectId) -> Option<Removal> {
+        self.items.remove(&id)?;
+        self.order.retain(|&known| known != id);
+        Some(Removal { file: self.path_of(id), order: self.order_file() })
+    }
+
     /// Moves a project to `index` in the sidebar (clamped).
     pub(crate) fn reorder(&mut self, id: ProjectId, index: usize) -> Option<Write> {
         let from = self.order.iter().position(|&known| known == id)?;
@@ -132,7 +153,7 @@ impl Projects {
 
     fn file_of(&self, id: ProjectId) -> Option<Write> {
         let project = self.items.get(&id)?;
-        let path = self.dir.join(format!("{}.{PROJECT_EXTENSION}", id.file_name()));
+        let path = self.path_of(id);
         match store::to_toml_string(project, &PROJECT_SCHEMA) {
             Ok(text) => Some(Write { path, text }),
             Err(error) => {
@@ -140,6 +161,10 @@ impl Projects {
                 None
             }
         }
+    }
+
+    fn path_of(&self, id: ProjectId) -> PathBuf {
+        self.dir.join(id.file_name())
     }
 
     fn order_file(&self) -> Write {

@@ -14,3 +14,22 @@ workspace = true
 [[bin]]
 name = "ferrum"
 path = "src/main.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+ferrum-config = { workspace = true }
+ferrum-daemon = { workspace = true }
+ferrum-platform = { workspace = true }
+ferrum-project = { workspace = true }
+ferrum-proto = { workspace = true }
+ferrum-render = { workspace = true }
+ferrum-ui = { workspace = true }
+interprocess = { workspace = true }
+lexopt = { workspace = true }
+softbuffer = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+winit = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+mimalloc = { workspace = true }

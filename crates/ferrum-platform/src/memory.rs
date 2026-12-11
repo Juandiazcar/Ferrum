@@ -1,11 +1,16 @@
-//! Returning freed heap memory to the OS (`docs/03` §3 rule 7, NFR-MEM-03): after large
-//! operations the allocator keeps freed pages; an idle daemon gives them back.
+//! Process memory: returning freed heap memory to the OS (`docs/03` §3 rule 7, NFR-MEM-03), and
+//! reading a process's memory with the metric of `docs/03` §1 for the status bar's live memory
+//! (`FR-UI-005`, `docs/11`: PSS on Linux, `phys_footprint` on macOS, Private Working Set on
+//! Windows).
 //!
+//! After large operations the allocator keeps freed pages; an idle daemon gives them back.
 //! Each OS uses its allocator's own call (ADR 0016): `malloc_trim(0)` for glibc on Linux,
 //! `mi_collect(true)` for `mimalloc` on macOS, and `HeapCompact` for the process heap the system
 //! allocator uses on Windows. The caller decides when (at most once per 30 s while idle).
 
-#![allow(unsafe_code, reason = "docs/05 §4: the allocators' release calls, each with SAFETY")]
+#![allow(unsafe_code, reason = "docs/05 §4: allocator and process-memory calls, each with SAFETY")]
+
+use std::io;
 
 /// Gives freed heap memory back to the OS.
 pub trait MemoryRelease: Send {
@@ -44,9 +49,252 @@ fn release_free_memory() {
     let _largest = unsafe { HeapCompact(GetProcessHeap(), 0) };
 }
 
+/// The memory of process `pid` in bytes with the metric of `docs/03` §1: `Pss` of
+/// `/proc/<pid>/smaps_rollup` on Linux, `ri_phys_footprint` of `proc_pid_rusage` on macOS, the
+/// private working set on Windows (`K32GetProcessMemoryInfo`, or PDH's `Working Set - Private`
+/// on builds before 20348). The process must belong to the current user. It reads a small file
+/// or makes system calls (a PDH query on older Windows), so callers keep it off the UI thread
+/// (`docs/05` §5).
+///
+/// # Errors
+/// The OS error, or [`io::ErrorKind::InvalidData`] for an unreadable `smaps_rollup`, or
+/// [`io::ErrorKind::NotFound`] when PDH lists no such process.
+pub fn process_memory(pid: u32) -> io::Result<u64> {
+    process_memory_impl(pid)
+}
+
+/// Bytes in a KiB (`smaps_rollup` prints kB, which are KiB).
+#[cfg(target_os = "linux")]
+const KIB: u64 = 1_024;
+
+#[cfg(target_os = "linux")]
+fn process_memory_impl(pid: u32) -> io::Result<u64> {
+    let text = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup"))?;
+    let kib = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Pss:"))
+        .and_then(|rest| rest.trim().trim_end_matches("kB").trim().parse::<u64>().ok())
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no Pss in smaps_rollup"))?;
+    Ok(kib.saturating_mul(KIB))
+}
+
+#[cfg(target_os = "macos")]
+fn process_memory_impl(pid: u32) -> io::Result<u64> {
+    let pid = libc::c_int::try_from(pid).map_err(|_| io::Error::other("pid out of range"))?;
+    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
+    // SAFETY: `info` is a writable `rusage_info_v2`, the structure `RUSAGE_INFO_V2` asks the
+    // kernel to fill; the pointer is valid for the whole call.
+    let result =
+        unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, info.as_mut_ptr().cast()) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: zero-initialized plain integers, filled by the successful call above.
+    Ok(unsafe { info.assume_init() }.ri_phys_footprint)
+}
+
+#[cfg(windows)]
+fn process_memory_impl(pid: u32) -> io::Result<u64> {
+    match ex2_private_working_set(pid)? {
+        Some(bytes) => Ok(bytes),
+        None => pdh::private_working_set(pid),
+    }
+}
+
+/// The `PrivateWorkingSetSize` of `PROCESS_MEMORY_COUNTERS_EX2`, or `None` on Windows builds
+/// before 20348, which fill less (`cb`) or leave the field 0.
+#[cfg(windows)]
+fn ex2_private_working_set(pid: u32) -> io::Result<Option<u64>> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX2,
+    };
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    // SAFETY: plain call; a null result is checked below.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a new process handle owned by nobody else.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS_EX2>())
+        .map_err(|_| io::Error::other("counter size"))?;
+    let mut counters = std::mem::MaybeUninit::<PROCESS_MEMORY_COUNTERS_EX2>::zeroed();
+    // SAFETY: `counters` is a writable `PROCESS_MEMORY_COUNTERS_EX2` of `size` bytes; the
+    // function writes at most `cb` bytes into it; `process` stays open for the call.
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(
+            process.as_raw_handle(),
+            counters.as_mut_ptr().cast::<PROCESS_MEMORY_COUNTERS>(),
+            size,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: zero-initialized plain integers, filled by the successful call above.
+    let counters = unsafe { counters.assume_init() };
+    if counters.cb < size || counters.PrivateWorkingSetSize == 0 {
+        return Ok(None);
+    }
+    Ok(Some(u64::try_from(counters.PrivateWorkingSetSize).unwrap_or(u64::MAX)))
+}
+
+/// The private working set through PDH (`docs/11` §4), for Windows builds whose
+/// `PROCESS_MEMORY_COUNTERS_EX2` lacks it. PDH names `Process` instances by image name (with
+/// `#n` suffixes), so the instance of `pid` is the one whose `ID Process` counter is `pid`.
+#[cfg(windows)]
+mod pdh {
+    use std::io;
+    use windows_sys::Win32::System::Performance::{
+        PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE, PDH_HCOUNTER,
+        PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData,
+        PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+    };
+
+    /// The pid of every `Process` instance (English path: `PdhAddEnglishCounterW` also resolves
+    /// it on localized Windows).
+    const ID_PROCESS: &str = r"\Process(*)\ID Process";
+    /// The private working set of every `Process` instance, in bytes.
+    const WORKING_SET_PRIVATE: &str = r"\Process(*)\Working Set - Private";
+    /// PDH's success status (`ERROR_SUCCESS`).
+    const PDH_OK: u32 = 0;
+
+    /// An open real-time PDH query, closed on drop.
+    struct Query(PDH_HQUERY);
+
+    impl Drop for Query {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a query opened by `PdhOpenQueryW` and closed only here. A
+            // failed close leaves nothing to undo.
+            let _status = unsafe { PdhCloseQuery(self.0) };
+        }
+    }
+
+    pub(super) fn private_working_set(pid: u32) -> io::Result<u64> {
+        let query = open()?;
+        let ids = add_counter(&query, ID_PROCESS)?;
+        let private = add_counter(&query, WORKING_SET_PRIVATE)?;
+        // SAFETY: `query` is open; both counters belong to it.
+        check(unsafe { PdhCollectQueryData(query.0) })?;
+        let ids = values(ids)?;
+        let private = values(private)?;
+        // One collection of one object: both arrays list the same instances in the same order.
+        if ids.len() != private.len() {
+            return Err(io::Error::other("PDH instance lists differ"));
+        }
+        let index = ids
+            .iter()
+            .position(|id| *id == Some(i64::from(pid)))
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no PDH instance for pid"))?;
+        private
+            .get(index)
+            .copied()
+            .flatten()
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "no PDH value for pid"))
+    }
+
+    fn open() -> io::Result<Query> {
+        let mut query: PDH_HQUERY = std::ptr::null_mut();
+        // SAFETY: a null data source asks for real-time data; `query` is a writable handle slot.
+        check(unsafe { PdhOpenQueryW(std::ptr::null(), 0, &raw mut query) })?;
+        Ok(Query(query))
+    }
+
+    fn add_counter(query: &Query, path: &str) -> io::Result<PDH_HCOUNTER> {
+        let wide: Vec<u16> = path.encode_utf16().chain(std::iter::once(0)).collect();
+        let mut counter: PDH_HCOUNTER = std::ptr::null_mut();
+        // SAFETY: `query` is open, `wide` is a NUL-terminated UTF-16 path that outlives the call,
+        // and `counter` is a writable handle slot.
+        check(unsafe { PdhAddEnglishCounterW(query.0, wide.as_ptr(), 0, &raw mut counter) })?;
+        Ok(counter)
+    }
+
+    /// The value of each instance of a collected wildcard counter (`None` where PDH has none).
+    fn values(counter: PDH_HCOUNTER) -> io::Result<Vec<Option<i64>>> {
+        let (mut bytes, mut count) = (0_u32, 0_u32);
+        // SAFETY: a null buffer with size 0 only asks for the needed size and item count.
+        let status = unsafe {
+            let null = std::ptr::null_mut();
+            PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_LARGE,
+                &raw mut bytes,
+                &raw mut count,
+                null,
+            )
+        };
+        if status != PDH_MORE_DATA {
+            return Err(pdh_error(status));
+        }
+        let item = size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        let slots = usize::try_from(bytes).map_err(io::Error::other)?.div_ceil(item);
+        // Items first, then their names: a buffer of items keeps the alignment PDH needs.
+        let mut buffer = vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); slots];
+        // SAFETY: `buffer` is writable for at least `bytes` bytes and aligned for the items.
+        check(unsafe {
+            PdhGetFormattedCounterArrayW(
+                counter,
+                PDH_FMT_LARGE,
+                &raw mut bytes,
+                &raw mut count,
+                buffer.as_mut_ptr(),
+            )
+        })?;
+        buffer.truncate(usize::try_from(count).map_err(io::Error::other)?);
+        Ok(buffer.iter().map(large_value).collect())
+    }
+
+    fn large_value(item: &PDH_FMT_COUNTERVALUE_ITEM_W) -> Option<i64> {
+        let value = &item.FmtValue;
+        // SAFETY: `PDH_FMT_LARGE` asked PDH to fill the `largeValue` member; the buffer was zeroed, so it is
+        // initialized even where the status is not valid.
+        (value.CStatus == PDH_CSTATUS_VALID_DATA).then_some(unsafe { value.Anonymous.largeValue })
+    }
+
+    fn check(status: u32) -> io::Result<()> {
+        if status == PDH_OK { Ok(()) } else { Err(pdh_error(status)) }
+    }
+
+    fn pdh_error(status: u32) -> io::Error {
+        io::Error::other(format!("PDH status {status:#010x}"))
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The two readings are taken moments apart while other tests allocate.
+        const TOLERANCE_DIVISOR: u64 = 4;
+
+        #[test]
+        fn pdh_reads_this_process_like_the_ex2_counters() {
+            let own = std::process::id();
+            let pdh = private_working_set(own).unwrap();
+            assert!(pdh > 0);
+            if let Some(ex2) = super::super::ex2_private_working_set(own).unwrap() {
+                assert!(pdh.abs_diff(ex2) <= pdh.max(ex2) / TOLERANCE_DIVISOR, "{pdh} vs {ex2}");
+            }
+            assert_eq!(private_working_set(u32::MAX).unwrap_err().kind(), io::ErrorKind::NotFound);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_process_has_memory_and_a_missing_one_has_none() {
+        let own = process_memory(std::process::id()).unwrap();
+        let mut touched = vec![1_u8; 8 << 20];
+        touched.iter_mut().step_by(4_096).for_each(|byte| *byte = 2);
+        let after = process_memory(std::process::id()).unwrap();
+        assert!(own > 0 && after > own, "{own} -> {after}");
+        assert!(touched.len() > 1);
+        assert!(process_memory(u32::MAX).is_err());
+    }
 
     #[test]
     fn releasing_memory_is_harmless() {

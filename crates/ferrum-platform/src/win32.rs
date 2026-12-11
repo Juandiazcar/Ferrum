@@ -30,6 +30,16 @@ use windows_sys::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 
+/// The process id of the server of a connected client pipe.
+pub(crate) fn pipe_server_pid(pipe: &impl AsRawHandle) -> io::Result<u32> {
+    let mut pid = 0;
+    // SAFETY: `pipe` owns a connected client end of a named pipe, borrowed for the whole call.
+    if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &raw mut pid) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(pid)
+}
+
 /// A `TOKEN_USER` structure followed by the SID it points to, as `GetTokenInformation` wrote it.
 /// Only [`TokenUser::of_token`] builds one, so its SID pointer is always valid; the buffer is
 /// never resized, so the pointer stays inside it.
@@ -127,11 +137,7 @@ impl User {
 
     /// The user of the server process of a connected client pipe.
     pub(crate) fn of_pipe_server(pipe: &impl AsRawHandle) -> io::Result<Self> {
-        let mut pid = 0;
-        // SAFETY: `pipe` owns a connected client end of a named pipe, borrowed for the whole call.
-        if unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle(), &raw mut pid) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
+        let pid = pipe_server_pid(pipe)?;
         // SAFETY: plain call; a null result is checked below.
         let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
         if raw.is_null() {

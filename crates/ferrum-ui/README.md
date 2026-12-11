@@ -3,8 +3,8 @@
 **Responsibility:** minimal widget toolkit, layout engine, sidebar/titlebar/status bar, the
 terminal pane, input mapping and theme application (`docs/02` §7).
 
-**Status:** WP-08 core: everything the walking skeleton window shows. Settings panels, the
-palette, dialogs, splits and drag and drop arrive with WP-09 to WP-13.
+**Status:** WP-08 core and WP-09 projects and sidebar. Settings panels, the palette, splits,
+file drops onto the terminal and the clipboard arrive with WP-10 to WP-13.
 
 | | |
 |---|---|
@@ -80,6 +80,20 @@ pattern) and gives `WindowView::paint` the window buffer.
   `WindowView::chrome_focus`). Painting
   repaints a chrome region only when its look differs from what the buffer of that age holds
   (`RegionHistory`) and returns the damage rectangles for `present_with_damage`.
+- **Sidebar interaction** (WP-09, `widgets::sidebar`): a click toggles a group or focuses a
+  session; a double-click (or `F2` on the focused session, or the menu's *Rename*) renames in
+  place; a press that moves past `window.drag_threshold` drags a header (reorder) or a session
+  (reorder or move to another project) with the 2 px accent drop line; a header's `…` button or
+  a right-click opens its menu; a middle-click closes a session; a session item resting under
+  the pointer for `window.tooltip_delay_ms` shows its tooltip (name, cwd, profile, PID, uptime).
+  The paint path allocates nothing (`tests/alloc_sidebar.rs`).
+- **Overlays** (WP-09, `overlay`): the project menu (with a second step for several roots and a
+  confirmation before closing processes), the color/icon picker (the theme's ANSI colors, a hex
+  field, an icon field), the new-project dialog (name prefilled from the first folder,
+  directories with their branch or *not a folder*, *Choose folder(s)…* for the picker helper and
+  a path field, color, icon, recipe presets and sessions) and the add-directory dialog, and the
+  quick switch (`fuzzy` subsequence matching over projects and sessions). The empty state's card
+  shows while there is no project. The overlays emit `Action`s carrying the `edit` values.
 - **Strings** (`strings`): every user-facing string, English, whole phrases with placeholders
   (`docs/09` §11).
 
@@ -90,8 +104,11 @@ resizes, mouse, wheel, focus, IME), the viewport cache (`terminal/viewport/tests
 logic headless (`window/tests.rs`: titlebar controls,
 double-click, resize edges, sidebar clicks, keymap then terminal, wheel, IME, damage-limited
 painting into a buffer with the embedded font), round trips of the key and mouse encodings
-(`input/tests.rs`, `docs/08` §6 item 4), and `tests/alloc_frame.rs` (`dhat`, `harness = false`):
-0 allocations over 100 steady-state frames of damage applied and painted.
+(`input/tests.rs`, `docs/08` §6 item 4), the sidebar and its overlays (`widgets/sidebar/tests.rs`,
+`window/sidebar_tests.rs`, the overlay modules: rename, drag and drop, menus, dialogs, quick
+switch, tooltip, empty state), `tests/alloc_frame.rs` (`dhat`, `harness = false`): 0 allocations
+over 100 steady-state frames of damage applied and painted, and `tests/alloc_sidebar.rs`: 0
+allocations over 100 frames of sidebar hover and 100 of a drag.
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

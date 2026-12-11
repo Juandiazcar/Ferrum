@@ -3,15 +3,21 @@
 //!
 //! The terminal has the keyboard until the `focus_chrome` command gives it to the chrome, at its
 //! first stop. Then Tab and Shift+Tab walk the stops in reading order (the titlebar's palette
-//! button and window controls, then the sidebar's projects, sessions and *New project*,
-//! wrapping), Enter or Space acts on the focused stop as a click does, and `Esc` or any pointer
-//! press gives the keyboard back to the terminal. The focused stop shows the focus ring.
+//! button and window controls, the sidebar's projects, sessions and *New project*, then the
+//! empty state's buttons, wrapping), Enter or Space acts on the focused stop as a click does (on
+//! macOS Enter renames a focused project or session, `docs/09` §7), the Menu key or `Shift+F10`
+//! opens the focused project's menu, and `Esc` or any pointer press gives the keyboard back to
+//! the terminal. The focused stop shows the focus ring.
 
 use super::WindowView;
 use crate::action::Action;
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
+use crate::widgets::empty::EmptyButton;
 use crate::widgets::sidebar::SidebarRow;
 use crate::widgets::titlebar::TitleHit;
+
+/// The function key that, with Shift, opens a context menu (the platforms' convention).
+const MENU_FUNCTION_KEY: u8 = 10;
 
 /// A place in the chrome the keyboard can be on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -20,6 +26,8 @@ pub enum FocusStop {
     Title(TitleHit),
     /// A sidebar row.
     Row(SidebarRow),
+    /// A button of the empty state's card (`docs/09` §2).
+    Empty(EmptyButton),
 }
 
 /// Which way Tab moves the focus.
@@ -71,7 +79,14 @@ impl WindowView {
                 self.step(Step::Backward);
             }
             Key::Named(NamedKey::Tab) => self.step(Step::Forward),
+            Key::Named(NamedKey::Enter) if self.rename_focused_row() => {}
             Key::Named(NamedKey::Enter) | Key::Char(' ') => self.activate(out),
+            Key::Named(NamedKey::Menu) => self.open_focused_menu(),
+            Key::Named(NamedKey::F(MENU_FUNCTION_KEY))
+                if event.modifiers.contains(Modifiers::SHIFT) =>
+            {
+                self.open_focused_menu();
+            }
             Key::Named(NamedKey::Escape) => self.set_focus(None),
             _ => return,
         }
@@ -89,16 +104,40 @@ impl WindowView {
             Some(FocusStop::Row(row)) => Some(row),
             _ => None,
         });
+        self.layers.empty_focus = match stop {
+            Some(FocusStop::Empty(button)) => Some(button),
+            _ => None,
+        };
+    }
+
+    /// The project whose menu the keyboard opens: the focused row's, else the shown one's.
+    pub(super) fn menu_project(&self) -> Option<usize> {
+        if let Some(FocusStop::Row(SidebarRow::Project(index) | SidebarRow::Session(index, _))) =
+            self.focus
+        {
+            return Some(index);
+        }
+        let shown = self.model.shown?;
+        self.model.projects.iter().position(|project| project.id == shown)
+    }
+
+    /// Opens the menu of [`menu_project`](Self::menu_project).
+    pub(super) fn open_focused_menu(&mut self) {
+        if let Some(index) = self.menu_project() {
+            self.open_menu_at_header(index);
+        }
     }
 
     /// The stops in Tab order: the titlebar's (when Ferrum draws one), then the sidebar's.
     fn stops(&self) -> impl Iterator<Item = FocusStop> + '_ {
         let title: &[TitleHit] =
             if self.layout.titlebar.height > 0 { self.titlebar.stops() } else { &[] };
+        let empty = self.empty_card().map(|(_, buttons)| buttons.map(|(button, _)| button));
         title
             .iter()
             .map(|hit| FocusStop::Title(*hit))
             .chain(self.sidebar.stops(&self.model).map(FocusStop::Row))
+            .chain(empty.into_iter().flatten().map(FocusStop::Empty))
     }
 
     fn step(&mut self, step: Step) {
@@ -120,6 +159,7 @@ impl WindowView {
         match self.focus {
             Some(FocusStop::Title(hit)) => self.titlebar.activate(hit, out),
             Some(FocusStop::Row(row)) => self.sidebar.click(&self.model, row, out),
+            Some(FocusStop::Empty(button)) => self.empty_activate(button, out),
             None => {}
         }
     }

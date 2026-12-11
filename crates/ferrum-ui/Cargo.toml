@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 ferrum-config = { workspace = true }
+ferrum-project = { workspace = true }
 ferrum-proto = { workspace = true }
 ferrum-render = { workspace = true }
 thiserror = { workspace = true }
@@ -26,4 +27,8 @@ ferrum-testkit = { workspace = true }
 # `dhat` counts every thread: run on the main thread (ferrum-testkit `single_test`).
 [[test]]
 name = "alloc_frame"
+harness = false
+
+[[test]]
+name = "alloc_sidebar"
 harness = false

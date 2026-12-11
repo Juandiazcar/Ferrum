@@ -57,6 +57,11 @@ pub struct UiText {
 }
 
 impl UiText {
+    /// What the metrics were computed for (changes when they are recomputed).
+    pub(crate) fn key(&self) -> Option<(u32, u64)> {
+        self.key
+    }
+
     /// Recomputes the metrics when the scale or the fonts changed.
     ///
     /// # Errors

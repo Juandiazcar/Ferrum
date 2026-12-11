@@ -1,9 +1,12 @@
 //! The window's widgets (`docs/02` §7): titlebar, sidebar and status bar, plus what they share:
 //! pointer buttons, clicks and the damage history of a chrome region.
 
+pub mod empty;
+pub mod form;
 pub mod sidebar;
 pub mod status_bar;
 pub mod titlebar;
+pub mod tooltip;
 
 use std::time::Instant;
 

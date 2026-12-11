@@ -5,11 +5,15 @@
 //! paste shortcut asks the caller for the clipboard ([`TextOutcome::PasteRequested`]), which
 //! hands it back through [`TextInput::paste`].
 
+mod cap;
+
+pub use cap::Cap;
+
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use crate::layout::Platform;
 
 /// An IME composition in progress, shown at the cursor and not yet part of the text.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct Preedit {
     /// The composed text.
     pub text: String,
@@ -36,7 +40,7 @@ pub enum TextOutcome {
 }
 
 /// A one-line editable text.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct TextInput {
     text: String,
     /// Byte offset of the cursor (a character boundary).
@@ -46,15 +50,21 @@ pub struct TextInput {
     preedit: Option<Preedit>,
     /// The text and cursor before the last change.
     undo: Option<(String, usize)>,
-    /// Most characters the text may hold (the caller's validation cap).
-    max_chars: usize,
+    /// How much text it may hold (the caller's validation cap).
+    cap: Cap,
 }
 
 impl TextInput {
     /// An input holding `text`, the cursor at its end, at most `max_chars` characters.
     pub fn new(text: &str, max_chars: usize) -> Self {
-        let text: String = text.chars().filter(|ch| !ch.is_control()).take(max_chars).collect();
-        Self { cursor: text.len(), text, max_chars, ..Self::default() }
+        Self::with_cap(text, Cap::Chars(max_chars))
+    }
+
+    /// An input holding `text` (cut to `cap`), the cursor at its end.
+    pub fn with_cap(text: &str, cap: Cap) -> Self {
+        let clean: String = text.chars().filter(|ch| !ch.is_control()).collect();
+        let text = cap.fitting("", &clean).to_owned();
+        Self { cursor: text.len(), text, cap, ..Self::default() }
     }
 
     /// The text.
@@ -189,11 +199,13 @@ impl TextInput {
     }
 
     fn insert(&mut self, text: &str) {
-        let room = self.max_chars.saturating_sub(self.text.chars().count());
-        let selected = self.selection().map_or(0, |(from, to)| {
-            self.text.get(from..to).map_or(0, |selected| selected.chars().count())
-        });
-        let allowed: String = text.chars().take(room.saturating_add(selected)).collect();
+        let (from, to) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let kept = format!(
+            "{}{}",
+            self.text.get(..from).unwrap_or_default(),
+            self.text.get(to..).unwrap_or_default()
+        );
+        let allowed = self.cap.fitting(&kept, text).to_owned();
         self.replace_selection(&allowed);
     }
 

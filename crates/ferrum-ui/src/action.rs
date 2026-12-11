@@ -5,9 +5,12 @@
 //! name (the key of `keybindings.toml`), a title for the command palette, and a default chord
 //! per platform family ([`COMMANDS`], `FR-UI-014`).
 
-use ferrum_proto::{SessionId, Viewport};
+use std::time::Duration;
+
+use ferrum_proto::{ProjectId, SessionId, Viewport};
 use ferrum_render::Rect;
 
+use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit};
 use crate::geometry::Point;
 use crate::layout::ResizeEdge;
 use crate::strings;
@@ -97,6 +100,13 @@ pub enum Command {
     CloseWindow,
     /// Give the keyboard to the chrome (titlebar controls and sidebar rows, `docs/09` §10).
     FocusChrome,
+    /// Open the menu of the focused project, else of the one shown (`docs/09` §2 header menu).
+    ProjectMenu,
+    /// Move the focused project or session one place up or down (`FR-UI-003` by keyboard,
+    /// `FR-UI-014`).
+    MoveItem(Direction),
+    /// Move the focused session to the end of the previous (`Left`) or next (`Right`) project.
+    MoveToProject(Direction),
     /// Stop a daemon that refused this UI's protocol version and start a new one (`docs/02` §4).
     RestartDaemon,
 }
@@ -130,7 +140,11 @@ const fn info(
 /// `docs/09` §6–7). When two defaults collide, the entry listed first wins (PROVISIONAL, open
 /// questions in `docs/14`). The window commands have no default chord of their own: the window
 /// menu offers them. `docs/09` §7 lists no chord for `focus_chrome`; its default
-/// (`Ctrl+Shift+F6`, `Cmd+F6`) is PROVISIONAL, an open question in `docs/14`.
+/// (`Ctrl+Shift+F6`, `Cmd+F6`) is PROVISIONAL, an open question in `docs/14`. Nor for the
+/// keyboard forms of the sidebar's menu and drags (`FR-UI-014`: every UI action has a
+/// shortcut): `project_menu` (`Shift+F10`, the platforms' context-menu chord), `move_item_*` and
+/// `move_to_*_project` (`Alt+Shift+arrow`, `Cmd+Opt+Shift+arrow`) are PROVISIONAL too
+/// (`PROGRESS.md`).
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
@@ -242,6 +256,31 @@ pub const COMMANDS: &[CommandInfo] = &[
     info(Command::MaximizeWindow, "maximize_window", strings::MAXIMIZE_WINDOW, ("", "")),
     info(Command::CloseWindow, "close_window", strings::CLOSE_WINDOW, ("", "")),
     info(Command::FocusChrome, "focus_chrome", strings::FOCUS_CHROME, ("Ctrl+Shift+F6", "Cmd+F6")),
+    info(Command::ProjectMenu, "project_menu", strings::PROJECT_MENU, ("Shift+F10", "Shift+F10")),
+    info(
+        Command::MoveItem(Direction::Up),
+        "move_item_up",
+        strings::MOVE_ITEM_UP,
+        ("Alt+Shift+Up", "Cmd+Opt+Shift+Up"),
+    ),
+    info(
+        Command::MoveItem(Direction::Down),
+        "move_item_down",
+        strings::MOVE_ITEM_DOWN,
+        ("Alt+Shift+Down", "Cmd+Opt+Shift+Down"),
+    ),
+    info(
+        Command::MoveToProject(Direction::Left),
+        "move_to_previous_project",
+        strings::MOVE_TO_PREVIOUS_PROJECT,
+        ("Alt+Shift+Left", "Cmd+Opt+Shift+Left"),
+    ),
+    info(
+        Command::MoveToProject(Direction::Right),
+        "move_to_next_project",
+        strings::MOVE_TO_NEXT_PROJECT,
+        ("Alt+Shift+Right", "Cmd+Opt+Shift+Right"),
+    ),
     info(Command::RestartDaemon, "restart_daemon", strings::RESTART_DAEMON, ("", "")),
 ];
 
@@ -317,4 +356,45 @@ pub enum Action {
     SidebarResized(u32),
     /// Something changed on screen: request a frame.
     Redraw,
+    /// Rename a session (`FR-UI-002`); empty: the default name again.
+    RenameSession {
+        /// The session.
+        session: SessionId,
+        /// The name.
+        name: String,
+    },
+    /// Close a session (`docs/09` §2: middle-click).
+    CloseSession(SessionId),
+    /// Move a session to `index` in `project`'s sessions (`FR-UI-003`).
+    MoveSession {
+        /// The session.
+        session: SessionId,
+        /// The destination project.
+        project: ProjectId,
+        /// Position there.
+        index: u32,
+    },
+    /// Move a project to `index` in the sidebar (`FR-UI-003`).
+    ReorderProject {
+        /// The project.
+        project: ProjectId,
+        /// New position.
+        index: u32,
+    },
+    /// Change a project.
+    EditProject(ProjectId, ProjectEdit),
+    /// Create a project and open it (`FR-PROJ-002`, `docs/09` §3).
+    CreateProject(ProjectDraft),
+    /// A quick terminal in the synthetic *Scratch* project (`docs/09` §2 empty states).
+    QuickTerminal,
+    /// Open the native folder picker (ADR 0025: a helper process).
+    PickFolders(PickPurpose),
+    /// Check what these paths name and read their branches; the answers come back through
+    /// [`WindowView::paths_inspected`](crate::WindowView::paths_inspected).
+    InspectPaths(Vec<std::path::PathBuf>),
+    /// Show a session in a new split (quick switch `Ctrl/Cmd+Enter`, `docs/09` §6).
+    OpenInSplit(SessionId),
+    /// Wake the window after `Duration` (the sidebar tooltip's delay): call
+    /// [`WindowView::timer`](crate::WindowView::timer) then. A newer request replaces it.
+    StartTimer(Duration),
 }

@@ -89,19 +89,31 @@ impl WindowView {
             UiEvent::Wheel(delta) => self.wheel(delta, out),
             UiEvent::Key(key) => self.key(&key, out),
             UiEvent::Modifiers(modifiers) => self.modifiers = modifiers,
-            UiEvent::Preedit(text) => {
-                self.terminal.set_preedit(text);
-                out.push(Action::Redraw);
-            }
-            UiEvent::Commit(text) => {
-                out.extend(self.terminal.commit(text));
-                out.push(Action::Redraw);
-            }
+            UiEvent::Preedit(text) => self.preedit(text, out),
+            UiEvent::Commit(text) => self.commit(text, out),
             UiEvent::Focus(focus) => {
                 out.extend(self.terminal.set_focus(focus));
                 out.push(Action::Redraw);
             }
         }
+    }
+
+    /// The IME's composition goes to the overlay's or the rename's input, else the terminal.
+    fn preedit(&mut self, text: &str, out: &mut Vec<Action>) {
+        match self.ime_input() {
+            Some(input) => input.set_preedit(text, None),
+            None => self.terminal.set_preedit(text),
+        }
+        out.push(Action::Redraw);
+    }
+
+    /// The IME's text goes where its composition went.
+    fn commit(&mut self, text: &str, out: &mut Vec<Action>) {
+        match self.ime_input() {
+            Some(input) => input.commit(text),
+            None => out.extend(self.terminal.commit(text)),
+        }
+        out.push(Action::Redraw);
     }
 
     fn search_text_width(&self) -> u32 {
@@ -110,6 +122,9 @@ impl WindowView {
 
     fn pointer_moved(&mut self, point: Point, out: &mut Vec<Action>) {
         self.pointer = Some(point);
+        if self.overlay_hover(point, out) || self.sidebar_dragged(point, out) {
+            return;
+        }
         if self.capture == Some(Capture::Terminal) {
             self.terminal.mouse(MouseAction::Motion(None), point, self.modifiers, out);
             return;
@@ -130,9 +145,14 @@ impl WindowView {
         let title =
             self.titlebar.hit(layout.titlebar, self.spec.scale, self.search_text_width(), point);
         let row = self.sidebar.hit(&self.model, layout.sidebar, self.row_height(), point);
+        let hovered = self.sidebar.hovered() != row;
         if self.titlebar.hover(title, out) | self.sidebar.hover(row, out) {
             out.push(Action::Redraw);
         }
+        if hovered {
+            self.hover_tooltip(row, out);
+        }
+        self.hover_empty(point, out);
         if point.is_in(layout.terminal) {
             out.push(Action::SetCursor(CursorIcon::Text));
             self.terminal.mouse(MouseAction::Motion(None), point, self.modifiers, out);
@@ -142,6 +162,9 @@ impl WindowView {
     fn pressed(&mut self, click: Click, out: &mut Vec<Action>) {
         self.pointer_took_over(out);
         let point = click.point;
+        if self.pressed_over(click, out) {
+            return;
+        }
         if click.button == PointerButton::Left
             && let Some(edge) = layout::resize_edge(&self.spec, point)
         {
@@ -169,13 +192,11 @@ impl WindowView {
             self.titlebar.press(hit, click, self.settings.double_click, out);
             return;
         }
-        if click.button == PointerButton::Left
-            && let Some(row) =
-                self.sidebar.hit(&self.model, layout.sidebar, self.row_height(), point)
-        {
-            self.capture = Some(Capture::Sidebar);
-            self.sidebar.press(row);
-            out.push(Action::Redraw);
+        if click.button == PointerButton::Left && self.empty_press(point, out) {
+            return;
+        }
+        if let Some(row) = self.sidebar.hit(&self.model, layout.sidebar, self.row_height(), point) {
+            self.sidebar_pressed(row, click, out);
             return;
         }
         if point.is_in(layout.terminal) {
@@ -186,6 +207,7 @@ impl WindowView {
     }
 
     fn released(&mut self, click: Click, out: &mut Vec<Action>) {
+        self.overlay_release(out);
         match self.capture.take() {
             Some(Capture::Terminal) => {
                 let button = mouse_button(click.button);
@@ -198,12 +220,7 @@ impl WindowView {
                 self.titlebar.release(hit, out);
                 out.push(Action::Redraw);
             }
-            Some(Capture::Sidebar) => {
-                let (area, height) = (self.layout.sidebar, self.row_height());
-                let row = self.sidebar.hit(&self.model, area, height, click.point);
-                self.sidebar.release(&self.model, row, out);
-                out.push(Action::Redraw);
-            }
+            Some(Capture::Sidebar) => self.sidebar_released(click, out),
             Some(Capture::SidebarGrip) => {
                 out.push(Action::SidebarResized(self.settings.sidebar_width));
             }
@@ -211,7 +228,7 @@ impl WindowView {
         }
     }
 
-    fn row_height(&self) -> u32 {
+    pub(super) fn row_height(&self) -> u32 {
         row_height(self.settings.density, &self.settings.chrome, self.spec.scale)
     }
 
@@ -227,6 +244,22 @@ impl WindowView {
     }
 
     fn wheel(&mut self, delta: WheelDelta, out: &mut Vec<Action>) {
+        if let Some(point) = self.pointer {
+            // A notch scrolls a dialog by one row; pixels are taken as they come.
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "`as` saturates; a wheel turn is small"
+            )]
+            let pixels = match delta {
+                WheelDelta::Lines(notches) => {
+                    (-f64::from(notches) * f64::from(self.row_height())) as i32
+                }
+                WheelDelta::Pixels(pixels) => (-pixels) as i32,
+            };
+            if self.overlay_wheel(pixels, point, out) {
+                return;
+            }
+        }
         let Some(point) = self.pointer.filter(|point| point.is_in(self.layout.terminal)) else {
             return;
         };
@@ -251,12 +284,16 @@ impl WindowView {
     }
 
     fn key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
+        if self.overlay_key(event, out) || self.rename_key(event, out) {
+            return;
+        }
         let command = self.keymap.lookup(event);
         if self.pass_through == PassThrough::On && command != Some(Command::PassThrough) {
             self.terminal.key(event, out);
             return;
         }
         match command {
+            Some(command) if self.sidebar_command(command, out) => {}
             Some(Command::PassThrough) => {
                 self.pass_through = match self.pass_through {
                     PassThrough::On => PassThrough::Off,

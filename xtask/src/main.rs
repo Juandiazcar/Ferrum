@@ -1,16 +1,18 @@
 //! `cargo xtask`: repository automation (docs/04 §1, docs/05 §3).
 //!
-//! `memcheck --daemon-only` measures the daemon (WP-06); the full `memcheck` and `soak` need later
-//! work packages and are stubs: they print what is missing and exit non-zero, never fake numbers.
+//! `memcheck --daemon-only` measures the daemon (WP-06); `memcheck`, `latency` and `soak` run the
+//! release `ferrum` and `ferrumd` together (WP-08).
 
 mod bench;
 mod check;
 mod deps;
 mod flood;
 mod import_refs;
+mod latency;
 mod memcheck;
 mod out;
 mod setup;
+mod soak;
 mod tools;
 mod worktree;
 
@@ -61,8 +63,8 @@ enum Command {
         #[arg(long, value_name = "DIR", default_value = "fixtures/vt/alacritty")]
         to: PathBuf,
     },
-    /// Reference-scenario memory measurement: `--daemon-only` measures `ferrumd` (WP-06); the
-    /// full scenario with the UI arrives with WP-08.
+    /// Reference-scenario memory measurement: `--daemon-only` measures `ferrumd` (WP-06);
+    /// without it, `ferrum` and `ferrumd` together (WP-08).
     Memcheck {
         /// Measure the daemon alone against its allowance (`docs/03` §2).
         #[arg(long)]
@@ -75,24 +77,28 @@ enum Command {
         #[arg(long, value_name = "REV")]
         against: Option<String>,
     },
-    /// Long-running leak check (not implemented yet).
-    Soak(StubArgs),
+    /// Keystroke-to-frame-ready latency (`AC-PERF-01`) of release `ferrum` and `ferrumd`, and
+    /// with `--against` the comparison with an earlier revision on this machine (`docs/08` §8).
+    Latency {
+        /// Also measure this git revision and compare (CI).
+        #[arg(long, value_name = "REV")]
+        against: Option<String>,
+    },
+    /// Long-running leak check (`AC-MEM-05`).
+    Soak {
+        /// Minutes to run (`docs/03` §6: 60).
+        #[arg(long, default_value_t = soak::DEFAULT_MINUTES)]
+        minutes: u64,
+    },
 }
 
-/// Flags the real commands will take later (`--quick`, `--ci`, ...); ignored by the stubs.
-#[derive(clap::Args)]
-struct StubArgs {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-    _args: Vec<String>,
-}
-
-/// Exit code of stub commands: distinct from 1 (a failed check) so logs are unambiguous.
-const EXIT_NOT_IMPLEMENTED: u8 = 2;
-
-fn not_implemented(command: &str, work_package: &str, reason: &str) -> ExitCode {
-    out::error(&format!("xtask {command}: not implemented until {work_package} ({reason})."));
-    out::error("No measurement was taken and none is reported.");
-    ExitCode::from(EXIT_NOT_IMPLEMENTED)
+/// Whether a measurement runs the UI too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ui {
+    /// `ferrum` and `ferrumd`.
+    With,
+    /// `ferrumd` alone.
+    Without,
 }
 
 fn main() -> ExitCode {
@@ -111,14 +117,14 @@ fn main() -> ExitCode {
                 (false, None) => bench::Mode::Compare,
             },
         ),
-        Command::Memcheck { daemon_only: true } => memcheck::run_daemon_only(),
-        Command::Memcheck { daemon_only: false } => {
-            return not_implemented("memcheck", "WP-08", "no UI to measure yet; use --daemon-only");
-        }
+        Command::Memcheck { daemon_only } => memcheck::run(if daemon_only {
+            memcheck::Scope::DaemonOnly
+        } else {
+            memcheck::Scope::Full
+        }),
         Command::Flood { against } => flood::run(against.as_deref()),
-        Command::Soak(_) => {
-            return not_implemented("soak", "WP-08", "no daemon or UI to soak yet");
-        }
+        Command::Latency { against } => latency::run(against.as_deref()),
+        Command::Soak { minutes } => soak::run(minutes),
     };
     match result {
         Ok(true) => ExitCode::SUCCESS,

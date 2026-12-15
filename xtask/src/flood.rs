@@ -103,13 +103,7 @@ fn verdict(rev: &str, ratios: &mut [f64]) -> bool {
         ));
         return false;
     }
-    ratios.sort_by(f64::total_cmp);
-    let middle = ratios.len() / 2;
-    let median = match (ratios.get(middle), middle.checked_sub(1).and_then(|i| ratios.get(i))) {
-        (Some(&high), Some(&low)) if ratios.len().is_multiple_of(2) => f64::midpoint(low, high),
-        (Some(&value), _) => value,
-        _ => f64::INFINITY,
-    };
+    let median = median(ratios);
     let percent = (MAX_SLOWDOWN - 1.0) * 100.0;
     out::info(&format!(
         "flood: median p50 ratio this commit / {rev}: {median:.3} over {} pairs",
@@ -120,6 +114,17 @@ fn verdict(rev: &str, ratios: &mut [f64]) -> bool {
         return false;
     }
     true
+}
+
+/// The median of `values` (sorted in place); infinite when there are none.
+pub(crate) fn median(values: &mut [f64]) -> f64 {
+    values.sort_by(f64::total_cmp);
+    let middle = values.len() / 2;
+    match (values.get(middle), middle.checked_sub(1).and_then(|i| values.get(i))) {
+        (Some(&high), Some(&low)) if values.len().is_multiple_of(2) => f64::midpoint(low, high),
+        (Some(&value), _) => value,
+        _ => f64::INFINITY,
+    }
 }
 
 /// Builds the release `ferrumd` of the workspace `manifest`; `None` when it has none.

@@ -7,7 +7,8 @@
 //! that names them). Logs go to the state directory, never to the terminal (`docs/05` §8), and
 //! carry no path, content or environment value (`docs/10` §4): errors are logged by their fixed
 //! text and kind only. It takes no arguments; the `FERRUM_*_DIR` variables move its directories
-//! (`docs/11` §1).
+//! (`docs/11` §1), and only the latency test sets [`ECHO_PTY_VAR`], which puts every session on
+//! the fake PTY echo of that measurement (`docs/03` §4).
 
 #![forbid(unsafe_code)]
 
@@ -18,11 +19,13 @@ use std::time::SystemTime;
 
 use anyhow::Context as _;
 use ferrum_config::{SETTINGS_FILE, Settings};
+use ferrum_daemon::echo_pty::{ECHO_PTY_VAR, EchoBackend};
 use ferrum_daemon::logging::RotatingFile;
 use ferrum_daemon::{Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
 use ferrum_platform::instance::{self, InstanceLock, LockError};
 use ferrum_platform::memory::SystemMemory;
 use ferrum_platform::{Dirs, ipc};
+use ferrum_pty::PtyBackend;
 use ferrum_scrollback::{FileSpill, SpillStore};
 
 /// Prefix and extension of spill files in the run directory.
@@ -67,7 +70,7 @@ fn run() -> anyhow::Result<()> {
     let spill = RunDirSpill { dir: dirs.runtime.clone(), cap: config.spill_cap_bytes() };
     spill.remove_leftovers();
     let ports = Ports {
-        pty: ferrum_pty::native_backend(),
+        pty: pty_backend(),
         exits: ferrum_pty::native_exit_watch().context("the exit watcher could not start")?,
         listener,
         spill: Box::new(spill),
@@ -77,6 +80,14 @@ fn run() -> anyhow::Result<()> {
     let result = Daemon::new(config, ports).context("the daemon could not start")?.run();
     remove_run_files(&dirs);
     result.context("the event loop failed")
+}
+
+/// The OS backend; the fake PTY echo when the latency test asks for it (read once, here).
+fn pty_backend() -> Box<dyn PtyBackend> {
+    if std::env::var_os(ECHO_PTY_VAR).is_some() {
+        return Box::new(EchoBackend);
+    }
+    ferrum_pty::native_backend()
 }
 
 /// Spill files in the owner-only run directory (`docs/03` §3 rule 11, `docs/10` §3 item 11).

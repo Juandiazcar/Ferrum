@@ -16,6 +16,7 @@
 //! Platform behavior arrives through [`Ports`]: the PTY backend and exit watcher of `ferrum-pty`,
 //! the IPC endpoint and memory release of `ferrum-platform`, the spill stores and a [`Clock`],
 //! all as traits; the real implementations are wired only in `src/main.rs` (ADR 0023).
+//! [`echo_pty`] is the fake PTY echo of the latency measurement (`docs/03` §4).
 //!
 //! Allowed internal dependencies: ferrum-vt, ferrum-scrollback, ferrum-proto, ferrum-config, ferrum-project, ferrum-pty, ferrum-platform (traits only in the library; real implementations are wired only in `src/main.rs`, ADR 0023).
 //! Must never depend on: ferrum-ui, ferrum-render, ferrum-app, winit.
@@ -27,6 +28,7 @@ mod client;
 mod clock;
 mod config;
 pub mod cwd;
+pub mod echo_pty;
 mod encode;
 mod error;
 pub mod frame;

@@ -2,7 +2,7 @@
 # (docs/06 §6, docs/08 §2, ADR 0022: lands with WP-01). Actions are pinned by commit SHA with the
 # release in a comment, as in ci.yml. The nightly toolchain is used in the jobs that need it only
 # (docs/07 §4); every other job uses the toolchain pinned in rust-toolchain.toml. The soak job
-# arrives with WP-08 (ADR 0022).
+# arrived with WP-08 (ADR 0022).
 name: nightly
 
 on:
@@ -169,3 +169,18 @@ jobs:
         with:
           tool: cargo-audit
       - run: cargo audit
+
+  soak:
+    # AC-MEM-05 (docs/03 §6): ferrum and ferrumd for 60 minutes under random output, resizes and
+    # attach/detach; combined growth at most 1 MB/h after the warm-up. Linux under Xvfb (ADR 0022).
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: X server and the libraries winit loads
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+      - run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask soak --minutes 60

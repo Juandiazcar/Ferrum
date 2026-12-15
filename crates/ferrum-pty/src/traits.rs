@@ -4,7 +4,7 @@
 //! Every implementation (Unix, `ConPTY`, the fake in `ferrum-testkit`) passes the same contract
 //! suite, `ferrum_testkit::pty_contract` (PT-01 to PT-25).
 
-use crate::{ExitSource, ExitStatus, PtyError, PtySize, Readiness, SpawnSpec};
+use crate::{ExitSource, ExitStatus, PtyError, PtySize, Readiness, ResizeOutput, SpawnSpec};
 
 /// Starts children in new pseudo terminals.
 pub trait PtyBackend: Send + Sync {
@@ -112,6 +112,11 @@ pub trait PtyResize: Send + Sync {
 
     /// The size set last.
     fn size(&self) -> PtySize;
+
+    /// What the PTY writes on its own after each [`resize`](Self::resize).
+    fn output_after_resize(&self) -> ResizeOutput {
+        ResizeOutput::Nothing
+    }
 }
 
 /// Lifecycle of the child.

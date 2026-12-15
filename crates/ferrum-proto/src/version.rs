@@ -18,8 +18,12 @@ pub struct ProtocolVersion {
 
 /// The version this build speaks: 1.0 was the first protocol; 1.1 adds `SearchResults`,
 /// `FileSetAside`, the failed session state (`SessionEvent::Failed`, `SessionStatus::Failed`) and
-/// `SessionEvent::SpillDisabled`.
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 1 };
+/// `SessionEvent::SpillDisabled`; 1.2 adds `HistoryWindow` (history rows of a scroll position
+/// addressed with `u32` and the history's length, so scrollback past 65 535 lines can be shown).
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
+
+/// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
+pub const HISTORY_WINDOW_MINOR: u16 = 2;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

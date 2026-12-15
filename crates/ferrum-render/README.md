@@ -16,7 +16,9 @@
   of `assets/fonts`, or `Family::System(name)`) plus the system color emoji fonts
   (`docs/07` §5). `Fonts::cell_metrics(&FontSpec)` gives the `CellMetrics` grid.
 - `font::SystemFonts::scan()`: discovers the installed fonts with `fontdb` (no fontconfig,
-  `docs/11` §2). It reads every font file, so the caller runs it off the UI thread.
+  `docs/11` §2). It reads every font file, so the caller runs it off the UI thread, and only when
+  needed: `Glyphs::wants_system_fonts` turns true once a character the fonts lack was drawn
+  without system fonts to search (`docs/07` §5, fonts scanned lazily).
   `SystemFonts::scan_dir(path)` scans one folder instead (the tests use it with the fixture
   fonts of `fixtures/fonts/`, never the runner's own fonts).
 - `font::FontSpec`: logical size, scale factor (HiDPI, fractional included), line height and

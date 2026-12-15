@@ -129,6 +129,7 @@ impl Daemon {
         .map_err(DaemonError::Worker)?;
         let projects = Projects::load(&config.data_dir).map_err(DaemonError::Projects)?;
         let set_aside = set_aside_messages(&projects);
+        let encoder = FrameEncoder::new(default_cursor(&config.settings));
         let mut daemon = Self {
             poll,
             waker,
@@ -144,7 +145,7 @@ impl Daemon {
             backlog: Backlog::default(),
             bus: EventBus::default(),
             read_buf: vec![0; READ_CHUNK_BYTES],
-            encoder: FrameEncoder::default(),
+            encoder,
             scratch_ids: Vec::new(),
             scratch_clients: Vec::new(),
             outbox_total: Arc::new(AtomicUsize::new(0)),
@@ -345,4 +346,22 @@ fn session_token(id: SessionId) -> Token {
 /// The token of a client connection.
 fn client_token(id: u64) -> Token {
     Token(CLIENT_BIT | usize::try_from(id).unwrap_or(0))
+}
+
+/// The cursor style of the user's settings, for programs that set none (`docs/09` §8).
+fn default_cursor(settings: &ferrum_config::Settings) -> crate::frame::DefaultCursor {
+    use ferrum_config::CursorStyle;
+    use ferrum_proto::CursorShape;
+    let appearance = &settings.appearance;
+    let shape = match appearance.cursor_style {
+        CursorStyle::Underline => CursorShape::Underline,
+        CursorStyle::Bar => CursorShape::Bar,
+        _ => CursorShape::Block,
+    };
+    let blink = if appearance.cursor_blink {
+        crate::frame::Blink::Blinking
+    } else {
+        crate::frame::Blink::Steady
+    };
+    crate::frame::DefaultCursor { shape, blink }
 }

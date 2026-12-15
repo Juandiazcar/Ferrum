@@ -240,3 +240,16 @@ fn a_synthesized_glyph_spans_every_cell_of_a_wide_cell() {
     assert!(line[..two].iter().all(|&pixel| pixel == WHITE.pixel()), "both cells");
     assert!(line[two..].iter().all(|&pixel| pixel == 0), "and no further");
 }
+
+#[test]
+fn a_character_the_embedded_font_lacks_asks_for_the_system_fonts() {
+    let (mut embedded, metrics) = glyphs(None);
+    draw(&mut embedded, metrics, "Aé─", TextStyle::REGULAR);
+    assert!(!embedded.wants_system_fonts(), "the subset and the synthesized glyphs need no scan");
+    draw(&mut embedded, metrics, "Ж", TextStyle::REGULAR);
+    assert!(embedded.wants_system_fonts());
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/fonts");
+    let (mut scanned, metrics) = glyphs(Some(SystemFonts::scan_dir(&fixture)));
+    draw(&mut scanned, metrics, "Ж", TextStyle::REGULAR);
+    assert!(!scanned.wants_system_fonts(), "with system fonts there is nothing more to scan");
+}

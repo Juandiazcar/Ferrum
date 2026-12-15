@@ -5,12 +5,16 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ferrum_proto::{ClientMessage, DaemonMessage, List, SearchOptions, SessionId, Text, Viewport};
+use ferrum_proto::{
+    ClientMessage, DaemonMessage, HISTORY_WINDOW_MINOR, List, SearchOptions, SessionId, Text,
+    Viewport,
+};
 use ferrum_vt::Size;
 
 use super::Daemon;
 use super::state::MINOR_WITH_FAILED;
 use crate::client::Phase;
+use crate::frame::HistoryReply;
 use crate::search::{Found, SearchInput};
 use crate::session::writer::InputRefused;
 use crate::view::View;
@@ -94,10 +98,13 @@ impl Daemon {
         }
     }
 
+    /// The rows above history row `offset` for one screen, as `HistoryWindow` for clients at
+    /// protocol 1.2 and later (answered even past the end) and as `Rows` before.
     fn scroll(&mut self, client: u64, id: SessionId, offset: u32) {
-        let Some(view) = self.clients.get_mut(&client).and_then(|c| c.views.get_mut(&id)) else {
-            return;
-        };
+        let Some(c) = self.clients.get_mut(&client) else { return };
+        let window = c.version().is_some_and(|version| version.minor >= HISTORY_WINDOW_MINOR);
+        let Some(view) = c.views.get_mut(&id) else { return };
+        view.history_form = if window { HistoryReply::Window } else { HistoryReply::Rows };
         let rows =
             self.sessions.get(&id).and_then(|s| s.term.as_deref()).map_or(0, |t| t.grid().lines());
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);

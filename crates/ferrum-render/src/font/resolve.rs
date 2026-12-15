@@ -141,7 +141,13 @@ impl Fonts {
             let face_synth = if face == primary { Some(synth) } else { None };
             self.probe(face, key, face_synth)
         });
-        found.or_else(|| self.search_system(key))
+        let found = found.or_else(|| self.search_system(key));
+        if found.is_none() && self.system.is_none() {
+            // Fonts are scanned lazily (`docs/07` §5): the caller scans them now that a character
+            // needs them.
+            self.wants_system = true;
+        }
+        found
     }
 
     /// Tries, in scan order, the system faces whose coverage may hold the character. A face not

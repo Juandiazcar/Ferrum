@@ -17,3 +17,4 @@ ferrum-proto = { workspace = true }
 ferrum-render = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+unicode-width = { workspace = true }

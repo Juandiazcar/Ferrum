@@ -36,7 +36,7 @@ Goal: identical behavior everywhere (NFR-PORT-01). Differences below are the onl
 - **Keyboard**: Option-as-Alt setting (left/right/both/none) because Option composes characters by default; `Cmd` combos reserved for the app; `Ctrl` combos go to the terminal.
 - **Fullscreen**: native fullscreen via winit; safe-area/notch irrelevant for windowed mode.
 - **Fonts**: `fontdb` scans `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts`; emoji via Apple Color Emoji (sbix bitmaps, supported by swash).
-- **HiDPI**: Retina scale 2×; framebuffer cost per `docs/03` §5. Use the layer-backed softbuffer path and test memory with `vmmap`/`footprint`.
+- **HiDPI**: Retina scale 2×; framebuffer cost per `docs/03` §5. The window is an `IOSurface`-backed `CALayer` (`ferrum-platform`, ADR 0029) with up to 3 surfaces; a surface the compositor still reads is not painted, and the frame is retried one display interval later. Test memory with `vmmap`/`footprint`.
 - **Memory metric**: `proc_pid_rusage` → `ri_phys_footprint`.
 - **PTY**: BSD `openpty`; login shells started with `-l` argv[0] convention when the profile says "login shell".
 - **Signing (decided: no Apple Developer account yet)**: builds are **ad-hoc signed** (required for arm64 binaries to run; the Rust toolchain/linker applies it) but **not Developer-ID signed or notarized**. Gatekeeper will block the first launch of a downloaded `.dmg`; install docs show the two overrides (right-click → Open, or `xattr -d com.apple.quarantine /Applications/Ferrum.app`). Homebrew cask is the recommended install path. The release pipeline contains the notarization steps behind a flag that turns on when an Apple Developer ID and `notarytool` credentials are supplied (WP-18 documents the exact secrets). Entitlements stay minimal (no JIT, no network server).
@@ -82,6 +82,7 @@ A custom titlebar costs no meaningful memory (it is a few widgets). It is an are
 | PTY | Unix PTY | Unix PTY | ConPTY |
 | Daemon I/O | single-thread `mio` | single-thread `mio` | single-thread `mio` + one overlapped-I/O thread for all ConPTY sessions (Q-31) |
 | Memory metric | PSS | phys_footprint | Private Working Set |
+| Window surface | `softbuffer` | `IOSurface`-backed `CALayer` (`ferrum-platform`, ADR 0029) | `softbuffer` |
 | Menus | none | native app menu | none |
 | Decorations | server/client side | native | native |
 | Folders dropped on the window (`FR-PROJ-002`) | X11: received; Wayland: not received until `winit` delivers them (`docs/14` Q-46, maintainer decision 2026-12-11, delegated to the lead) | received | received |

@@ -70,12 +70,12 @@ The **only** allowed internal dependency edges (an edge not listed is forbidden)
 | `ferrum-config` | — | foundation; settings model + persistence helpers take paths as arguments |
 | `ferrum-project` | `config` (types only, if needed) | project model + `.git/HEAD` reader |
 | `ferrum-pty` | — | defines `PtyBackend` traits **and** hosts the OS implementations behind `cfg`; consumers use only the traits |
-| `ferrum-platform` | — | clipboard, dirs, single-instance, memory metric; exposes traits for consumers that need injection |
+| `ferrum-platform` | — | clipboard, dirs, single-instance, memory metric, the window presenter; exposes traits for consumers that need injection |
 | `ferrum-vt` | `scrollback` | pure terminal state machine |
 | `ferrum-render` | — | no windowing; writes into `&mut [u32]`; takes plain values (colors, metrics), not config types |
 | `ferrum-daemon` | `vt`, `scrollback`, `proto`, `config`, `project`, `pty`, `platform` | the library uses `pty`/`platform` only through traits; real implementations are wired only in the `ferrumd` bin (`src/main.rs`) (ADR 0023) |
 | `ferrum-ui` | `render`, `proto`, `config`, `project` | **never** `daemon`, `pty`, `winit` |
-| `ferrum-app` | everything (+ `winit`, `softbuffer`) | composition root for the `ferrum` binary |
+| `ferrum-app` | everything (+ `winit`) | composition root for the `ferrum` binary |
 | `ferrum-testkit` | any | only from `[dev-dependencies]` |
 
 Reading order from the bottom up: foundations (`scrollback`, `proto`, `config`, `pty`, `platform`, `render`) → core (`vt`, `project`) → engines (`daemon`, `ui`) → composition roots (`ferrum-app`, `ferrumd` main). No cycles. Pure crates (`vt`, `scrollback`, `proto`, `config`, `project`, `ui`, `render`) never import platform code, and every OS-specific line lives in `pty` or `platform`.

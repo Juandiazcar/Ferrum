@@ -2,6 +2,48 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## Memory work item (Q-38, Q-47, Q-48, Q-42; stacked PRs #144 → #145 → #146 and this record)
+
+Done: the window presenter behind `ferrum-platform`'s `WindowPresenter` trait (`present`, ADR
+0029, Q-49): `softbuffer` on Linux and Windows (moved from `ferrum-app`), and on macOS an opaque
+`CALayer` over the window's view showing an `IOSurface` the renderer paints in place, with buffer
+ages (damage-limited repaint on macOS too). A surface the compositor still reads is never painted:
+up to 3 surfaces, the third only while both others are in use, the ones not shown purgeable; with
+all in use the frame waits one display interval (the event loop's deadline, only while a frame
+waits, `ferrum-app` `paint/retry.rs`). The text path's per-size state is bounded by a `dhat` test
+(`ferrum-render` `tests/text_size_memory.rs`, Q-47). The ConPTY resize repaint is reconciled
+with the history (`ferrum-vt` `repaint.rs`, `PtyResize::output_after_resize`, Q-48), including a
+program that keeps the cursor hidden.
+
+Measured (release builds). Every run is listed with its conditions; the M2 is the maintainer's
+Mac (Apple M2, macOS 27.0.1), `phys_footprint`, UI + daemon, 1-minute load from `uptime`:
+
+| Measurement | Runs |
+|---|---|
+| `AC-MEM-01` on the M2, head of the stack (up to 3 surfaces) | 36.87 (load 7.2), 41.62 (4.7), 36.91 (4.9), 41.39 (4.2), 36.39 MB (3.4), window visible at every sample; three more runs that also sampled idle wakeups: 41.37 (3.0), 36.13 (3.7), 40.49 MB (4.8); the verifier's runs: 41.72, 41.22, 36.67 MB |
+| Refused presents and deadlines during each of those fills | 3/1, 3/1, 3/1, 4/1, 2/1, 4/1, 3/2, 2/2 (refused / deadlines fired) |
+| Idle after the output stopped, M2 (`ps` CPU time over 10 s; `top -stats idlew`) | 0 CPU time in every run; idle wakeups 0 in four 15 s intervals of one run, 2 in the single 30 s interval of two other runs; `4aff07f`: 0; the verifier: 0 in 30 s in three runs of the head and three of the base |
+| `AC-MEM-01` on the M2, the first presenter (2 surfaces, painting a surface still in use) | 39.6, 40.4, 37.9, 37.9, 38.7, 38.7 MB; 33.3 MB with the window covered at the sample and its surface released (not a reference-scenario result) |
+| `AC-MEM-01` on the M2, 2 surfaces waiting for a free one through redraw requests | 41.11 MB (load 5.5): 5 frames shown, 1 361 301 refused presents, 10.0 s of CPU in 10 s of idleness (the deadlock behind Q-49's addition); with 3 surfaces that way: 40.93 MB, 11 436 refused presents, 0 CPU at idle |
+| `AC-MEM-01` on the M2 at `4aff07f` | 55.6, 55.1, 56.6, 57.0, 60.4, 69.3 MB; 62.3 MB with the window hidden at the sample |
+| UI `footprint -v`, filled scenario, M2 | before: IOAccelerator 22–28 MB, CoreAnimation 5.3 MB, the frame `Vec` 5.2 MB; after: IOSurface 5.2 MB counted (a second one counted in some samples: 10.4 MB), IOAccelerator 3.0 MB, CoreAnimation 0.3 MB |
+| `AC-MEM-01` on the hosted macOS runner | the WP-08 stack: 48.1, 45.1, 42.9, 46.3, 50.7, 46.8, 52.7, 52.3, 51.5, 49.9, 48.6 MB (Q-38); this stack with the first presenter: 32.2 (#144, run 49623570425), 32.1 (#145, run 49623573326), 31.9 (#146, run 49623584777), 32.3 MB (this record, run 49665601963); #143 alone, still on `softbuffer`: 51.5 MB (run 49622733377) |
+| `AC-MEM-01` on the hosted Linux and Windows runners | before: Linux 21.8 MB PSS, Windows 17.5 MB Private Working Set (run 48703255844); this stack: Linux 21.6, 21.4, 21.8, 21.8 MB; Windows 17.5, 17.1, 17.4, 17.3 MB |
+| `NFR-PERF-01` on the M2, window visible (`cargo xtask latency --against 4aff07f`, 6 pairs of 300 keys) | head (load 4.5 → 3.3): p50 0.23–0.48 ms, p99 1.22, 1.22, 1.55, 1.58, 3.11, **10.20 ms**; `4aff07f`: p50 0.96–1.66 ms, p99 2.45–10.81 ms; pooled ratios p50 0.282, p99 0.345. The verifier (against `4a231b3`, 12 pairs): head p99 0.86–1.27 ms, base 2.99–15.55 ms. The first presenter: p50 0.48–0.58 ms, p99 1.17–5.37 ms against p50 1.43–2.36 ms, p99 12.7–22.5 ms |
+| `NFR-PERF-01` on the hosted macOS runner (informational, Q-42; the 2× ceiling gates) | the first presenter: #144 p99 2.5–16.5 ms, #145 2.4–20.0 ms, #146 1.6–2.6 ms; this record attempt 1: one run 21.7 ms, **over the 2× ceiling** (the base's run in the same job had a 511 ms key), passed on the rerun. Up to 3 surfaces: #144 run 49686854274 **failed the 2× ceiling** (pair 3: p99 43.955 ms, max 218.8 ms; base 6.7–7.9 ms); this record run 49688321401 passed (p99 2.7–13.6 ms, one run with max 107 ms; base 2.5–11.2 ms) |
+| Benches on the M2 (`cargo xtask bench --against 4aff07f`, 24 benches) | all within +10 %: `render_repaint/dense_200x60` 0.740 ms (+0.3 %, NFR-PERF-03), `vt_parse/ascii_8mib` −2.4 %, `vt_parse/ascii_8mib_no_history` +3.3 %, the rest within ±1.7 % |
+| Heap a new text size costs outside the glyph cache (64 sizes, two weights, `dhat`) | 19 KB (gate 64 KiB) |
+| Q-47 on the WP-09 tip with the first presenter (M2, UI) | title at its size 27.48, 27.56 MB; at body size 27.20, 27.82, 27.69 MB |
+| `views::a_resize_repaint_does_not_enter_the_history` on the Windows runner, repeated | before: 2 failures in 300 runs (LINE92 lost after 30 → 12 rows; run 49562162874); with the first reconciliation: 0 failures in 600 runs (run 49565345050); with this one (the repaint also ended by a cursor move or a row that is not its copy): 0 failures in 600 runs (run 49686012043) |
+
+Open items / not verified:
+- MV-08-10: the composited macOS window by eye (the agents' session cannot capture the screen).
+- `cargo xtask idle` (`AC-PERF-06`, `docs/08`) does not exist yet; idleness was measured with `ps`
+  and `top` as above.
+- The UI process base (Q-38: 4.5 MB by WP-17) is unchanged by this item: the M2's `UI-BASE` reads
+  14.5 MB (the first frame without its surface and the glyph cache).
+
+Next: WP-10 (Q-40's macOS chords).
 ## WP-09 Projects and sidebar (stacked PRs on WP-08: project → proto → daemon → config → ui → app → docs)
 
 Done: `ferrum-project` marks the synthetic *Scratch* project (`kind = "scratch"`), builds a

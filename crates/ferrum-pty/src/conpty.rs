@@ -30,7 +30,7 @@ use crate::program::{self, Search};
 use crate::windows_command::{self, Variable};
 use crate::{
     EnvOp, ExitSource, ExitStatus, PtyBackend, PtyChild, PtyError, PtyKiller, PtyResize,
-    PtySession, PtySize, SpawnSpec,
+    PtySession, PtySize, ResizeOutput, SpawnSpec,
 };
 use driver::Driver;
 use input::ConptyWriter;
@@ -158,6 +158,10 @@ impl PtyResize for ConptyResize {
 
     fn size(&self) -> PtySize {
         *lock(&self.size)
+    }
+
+    fn output_after_resize(&self) -> ResizeOutput {
+        ResizeOutput::VisibleRows
     }
 }
 

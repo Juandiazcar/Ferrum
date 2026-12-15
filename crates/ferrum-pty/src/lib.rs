@@ -43,7 +43,7 @@ pub use conpty::ConptyBackend;
 pub use env::{TERM, TERM_PROGRAM, session_env};
 pub use error::PtyError;
 pub use exit_watch::{ExitWatch, native_exit_watch};
-pub use spec::{EnvOp, ExitSource, ExitStatus, PtySize, Readiness, SpawnSpec};
+pub use spec::{EnvOp, ExitSource, ExitStatus, PtySize, Readiness, ResizeOutput, SpawnSpec};
 pub use traits::{
     Notify, PtyBackend, PtyChild, PtyKiller, PtyReader, PtyResize, PtySession, PtyWriter,
 };

@@ -52,6 +52,16 @@ pub enum ExitStatus {
     Killed,
 }
 
+/// What the PTY writes on its own after a resize.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ResizeOutput {
+    /// Nothing (Unix PTYs; the program may redraw after `SIGWINCH`).
+    Nothing,
+    /// A repaint of the visible rows, after every resize (`ConPTY`, `docs/11` §4 item 3).
+    VisibleRows,
+}
+
 /// How a caller learns that [`PtyReader::read`](crate::PtyReader::read) has data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]

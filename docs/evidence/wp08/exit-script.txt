@@ -1,0 +1,20 @@
+wait-text %
+type echo SHELL-OK $((6*7))
+key Enter
+wait-text SHELL-OK 42
+snapshot OUT/shell.bmp
+type vim -u NONE -N -c 'set showmode ruler' -c 'normal Ohello from vim' DEMO
+key Enter
+wait-text exit check
+snapshot OUT/vim.bmp
+type :q!
+key Enter
+wait-text DEMO
+type clear; /opt/homebrew/bin/htop -F fw8/bin
+key Enter
+wait-text Command
+wait-fonts
+snapshot OUT/htop.bmp
+type q
+ready OUT/ready
+quit

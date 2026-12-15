@@ -2,6 +2,68 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-08 `ferrum-ui` core + `ferrum-app` walking skeleton (stacked PRs #120 → #121 → #122 → #123 → #124 → #125 → #126 → #127)
+
+Done: `ferrum-ui` (pure, no window): logical/physical geometry and the window layout engine
+(titlebar 36/38 px or none, sidebar 160–420 px or the 48 px rail, terminal area, status bar, the
+1 px border and 6 px resize edges of a client-drawn window on Linux/Windows), Ferrum Dark (every
+ANSI color ≥ 4.5:1) and the values `docs/09` fixes as cited constants, the chrome sizes and tints
+the spec leaves open as `appearance.chrome` settings; the legacy xterm encoding (keypad Enter,
+F1–F20) and the kitty keyboard flags 1/2/4/8/16 with the keypad's own codes (the lock
+modifiers, Caps Lock 64 and Num Lock 128, are not reported; the rest of the protocol is WP-15); mouse and focus
+reports, alternate scroll; the action system with every `docs/09` §7 command (quick switch
+`Ctrl/Cmd+P`, window menu `Alt+Space`), lookups that work on other layouts; the one-line text
+input; the viewport cache (visible rows; a history window only while scrolled back, addressed by
+`HistoryWindow`, protocol 1.2); color resolution; the terminal view (cursor blinking only while
+focused); the titlebar, sidebar (drag-resizable) and status bar with hover and pressed looks; the
+window that routes events and paints damage-limited. `ferrum-daemon`: `HistoryWindow` to 1.2
+clients, the cursor settings while a program sets none. `ferrum-app`: one window (custom titlebar;
+macOS transparent titlebar; `--native-titlebar`) restored from `window.toml`, the main thread plus
+one IPC thread (`docs/02` §5; connect, backoff, reads, branch, fonts and the memory meter without
+timers), the refusal of a daemon of another version with its restart, the surface released while
+hidden, session names per `docs/09` §2, the test script (`FERRUM_TEST_SCRIPT`). `cargo xtask
+memcheck` (3 OS, gated), `cargo xtask latency [--against]`, `cargo xtask soak` driving the UI.
+
+Measured (release builds):
+
+| Measurement | Result |
+|---|---|
+| WP-08 exit: a real shell, `vim`, `htop` in the window | Run on the maintainer's Mac (Apple M2) through the real app, driven by its test script (`docs/evidence/wp08/exit-script.txt`; `htop` 3.5.3 installed with Homebrew for it): `docs/evidence/wp08/shell.png`, `vim.png`, `htop.png` are the window buffer as painted |
+| `NFR-PERF-01` keystroke to frame-ready through the real app with the fake PTY echo in `ferrumd` (`cargo xtask latency`, 300 keys; target p50 4 ms, p99 10 ms) | hosted (run 48686313808, 6 runs each): Linux p50 0.28–0.38 / p99 0.63–0.90 ms, Windows 0.23–0.27 / 0.32–0.37 ms, macOS 0.90–1.10 / **8.9–18.8 ms, over 10 ms in 4 of 6**; the head's macOS run 48689995185: attempt 1 p99 11.2 and **24.4 ms, over the 2× ceiling (failed)**, attempt 2 p99 7.3–12.8 ms (passed) (Q-42); the relative gate claims a slowdown only with 95 % confidence (Q-45) |
+| `AC-MEM-01` reference scenario with the UI (`cargo xtask memcheck`, gated on 3 OS) | hosted, head (run 48703255844): Linux 21.8 MB PSS, Windows 17.5 MB Private Working Set, macOS 48.6 MB `phys_footprint`; every macOS runner run of this stack: 48.1, 45.1, 42.9, 46.3, 50.7, 46.8, 52.7, 52.3, 51.5, 49.9, 48.6 MB, **over the gate in 4 of 11**; maintainer's Mac 57.7–61.6 MB, **over the gate** (Q-38) |
+| UI process base with the `docs/03` accounting (`UI-BASE`: after the first frame, without the surface and the glyph cache) | hosted, head: Linux 7.5 MB, macOS 12.4 MB, **Windows 2.3 MB**; maintainer's Mac 15.1 MB: over 4.5 MB on Linux and macOS (Q-38). Minimized (surface released): macOS runner 36.1 MB, Windows 6.7 MB (restored 34.8 / 6.7 MB); no window manager acts on Xvfb. During the verification fixes the macOS base read 21.1/27.3 MB because the test script delayed the first frame (Q-38) |
+| Soak (3-minute local run, the UI driven) | passes; the 60-minute run is the nightly job |
+| Steady-state frames (`ferrum-ui` `tests/alloc_frame.rs`, `dhat`) | 0 allocations over 100 frames of damage applied and painted |
+| `NFR-SIZE-01` release `ferrum` (macOS arm64) | 3.2 MB (limit 6 MB) |
+
+Decided (maintainer decisions 2026-12-11, delegated to the lead, `docs/14` §2): Q-38 (`AC-MEM-01`
+stays a hard requirement; the 4.5 MB process base stays the target without blocking merges;
+WP-08 merges on its exit criterion), Q-40 (on macOS *Next / previous project* moves to
+`Ctrl+Cmd+Down / Up`, applied in WP-10), Q-41 (*Toggle sidebar* `Ctrl+Shift+B`/`Cmd+B` as built),
+Q-42 (the macOS p99 target is judged on the maintainer's Mac; the runner's number is
+informational), Q-43 (ANSI 0 `#1f2227` as built; minimum-contrast enforcement in WP-13), Q-44
+(*Focus chrome* `Ctrl+Shift+F6`/`Cmd+F6` as built), Q-45 (the confidence-based latency
+comparison as built), Q-48 (the ConPTY resize repaint is reconciled on the repaint).
+
+Open items / not verified:
+- The scenario is over 50 MB on the maintainer's Mac and on the macOS runner (4 of 11 runs), and
+  the process base over 4.5 MB on Linux and macOS (Q-38); the hosted macOS runner's latency p99
+  is over 10 ms in most runs (Q-42).
+- The latency harness could not run on the maintainer's Mac with this stack (macOS reported the
+  window covered during the run, so no frame was painted); the runners measure it.
+- The custom titlebar's window-manager behavior, IME, keyboard layouts and HiDPI need a person
+  at a display (MV-08-4 to MV-08-8); Linux and Windows run the same exit script in CI only
+  through memcheck, latency and the soak.
+- Not in this WP (later WPs per `docs/12`): selection and clipboard (WP-11), splits (WP-10),
+  project CRUD (WP-09), palette and settings UI (WP-13), the rest of the kitty protocol (WP-15).
+
+Next: WP-09 projects and sidebar; then the memory and hardening work item (Q-38): cut the macOS
+UI growth after the first frame (IOAccelerator/CoreAnimation, 15 → 37 MB on the runner) and the
+per-size text state (Q-47) to bring the M2 reference scenario to 45 MB or less, re-measure the
+latency on the M2 with the window visible (Q-42), and fix the ConPTY resize repaint (Q-48);
+WP-10 applies Q-40's macOS chords; WP-13 adds minimum-contrast enforcement (Q-43); the process
+base meets 4.5 MB by WP-17 or WP-17 presents a measured per-OS floor (Q-38).
+
 ## WP-07 `ferrum-render` (stacked PRs #99 → #108 → #100 → #101 → #102 → #103 → #109 → #104 → #105)
 
 Rebuilt after the single-pass audit of 2026-11-26 (37 items, Q-35, Q-36). Done: the embedded

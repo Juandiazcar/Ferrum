@@ -52,6 +52,7 @@ mod palette;
 mod perform;
 mod print;
 mod reflow;
+mod repaint;
 mod reply;
 mod reports;
 mod resize;

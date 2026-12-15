@@ -32,6 +32,11 @@ impl<S: EventSink> Core<S> {
         Self::store_history_line(&mut self.scrollback, &mut self.extras, &mut self.sink, &line);
     }
 
+    /// Pushes `line` into the scrollback.
+    pub(crate) fn store_history(&mut self, line: &LineRef<'_>) {
+        Self::store_history_line(&mut self.scrollback, &mut self.extras, &mut self.sink, line);
+    }
+
     /// Pushes one line into the scrollback, recording its extra ids (`history_extras.rs`). A row
     /// over the scrollback's size limits (a full-width row of long clusters) is still stored and
     /// counted, its text clipped and without styles (`Scrollback::push_line`); the loss is
@@ -58,7 +63,9 @@ impl<S: EventSink> Core<S> {
         let count = n.min(region.height());
         if !alt && region.top() == 0 {
             for y in 0..count {
-                self.push_history_row(y);
+                if !self.repaint_takes_row(y) {
+                    self.push_history_row(y);
+                }
             }
         }
         let blank = self.screen().cursor.pen.blank();

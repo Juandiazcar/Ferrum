@@ -40,6 +40,14 @@ impl<S: EventSink> Terminal<S> {
         self.input.advance(&mut self.core, bytes);
     }
 
+    /// The next resize is answered by a repaint of the visible rows from the PTY (`ConPTY`,
+    /// `docs/11` §4 item 3): the rows that resize moves off the top are reconciled with what the
+    /// repaint shows before they go to the history (`repaint.rs`, Q-48). Call it right before the
+    /// resize; it does nothing while the alternate screen is shown.
+    pub fn expect_repaint(&mut self) {
+        self.core.expect_repaint();
+    }
+
     /// Resizes the terminal. A change of width reflows the primary screen and the scrollback
     /// (FR-TERM-010); the alternate screen is cut or padded. The size is clamped to the supported
     /// range, and the size that was actually applied is returned so that the caller can tell the

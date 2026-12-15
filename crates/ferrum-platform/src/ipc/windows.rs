@@ -1,7 +1,7 @@
 //! Windows named-pipe endpoint (see the parent module). The `unsafe` Win32 calls live in [`sys`]
 //! and [`crate::win32`]; this file only sees safe wrappers.
 
-mod client;
+pub(super) mod client;
 mod sys;
 
 use std::io;
@@ -33,6 +33,22 @@ fn pipe_name(user: &User) -> io::Result<Vec<u16>> {
         .bytes()
         .fold(FNV_OFFSET, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(FNV_PRIME));
     Ok(format!("{PIPE_PREFIX}{hash:016x}").encode_utf16().chain([0]).collect())
+}
+
+/// The pipe name without the `\\.\pipe\` prefix, for clients that take a namespaced name.
+pub(super) fn pipe_basename() -> io::Result<String> {
+    let name = pipe_name(&User::current()?)?;
+    let text = String::from_utf16_lossy(name.split_last().map_or(&[][..], |(_, rest)| rest));
+    let prefix = PIPE_PREFIX.trim_end_matches("ferrum-");
+    Ok(text.strip_prefix(prefix).map_or(text.clone(), str::to_owned))
+}
+
+/// The pid of the server of a connected client pipe, which must run as the current user.
+pub(super) fn server_pid(pipe: &impl std::os::windows::io::AsRawHandle) -> io::Result<u32> {
+    if !User::of_pipe_server(pipe)?.is(&User::current()?) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "pipe server of another user"));
+    }
+    crate::win32::pipe_server_pid(pipe)
 }
 
 pub(super) struct PipeListener {

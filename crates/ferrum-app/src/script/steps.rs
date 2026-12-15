@@ -1,0 +1,96 @@
+//! The steps of a test script, parsed from its lines.
+
+use std::path::PathBuf;
+
+/// One step (see the module docs of `script`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// Wait until the pane shows the text.
+    WaitText(String),
+    /// Type the text.
+    Type(String),
+    /// Press one key by name.
+    Key(String),
+    /// Press a shortcut through the keymap.
+    Chord(String),
+    /// Write the next frame as a BMP.
+    Snapshot(PathBuf),
+    /// Time keystrokes.
+    Latency {
+        /// How many.
+        count: usize,
+        /// Where the times go.
+        path: PathBuf,
+    },
+    /// Signal the test.
+    Ready(PathBuf),
+    /// Write the memory report.
+    Report(PathBuf),
+    /// Resize the window (logical pixels).
+    Resize(u32, u32),
+    /// Minimize the window and sample the memory once it is hidden.
+    Minimize,
+    /// Restore the window and sample the memory once it is painted again.
+    Restore,
+    /// Wait until a character the embedded font lacks is drawn with the system fonts.
+    WaitFonts,
+    /// Close the window.
+    Quit,
+}
+
+impl Step {
+    /// The step of `line`; `None` for a blank, a `#` comment or an unknown step (logged).
+    pub(crate) fn parse(line: &str) -> Option<Self> {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return None;
+        }
+        let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let step = match name {
+            "wait-text" => Self::WaitText(rest.to_owned()),
+            "type" => Self::Type(rest.to_owned()),
+            "key" => Self::Key(rest.to_owned()),
+            "chord" => Self::Chord(rest.to_owned()),
+            "snapshot" => Self::Snapshot(PathBuf::from(rest)),
+            "latency" => {
+                let (count, path) = rest.split_once(' ')?;
+                Self::Latency { count: count.parse().ok()?, path: PathBuf::from(path) }
+            }
+            "ready" => Self::Ready(PathBuf::from(rest)),
+            "report" => Self::Report(PathBuf::from(rest)),
+            "resize" => {
+                let (width, height) = rest.split_once(' ')?;
+                Self::Resize(width.parse().ok()?, height.parse().ok()?)
+            }
+            "minimize" => Self::Minimize,
+            "restore" => Self::Restore,
+            "wait-fonts" => Self::WaitFonts,
+            "quit" => Self::Quit,
+            _ => {
+                tracing::error!("a test script step is unknown");
+                return None;
+            }
+        };
+        Some(step)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_become_steps() {
+        assert_eq!(Step::parse("wait-text $ "), Some(Step::WaitText("$".into())));
+        assert_eq!(Step::parse("type vim x"), Some(Step::Type("vim x".into())));
+        assert_eq!(Step::parse("resize 800 600"), Some(Step::Resize(800, 600)));
+        let latency = Step::parse("latency 30 /tmp/l");
+        assert_eq!(latency, Some(Step::Latency { count: 30, path: "/tmp/l".into() }));
+        assert_eq!(Step::parse("# note"), None);
+        assert_eq!(Step::parse("dance"), None);
+        assert_eq!(Step::parse("minimize"), Some(Step::Minimize));
+        assert_eq!(Step::parse("restore"), Some(Step::Restore));
+        assert_eq!(Step::parse("quit"), Some(Step::Quit));
+        assert_eq!(Step::parse("wait-fonts"), Some(Step::WaitFonts));
+    }
+}

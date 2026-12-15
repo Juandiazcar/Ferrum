@@ -1,0 +1,141 @@
+//! Interpreting the UI's actions: the session-level ones (input, scroll, resize, focus) go to
+//! the daemon; commands (`docs/09` §7) act on the daemon or the window; the system fonts arrive
+//! from the IPC thread.
+
+use ferrum_config::{FontSize, WindowState};
+use ferrum_proto::{ClientMessage, SessionKind};
+use ferrum_render::font::{Family, Fonts, SystemFonts};
+use ferrum_ui::{Action, Command};
+use winit::event_loop::ActiveEventLoop;
+
+use super::{App, FONT_STEP};
+
+impl App {
+    pub(super) fn run_actions(&mut self, event_loop: &ActiveEventLoop) {
+        let actions = std::mem::take(&mut self.actions);
+        for action in actions {
+            let Some(window) = &mut self.window else { break };
+            let Some(action) = window.act(action) else { continue };
+            match action {
+                Action::CloseWindow => event_loop.exit(),
+                Action::Input { session, bytes } => {
+                    self.send(&ClientMessage::Input {
+                        session_id: session,
+                        bytes: ferrum_proto::Bytes::new(bytes),
+                    });
+                }
+                Action::Scroll { session, offset } => {
+                    self.send(&ClientMessage::Scroll { session_id: session, offset });
+                }
+                Action::ResizeSession { session, viewport } => {
+                    self.send(&ClientMessage::Resize { session_id: session, viewport });
+                }
+                Action::FocusSession(session) => self.focus(session),
+                Action::Command(command) => self.command(command),
+                Action::SidebarResized(width) => {
+                    let state = self.window_state;
+                    let size = (f64::from(state.width.get()), f64::from(state.height.get()));
+                    self.window_state = WindowState::new(size, state.position, Some(width));
+                }
+                _ => {}
+            }
+        }
+        self.refresh_model();
+    }
+
+    fn command(&mut self, command: Command) {
+        match command {
+            Command::NewSession => {
+                if let Some(project_id) = self.shown {
+                    self.send(&ClientMessage::CreateSession {
+                        project_id,
+                        kind: SessionKind::Terminal,
+                        root: 0,
+                    });
+                }
+            }
+            Command::CloseSession => {
+                if let Some(session_id) = self.focused.take() {
+                    self.send(&ClientMessage::CloseSession { session_id });
+                }
+            }
+            Command::NextSession | Command::PreviousSession | Command::GoToSession(_) => {
+                self.cycle(command);
+            }
+            Command::FontBigger | Command::FontSmaller | Command::FontReset => self.font(command),
+            Command::ToggleFullscreen => {
+                if let Some(window) = &self.window {
+                    window.toggle_fullscreen();
+                }
+            }
+            Command::RestartDaemon => self.restart_daemon(),
+            other => tracing::debug!(?other, "this command arrives with a later work package"),
+        }
+    }
+
+    /// Stops a daemon that refused this UI's protocol version and lets the IPC thread start a
+    /// new one (`docs/02` §4).
+    fn restart_daemon(&mut self) {
+        if self.extras.refused.is_none() {
+            return;
+        }
+        if let Some(pid) = self.daemon_pid
+            && let Err(error) = ferrum_platform::autostart::terminate_daemon(pid)
+        {
+            tracing::warn!(kind = ?error.kind(), "the old daemon could not be stopped");
+        }
+        self.extras.refused = None;
+        self.ipc.reconnect();
+    }
+
+    fn cycle(&mut self, command: Command) {
+        let Some(project) = self.shown else { return };
+        let sessions = self.state.sessions_of(project);
+        let current =
+            self.focused.and_then(|id| sessions.iter().position(|s| *s == id)).unwrap_or(0);
+        let count = sessions.len();
+        let target = match command {
+            Command::NextSession => (current + 1) % count.max(1),
+            Command::PreviousSession => (current + count.max(1) - 1) % count.max(1),
+            Command::GoToSession(number) => usize::from(number).saturating_sub(1),
+            _ => current,
+        };
+        if let Some(&session) = sessions.get(target) {
+            self.focus(session);
+        }
+    }
+
+    fn font(&mut self, command: Command) {
+        let Some(window) = &mut self.window else { return };
+        let configured = self.settings.appearance.font_size.get();
+        let size = match command {
+            Command::FontBigger => window.view.font_size() + FONT_STEP,
+            Command::FontSmaller => window.view.font_size() - FONT_STEP,
+            _ => configured,
+        };
+        window.view.set_font_size(size.clamp(FontSize::MIN, FontSize::MAX));
+        window.window.request_redraw();
+    }
+
+    /// The system fonts arrived (lazily, `docs/07` §5): the configured family or the fallbacks
+    /// for characters the embedded font lacks.
+    pub(super) fn system_fonts(&mut self, system: SystemFonts) {
+        self.has_system_fonts = true;
+        let family = &self.settings.appearance.font_family;
+        let family = if *family == ferrum_config::DEFAULT_FONT_FAMILY {
+            Family::Embedded
+        } else {
+            Family::System(family)
+        };
+        let fonts = Fonts::new(family, Some(system)).or_else(|error| {
+            tracing::warn!(%error, "the configured font family is not usable; the embedded font is used");
+            Fonts::new(Family::Embedded, None)
+        });
+        if let Ok(fonts) = fonts {
+            self.glyphs.set_fonts(fonts);
+            if let Some(window) = &self.window {
+                window.window.request_redraw();
+            }
+        }
+    }
+}

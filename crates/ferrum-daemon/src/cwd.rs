@@ -1,5 +1,6 @@
 //! The working directory a shell reports with `OSC 7` (`file://host/path`, percent-encoded), as
-//! a path to remember for the session (FR-SESS-008: shells are respawned in their last cwd).
+//! a path to remember for the session (FR-SESS-008: shells are respawned in their last cwd), and
+//! for the UI's status bar and branch (`docs/09` §1, FR-PROJ-004).
 
 use std::path::PathBuf;
 
@@ -10,7 +11,7 @@ const HEX: u32 = 16;
 /// The local path of an `OSC 7` URI; `None` when it is not a `file` URI with an absolute path or
 /// is badly escaped. The host part is ignored (the shell runs on this machine or reports its
 /// remote host; either way only the path is kept).
-pub(crate) fn from_uri(uri: &str) -> Option<PathBuf> {
+pub fn from_uri(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix(SCHEME)?;
     let path = rest.get(rest.find('/')?..)?;
     let decoded = percent_decode(path)?;

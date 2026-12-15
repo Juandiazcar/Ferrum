@@ -28,8 +28,17 @@ impl RotatingFile {
     /// # Errors
     /// The I/O error of creating the directory or opening the file.
     pub fn open(dir: &Path) -> io::Result<Self> {
+        Self::open_named(dir, LOG_FILE)
+    }
+
+    /// Opens (or creates) the log `name` in `dir`: the UI's own log (`ferrum.log`) rotates the
+    /// same way.
+    ///
+    /// # Errors
+    /// The I/O error of creating the directory or opening the file.
+    pub fn open_named(dir: &Path, name: &str) -> io::Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let path = dir.join(LOG_FILE);
+        let path = dir.join(name);
         let file = OpenOptions::new().create(true).append(true).open(&path)?;
         let written = file.metadata()?.len();
         Ok(Self { path, file, written })

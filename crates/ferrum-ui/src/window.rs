@@ -1,0 +1,265 @@
+//! One window's UI (`docs/09` §1): the layout, the titlebar, sidebar, terminal pane and status
+//! bar, their events and their painting. `ferrum-app` feeds it [`UiEvent`]s, interprets the
+//! [`Action`]s it returns and gives it the window buffer to paint.
+//!
+//! Painting is damage-limited (`docs/02` §6): each chrome region repaints only when its look
+//! differs from what the buffer holds ([`RegionHistory`], by the buffer's age), and the
+//! terminal pane repaints only changed rows; [`WindowView::paint`] returns the union of
+//! rectangles for `present_with_damage`.
+
+mod events;
+mod focus;
+mod paint;
+mod settings;
+
+use std::time::Duration;
+
+use ferrum_config::{Settings, SidebarState};
+use ferrum_proto::{DaemonMessage, ProtoError};
+use ferrum_render::font::{CellMetrics, FontSpec};
+use ferrum_render::{Glyphs, Rect};
+
+use crate::action::Action;
+use crate::draw::{Tiles, UiText};
+use crate::error::UiError;
+use crate::geometry::{Point, Scale};
+use crate::input::{KittyKeyboard, Modifiers};
+use crate::keymap::Keymap;
+use crate::layout::{LayoutSpec, Platform, SidebarMode, TitlebarStyle, WindowLayout, WindowState};
+use crate::model::Model;
+use crate::terminal::{BoldIsBright, Resolver, TerminalView, Update};
+use crate::theme::Theme;
+use crate::tokens;
+use crate::widgets::RegionHistory;
+use crate::widgets::sidebar::Sidebar;
+use crate::widgets::status_bar::StatusBar;
+use crate::widgets::titlebar::Titlebar;
+
+pub use events::{ButtonState, UiEvent, WheelDelta};
+pub use focus::FocusStop;
+use settings::WindowSettings;
+
+/// Whether every key goes to the terminal (`docs/09` §7 pass-through toggle).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum PassThrough {
+    On,
+    Off,
+}
+
+/// Where a pressed button was pressed, so its motion and release go there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capture {
+    Terminal,
+    Titlebar,
+    Sidebar,
+    /// Dragging the sidebar's edge.
+    SidebarGrip,
+}
+
+/// One window's widgets and state.
+#[derive(Debug)]
+pub struct WindowView {
+    settings: WindowSettings,
+    theme: Theme,
+    spec: LayoutSpec,
+    layout: WindowLayout,
+    titlebar: Titlebar,
+    sidebar: Sidebar,
+    status: StatusBar,
+    terminal: TerminalView,
+    model: Model,
+    keymap: Keymap,
+    modifiers: Modifiers,
+    pointer: Option<Point>,
+    capture: Option<Capture>,
+    wheel_pixels: f64,
+    pass_through: PassThrough,
+    regions: [RegionHistory; paint::REGIONS],
+    /// Where the keyboard is in the chrome; `None`: the terminal has it (`docs/09` §10).
+    focus: Option<FocusStop>,
+    text: UiText,
+    tiles: Tiles,
+    damage: Vec<Rect>,
+    terminal_metrics: Option<(CellMetrics, u64, u32)>,
+}
+
+/// Which way the window is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowStyle {
+    /// Platform family.
+    pub platform: Platform,
+    /// Titlebar style (`window.titlebar` setting or `--native-titlebar`).
+    pub titlebar: TitlebarStyle,
+}
+
+impl WindowView {
+    /// A window drawn in `style`, sized by the first [`UiEvent::Resized`].
+    pub fn new(style: WindowStyle, settings: &Settings, theme: Theme, keymap: Keymap) -> Self {
+        let window_settings = WindowSettings::of(settings);
+        let sidebar = match settings.window.sidebar {
+            SidebarState::Collapsed => SidebarMode::Rail,
+            _ => SidebarMode::Expanded(window_settings.sidebar_width),
+        };
+        let bold =
+            if settings.appearance.bold_is_bright { BoldIsBright::On } else { BoldIsBright::Off };
+        let kitty = if settings.terminal.kitty_keyboard {
+            KittyKeyboard::Enabled
+        } else {
+            KittyKeyboard::Disabled
+        };
+        let resolver = Resolver::new(theme.terminal.clone(), bold)
+            .with_dim(settings.appearance.dim_text.get());
+        let spec = LayoutSpec {
+            size: (0, 0),
+            scale: Scale::ONE,
+            platform: style.platform,
+            titlebar: style.titlebar,
+            sidebar,
+            state: WindowState::Normal,
+            status_height: u32::from(window_settings.chrome.status_bar_height.get()),
+            sidebar_grip: u32::from(window_settings.chrome.sidebar_grip.get()),
+        };
+        let button_height = u32::from(window_settings.chrome.button_height.get());
+        Self {
+            settings: window_settings,
+            theme,
+            spec,
+            layout: WindowLayout::compute(&spec),
+            titlebar: Titlebar::new(style.platform, button_height),
+            sidebar: Sidebar::default(),
+            status: StatusBar::default(),
+            terminal: TerminalView::new(resolver, kitty),
+            model: Model::default(),
+            keymap,
+            modifiers: Modifiers::NONE,
+            pointer: None,
+            capture: None,
+            wheel_pixels: 0.0,
+            pass_through: PassThrough::Off,
+            regions: [RegionHistory::default(); paint::REGIONS],
+            focus: None,
+            text: UiText::default(),
+            tiles: Tiles::default(),
+            damage: Vec::new(),
+            terminal_metrics: None,
+        }
+    }
+
+    /// Uses `width` (logical pixels, clamped to 160–420) for the expanded sidebar: the width the
+    /// user last dragged it to (`window.toml`).
+    pub fn set_sidebar_width(&mut self, width: u32) {
+        let width = width.clamp(tokens::SIDEBAR_MIN, tokens::SIDEBAR_MAX);
+        self.settings.sidebar_width = width;
+        if let SidebarMode::Expanded(_) = self.spec.sidebar {
+            self.spec.sidebar = SidebarMode::Expanded(width);
+            self.relayout();
+        }
+    }
+
+    /// How often the cursor blinks while it does (`appearance.cursor_blink_ms`); `None` when it
+    /// does not, so no timer runs (`NFR-PERF-06`: blink only when focused and enabled).
+    pub fn cursor_blink(&self) -> Option<Duration> {
+        self.terminal.cursor_blinks().then_some(self.settings.cursor_blink)
+    }
+
+    /// The blink timer fired: flips the cursor; `true` when a frame is needed.
+    pub fn blink(&mut self) -> bool {
+        self.terminal.blink()
+    }
+
+    /// The terminal font size in logical pixels (13 pt = 13 px, Q-36).
+    pub fn font_size(&self) -> f32 {
+        self.settings.font.size_px
+    }
+
+    /// Sets the terminal font size (font bigger / smaller / reset); call
+    /// [`prepare`](Self::prepare) after.
+    pub fn set_font_size(&mut self, size_px: f32) {
+        self.settings.font.size_px = size_px;
+        self.terminal_metrics = None;
+    }
+
+    /// The pointer's last position in the window.
+    pub fn pointer(&self) -> Option<Point> {
+        self.pointer
+    }
+
+    /// The layout.
+    pub fn layout(&self) -> WindowLayout {
+        self.layout
+    }
+
+    /// The model shown.
+    pub fn model(&self) -> &Model {
+        &self.model
+    }
+
+    /// Replaces the model; `true` when it changed (repaint).
+    pub fn set_model(&mut self, model: Model) -> bool {
+        let changed = self.model != model;
+        self.model = model;
+        changed
+    }
+
+    /// The terminal view (session attached, grid size).
+    pub fn terminal(&self) -> &TerminalView {
+        &self.terminal
+    }
+
+    /// Sets the protocol minor version negotiated with the daemon (its `Welcome`): below
+    /// [`ferrum_proto::HISTORY_WINDOW_MINOR`] the history does not scroll (see
+    /// [`TerminalView::set_protocol_minor`]).
+    pub fn set_protocol_minor(&mut self, minor: u16) {
+        self.terminal.set_protocol_minor(minor);
+    }
+
+    /// Detaches the terminal view from its session.
+    pub fn clear_terminal(&mut self) {
+        self.terminal.clear();
+    }
+
+    /// Applies a daemon message to the terminal pane.
+    ///
+    /// # Errors
+    /// [`ProtoError`] for a malformed row.
+    pub fn apply(&mut self, message: &DaemonMessage) -> Result<Update, ProtoError> {
+        self.terminal.apply(message)
+    }
+
+    /// Recomputes the metrics and the layout for the glyphs' fonts; pushes the session resize
+    /// the new grid needs. Call after a resize, a scale change or a font change, and before
+    /// painting.
+    ///
+    /// # Errors
+    /// [`UiError::Font`] when the fonts cannot draw at the size.
+    pub fn prepare(&mut self, glyphs: &Glyphs, out: &mut Vec<Action>) -> Result<(), UiError> {
+        self.text.update(glyphs, self.spec.scale)?;
+        let hidpi = self.spec.scale.get() * 100.0 / f32::from(self.settings.ui_scale.max(1));
+        let key = (glyphs.generation(), hidpi.to_bits());
+        let metrics = match self.terminal_metrics {
+            Some((metrics, generation, scale)) if (generation, scale) == key => metrics,
+            _ => {
+                let spec = FontSpec { scale_factor: hidpi, ..self.settings.font };
+                let metrics = glyphs.fonts().cell_metrics(&spec)?;
+                self.terminal_metrics = Some((metrics, key.0, key.1));
+                metrics
+            }
+        };
+        let scale = self.spec.scale;
+        let padding = (scale.px(self.settings.padding.0), scale.px(self.settings.padding.1));
+        let border = scale.line(u32::from(self.settings.chrome.focus_border.get()));
+        let pane = crate::geometry::inset(self.layout.terminal, border, border);
+        if let Some(resize) = self.terminal.set_layout(pane, metrics, padding) {
+            out.push(resize);
+        }
+        Ok(())
+    }
+
+    fn relayout(&mut self) {
+        self.layout = WindowLayout::compute(&self.spec);
+        self.regions.iter_mut().for_each(RegionHistory::clear);
+    }
+}
+
+#[cfg(test)]
+mod tests;

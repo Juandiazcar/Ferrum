@@ -1,0 +1,184 @@
+//! Painting the window: each chrome region repaints only when its look differs from what the
+//! buffer of that age holds ([`RegionHistory`](crate::widgets::RegionHistory)), and the terminal
+//! pane repaints only changed rows (`docs/02` §6).
+
+use std::hash::{Hash, Hasher as _};
+
+use ferrum_render::{Glyphs, Rect, Target};
+
+use super::WindowView;
+use crate::draw::{Canvas, TextSize, TextStyleSpec};
+use crate::strings;
+use crate::tokens;
+use crate::widgets::sidebar::row_height;
+
+/// A chrome region with its own damage history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Region {
+    Titlebar,
+    Sidebar,
+    Status,
+    /// The focused pane's accent border.
+    PaneBorder,
+    /// The window's 1 px border.
+    WindowBorder,
+}
+
+/// How many chrome regions there are: one past the last one's index.
+pub(super) const REGIONS: usize = Region::WindowBorder as usize + 1;
+
+impl Region {
+    const ALL: [Self; REGIONS] =
+        [Self::Titlebar, Self::Sidebar, Self::Status, Self::PaneBorder, Self::WindowBorder];
+}
+
+/// Which regions a frame repaints.
+#[derive(Debug, Clone, Copy)]
+struct Repaint([bool; REGIONS]);
+
+impl Repaint {
+    fn has(self, region: Region) -> bool {
+        self.0.get(region as usize).copied().unwrap_or(true)
+    }
+}
+
+impl WindowView {
+    /// Paints the window into `target` (the window buffer, whose age is `buffer_age`, 0 when
+    /// unknown) and returns the damaged rectangles.
+    pub fn paint(
+        &mut self,
+        glyphs: &mut Glyphs,
+        target: &mut Target<'_>,
+        buffer_age: u8,
+    ) -> &[Rect] {
+        self.damage.clear();
+        let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
+        self.paint_bars(glyphs, target, repaint);
+        self.paint_borders(target, repaint);
+        let terminal = self.terminal.paint(glyphs, target, buffer_age);
+        self.damage.extend_from_slice(terminal);
+        &self.damage
+    }
+
+    /// Paints the titlebar, the sidebar and the status bar where they changed.
+    fn paint_bars(&mut self, glyphs: &mut Glyphs, target: &mut Target<'_>, repaint: Repaint) {
+        let layout = self.layout;
+        let mut canvas = Canvas {
+            target,
+            glyphs,
+            tiles: &mut self.tiles,
+            text: &self.text,
+            scale: self.spec.scale,
+            theme: &self.theme,
+            metrics: self.settings.chrome,
+        };
+        if repaint.has(Region::Titlebar) && layout.titlebar.height > 0 {
+            let project = self.model.shown_project().map(|p| p.name.as_str()).unwrap_or_default();
+            self.titlebar.paint(&mut canvas, layout.titlebar, project, self.spec.state);
+            self.damage.push(layout.titlebar);
+        }
+        if repaint.has(Region::Sidebar) {
+            let height = row_height(self.settings.density, &self.settings.chrome, self.spec.scale);
+            let look = (self.spec.sidebar, height);
+            self.sidebar.paint(&mut canvas, layout.sidebar, &self.model, look);
+            self.damage.push(layout.sidebar);
+        }
+        if repaint.has(Region::Status) {
+            if let Some(version) = &self.model.refused {
+                self.status.paint_refused(&mut canvas, layout.status, version);
+            } else if self.model.is_connected {
+                let status = (&self.model.status, self.settings.status);
+                self.status.paint(&mut canvas, layout.status, status);
+            } else {
+                paint_reconnecting(&mut canvas, layout.status);
+            }
+            self.damage.push(layout.status);
+        }
+    }
+
+    /// Paints the focused pane's border and the window's border where they changed.
+    fn paint_borders(&mut self, target: &mut Target<'_>, repaint: Repaint) {
+        let layout = self.layout;
+        let chrome = self.theme.chrome;
+        if repaint.has(Region::PaneBorder) {
+            // The focused pane's accent border (`docs/09` §1: one pane has focus).
+            let line = self.spec.scale.px(u32::from(self.settings.chrome.focus_border.get()));
+            crate::icons::outline(target, layout.terminal, line, chrome.accent);
+            self.damage.push(layout.terminal);
+        }
+        let frame = crate::layout::window_border(&self.spec);
+        if repaint.has(Region::WindowBorder) && frame > 0 {
+            // The window's 1 px border in the theme's border color (`docs/09` §1.1).
+            crate::icons::outline(target, layout.window, frame, chrome.border);
+            self.damage.extend(frame_edges(layout.window, frame));
+        }
+    }
+
+    /// Which chrome regions look different from what the buffer of age `buffer_age` holds.
+    fn regions_to_repaint(&mut self, generation: u64, buffer_age: u8) -> Repaint {
+        let base = self.base_hash(generation);
+        let looks = Region::ALL.map(|region| self.look(region, base));
+        let mut repaint = Repaint([false; REGIONS]);
+        for ((history, look), slot) in self.regions.iter_mut().zip(looks).zip(&mut repaint.0) {
+            *slot = history.record(buffer_age, look);
+        }
+        repaint
+    }
+
+    /// What `region` looks like, as a hash over everything it shows.
+    fn look(&self, region: Region, base: u64) -> u64 {
+        match region {
+            Region::Titlebar => {
+                let project = self.model.shown_project().map(|p| p.name.as_str());
+                hash_of((base, &self.titlebar, project, self.spec.state))
+            }
+            Region::Sidebar => {
+                hash_of((base, &self.sidebar, &self.model.projects, self.model.focused))
+            }
+            Region::Status => {
+                let model = &self.model;
+                hash_of((base, &model.status, model.is_connected, &model.refused))
+            }
+            Region::PaneBorder => hash_of((base, self.terminal.pane())),
+            Region::WindowBorder => hash_of((base, self.spec.state)),
+        }
+    }
+
+    /// What every chrome region's look depends on: layout, scale and glyph generation.
+    fn base_hash(&self, generation: u64) -> u64 {
+        hash_of((
+            self.layout.window,
+            self.spec.scale.get().to_bits(),
+            generation,
+            self.spec.sidebar,
+        ))
+    }
+}
+
+/// The four edges of a `line`-thick outline of `rect`, as damage.
+fn frame_edges(rect: Rect, line: u32) -> [Rect; 4] {
+    [
+        Rect { height: line, ..rect },
+        Rect { y: rect.bottom().saturating_sub(line), height: line, ..rect },
+        Rect { width: line, ..rect },
+        Rect { x: rect.right().saturating_sub(line), width: line, ..rect },
+    ]
+}
+
+fn hash_of(value: impl Hash) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn paint_reconnecting(canvas: &mut Canvas<'_, '_>, strip: Rect) {
+    let chrome = canvas.theme.chrome;
+    canvas.fill(strip, chrome.status_bg);
+    let style = TextStyleSpec {
+        size: TextSize::Small,
+        weight: tokens::WEIGHT_LABEL,
+        color: chrome.warning,
+    };
+    let x = strip.x.saturating_add(canvas.scale.px(tokens::SPACING * 3));
+    canvas.text(strings::RECONNECTING, x, strip, style);
+}

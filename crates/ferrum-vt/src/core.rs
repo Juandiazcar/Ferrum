@@ -59,6 +59,8 @@ pub(crate) struct Core<S> {
     pub(crate) cursor_style: Option<CursorStyle>,
     /// The DCS string in progress.
     pub(crate) dcs: Dcs,
+    /// A resize waiting for the PTY's repaint (`repaint.rs`).
+    pub(crate) repaint: Option<Box<crate::repaint::Repaint>>,
 }
 
 impl<S: EventSink> Core<S> {
@@ -82,6 +84,7 @@ impl<S: EventSink> Core<S> {
             dcs_end: false,
             cursor_style: None,
             dcs: Dcs::Ignore,
+            repaint: None,
         }
     }
 

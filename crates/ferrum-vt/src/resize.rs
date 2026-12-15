@@ -31,6 +31,8 @@ impl<S: EventSink> Core<S> {
             self.resize_lines(size);
             Ok(Reflowed::Complete)
         } else {
+            // A reflow rewrites the history: rows held for a repaint go to it first.
+            self.settle_repaint();
             self.reflow_primary(size, stop)
         };
         self.resize_alt(size);
@@ -45,7 +47,9 @@ impl<S: EventSink> Core<S> {
         if cursor_y >= lines {
             let dropped = cursor_y + 1 - lines;
             for y in 0..dropped {
-                self.push_history_row(y);
+                if !self.repaint_takes_row(y) {
+                    self.push_history_row(y);
+                }
             }
             self.primary.grid.drop_top_rows(dropped);
             self.primary.cursor.y -= dropped;

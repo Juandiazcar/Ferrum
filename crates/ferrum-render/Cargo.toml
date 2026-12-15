@@ -61,3 +61,7 @@ harness = false
 [[test]]
 name = "alloc_paint"
 harness = false
+
+[[test]]
+name = "text_size_memory"
+harness = false

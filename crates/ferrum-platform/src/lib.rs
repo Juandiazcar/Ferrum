@@ -3,7 +3,9 @@
 //! Contents so far: [`private_fs`], owner-only file and directory creation (WP-04); [`Dirs`], the
 //! per-user directories; [`memory`], freed heap memory back to the OS; [`InstanceLock`] and the handshake nonce file ([`instance`]); and
 //! [`default_shell`], the shell without a profile; and [`ipc`], the daemon's local endpoint (Unix socket or Windows named pipe) with peer checks
-//! behind the [`ipc::Listener`] and [`ipc::Connection`] traits (WP-06). The rest arrives with the
+//! behind the [`ipc::Listener`] and [`ipc::Connection`] traits (WP-06); [`present`], the window
+//! presenter behind the [`present::WindowPresenter`] trait (`softbuffer` on Linux and Windows,
+//! `IOSurface`s on macOS, `docs/11` §3). The rest arrives with the
 //! work packages that need it (see `docs/spec/docs/12-build-order.md`).
 //!
 //! Allowed internal dependencies: none (leaf service).
@@ -18,6 +20,7 @@ pub mod instance;
 pub mod ipc;
 pub mod memory;
 pub mod pointer;
+pub mod present;
 pub mod private_fs;
 mod shells;
 #[cfg(windows)]

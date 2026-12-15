@@ -27,7 +27,6 @@ ferrum-ui = { workspace = true }
 interprocess = { workspace = true }
 lexopt = { workspace = true }
 rfd = { workspace = true }
-softbuffer = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 winit = { workspace = true }

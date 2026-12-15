@@ -1,5 +1,5 @@
 //! `ferrum` (crate `ferrum-app`): the composition root of the UI binary (`docs/02` §1): the
-//! `winit` event loop, the `softbuffer` surface, the daemon connection and the wiring of
+//! `winit` event loop, the window surface, the daemon connection and the wiring of
 //! `ferrum-ui`, `ferrum-render`, `ferrum-config` and `ferrum-platform`.
 //!
 //! Threads (`docs/02` §5): the main thread runs the event loop, input and painting, and queues

@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use ferrum_config::{OptionAsAlt, Settings, WindowState as SavedWindow};
+use ferrum_platform::present::{PresentError, Presented};
 use ferrum_render::Glyphs;
 use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle, WindowState};
 use ferrum_ui::terminal::WindowFocus;
@@ -25,7 +26,7 @@ use winit::window::{
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
-use crate::paint::Presenter;
+use crate::paint::{FrameRetry, Presenter};
 
 mod placement;
 use placement::placed;
@@ -65,6 +66,8 @@ pub(crate) enum WindowChange {
 pub(crate) struct AppWindow {
     pub(crate) window: Arc<Window>,
     pub(crate) presenter: Presenter,
+    /// The frame waiting for a free buffer, if any.
+    pub(crate) retry: FrameRetry,
     pub(crate) view: WindowView,
     modifiers: Modifiers,
     option_as_alt: OptionAsAlt,
@@ -78,7 +81,7 @@ impl AppWindow {
     /// Creates the window.
     ///
     /// # Errors
-    /// The `winit` or `softbuffer` error.
+    /// The `winit` or window surface error.
     pub(crate) fn create(
         event_loop: &ActiveEventLoop,
         (style, settings, state): (WindowStyle, &Settings, &SavedWindow),
@@ -88,10 +91,11 @@ impl AppWindow {
         let attributes = placed(event_loop, attributes(style), state);
         let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
-        let presenter = Presenter::new(&window).map_err(|error| anyhow::anyhow!("{error}"))?;
+        let presenter = Presenter::new(&window)?;
         let mut this = Self {
             window,
             presenter,
+            retry: FrameRetry::default(),
             view,
             modifiers: Modifiers::default(),
             option_as_alt: settings.terminal.option_as_alt,
@@ -113,6 +117,7 @@ impl AppWindow {
             // size; a minimized layout would resize every attached session to a few cells and
             // reflow its history.
             self.presenter.release();
+            self.retry.clear();
             return;
         }
         self.presenter.resize((size.width, size.height));
@@ -135,7 +140,19 @@ impl AppWindow {
             tracing::warn!(%error, "the window cannot be laid out");
             return;
         }
-        self.presenter.present(&mut self.view, glyphs);
+        match self.presenter.present(&mut self.view, glyphs) {
+            // The compositor still reads every buffer: the frame is asked again one display
+            // interval later (the loop's deadline), the view keeping its changes.
+            Presented::Busy => self.retry.busy(Instant::now(), self.presenter.refresh_interval()),
+            // No buffer (hidden or not sized yet) is not a failure.
+            Presented::Shown | Presented::Unchanged | Presented::Failed(PresentError::Empty) => {
+                self.retry.clear();
+            }
+            Presented::Failed(error) => {
+                self.retry.clear();
+                tracing::warn!(%error, "the frame could not be presented");
+            }
+        }
         if let Some(area) = self.view.terminal().ime_area() {
             let position = PhysicalPosition::new(area.x, area.y);
             self.window.set_ime_cursor_area(position, PhysicalSize::new(area.width, area.height));
@@ -172,6 +189,9 @@ impl AppWindow {
                 return WindowChange::Dropped { path: path.clone(), at };
             }
             WindowEvent::Focused(focused) => {
+                if *focused && self.retry.woken() {
+                    out.push(Action::Redraw); // the frame whose retries ran out
+                }
                 let focus = if *focused { WindowFocus::Focused } else { WindowFocus::Unfocused };
                 self.view.handle(&UiEvent::Focus(focus), out);
                 if *focused {
@@ -193,6 +213,7 @@ impl AppWindow {
         match seen {
             Visibility::Hidden => {
                 self.presenter.release();
+                self.retry.clear();
                 self.visibility = Visibility::Hidden;
             }
             Visibility::Visible => {

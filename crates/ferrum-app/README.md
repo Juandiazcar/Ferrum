@@ -12,7 +12,7 @@ folder-picker helper.
 |---|---|
 | Allowed internal dependencies | ferrum-vt, ferrum-scrollback, ferrum-proto, ferrum-pty, ferrum-daemon, ferrum-render, ferrum-ui, ferrum-config, ferrum-project, ferrum-platform |
 | Used | ferrum-ui, ferrum-render, ferrum-proto, ferrum-config, ferrum-project, ferrum-platform, ferrum-daemon (its rotating log file only) |
-| External dependencies | `winit`, `softbuffer`, `interprocess` (the UI's IPC client, Q-32), `rfd` (the folder-picker helper only, ADR 0025), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
+| External dependencies | `winit`, `interprocess` (the UI's IPC client, Q-32), `rfd` (the folder-picker helper only, ADR 0025), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
 | Must never depend on | ferrum-testkit (except as a dev-dependency) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
@@ -53,10 +53,15 @@ variables move the per-user directories (`docs/11` §1).
   window; IME is on and its candidate window follows the cursor.
 - **Keys** (`keys.rs`): the key without modifiers, the text, the base-layout key (kitty), and
   the per-OS rules of `docs/11`: macOS Option-as-Alt (§3), Windows AltGr (§4).
-- **Presenting** (`paint.rs`): `softbuffer`'s buffer is painted in place and presented with the
+- **Presenting** (`paint.rs`): the window's buffer, through `ferrum-platform`'s
+  `WindowPresenter` (`softbuffer` on Linux and Windows, the `IOSurface` presenter on macOS,
+  `docs/11` §3), is painted in place with the buffer age it reports and presented with the
   damage rectangles; nothing is presented when nothing changed. A frame from the daemon is
-  painted when it arrives (the daemon paces frames); the surface is released while the window
-  is minimized or covered (`docs/03` §5).
+  painted when it arrives (the daemon paces frames). When the compositor still reads every buffer
+  the presenter may paint, nothing is painted and the frame is asked again one display interval
+  later (`paint/retry.rs`: the event loop's deadline, only while a frame waits, at most 120 times
+  per frame, then at the next event: output, input, focus, the window shown again), the view
+  keeping its changes. The buffers are released while the window is minimized or covered (`docs/03` §5).
 - **Projects** (`app/projects.rs`, `app/projects/actions.rs`, WP-09): the shown project and
   focused session, the sidebar's and the dialogs' actions as protocol messages (the 1.0 forms to
   a daemon older than protocol 1.3), the session a request's `Answered` names shown (nothing
@@ -69,8 +74,9 @@ variables move the per-user directories (`docs/11` §1).
   waits on its output pipe (Unix) or process handle (Windows) in the same wait as its read of
   the daemon. The dialog's libraries never load in the UI process; the dialogs' path field is
   the fallback when the helper cannot answer.
-- **Timers**: the cursor blink, armed while a blinking cursor shows in a focused window, and the
-  sidebar tooltip's one-shot delay, armed when the pointer comes to rest on a session item.
+- **Timers** (deadlines of the event loop): the cursor blink, armed while a blinking cursor shows
+  in a focused window; the sidebar tooltip's one-shot delay, armed when the pointer comes to rest
+  on a session item; a frame waiting for a free buffer (above), only while one waits.
 - **State** (`state.rs`): projects and sessions from the daemon's events, the sidebar model and
   `docs/09` §2 name resolution (user name, program title when `terminal.use_program_title`,
   profile name and directory).

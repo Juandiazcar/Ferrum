@@ -45,12 +45,20 @@
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.
+- `present` (macOS only): the window presenter (`docs/02` §6, `docs/11` §4). `LayerPresenter`
+  adds an opaque `CALayer` to the window's view and shows one of two `IOSurface`s (`BGRA`, rows
+  of exactly the frame's width, tagged with the device RGB color space) as its contents; the
+  renderer paints straight into the surface, locked for the CPU. Each frame reports its buffer age
+  (frames since that surface was shown; 0 when new, resized, or discarded by the system). The
+  surface waiting for the next frame is marked purgeable (`IOSurfaceSetPurgeable` volatile), so a
+  window at rest counts one frame of pixels; the alpha byte of the damage is set opaque at
+  present. Main thread only (`PresentError::NotMainThread`).
 
 | | |
 |---|---|
 | Allowed internal dependencies | none (leaf service) |
 | Must never depend on | any other ferrum crate; pure crates never import it |
-| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` and `LOCAL_PEERPID` in `src/ipc/unix.rs`, `src/shells/passwd.rs`, `src/memory.rs`, and the `setsid` and `TerminateProcess` of `src/autostart.rs`, each block with `// SAFETY:` |
+| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` and `LOCAL_PEERPID` in `src/ipc/unix.rs`, `src/shells/passwd.rs`, `src/memory.rs`, the `setsid` and `TerminateProcess` of `src/autostart.rs`, and `src/present/layer.rs` and `src/present/surface.rs` (macOS), each block with `// SAFETY:` |
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

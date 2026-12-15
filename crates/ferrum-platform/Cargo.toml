@@ -47,6 +47,12 @@ libc = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libmimalloc-sys = { workspace = true }
+objc2 = { workspace = true }
+objc2-core-foundation = { workspace = true }
+objc2-core-graphics = { workspace = true }
+objc2-io-surface = { workspace = true }
+objc2-quartz-core = { workspace = true }
+raw-window-handle = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
@@ -62,3 +68,7 @@ windows-sys = { workspace = true, features = [
   "Win32_System_SystemServices",
   "Win32_System_Threading",
 ] }
+
+[[test]]
+name = "present"
+harness = false

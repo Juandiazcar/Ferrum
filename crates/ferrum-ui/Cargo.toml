@@ -13,5 +13,6 @@ workspace = true
 
 [dependencies]
 ferrum-config = { workspace = true }
+ferrum-proto = { workspace = true }
 ferrum-render = { workspace = true }
 thiserror = { workspace = true }

@@ -14,9 +14,9 @@ use std::fmt::Write as _;
 
 use ferrum_proto::{
     Attrs, Axis, Bytes, CellRef, CellWidth, ClientKind, ClientMessage, Cursor, CursorShape,
-    DaemonMessage, Damage, Hello, Layout, LayoutNode, List, Modes, Nonce, PROTOCOL_VERSION,
-    PerMille, Percent, Point, ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
-    Refusal, RefusalReason, Rgb, RowBlock, RowRegion, SearchMatch, SearchOptions, SelectAction,
+    DaemonMessage, Damage, Hello, Layout, LayoutNode, List, Modes, Nonce, PerMille, Percent, Point,
+    ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo, ProtocolVersion, Refusal,
+    RefusalReason, Rgb, RowBlock, RowRegion, ScreenSelectAction, SearchMatch, SearchOptions,
     SelectionKind, SessionEvent, SessionId, SessionInfo, SessionKind, SessionStatus, Snapshot,
     Style, TerminalModes, Text, Underline, Uuid, Viewport, decode_message, encode_frame,
     split_frame,
@@ -24,6 +24,8 @@ use ferrum_proto::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+#[path = "support/clipboard_1_4.rs"]
+mod clipboard_1_4;
 #[path = "support/projects_1_3.rs"]
 mod projects_1_3;
 #[path = "support/sample.rs"]
@@ -31,6 +33,8 @@ mod sample;
 
 const SESSION: SessionId = SessionId(7);
 const PROJECT: ProjectId = ProjectId(Uuid::from_u128(0x0123_4567_89AB_CDEF_0123_4567_89AB_CDEF));
+/// The version in the handshake samples: their bytes stay when `PROTOCOL_VERSION` moves on.
+const V1_3: ProtocolVersion = ProtocolVersion { major: 1, minor: 3 };
 const VIEWPORT: Viewport = Viewport { cols: 200, rows: 55 };
 const CURSOR: Cursor =
     Cursor { col: 4, row: 2, shape: CursorShape::Bar, is_blinking: true, is_visible: true };
@@ -73,6 +77,7 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
         client_session_messages(),
         client_project_messages(),
         projects_1_3::client(),
+        clipboard_1_4::client(),
     ]
     .concat()
 }
@@ -80,13 +85,10 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
 /// The handshake and what the UI asks about the session it shows.
 fn client_view_messages() -> Vec<(&'static str, ClientMessage)> {
     use ClientMessage as M;
-    let hello = Hello {
-        protocol_version: PROTOCOL_VERSION,
-        client_kind: ClientKind::Ui,
-        nonce: Nonce([0xA5; 32]),
-    };
+    let hello =
+        Hello { protocol_version: V1_3, client_kind: ClientKind::Ui, nonce: Nonce([0xA5; 32]) };
     let point = Point { line: -3, col: 9 };
-    let start = SelectAction::Start { point, kind: SelectionKind::Word };
+    let start = ScreenSelectAction::Start { point, kind: SelectionKind::Word };
     let options = SearchOptions { is_case_sensitive: false, is_regex: true };
     let attach = M::Attach { session_id: SESSION, viewport: VIEWPORT, want_scrollback_rows: 100 };
     vec![
@@ -97,8 +99,11 @@ fn client_view_messages() -> Vec<(&'static str, ClientMessage)> {
         ("resize", M::Resize { session_id: SESSION, viewport: Viewport { cols: 80, rows: 24 } }),
         ("scroll", M::Scroll { session_id: SESSION, offset: 120 }),
         ("select_start", M::Select { session_id: SESSION, action: start }),
-        ("select_extend", M::Select { session_id: SESSION, action: SelectAction::Extend(point) }),
-        ("select_clear", M::Select { session_id: SESSION, action: SelectAction::Clear }),
+        (
+            "select_extend",
+            M::Select { session_id: SESSION, action: ScreenSelectAction::Extend(point) },
+        ),
+        ("select_clear", M::Select { session_id: SESSION, action: ScreenSelectAction::Clear }),
         ("search", M::Search { session_id: SESSION, query: text("err.r"), options }),
     ]
 }
@@ -140,6 +145,7 @@ fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
         daemon_session_events(),
         daemon_project_messages(),
         projects_1_3::daemon(),
+        clipboard_1_4::daemon(),
     ]
     .concat()
 }
@@ -170,9 +176,9 @@ fn daemon_screen_messages() -> Vec<(&'static str, DaemonMessage)> {
         modes: Some(modes),
         has_more: true,
     };
-    let refused = |reason| M::Refused(Refusal { daemon_version: PROTOCOL_VERSION, reason });
+    let refused = |reason| M::Refused(Refusal { daemon_version: V1_3, reason });
     vec![
-        ("welcome", M::Welcome { protocol_version: PROTOCOL_VERSION }),
+        ("welcome", M::Welcome { protocol_version: V1_3 }),
         ("refused", refused(RefusalReason::VersionMismatch)),
         ("refused_nonce", refused(RefusalReason::BadNonce)),
         ("synced", M::Synced),
@@ -321,7 +327,7 @@ where
 }
 
 fn values() -> Vec<Golden> {
-    [view_values(), lifecycle_values(), kind_values(), underline_values()]
+    [view_values(), lifecycle_values(), kind_values(), underline_values(), clipboard_values()]
         .into_iter()
         .flatten()
         .collect()
@@ -383,6 +389,18 @@ fn kind_values() -> Vec<Golden> {
         golden("client_kind_ui", ClientKind::Ui, Form::Bare),
         golden("layout_node_pane", LayoutNode::Pane(SessionId(9)), Form::Bare),
     ]
+}
+
+/// The enums protocol 1.4 adds.
+fn clipboard_values() -> Vec<Golden> {
+    [
+        bare("selection_shape", clipboard_1_4::shapes()),
+        bare("clipboard_target", clipboard_1_4::targets()),
+        bare("clipboard_request", clipboard_1_4::requests()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A row of each underline style.

@@ -26,8 +26,8 @@ use crate::handshake::Refusal;
 use crate::list::List;
 use crate::redact::{Bytes, Text};
 use crate::types::{
-    Cursor, Layout, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion, SessionId,
-    SessionKind, SessionStatus, TerminalModes, Viewport,
+    ClipboardRequest, Cursor, Layout, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion,
+    SelectionSpan, SessionId, SessionKind, SessionStatus, TerminalModes, Viewport,
 };
 use crate::version::ProtocolVersion;
 
@@ -128,7 +128,51 @@ pub enum DaemonMessage {
         /// The session to show.
         session: Option<SessionId>,
     },
+    /// The session's selection as this client shows it (protocol 1.4, `FR-TERM-014`), in the
+    /// line coordinates of the frame sent just before it; `None`: no selection. Sent when it
+    /// changes: after a `Select`, and after a frame whose scroll moved it.
+    Selection {
+        /// The session.
+        session_id: SessionId,
+        /// The cells selected.
+        span: Option<SelectionSpan>,
+    },
+    /// The text of a session's selection, answering `CopySelection` (protocol 1.4). At most
+    /// [`MAX_SELECTION_TEXT_BYTES`]; a longer selection is cut there and `is_truncated` set.
+    SelectionText {
+        /// The client's number of the `CopySelection`.
+        request: u64,
+        /// The text.
+        text: Text,
+        /// The selection held more than [`MAX_SELECTION_TEXT_BYTES`].
+        is_truncated: bool,
+    },
+    /// A program asked to write or read the clipboard with OSC 52 (protocol 1.4, `docs/10` §3
+    /// item 4); the UI's policy decides. A read is answered with `ClipboardReply`.
+    Clipboard {
+        /// The session.
+        session_id: SessionId,
+        /// What the program asked.
+        request: ClipboardRequest,
+    },
+    /// The stable line of the top screen row in the frame that follows (the next `Snapshot` or
+    /// `Damage` of the session; protocol 1.4). Sent when it changed. The client adds its rows to
+    /// it to say where it selects ([`StablePoint`](crate::StablePoint)), so a click lands on the
+    /// text the user saw however much was written since.
+    ScreenTop {
+        /// The session.
+        session_id: SessionId,
+        /// Which numbering `line` belongs to: a resize or a restart numbers the lines anew.
+        numbering: u32,
+        /// The line number.
+        line: u64,
+    },
 }
+
+/// The most text a [`DaemonMessage::SelectionText`] carries: 1 MB, so the whole message stays
+/// below the daemon's output limit for one client (1 MiB, `ferrum-daemon` `client.rs`) with room
+/// for its header, and a copy never costs the client its connection (`docs/02` §4).
+pub const MAX_SELECTION_TEXT_BYTES: usize = 1_000_000;
 
 /// One match of a search: from `start` to `end` (exclusive column), in the line coordinates of
 /// [`Point`] at the time of the search.

@@ -7,9 +7,10 @@ use ferrum_proto::{
     Attrs, Axis, Bytes, CellRef, CellWidth, ClientKind, ClientMessage, Color, Cursor, CursorShape,
     DaemonMessage, Damage, Hello, Layout, LayoutNode, List, Modes, NONCE_LEN, Nonce, PerMille,
     Percent, Point, ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
-    ProtocolVersion, Refusal, RefusalReason, Rgb, RowBlock, RowRegion, SearchOptions, SelectAction,
-    SelectionKind, SessionEvent, SessionId, SessionInfo, SessionKind, SessionStatus, Snapshot,
-    Style, TerminalModes, Text, Uuid, Viewport, decode_message, encode_frame, split_frame,
+    ProtocolVersion, Refusal, RefusalReason, Rgb, RowBlock, RowRegion, ScreenSelectAction,
+    SearchOptions, SelectAction, SelectionKind, SessionEvent, SessionId, SessionInfo, SessionKind,
+    SessionStatus, Snapshot, StablePoint, Style, TerminalModes, Text, Uuid, Viewport,
+    decode_message, encode_frame, split_frame,
 };
 use proptest::prelude::*;
 use serde::Serialize;
@@ -105,19 +106,43 @@ fn project_change() -> impl Strategy<Value = ProjectChange> {
     ]
 }
 
-fn select_action() -> impl Strategy<Value = SelectAction> {
-    let point = (any::<i32>(), any::<u16>()).prop_map(|(line, col)| Point { line, col });
-    let kind = prop_oneof![
+fn selection_kind() -> impl Strategy<Value = SelectionKind> {
+    prop_oneof![
         Just(SelectionKind::Simple),
         Just(SelectionKind::Word),
         Just(SelectionKind::Line),
         Just(SelectionKind::Block),
-    ];
+    ]
+}
+
+fn select_action() -> impl Strategy<Value = ScreenSelectAction> {
     prop_oneof![
-        (point.clone(), kind).prop_map(|(point, kind)| SelectAction::Start { point, kind }),
-        point.prop_map(SelectAction::Extend),
+        (point(), selection_kind())
+            .prop_map(|(point, kind)| ScreenSelectAction::Start { point, kind }),
+        point().prop_map(ScreenSelectAction::Extend),
+        Just(ScreenSelectAction::Clear),
+    ]
+}
+
+fn stable_select() -> impl Strategy<Value = SelectAction> {
+    prop_oneof![
+        (stable_point(), selection_kind())
+            .prop_map(|(point, kind)| SelectAction::Start { point, kind }),
+        stable_point().prop_map(SelectAction::Extend),
         Just(SelectAction::Clear),
     ]
+}
+
+fn point() -> impl Strategy<Value = Point> {
+    (any::<i32>(), any::<u16>()).prop_map(|(line, col)| Point { line, col })
+}
+
+fn stable_point() -> impl Strategy<Value = StablePoint> {
+    (any::<u32>(), any::<u64>(), any::<u16>()).prop_map(|(numbering, line, col)| StablePoint {
+        numbering,
+        line,
+        col,
+    })
 }
 
 fn hello() -> impl Strategy<Value = ClientMessage> {
@@ -145,6 +170,8 @@ fn session_requests() -> impl Strategy<Value = ClientMessage> {
         (session(), any::<u32>()).prop_map(|(session_id, offset)| M::Scroll { session_id, offset }),
         (session(), select_action())
             .prop_map(|(session_id, action)| M::Select { session_id, action }),
+        (session(), stable_select())
+            .prop_map(|(session_id, action)| M::SelectStable { session_id, action }),
         (session(), text(), search).prop_map(|(session_id, query, options)| M::Search {
             session_id,
             query,

@@ -29,7 +29,7 @@ pub use appearance::{
 pub use chrome::{
     ButtonHeight, Chrome, ControlGlyph, DialogWidth, DisclosureArrow, DotSize, FocusBorder,
     FocusRing, HoverTint, ItemIndent, RowHeight, RowHeightCompact, RowHoverTint, RulerTick,
-    SelectedTint, SidebarGrip, StatusBarHeight,
+    SelectedTint, ShakeMs, ShakeOffset, SidebarGrip, StatusBarHeight,
 };
 pub use import_export::{ArchiveMaxEntries, ArchiveMaxTotalMib, ImportExport};
 pub use performance::{
@@ -44,8 +44,9 @@ pub use terminal::{
     ScrollbackLines, Terminal, TitleReporting,
 };
 pub use window::{
-    DoubleClickMs, DragThreshold, KeepSessions, NewSessionRoot, OpenProjectIn, Projects,
-    RecentProjects, SidebarState, StatusBar, Titlebar, TooltipDelayMs, Window,
+    DoubleClickMs, DragThreshold, DropEdgePercent, KeepSessions, NewSessionRoot, OpenProjectIn,
+    PaneResizeCells, Projects, RecentProjects, SidebarState, StatusBar, Titlebar, TooltipDelayMs,
+    Window,
 };
 
 use crate::error::ConfigError;

@@ -240,6 +240,11 @@ impl ClientState {
     }
 
     /// The working directory of `session`, when known.
+    /// The profile `session` started with, when it is not the default one.
+    pub(crate) fn profile_of(&self, session: SessionId) -> Option<&str> {
+        self.sessions.get(&session)?.profile.as_deref()
+    }
+
     pub(crate) fn cwd_of(&self, session: SessionId) -> Option<&Path> {
         self.sessions.get(&session)?.cwd.as_deref()
     }

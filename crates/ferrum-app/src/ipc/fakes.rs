@@ -156,7 +156,29 @@ pub(crate) fn start(wires: &[Arc<FakeWire>], meter: MeterSetting) -> (Ipc, Recei
     let queue = wires.iter().cloned().collect();
     let connector = FakeConnector { wires: Arc::new(Mutex::new(queue)) };
     let picker = Box::new(FakePicker::default());
-    let ipc =
-        Ipc::start((Box::new(connector), picker), meter, Channel(Mutex::new(sender))).unwrap();
+    let services: super::Services =
+        (Box::new(connector), picker, Box::new(FakeClipboard::default()));
+    let ipc = Ipc::start(services, meter, Channel(Mutex::new(sender))).unwrap();
     (ipc, receiver)
+}
+
+/// A clipboard in memory: what it holds and what was written to it.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FakeClipboard {
+    pub(crate) written: Arc<Mutex<Vec<(ferrum_platform::clipboard::Board, String)>>>,
+}
+
+impl ferrum_platform::clipboard::Clipboard for FakeClipboard {
+    fn read(
+        &mut self,
+        _board: ferrum_platform::clipboard::Board,
+        _images: ferrum_platform::clipboard::Images,
+    ) -> ferrum_platform::clipboard::Content {
+        ferrum_platform::clipboard::Content::Text("pasted".into())
+    }
+
+    fn write(&mut self, board: ferrum_platform::clipboard::Board, text: &str) -> bool {
+        self.written.lock().unwrap().push((board, text.to_owned()));
+        true
+    }
 }

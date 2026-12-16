@@ -42,6 +42,16 @@ impl ApplicationHandler<UserEvent> for App {
                 window.window.request_redraw();
             }
         }
+        if self.pending.auto_scroll_at.is_some_and(|at| at <= now) {
+            self.pending.auto_scroll_at = None;
+            if let Some(window) = &mut self.window {
+                window.view.auto_scroll(&mut self.actions);
+            }
+            self.run_actions(event_loop);
+        }
+        if self.clip.sweep_at.is_some_and(|at| at <= now) {
+            self.sweep_clips();
+        }
         if self.window.as_mut().is_some_and(|window| window.retry.due(now)) {
             self.paint(); // the frame that waited for a free buffer
         }
@@ -91,6 +101,11 @@ impl ApplicationHandler<UserEvent> for App {
                 self.refresh_model();
             }
             UserEvent::Picked { token, picked } => self.picked(token, picked),
+            UserEvent::Pasted { token, pasted, next_sweep } => {
+                self.pasted(token, pasted, next_sweep);
+            }
+            UserEvent::ClipboardFailed => self.clipboard_failed(),
+            UserEvent::ClipsSwept(next) => self.clips_swept(next),
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);
@@ -109,6 +124,13 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some((paths, at)) = self.clip.take_drops()
+            && let Some(window) = &mut self.window
+        {
+            window.view.drop_paths(&paths, at, &mut self.actions);
+            window.window.request_redraw();
+            self.run_actions(event_loop);
+        }
         let interval = self.window.as_ref().and_then(|window| window.view.cursor_blink());
         if let Some(interval) = interval {
             self.next_blink.get_or_insert_with(|| Instant::now() + interval);
@@ -121,6 +143,9 @@ impl ApplicationHandler<UserEvent> for App {
         let animation = self.pending.animation_at;
         let timers = self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at);
         let timers = timers.chain(retry).chain(animation);
+        // A selection drag's auto-scroll step and the clips' daily sweep (WP-11), each armed
+        // only while it has something to do.
+        let timers = timers.chain(self.pending.auto_scroll_at).chain(self.clip.sweep_at);
         event_loop.set_control_flow(control_flow(timers));
     }
 }
@@ -179,6 +204,7 @@ impl App {
         (self.link, self.focused) = (None, None);
         self.protocol_minor = None;
         self.pending.reset();
+        self.clipboard_disconnected();
         if self.extras.refused.is_none() {
             self.daemon_pid = None; // a refusing daemon's pid stays, for its restart
         }
@@ -200,12 +226,10 @@ impl App {
                 let sidebar = self.window_state.sidebar_width.map(|width| u32::from(width.get()));
                 self.window_state = WindowState::new(size, position, sidebar);
             }
-            WindowChange::Dropped { path, at } => {
-                if let Some(window) = &mut self.window {
-                    window.view.drop_paths(&[path], at, &mut self.actions);
-                    window.window.request_redraw();
-                }
-            }
+            // The paths of one drop arrive one event each: they are taken together once the
+            // events of this turn are handled (`about_to_wait`), so a pane gets them pasted
+            // as one line separated by spaces (`docs/09` §5).
+            WindowChange::Dropped { path, at } => self.clip.drop_path(path, at),
             WindowChange::None => {}
         }
     }

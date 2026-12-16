@@ -57,6 +57,9 @@ pub(crate) struct Pending {
     /// When the window's animation (the refused-split shake) takes its next step
     /// (`Action::Animate`; one wake-up a step, none once it ends).
     pub(crate) animation_at: Option<Instant>,
+    /// When a selection drag's next auto-scroll step is due (`Action::AutoScroll`; only while
+    /// the drag is past a pane's edge).
+    pub(crate) auto_scroll_at: Option<Instant>,
 }
 
 impl Pending {

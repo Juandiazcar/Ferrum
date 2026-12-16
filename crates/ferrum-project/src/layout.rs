@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 use crate::error::ProjectError;
 use crate::project::SessionKey;
 
+mod edit;
+
+pub use edit::Side;
+
 /// Deepest nesting of splits accepted. Anti-hostile cap: 32 nested splits are far more than fit
 /// on a screen at the minimum pane size of 10×3 cells (`docs/09` §4), and the balanced trees of
 /// [`Layout::equal`] need only 10 levels for 1 024 sessions.
@@ -18,7 +22,7 @@ pub const MAX_LAYOUT_DEPTH: usize = 32;
 pub const RATIO_SCALE: u16 = 1_000;
 
 /// Direction of a split.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Axis {
     /// Children side by side (split right).
@@ -28,7 +32,7 @@ pub enum Axis {
 }
 
 /// A layout tree.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Layout {
     /// A pane showing one session.

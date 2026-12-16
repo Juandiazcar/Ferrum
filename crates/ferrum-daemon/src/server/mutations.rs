@@ -139,8 +139,7 @@ impl Daemon {
     fn forget_session(&mut self, project: ProjectId, id: SessionId) {
         let removed = self.change_project(project, |parts| {
             parts.sessions.retain(|entry| entry.key.0 != id.0);
-            parts.layout =
-                parts.layout.take().and_then(|tree| layout::without(tree, SessionKey(id.0)));
+            parts.layout = parts.layout.take().and_then(|tree| tree.without(SessionKey(id.0)));
             Ok(())
         });
         if removed {

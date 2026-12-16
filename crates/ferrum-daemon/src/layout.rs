@@ -97,28 +97,6 @@ fn tree(nodes: &[LayoutNode]) -> Option<Layout> {
     done
 }
 
-/// The layout without the pane of `key`: its sibling takes the place of their split. `None` when
-/// the layout was that pane alone. Recursion is bounded by [`MAX_LAYOUT_DEPTH`] (a project's
-/// layout is validated).
-pub(crate) fn without(layout: Layout, key: SessionKey) -> Option<Layout> {
-    match layout {
-        Layout::Pane { session } if session == key => None,
-        Layout::Split { axis, ratio, first, second } => {
-            match (without(*first, key), without(*second, key)) {
-                (Some(first), Some(second)) => Some(Layout::Split {
-                    axis,
-                    ratio,
-                    first: Box::new(first),
-                    second: Box::new(second),
-                }),
-                (Some(only), None) | (None, Some(only)) => Some(only),
-                (None, None) => None,
-            }
-        }
-        pane @ Layout::Pane { .. } => Some(pane),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,10 +129,5 @@ mod tests {
             Err(InvalidLayout)
         );
         assert_eq!(from_proto(&proto::Layout::default(), &keys(&[])), Ok(None));
-        let three =
-            Layout::equal(&[SessionKey(1), SessionKey(2), SessionKey(3)], Axis::Vertical).unwrap();
-        let two = without(three, SessionKey(2)).unwrap();
-        assert_eq!(two.sessions(), [SessionKey(1), SessionKey(3)]);
-        assert_eq!(without(Layout::Pane { session: SessionKey(1) }, SessionKey(1)), None);
     }
 }

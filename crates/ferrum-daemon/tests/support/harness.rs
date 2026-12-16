@@ -278,6 +278,10 @@ pub struct Client {
     pub titles: Vec<(SessionId, String, Instant)>,
     /// Frames (`Snapshot`, `Rows`, `Damage`) received per session.
     pub frames: HashMap<SessionId, usize>,
+    /// `Selection` and `Clipboard` messages received (protocol 1.4).
+    pub selections: usize,
+    /// The OSC 52 requests received (`Clipboard`, protocol 1.4).
+    pub clipboard: Vec<ferrum_proto::ClipboardRequest>,
     pub mirrors: HashMap<SessionId, Mirror>,
     /// The state the daemon sent after `Welcome`, up to `Synced`.
     pub state: Vec<DaemonMessage>,
@@ -300,6 +304,8 @@ impl Client {
             _reader: thread.unwrap(),
             titles: Vec::new(),
             frames: HashMap::new(),
+            selections: 0,
+            clipboard: Vec::new(),
             mirrors: HashMap::new(),
             state: Vec::new(),
         };
@@ -444,6 +450,12 @@ impl Client {
         };
         if let Some(session) = framed {
             *self.frames.entry(session).or_default() += 1;
+        }
+        if matches!(message, DaemonMessage::Selection { .. } | DaemonMessage::Clipboard { .. }) {
+            self.selections += 1;
+        }
+        if let DaemonMessage::Clipboard { request, .. } = message {
+            self.clipboard.push(request.clone());
         }
         if let DaemonMessage::SessionEvent {
             session_id,

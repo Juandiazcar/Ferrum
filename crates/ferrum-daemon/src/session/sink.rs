@@ -3,14 +3,44 @@
 //!
 //! Replies (DA, DSR, ...) go to the PTY; title, bell, working directory and progress become
 //! `SessionEvent`s (the latest value wins: the title and directory are read back from the
-//! terminal). Clipboard requests are not acted on until the clipboard policy exists (WP-11): a
-//! store is dropped, a read is never answered (`docs/10` §3 item 4: reads are denied by default).
+//! terminal). The latest OSC 52 request since the last turn is kept (a program cannot queue
+//! more than one) for the clients' policy (`docs/10` §3 item 4, WP-11).
 
+use ferrum_proto::ClipboardTarget;
 use ferrum_vt::{Event, EventSink, ProgressState};
 
 /// Most reply bytes kept between two flushes. Replies are a few bytes each; a program that asks
 /// for more than this in one read is flooding queries, and the excess is dropped and counted.
 pub(crate) const MAX_PENDING_REPLY_BYTES: usize = 16 * 1_024;
+
+/// An OSC 52 request (`docs/10` §3 item 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ClipboardEvent {
+    /// Write `bytes` (decoded; at most 750 000 of them, `ferrum_vt` caps the base64 at 1 MB).
+    Store {
+        /// The clipboard named.
+        target: ClipboardTarget,
+        /// The bytes.
+        bytes: Vec<u8>,
+    },
+    /// Read the clipboard.
+    Load {
+        /// The clipboard named.
+        target: ClipboardTarget,
+        /// The selection letters of the request (at most 8), for the answer.
+        selection: String,
+    },
+}
+
+/// The clipboard an OSC 52 selection names: `c` the clipboard, else `p` the primary selection,
+/// else (`s`, the cut buffers `0`–`7`) the clipboard.
+fn target_of(selection: &str) -> ClipboardTarget {
+    if !selection.contains('c') && selection.contains('p') {
+        ClipboardTarget::Primary
+    } else {
+        ClipboardTarget::Clipboard
+    }
+}
 
 /// What happened since the last [`Sink::take`].
 #[allow(clippy::struct_excessive_bools, reason = "independent change markers, each read once")]
@@ -22,6 +52,7 @@ pub(crate) struct Sink {
     bell: bool,
     progress: Option<(ProgressState, u8)>,
     spill_disabled: bool,
+    clipboard: Option<ClipboardEvent>,
 }
 
 /// The non-reply part of [`Sink`], taken at once.
@@ -67,6 +98,11 @@ impl Sink {
         changes
     }
 
+    /// Takes the latest OSC 52 request.
+    pub(crate) fn take_clipboard(&mut self) -> Option<ClipboardEvent> {
+        self.clipboard.take()
+    }
+
     fn reply(&mut self, bytes: &[u8]) {
         if self.replies.len() + bytes.len() > MAX_PENDING_REPLY_BYTES {
             // A program flooding queries does not read the answers either: the excess is dropped.
@@ -85,8 +121,16 @@ impl EventSink for Sink {
             Event::Bell => self.bell = true,
             Event::Progress { state, value } => self.progress = Some((state, value)),
             Event::Scrollback(_) => self.spill_disabled = true,
-            // Clipboard policy, prompt marks and palette changes belong to later work packages
-            // (WP-11, WP-12); the palette is read from the terminal when rows are encoded.
+            Event::ClipboardStore { selection, bytes } => {
+                let target = target_of(selection);
+                self.clipboard = Some(ClipboardEvent::Store { target, bytes: bytes.to_vec() });
+            }
+            Event::ClipboardLoad { selection } => {
+                let (target, selection) = (target_of(selection), selection.to_owned());
+                self.clipboard = Some(ClipboardEvent::Load { target, selection });
+            }
+            // Prompt marks belong to WP-12; the palette is read from the terminal when rows are
+            // encoded.
             _ => {}
         }
     }
@@ -107,5 +151,20 @@ mod tests {
         let changes = sink.take();
         assert!(changes.title && changes.bell && !changes.cwd);
         assert_eq!(sink.take(), Changes::default());
+    }
+
+    #[test]
+    fn the_latest_osc_52_request_is_kept_with_its_clipboard() {
+        let mut sink = Sink::default();
+        sink.event(Event::ClipboardStore { selection: "s0", bytes: b"old" });
+        sink.event(Event::ClipboardStore { selection: "p", bytes: b"new" });
+        let store =
+            ClipboardEvent::Store { target: ClipboardTarget::Primary, bytes: b"new".to_vec() };
+        assert_eq!(sink.take_clipboard(), Some(store));
+        assert_eq!(sink.take_clipboard(), None);
+        sink.event(Event::ClipboardLoad { selection: "pc" });
+        let load =
+            ClipboardEvent::Load { target: ClipboardTarget::Clipboard, selection: "pc".into() };
+        assert_eq!(sink.take_clipboard(), Some(load), "`c` wins");
     }
 }

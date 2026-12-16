@@ -8,6 +8,7 @@
 
 mod backlog;
 mod clients;
+mod clipboard;
 mod frames;
 mod lend;
 mod lifecycle;

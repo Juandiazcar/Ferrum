@@ -8,7 +8,7 @@ use ferrum_vt::ProgressState as VtProgress;
 
 use super::Daemon;
 use crate::cwd;
-use crate::session::sink::Changes;
+use crate::session::sink::{Changes, ClipboardEvent};
 use crate::session::writer::InputRefused;
 use crate::session::{Pump, guarded};
 use crate::worker::Job;
@@ -21,6 +21,7 @@ struct Produced {
     changes: Changes,
     title: Option<Text>,
     uri: Option<String>,
+    clipboard: Option<ClipboardEvent>,
 }
 
 impl Daemon {
@@ -71,7 +72,7 @@ impl Daemon {
     }
 
     /// Acts on what parsing the last output produced.
-    fn after_output(&mut self, id: SessionId) {
+    pub(super) fn after_output(&mut self, id: SessionId) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let (Some(term), Some(pty)) = (session.term.as_deref_mut(), session.pty.as_mut()) else {
             return;
@@ -86,11 +87,12 @@ impl Daemon {
             let changes = term.sink_mut().take();
             let title = changes.title.then(|| Text::new(term.title()));
             let uri = changes.cwd.then(|| term.cwd().to_owned());
+            let clipboard = term.sink_mut().take_clipboard();
             let mut chunks = Vec::new();
             while let Some(chunk) = term.take_pending_chunk() {
                 chunks.push(chunk);
             }
-            (Produced { changes, title, uri }, chunks)
+            (Produced { changes, title, uri, clipboard }, chunks)
         });
         let Some((produced, chunks)) = taken else {
             return self.fail_session(id, FAILED_IN_PARSER);
@@ -104,7 +106,10 @@ impl Daemon {
     }
 
     fn report_changes(&mut self, id: SessionId, produced: Produced) {
-        let Produced { changes, title, uri } = produced;
+        let Produced { changes, title, uri, clipboard } = produced;
+        if let Some(event) = clipboard {
+            self.report_clipboard(id, event);
+        }
         if let Some(title) = title {
             self.publish(id, SessionEvent::Title(title));
         }

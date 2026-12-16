@@ -24,6 +24,8 @@ use ferrum_proto::{
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
+#[path = "support/clipboard_1_4.rs"]
+mod clipboard_1_4;
 #[path = "support/projects_1_3.rs"]
 mod projects_1_3;
 #[path = "support/sample.rs"]
@@ -73,6 +75,7 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
         client_session_messages(),
         client_project_messages(),
         projects_1_3::client(),
+        clipboard_1_4::client(),
     ]
     .concat()
 }
@@ -140,6 +143,7 @@ fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
         daemon_session_events(),
         daemon_project_messages(),
         projects_1_3::daemon(),
+        clipboard_1_4::daemon(),
     ]
     .concat()
 }
@@ -321,7 +325,7 @@ where
 }
 
 fn values() -> Vec<Golden> {
-    [view_values(), lifecycle_values(), kind_values(), underline_values()]
+    [view_values(), lifecycle_values(), kind_values(), underline_values(), clipboard_values()]
         .into_iter()
         .flatten()
         .collect()
@@ -383,6 +387,18 @@ fn kind_values() -> Vec<Golden> {
         golden("client_kind_ui", ClientKind::Ui, Form::Bare),
         golden("layout_node_pane", LayoutNode::Pane(SessionId(9)), Form::Bare),
     ]
+}
+
+/// The enums protocol 1.4 adds.
+fn clipboard_values() -> Vec<Golden> {
+    [
+        bare("selection_shape", clipboard_1_4::shapes()),
+        bare("clipboard_target", clipboard_1_4::targets()),
+        bare("clipboard_request", clipboard_1_4::requests()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// A row of each underline style.

@@ -8,6 +8,11 @@
 //!   is spent, so the session's output is read before it resumes (`docs/02` §3.2).
 //! - **Search**: compiles the query and searches a history snapshot and a screen copy, while the
 //!   session runs on.
+//! - **Copy**: the text of a client's selection, read from a copy source taken off the terminal
+//!   (history handles and the screen rows), so a copy over a long or spilled history never holds
+//!   the I/O thread (A-04). It stops at the next row once its client is gone.
+//! - **Walk**: finds the ends of a logical line too long to walk on the I/O thread, for a
+//!   triple-click, from such a copy source.
 //! - **Close**: ends a session's processes (`PtyChild::close` can take a moment on old `ConPTY`
 //!   builds).
 //! - **Write**: atomic writes of project files (`docs/02` §8).
@@ -57,6 +62,49 @@ pub(crate) struct SearchJob {
     pub(crate) cancel: Arc<AtomicBool>,
 }
 
+/// The asker's end of a job's cancel flag: dropping it cancels the job, so work whose client or
+/// view is gone stops.
+#[derive(Debug, Default)]
+pub(crate) struct CancelOnDrop(Arc<AtomicBool>);
+
+impl CancelOnDrop {
+    /// The worker's end.
+    pub(crate) fn flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.0)
+    }
+
+    /// Whether `flag` is this job's.
+    pub(crate) fn is(&self, flag: &Arc<AtomicBool>) -> bool {
+        Arc::ptr_eq(&self.0, flag)
+    }
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// A copy for the worker: the text of `selection`, read from `source`, for the client's
+/// `CopySelection` number `request`.
+pub(crate) struct CopyJob {
+    pub(crate) client: u64,
+    pub(crate) request: u64,
+    pub(crate) source: ferrum_vt::CopySource,
+    pub(crate) selection: ferrum_vt::Selection,
+    pub(crate) cancel: Arc<AtomicBool>,
+}
+
+/// A walk for the worker: the whole logical line under `at`, for the selection of `client` in
+/// `session`.
+pub(crate) struct WalkJob {
+    pub(crate) client: u64,
+    pub(crate) session: SessionId,
+    pub(crate) source: ferrum_vt::CopySource,
+    pub(crate) at: ferrum_vt::Point,
+    pub(crate) cancel: Arc<AtomicBool>,
+}
+
 /// What a reflow does: a new size, or the rest of a reflow that yielded at the current size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReflowTarget {
@@ -83,6 +131,8 @@ pub(crate) enum Job {
     },
     Reflow(Box<ReflowJob>),
     Search(Box<SearchJob>),
+    Copy(Box<CopyJob>),
+    Walk(Box<WalkJob>),
     Close(Box<dyn PtyChild>),
     Write(Write),
     /// Delete a project file (the project was removed).
@@ -114,6 +164,19 @@ pub(crate) enum Done {
         session: SessionId,
         client: u64,
         found: Option<Found>,
+        cancel: Arc<AtomicBool>,
+    },
+    /// A copy's text; `None` when the copy panicked or was cancelled.
+    Copied {
+        client: u64,
+        request: u64,
+        copied: Option<ferrum_vt::Copied>,
+    },
+    /// The logical line of a walk; `None` when it panicked or was cancelled.
+    Walked {
+        client: u64,
+        session: SessionId,
+        line: Option<ferrum_vt::Selection>,
         cancel: Arc<AtomicBool>,
     },
     Announced(Box<DaemonMessage>),
@@ -177,42 +240,76 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
     match job {
         Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: sealer.seal(chunk) }),
         Job::Reflow(job) => Some(reflow(*job)),
-        Job::Search(job) => {
-            let SearchJob { session, client, input, query, cancel } = *job;
-            let _span = tracing::debug_span!("search", session = session.0).entered();
-            // An invalid or too large expression matches nothing.
-            let found = catch_unwind(AssertUnwindSafe(|| {
-                Matcher::new(&query.text, query.options)
-                    .map(|matcher| search(&input, &matcher, &cancel))
-                    .unwrap_or_default()
-            }));
-            if found.is_err() {
-                tracing::error!(session = session.0, "a search panicked");
-            }
-            Some(Done::Searched { session, client, found: found.ok(), cancel })
-        }
+        Job::Search(job) => Some(search_history(*job)),
+        Job::Copy(job) => Some(copy(*job)),
+        Job::Walk(job) => Some(walk(*job)),
         Job::Announce(message) => Some(Done::Announced(message)),
         Job::Reply { client, message } => Some(Done::Replied { client, message }),
         Job::Close(child) => {
             close(child);
             None
         }
-        Job::Write(Write { path, text }) => {
-            if let Err(error) = ferrum_config::store::write_atomic(&path, text.as_bytes()) {
-                tracing::error!(kind = error.kind(), "a project file could not be saved");
-            }
+        Job::Write(write) => {
+            save(&write);
             None
         }
         Job::Remove(path) => {
-            match std::fs::remove_file(&path) {
-                // Never written (removed right after its creation): nothing to delete.
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    tracing::error!(kind = ?error.kind(), "a project file could not be deleted");
-                }
-                _ => {}
-            }
+            remove(&path);
             None
         }
+    }
+}
+
+fn search_history(job: SearchJob) -> Done {
+    let SearchJob { session, client, input, query, cancel } = job;
+    let _span = tracing::debug_span!("search", session = session.0).entered();
+    // An invalid or too large expression matches nothing.
+    let found = catch_unwind(AssertUnwindSafe(|| {
+        Matcher::new(&query.text, query.options)
+            .map(|matcher| search(&input, &matcher, &cancel))
+            .unwrap_or_default()
+    }));
+    if found.is_err() {
+        tracing::error!(session = session.0, "a search panicked");
+    }
+    Done::Searched { session, client, found: found.ok(), cancel }
+}
+
+fn copy(job: CopyJob) -> Done {
+    let CopyJob { client, request, source, selection, cancel } = job;
+    let _span = tracing::debug_span!("copy").entered();
+    let copied = catch_unwind(AssertUnwindSafe(|| {
+        source.text_within(&selection, ferrum_proto::MAX_SELECTION_TEXT_BYTES, &cancel)
+    }));
+    if copied.is_err() {
+        tracing::error!("a copy panicked");
+    }
+    Done::Copied { client, request, copied: copied.ok().flatten() }
+}
+
+fn walk(job: WalkJob) -> Done {
+    let WalkJob { client, session, source, at, cancel } = job;
+    let _span = tracing::debug_span!("select_line", session = session.0).entered();
+    let line = catch_unwind(AssertUnwindSafe(|| source.select_logical_line(at, &cancel)));
+    if line.is_err() {
+        tracing::error!(session = session.0, "a selection panicked");
+    }
+    Done::Walked { client, session, line: line.ok().flatten(), cancel }
+}
+
+fn save(write: &Write) {
+    if let Err(error) = ferrum_config::store::write_atomic(&write.path, write.text.as_bytes()) {
+        tracing::error!(kind = error.kind(), "a project file could not be saved");
+    }
+}
+
+fn remove(path: &std::path::Path) {
+    match std::fs::remove_file(path) {
+        // Never written (removed right after its creation): nothing to delete.
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            tracing::error!(kind = ?error.kind(), "a project file could not be deleted");
+        }
+        _ => {}
     }
 }
 
@@ -247,53 +344,4 @@ pub(crate) fn close(child: Box<dyn PtyChild>) {
 }
 
 #[cfg(test)]
-mod tests {
-    use ferrum_scrollback::{Scrollback, ScrollbackConfig};
-    use ferrum_vt::Terminal;
-
-    use super::*;
-    use crate::session::sink::Sink;
-
-    /// A terminal with enough history that a reflow passes several chunk boundaries.
-    fn long_history() -> Box<Term> {
-        let config = ScrollbackConfig::new(10_000, 50_000).unwrap_or_default();
-        let mut term = Terminal::new(Size::new(80, 24), Scrollback::new(config), Sink::default());
-        for index in 0..5_000 {
-            term.parse(format!("{index:05} {}\r\n", "word ".repeat(12)).as_bytes());
-        }
-        Box::new(term)
-    }
-
-    fn job(target: ReflowTarget, cancel: bool, budget: Duration) -> ReflowJob {
-        let cancel = Arc::new(AtomicBool::new(cancel));
-        ReflowJob { session: SessionId(1), term: long_history(), target, cancel, budget }
-    }
-
-    fn outcome(done: Done) -> (Box<Term>, Reflowed) {
-        let Done::Returned { term: Some(term), reflowed, .. } = done else {
-            unreachable!("a reflow gives the terminal back");
-        };
-        (term, reflowed)
-    }
-
-    #[test]
-    fn a_newer_size_stops_a_reflow_and_the_terminal_comes_back() {
-        let resize = ReflowTarget::Resize(Size::new(40, 24));
-        let (term, reflowed) = outcome(reflow(job(resize, true, Duration::MAX)));
-        assert_eq!(reflowed, Reflowed::Interrupted, "the reflow stopped at the first chunk");
-        assert_eq!(term.size(), Size::new(40, 24), "the screen has the size asked for");
-    }
-
-    #[test]
-    fn a_spent_budget_yields_and_resuming_finishes_the_reflow() {
-        let resize = ReflowTarget::Resize(Size::new(40, 24));
-        let (term, reflowed) = outcome(reflow(job(resize, false, Duration::ZERO)));
-        assert_eq!(reflowed, Reflowed::Interrupted, "a spent budget gives the terminal back");
-        let cancel = Arc::new(AtomicBool::new(false));
-        let target = ReflowTarget::Resume;
-        let resumed =
-            ReflowJob { session: SessionId(1), term, target, cancel, budget: Duration::MAX };
-        let (_, reflowed) = outcome(reflow(resumed));
-        assert_eq!(reflowed, Reflowed::Complete);
-    }
-}
+mod tests;

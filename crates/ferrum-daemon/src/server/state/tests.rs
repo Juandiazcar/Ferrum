@@ -87,7 +87,7 @@ fn a_project_event_follows_the_session_events_announced_before_it() {
     let mut daemon = daemon(&home);
     let written = Arc::new(Mutex::new(Vec::new()));
     let sink = Box::new(Sink(Arc::clone(&written)));
-    let mut client = Client::new(sink, Instant::now(), Arc::clone(&daemon.outbox_total));
+    let mut client = Client::new(sink, Instant::now(), Arc::clone(&daemon.outputs));
     client.phase = Phase::Ready(ferrum_proto::PROTOCOL_VERSION);
     daemon.clients.insert(0, client);
     let closed =

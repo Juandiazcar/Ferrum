@@ -22,6 +22,7 @@ use ferrum_pty::{ExitStatus, PtyChild, PtyReader, PtyResize, PtySession};
 use ferrum_vt::Size;
 
 use crate::encode::Term;
+use sink::PerClipboard;
 use writer::Input;
 
 /// Largest read from a PTY (`docs/02` §5: chunks of at most 64 KiB).
@@ -174,6 +175,30 @@ pub(crate) struct Session {
     pub(crate) search_cancel: Arc<AtomicBool>,
     /// Chunks sealed while the terminal was lent, installed when it comes back.
     pub(crate) sealed_waiting: Vec<ferrum_scrollback::SealedBlob>,
+    /// The program's OSC 52 reads waiting for the user's answer (`ClipboardReply`), one per
+    /// clipboard; a newer read of the same one replaces it.
+    pub(crate) pending_reads: PerClipboard<ClipboardRead>,
+    /// The answers to allowed reads, waiting for the terminal (lent to a reflow).
+    pub(crate) pending_answers: PerClipboard<ClipboardAnswer>,
+    /// Which numbering the terminal's stable line numbers belong to: a reflow or a new terminal
+    /// starts another one (`Daemon::renumbered`), so a line number of a client is never taken for
+    /// one of another numbering.
+    pub(crate) numbering: u32,
+}
+
+/// An OSC 52 read of a program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipboardRead {
+    /// Its number (`ClipboardRequest::Load`), which the reply echoes.
+    pub(crate) request: u64,
+    /// The selection letters it names, for the answer.
+    pub(crate) selection: String,
+}
+
+/// The clipboard text the user let a program read.
+pub(crate) struct ClipboardAnswer {
+    pub(crate) selection: String,
+    pub(crate) text: Text,
 }
 
 /// What a new session is made of.
@@ -217,6 +242,9 @@ impl Session {
             last_frame: None,
             search_cancel: Arc::new(AtomicBool::new(false)),
             sealed_waiting: Vec::new(),
+            pending_reads: PerClipboard::default(),
+            pending_answers: PerClipboard::default(),
+            numbering: 0,
         }
     }
 
@@ -283,6 +311,12 @@ impl Session {
         } else if self.held.len() < MAX_HELD_EVENTS {
             self.held.push(event);
         }
+    }
+
+    /// Whether the lines are being renumbered: a new size is not applied yet, or the reflow for
+    /// the last one did not end.
+    pub(crate) fn is_renumbering(&self) -> bool {
+        self.pending_size.is_some() || self.reflow_resume.is_some() || self.term.is_none()
     }
 
     /// Whether the session was failed after an internal error.

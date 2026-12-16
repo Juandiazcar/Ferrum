@@ -73,6 +73,7 @@ impl Daemon {
             Some(Ok(_)) => {}
             None => return self.fail_session(id, FAILED_IN_REFLOW),
         }
+        self.renumbered(id);
         self.resized(id);
     }
 
@@ -120,6 +121,12 @@ impl Daemon {
                 Done::Searched { session, client, found, cancel } => {
                     self.searched(session, client, found, &cancel);
                 }
+                Done::Copied { client, request, copied } => {
+                    self.copied(client, request, copied);
+                }
+                Done::Walked { client, session, line, cancel } => {
+                    self.walked((client, session), line, &cancel);
+                }
                 Done::Announced(message) => self.announced(*message),
                 Done::Replied { client, message } => self.replies.push((client, *message)),
             }
@@ -150,7 +157,7 @@ impl Daemon {
         }
     }
 
-    fn returned(&mut self, id: SessionId, term: Option<Box<Term>>, reflowed: Reflowed) {
+    pub(super) fn returned(&mut self, id: SessionId, term: Option<Box<Term>>, reflowed: Reflowed) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let Some(mut term) = term else {
             return self.fail_session(id, FAILED_IN_REFLOW);
@@ -164,6 +171,9 @@ impl Daemon {
         if installed.is_none() {
             return self.fail_session(id, FAILED_IN_INSTALL);
         }
+        self.renumbered(id);
+        self.answer_reads(id);
+        let Some(session) = self.sessions.get_mut(&id) else { return };
         let newer_size = session.reflow_cancel.load(Ordering::Acquire);
         if reflowed == Reflowed::Interrupted && newer_size {
             // The newer size is pending and rewraps everything: no frame for this one.

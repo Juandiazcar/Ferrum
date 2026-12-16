@@ -37,7 +37,7 @@ impl Daemon {
         let id = self.next_client;
         self.next_client += 1;
         let now = self.ports.clock.now();
-        let mut client = Client::new(connection, now, std::sync::Arc::clone(&self.outbox_total));
+        let mut client = Client::new(connection, now, std::sync::Arc::clone(&self.outputs));
         let interests = Interest::READABLE | Interest::WRITABLE;
         if let Err(error) =
             self.poll.registry().register(&mut client.conn, client_token(id), interests)

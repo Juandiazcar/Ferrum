@@ -298,11 +298,12 @@ mod mac {
         let outcome = WindowPresenter::present(&mut presenter, &mut fill);
         assert_eq!(outcome, Presented::Shown, "painted once the compositor let go, age 3");
         assert!(!purgeable(as_surface(&read_second)), "still read: still kept");
+        assert!(WindowPresenter::release_spares(&mut presenter), "ask again: one is kept");
+        assert!(!purgeable(as_surface(&read_second)), "still read: still kept");
         as_surface(&read_second).decrement_use_count();
-        let mut unchanged = |_: Canvas<'_>| true;
-        let outcome = WindowPresenter::present(&mut presenter, &mut unchanged);
-        assert_eq!(outcome, Presented::Unchanged);
-        assert!(purgeable(as_surface(&read_second)), "let go: purgeable at the next frame");
+        assert!(!WindowPresenter::release_spares(&mut presenter), "let go: nothing to ask again");
+        assert!(purgeable(as_surface(&read_second)), "let go: purgeable");
+        assert!(!WindowPresenter::release_spares(&mut presenter), "and it stays so");
     }
 
     fn two_surfaces_suffice_while_the_compositor_lets_go() {

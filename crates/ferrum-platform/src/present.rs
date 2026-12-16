@@ -106,6 +106,13 @@ pub trait WindowPresenter {
         None
     }
 
+    /// Lets the system discard the spare buffers the compositor no longer reads; `true` while
+    /// one is still read and kept: ask again one [`refresh_interval`](Self::refresh_interval)
+    /// later. A spare buffer the compositor reads is never made discardable.
+    fn release_spares(&mut self) -> bool {
+        false
+    }
+
     /// Paints the next buffer with `paint` (which returns `false` when it could not paint) and
     /// presents its damage; a buffer the compositor still reads is not painted
     /// ([`Presented::Busy`]).

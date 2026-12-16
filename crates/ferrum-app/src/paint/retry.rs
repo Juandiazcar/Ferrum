@@ -3,6 +3,9 @@
 //! loop's own deadline (`ControlFlow::WaitUntil`): no thread, no timer of its own, and no
 //! deadline at all unless a frame waits (`AC-PERF-06`).
 //!
+//! A spare buffer the compositor still read after a frame is not yet discardable: it is asked
+//! about again the same way ([`ReleaseCheck`]), a short tail after the frame, never at rest.
+//!
 //! [`Presented::Busy`]: ferrum_platform::present::Presented::Busy
 
 use std::time::{Duration, Instant};
@@ -67,6 +70,45 @@ impl FrameRetry {
     }
 }
 
+/// The deadline of the check for a spare buffer the compositor still read after a frame.
+#[derive(Debug, Default)]
+pub(crate) struct ReleaseCheck {
+    deadline: Option<Instant>,
+    checks: u32,
+}
+
+impl ReleaseCheck {
+    /// A buffer was checked at `now`: one still `kept` (read) is checked again one `interval`
+    /// later, at most [`MAX_RETRIES`] times after a frame; then the next frame checks it.
+    pub(crate) fn checked(&mut self, kept: bool, now: Instant, interval: Option<Duration>) {
+        if !kept || self.checks >= MAX_RETRIES {
+            self.deadline = None;
+            return;
+        }
+        self.checks = self.checks.saturating_add(1);
+        self.deadline = now.checked_add(interval.unwrap_or(FALLBACK_INTERVAL));
+    }
+
+    /// A new frame (its own check follows) or a hidden window: no deadline, the count anew.
+    pub(crate) fn clear(&mut self) {
+        (self.deadline, self.checks) = (None, 0);
+    }
+
+    /// When the check is due; `None` when no buffer is kept.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.deadline
+    }
+
+    /// Whether the check is due at `now`; its deadline is then spent.
+    pub(crate) fn due(&mut self, now: Instant) -> bool {
+        let due = self.deadline.is_some_and(|deadline| deadline <= now);
+        if due {
+            self.deadline = None;
+        }
+        due
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +134,46 @@ mod tests {
         assert_eq!(retries, MAX_RETRIES, "bounded per waiting frame");
         assert!(retry.woken(), "the frame is kept for the next event");
         assert!(!retry.woken(), "once");
+    }
+
+    #[test]
+    fn the_release_check_stops_once_the_buffer_is_free() {
+        let mut check = ReleaseCheck::default();
+        let mut now = Instant::now(); // a fake clock
+        check.checked(true, now, Some(INTERVAL)); // after the frame: still read
+        for _ in 0..2 {
+            let deadline = check.deadline().unwrap();
+            assert_eq!(deadline, now + INTERVAL, "one display interval later");
+            assert!(!check.due(now));
+            now = deadline;
+            assert!(check.due(now));
+            check.checked(true, now, Some(INTERVAL)); // still read: again
+        }
+        now = check.deadline().unwrap();
+        assert!(check.due(now));
+        check.checked(false, now, Some(INTERVAL)); // let go: released
+        assert_eq!(check.deadline(), None, "nothing armed once free");
+        assert!(!check.due(now + INTERVAL * 1_000), "nothing due after");
+    }
+
+    #[test]
+    fn the_release_check_is_bounded_per_frame() {
+        let mut check = ReleaseCheck::default();
+        let mut now = Instant::now();
+        let mut checks = 0;
+        check.checked(true, now, None);
+        while let Some(deadline) = check.deadline() {
+            now = deadline;
+            assert!(check.due(now));
+            checks += 1;
+            check.checked(true, now, None); // never let go
+        }
+        assert_eq!(checks, MAX_RETRIES, "then it waits for the next frame");
+        check.checked(true, now, None);
+        assert_eq!(check.deadline(), None, "no more after the cap until a frame clears it");
+        check.clear();
+        check.checked(true, now, None);
+        assert_eq!(check.deadline(), Some(now + FALLBACK_INTERVAL), "a frame starts it anew");
     }
 
     #[test]

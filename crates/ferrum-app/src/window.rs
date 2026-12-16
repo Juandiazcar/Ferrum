@@ -26,7 +26,7 @@ use winit::window::{
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
-use crate::paint::{FrameRetry, Presenter};
+use crate::paint::{FrameRetry, Presenter, ReleaseCheck};
 
 mod placement;
 use placement::placed;
@@ -68,6 +68,8 @@ pub(crate) struct AppWindow {
     pub(crate) presenter: Presenter,
     /// The frame waiting for a free buffer, if any.
     pub(crate) retry: FrameRetry,
+    /// A spare buffer the compositor still read after the last frame, if any.
+    pub(crate) release: ReleaseCheck,
     pub(crate) view: WindowView,
     modifiers: Modifiers,
     option_as_alt: OptionAsAlt,
@@ -96,6 +98,7 @@ impl AppWindow {
             window,
             presenter,
             retry: FrameRetry::default(),
+            release: ReleaseCheck::default(),
             view,
             modifiers: Modifiers::default(),
             option_as_alt: settings.terminal.option_as_alt,
@@ -118,6 +121,7 @@ impl AppWindow {
             // reflow its history.
             self.presenter.release();
             self.retry.clear();
+            self.release.clear();
             return;
         }
         self.presenter.resize((size.width, size.height));
@@ -144,10 +148,14 @@ impl AppWindow {
             // The compositor still reads every buffer: the frame is asked again one display
             // interval later (the loop's deadline), the view keeping its changes.
             Presented::Busy => self.retry.busy(Instant::now(), self.presenter.refresh_interval()),
-            // No buffer (hidden or not sized yet) is not a failure.
-            Presented::Shown | Presented::Unchanged | Presented::Failed(PresentError::Empty) => {
+            // Spare buffers the compositor still reads are checked again (`check_release`).
+            Presented::Shown | Presented::Unchanged => {
                 self.retry.clear();
+                self.release.clear();
+                self.check_release();
             }
+            // No buffer (hidden or not sized yet) is not a failure.
+            Presented::Failed(PresentError::Empty) => self.retry.clear(),
             Presented::Failed(error) => {
                 self.retry.clear();
                 tracing::warn!(%error, "the frame could not be presented");
@@ -157,6 +165,13 @@ impl AppWindow {
             let position = PhysicalPosition::new(area.x, area.y);
             self.window.set_ime_cursor_area(position, PhysicalSize::new(area.width, area.height));
         }
+    }
+
+    /// Lets the system discard the spare buffers the compositor let go; one still read is
+    /// checked again one display interval later (a bounded tail after a frame, `AC-PERF-06`).
+    pub(crate) fn check_release(&mut self) {
+        let kept = self.presenter.release_spares();
+        self.release.checked(kept, Instant::now(), self.presenter.refresh_interval());
     }
 
     /// Turns a window event into UI events; returns what the application must follow.
@@ -214,6 +229,7 @@ impl AppWindow {
             Visibility::Hidden => {
                 self.presenter.release();
                 self.retry.clear();
+                self.release.clear();
                 self.visibility = Visibility::Hidden;
             }
             Visibility::Visible => {

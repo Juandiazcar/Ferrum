@@ -1,5 +1,8 @@
-//! The refused split in the window (`docs/09` §4, §10): the shake never erases text, shows
-//! without padding and never runs with transitions off.
+//! Splits in the window, the flows around the gestures (`docs/09` §1, §4, §10): the shake never
+//! erases text, shows without padding and never runs with transitions off, a drag is not a click, the divider's hover look is not shown under an overlay, a pane moves
+//! beside a neighbour from the keyboard, a held resize key stores once.
+
+use std::time::{Duration, Instant};
 
 use ferrum_config::Settings;
 use ferrum_proto::{
@@ -9,11 +12,11 @@ use ferrum_proto::{
 use ferrum_render::Target;
 
 use super::pane_state::Refusal;
-use super::pane_tests::{Pane, side_by_side};
+use super::pane_tests::{Pane, press, saved, side_by_side};
 use super::sidebar_tests::SIZE;
 use super::*;
-use crate::Command;
-use crate::input::{KeyEvent, Modifiers};
+use crate::input::{KeyEvent, KeyState, Modifiers};
+use crate::{Command, Direction, Placement};
 
 fn snapshot(session: u64, viewport: ferrum_proto::Viewport) -> DaemonMessage {
     let mut rows = RowBlock::new();
@@ -120,4 +123,63 @@ fn with_transitions_off_a_refused_split_is_marked_until_the_next_input_without_a
         let _typed = small.event(&UiEvent::Key(KeyEvent::typed("a", Modifiers::NONE)));
         assert_eq!(small.view.pane_state.refusal, None, "the next key ends it");
     }
+}
+
+#[test]
+fn a_drag_then_a_click_is_not_a_double_click() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let start = pane.divider();
+    let now = Instant::now();
+    let _pressed = pane.button(start, ButtonState::Pressed, now);
+    let moved = Point::new(start.x - 100, start.y);
+    let _moved = pane.event(&UiEvent::PointerMoved(moved));
+    let out = pane.button(moved, ButtonState::Released, now);
+    pane.echo(&out);
+    let ratio = pane.view.model().layout.as_ref().and_then(|l| l.ratio(0));
+    let at = pane.divider();
+    let click = now + Duration::from_millis(100);
+    let _pressed = pane.button(at, ButtonState::Pressed, click);
+    let out = pane.button(at, ButtonState::Released, click);
+    assert_eq!(saved(&out), None, "a click after a drag equalizes nothing");
+    assert_eq!(pane.view.panes.tree().and_then(|l| l.ratio(0)), ratio);
+    let second = click + Duration::from_millis(100);
+    let _pressed = pane.button(at, ButtonState::Pressed, second);
+    let out = pane.button(at, ButtonState::Released, second);
+    assert_eq!(saved(&out).and_then(|l| l.ratio(0)), Some(500), "two clicks equalize");
+}
+
+#[test]
+fn a_divider_under_an_overlay_shows_no_hover() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let _switch = pane.command(Command::QuickSwitch);
+    let _moved = pane.event(&UiEvent::PointerMoved(pane.divider()));
+    assert_eq!(pane.view.pane_state.hot_divider, None);
+}
+
+#[test]
+fn a_pane_moves_beside_a_neighbour_from_the_keyboard() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let out = pane.command(Command::MovePane(Direction::Right));
+    let place = Action::PlacePane {
+        session: SessionId(1),
+        target: SessionId(2),
+        placement: Placement::Beside(Direction::Right),
+    };
+    assert!(out.contains(&place), "Ctrl+Shift+L: {out:?}");
+    let out = pane.command(Command::MovePane(Direction::Left));
+    assert!(out.iter().all(|a| !matches!(a, Action::PlacePane { .. })), "no pane that way");
+}
+
+#[test]
+fn a_held_resize_key_stores_once_when_let_go() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let key = press(Command::ResizePane(Direction::Right));
+    let repeat = KeyEvent { state: KeyState::Repeated, ..key };
+    let mut saves = 0;
+    for event in [key, repeat, repeat, repeat] {
+        saves += usize::from(saved(&pane.event(&UiEvent::Key(event))).is_some());
+    }
+    assert_eq!(saves, 0);
+    let out = pane.event(&UiEvent::Key(KeyEvent { state: KeyState::Released, ..key }));
+    assert!(saved(&out).and_then(|l| l.ratio(0)).is_some_and(|r| r > 500));
 }

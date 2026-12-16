@@ -15,14 +15,21 @@ const fn info(
 
 /// Every command with its name, title and default chords (`docs/09` §7; §5 for the page scroll;
 /// §1.1 for the window menu; FR-PROJ-006 for the quick switch, `docs/01` taking precedence over
-/// `docs/09` §6–7). When two defaults collide, the entry listed first wins (PROVISIONAL, open
-/// questions in `docs/14`). The window commands have no default chord of their own: the window
-/// menu offers them. `docs/09` §7 lists no chord for `focus_chrome`; its default
-/// (`Ctrl+Shift+F6`, `Cmd+F6`) is PROVISIONAL, an open question in `docs/14`. Nor for the
-/// keyboard forms of the sidebar's menu and drags (`FR-UI-014`: every UI action has a
-/// shortcut): `project_menu` (`Shift+F10`, the platforms' context-menu chord), `move_item_*` and
-/// `move_to_*_project` (`Alt+Shift+arrow`, `Cmd+Opt+Shift+arrow`) are PROVISIONAL too
-/// (`PROGRESS.md`).
+/// `docs/09` §6–7). No two defaults of a platform are alike (a test checks it). The window
+/// commands have no default chord of their own: the window menu offers them. `focus_chrome`
+/// (`Ctrl+Shift+F6`, `Cmd+F6`) is the maintainer's decision Q-44; on macOS *Next / previous
+/// project* is `Ctrl+Cmd+Down / Up`, so *Focus pane* keeps `Cmd+Opt+arrows` (Q-40). `docs/09` §7
+/// lists no chord for the keyboard forms of the sidebar's menu and drags or of the pane edits
+/// (`FR-UI-014`: every UI action has a shortcut); their defaults are PROVISIONAL
+/// (`PROGRESS.md`), chosen by the §7 principle (`Ctrl+Shift+…` on Linux and Windows, never a
+/// `Ctrl+Alt` chord, which is `AltGr` there; `Cmd` on macOS): `project_menu` (`Shift+F10`, the
+/// platforms' context-menu chord), `move_item_*` and `move_to_*_project` (`Alt+Shift+arrow`,
+/// `Cmd+Opt+Shift+arrow`), `resize_pane_left`/`_right` (`Ctrl+Shift+Left/Right`, as
+/// `Ctrl+Shift+Up/Down` are prompt navigation `resize_pane_up`/`_down` are
+/// `Ctrl+Shift+Home/End`; `Ctrl+Cmd+Shift+arrow` on macOS), `equalize_panes` (`Ctrl+Shift+G`,
+/// `Ctrl+Cmd+Shift+E`), `swap_pane_previous`/`_next` (`Ctrl+Shift+PageUp/PageDown`,
+/// `Ctrl+Cmd+Left/Right`) and `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`: left,
+/// down, up, right).
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
@@ -47,13 +54,13 @@ pub const COMMANDS: &[CommandInfo] = &[
         Command::NextProject,
         "next_project",
         strings::NEXT_PROJECT,
-        ("Ctrl+Alt+Down", "Cmd+Opt+Down"),
+        ("Ctrl+Alt+Down", "Ctrl+Cmd+Down"),
     ),
     info(
         Command::PreviousProject,
         "previous_project",
         strings::PREVIOUS_PROJECT,
-        ("Ctrl+Alt+Up", "Cmd+Opt+Up"),
+        ("Ctrl+Alt+Up", "Ctrl+Cmd+Up"),
     ),
     info(Command::SplitRight, "split_right", strings::SPLIT_RIGHT, ("Ctrl+Shift+D", "Cmd+D")),
     info(Command::SplitDown, "split_down", strings::SPLIT_DOWN, ("Ctrl+Shift+E", "Cmd+Shift+D")),
@@ -82,6 +89,72 @@ pub const COMMANDS: &[CommandInfo] = &[
         ("Alt+Down", "Cmd+Opt+Down"),
     ),
     info(Command::ZoomPane, "zoom_pane", strings::ZOOM_PANE, ("Ctrl+Shift+Z", "Cmd+Shift+Enter")),
+    info(
+        Command::ResizePane(Direction::Left),
+        "resize_pane_left",
+        strings::RESIZE_PANE_LEFT,
+        ("Ctrl+Shift+Left", "Ctrl+Cmd+Shift+Left"),
+    ),
+    info(
+        Command::ResizePane(Direction::Right),
+        "resize_pane_right",
+        strings::RESIZE_PANE_RIGHT,
+        ("Ctrl+Shift+Right", "Ctrl+Cmd+Shift+Right"),
+    ),
+    info(
+        Command::ResizePane(Direction::Up),
+        "resize_pane_up",
+        strings::RESIZE_PANE_UP,
+        ("Ctrl+Shift+Home", "Ctrl+Cmd+Shift+Up"),
+    ),
+    info(
+        Command::ResizePane(Direction::Down),
+        "resize_pane_down",
+        strings::RESIZE_PANE_DOWN,
+        ("Ctrl+Shift+End", "Ctrl+Cmd+Shift+Down"),
+    ),
+    info(
+        Command::EqualizePanes,
+        "equalize_panes",
+        strings::EQUALIZE_PANES,
+        ("Ctrl+Shift+G", "Ctrl+Cmd+Shift+E"),
+    ),
+    info(
+        Command::SwapPane(Direction::Right),
+        "swap_pane_next",
+        strings::SWAP_PANE_NEXT,
+        ("Ctrl+Shift+PageDown", "Ctrl+Cmd+Right"),
+    ),
+    info(
+        Command::SwapPane(Direction::Left),
+        "swap_pane_previous",
+        strings::SWAP_PANE_PREVIOUS,
+        ("Ctrl+Shift+PageUp", "Ctrl+Cmd+Left"),
+    ),
+    info(
+        Command::MovePane(Direction::Left),
+        "move_pane_left",
+        strings::MOVE_PANE_LEFT,
+        ("Ctrl+Shift+H", "Ctrl+Cmd+H"),
+    ),
+    info(
+        Command::MovePane(Direction::Down),
+        "move_pane_down",
+        strings::MOVE_PANE_DOWN,
+        ("Ctrl+Shift+J", "Ctrl+Cmd+J"),
+    ),
+    info(
+        Command::MovePane(Direction::Up),
+        "move_pane_up",
+        strings::MOVE_PANE_UP,
+        ("Ctrl+Shift+K", "Ctrl+Cmd+K"),
+    ),
+    info(
+        Command::MovePane(Direction::Right),
+        "move_pane_right",
+        strings::MOVE_PANE_RIGHT,
+        ("Ctrl+Shift+L", "Ctrl+Cmd+L"),
+    ),
     info(Command::RenameSession, "rename_session", strings::RENAME_SESSION, ("F2", "F2")),
     info(
         Command::CommandPalette,

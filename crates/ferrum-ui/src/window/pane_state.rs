@@ -1,5 +1,7 @@
-//! What the window keeps about pane gestures: the last layout's sizes and the answer to a
-//! refused split.
+//! What the window keeps about pane gestures: the last layout's sizes, a divider pressed or
+//! hovered, the answer to a refused split, a keyboard resize not stored.
+
+use std::time::Instant;
 
 use crate::layout::panes::Sizes;
 use crate::panes::CellLayout;
@@ -17,8 +19,16 @@ pub(crate) enum Refusal {
 /// Pane gestures under way and what the last layout was made with.
 #[derive(Debug, Default)]
 pub(crate) struct PaneState {
+    /// The last click on a divider that did not move it, for its double-click.
+    pub(super) divider_click: Option<(usize, Instant)>,
+    /// The divider pressed and its ratio then (a release at another ratio was a drag).
+    pub(super) divider_press: Option<(usize, Option<u16>)>,
     /// The answer to a refused split, while it shows.
     pub(super) refusal: Option<Refusal>,
+    /// The divider under the pointer or dragged: drawn in the accent.
+    pub(super) hot_divider: Option<usize>,
+    /// A keyboard resize not stored yet (stored when its key is released).
+    pub(super) resizing: bool,
     /// The sizes and cell layout of the last [`WindowView::prepare`].
     pub(super) laid_out: Option<(Sizes, CellLayout)>,
 }

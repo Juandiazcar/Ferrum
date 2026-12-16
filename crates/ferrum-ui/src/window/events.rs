@@ -80,6 +80,7 @@ impl WindowView {
             UiEvent::PointerMoved(point) => self.pointer_moved(point, out),
             UiEvent::PointerLeft => {
                 self.pointer = None;
+                self.hover_divider(None, out);
                 if self.titlebar.hover(None, out) | self.sidebar.hover(None, out) {
                     out.push(Action::Redraw);
                 }
@@ -92,6 +93,7 @@ impl WindowView {
             UiEvent::Preedit(text) => self.preedit(text, out),
             UiEvent::Commit(text) => self.commit(text, out),
             UiEvent::Focus(focus) => {
+                self.end_resize(out);
                 self.window_focus = focus;
                 self.panes.sync_focus(self.model.focused, focus, out);
                 out.push(Action::Redraw);
@@ -128,14 +130,18 @@ impl WindowView {
     fn pointer_moved(&mut self, point: Point, out: &mut Vec<Action>) {
         self.pointer = Some(point);
         if self.overlay_hover(point, out) || self.sidebar_dragged(point, out) {
+            self.hover_divider(None, out); // the overlay or the drag has the pointer
             return;
         }
+        self.hover_divider(Some(point), out);
         if self.captured_motion(point, out) {
             return;
         }
-        let edge = layout::resize_edge(&self.spec, point).or_else(|| {
-            layout::on_sidebar_grip(&self.layout, &self.spec, point).then_some(ResizeEdge::East)
-        });
+        let edge = layout::resize_edge(&self.spec, point)
+            .or_else(|| {
+                layout::on_sidebar_grip(&self.layout, &self.spec, point).then_some(ResizeEdge::East)
+            })
+            .or_else(|| self.divider_edge(point));
         if let Some(edge) = edge {
             out.push(Action::SetCursor(CursorIcon::Resize(edge)));
             return;
@@ -160,13 +166,14 @@ impl WindowView {
         }
     }
 
-    /// Motion while a button is held on the terminal or the sidebar's edge; `false`
+    /// Motion while a button is held on the terminal, a divider or the sidebar's edge; `false`
     /// when nothing captured the pointer.
     fn captured_motion(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
         match self.capture {
             Some(Capture::Terminal(session)) => {
                 self.pane_mouse(session, MouseAction::Motion(None), point, out);
             }
+            Some(Capture::Divider(index)) => self.drag_divider(index, point, out),
             Some(Capture::SidebarGrip) => self.drag_sidebar(point.x, out),
             Some(Capture::Titlebar | Capture::Sidebar) | None => return false,
         }
@@ -206,8 +213,8 @@ impl WindowView {
         }
     }
 
-    /// A left press on a window edge, the status bar's restart offer or the sidebar's edge;
-    /// `false` elsewhere.
+    /// A left press on a window edge, the status bar's restart offer, the sidebar's edge or a
+    /// divider; `false` elsewhere.
     fn edge_pressed(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
         if let Some(edge) = layout::resize_edge(&self.spec, point) {
             out.push(Action::ResizeWindow(edge));
@@ -216,7 +223,7 @@ impl WindowView {
         } else if layout::on_sidebar_grip(&self.layout, &self.spec, point) {
             self.capture = Some(Capture::SidebarGrip);
         } else {
-            return false;
+            return self.divider_pressed(point);
         }
         true
     }
@@ -227,6 +234,10 @@ impl WindowView {
             Some(Capture::Terminal(session)) => {
                 let button = mouse_button(click.button);
                 self.pane_mouse(session, MouseAction::Release(button), click.point, out);
+            }
+            Some(Capture::Divider(index)) => {
+                self.divider_released(index, click, out);
+                self.hover_divider(Some(click.point), out);
             }
             Some(Capture::Titlebar) => {
                 let width = self.search_text_width();

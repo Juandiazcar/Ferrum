@@ -34,7 +34,8 @@ impl WindowView {
     }
 
     /// Paints every pane's border (the accent on the focused one, `docs/09` §1: "One pane has
-    /// focus (accent border, 1–2 px)") and the dividers in the theme's border color.
+    /// focus (accent border, 1–2 px)") and the dividers in the theme's border color, the one
+    /// hovered or dragged in the accent.
     pub(super) fn paint_pane_borders(&mut self, target: &mut Target<'_>) {
         let look = self.border_look();
         let chrome = self.theme.chrome;
@@ -56,8 +57,9 @@ impl WindowView {
             crate::icons::outline(target, rect, look.line, color);
             self.damage.push(frame.rect);
         }
-        for divider in &self.panes.geometry.dividers {
-            target.fill(divider.line, chrome.border);
+        for (index, divider) in self.panes.geometry.dividers.iter().enumerate() {
+            let hot = self.pane_state.hot_divider == Some(index);
+            target.fill(divider.line, if hot { chrome.accent } else { chrome.border });
             self.damage.push(divider.line);
         }
     }

@@ -10,11 +10,20 @@ use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
 use ferrum_render::font::CellMetrics;
 use ferrum_render::{Glyphs, Rect, Target};
 
-use crate::action::Action;
+use crate::action::{Action, Direction};
 use crate::geometry::inset;
 use crate::input::KittyKeyboard;
 use crate::layout::panes::{Geometry, Sizes};
 use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
+
+/// Where a dragged session lands on a pane (`docs/09` §2: "left/right/top/bottom/center swap").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Placement {
+    /// In a new split on that side of the pane.
+    Beside(Direction),
+    /// In the pane's place: the two trade places, or the pane shows it instead.
+    Swap,
+}
 
 /// How a pane's grid sits in its frame: cell metrics, padding and the focus border (physical).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +89,11 @@ impl Panes {
     /// The layout shown.
     pub(crate) fn tree(&self) -> Option<&Layout> {
         self.tree.as_ref()
+    }
+
+    /// The layout shown, to change in place (a divider being dragged).
+    pub(crate) fn tree_mut(&mut self) -> Option<&mut Layout> {
+        self.tree.as_mut()
     }
 
     /// Shows `tree`, or with none the one pane of `focused`: panes of sessions it does not show

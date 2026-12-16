@@ -1,7 +1,8 @@
 //! Splits allocate nothing per frame (`docs/03` §3 rule 8, `FR-UI-004`): with two panes attached
-//! and their glyphs cached, frames where a click moves the focus between the panes (the focus
-//! border, the cursors, the focus reports) and the refused-split shake's frames lay out and paint
-//! without one allocation.
+//! and their glyphs cached, frames of a divider drag (the ratio follows the pointer, the grids and
+//! the session sizes with it), frames where the focus moves between the panes (`Focus pane`, the
+//! focus border and the cursors), frames of the pointer on and off a divider (its hover look),
+//! and the refused-split shake's frames lay out and paint without one allocation.
 //! One test per binary: `dhat` profiles the process (`harness = false`, main thread).
 
 #![allow(
@@ -20,7 +21,7 @@ use ferrum_proto::{
 };
 use ferrum_render::font::{Family, Fonts};
 use ferrum_render::{Glyphs, Rgb, Target};
-use ferrum_ui::input::{Key, KeyEvent, Modifiers};
+use ferrum_ui::input::{Key, KeyEvent, Modifiers, NamedKey};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::model::{
     Model, ProjectEntry, SessionChips, SessionDetails, SessionEntry, SessionState,
@@ -38,6 +39,8 @@ const SIZE: (u32, u32) = (1440, 900);
 const FRAMES: u32 = 100;
 /// Frames before measuring: every glyph cached, every buffer at its working size.
 const WARM_UP: u32 = 8;
+/// How far the drag moves the divider each way, in pixels.
+const SWING: u32 = 120;
 /// A window too small for a split: every split is refused with the shake.
 const SMALL: (u32, u32) = (400, 300);
 
@@ -143,17 +146,28 @@ fn left_click(point: Point, state: ButtonState) -> UiEvent<'static> {
     UiEvent::Button(Click { button: PointerButton::Left, point, at: Instant::now() }, state)
 }
 
-/// Frames where a click moves the focus between the two panes.
-fn clicks(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> u64 {
+/// Divider drag, focus changes and divider hover.
+fn gestures(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> [u64; 3] {
     let terminal = view.layout().terminal;
-    let left = Point::new(terminal.x + terminal.width / 4, terminal.y + 100);
-    let right = Point::new(terminal.right() - terminal.width / 4, terminal.y + 100);
-    measure(|index| {
-        let at = if index % 2 == 0 { right } else { left };
-        frame(view, &left_click(at, ButtonState::Pressed), paint);
+    let divider = Point::new(terminal.x + (terminal.width - 1) / 2, terminal.y + 100);
+    frame(view, &left_click(divider, ButtonState::Pressed), paint);
+    let drag = measure(|index| {
+        let x = if index % 2 == 0 { divider.x - SWING } else { divider.x + SWING };
+        frame(view, &UiEvent::PointerMoved(Point::new(x, divider.y)), paint);
+        assert!(paint.actions.iter().any(|a| matches!(a, Action::ResizeSession { .. })));
+    });
+    frame(view, &left_click(divider, ButtonState::Released), paint);
+    let focus = measure(|index| {
+        let way = if index % 2 == 0 { NamedKey::Right } else { NamedKey::Left };
+        frame(view, &UiEvent::Key(KeyEvent::press(Key::Named(way), Modifiers::ALT)), paint);
         assert!(paint.actions.iter().any(|a| matches!(a, Action::FocusSession(_))));
-        frame(view, &left_click(at, ButtonState::Released), paint);
-    })
+    });
+    let off = Point::new(divider.x - SWING, divider.y);
+    let hover = measure(|index| {
+        let at = if index % 2 == 0 { divider } else { off };
+        frame(view, &UiEvent::PointerMoved(at), paint);
+    });
+    [drag, focus, hover]
 }
 
 /// Frames of the refused-split shake in a window too small for a split.
@@ -190,9 +204,11 @@ fn panes_allocate_nothing() {
     view.prepare(&glyphs, &mut actions).unwrap();
     view.paint(&mut glyphs, &mut target, 0);
     let mut paint = Paint { glyphs: &mut glyphs, target: &mut target, actions: &mut actions };
-    let focus = clicks(&mut view, &mut paint);
+    let [drag, focus, hover] = gestures(&mut view, &mut paint);
     let shake = shake(&mut glyphs);
-    assert_eq!(focus, 0, "{focus} allocations in {FRAMES} frames of focus changes");
+    assert_eq!(drag, 0, "{drag} allocations in {FRAMES} divider-drag frames");
+    assert_eq!(focus, 0, "{focus} allocations in {FRAMES} focus-change frames");
+    assert_eq!(hover, 0, "{hover} allocations in {FRAMES} divider-hover frames");
     assert_eq!(shake, 0, "{shake} allocations in {FRAMES} shake frames");
 }
 

@@ -46,6 +46,13 @@ impl WindowView {
     }
 
     pub(super) fn sidebar_released(&mut self, click: Click, out: &mut Vec<Action>) {
+        if let Some((session, target, placement)) = self.pane_state.drop.take() {
+            // Dropped on a pane (`docs/09` §2, §4): the sidebar's own drop does not happen.
+            self.cancel_sidebar_press();
+            out.push(Action::PlacePane { session, target, placement });
+            out.push(Action::Redraw);
+            return;
+        }
         let place = self.sidebar_place();
         let row = self.sidebar.hit(&self.model, place.area, place.height, click.point);
         let release = Release { row, at: click.at, gestures: self.gestures() };
@@ -87,7 +94,17 @@ impl WindowView {
         if self.sidebar.drag_to(&self.model, point, self.gestures()) {
             out.push(Action::Redraw);
         }
+        self.drag_over_panes(point, out);
         self.sidebar.is_dragging()
+    }
+
+    /// Cancels a sidebar press or drag (an overlay opened, or the drag ended on a pane): a pane
+    /// drop it showed goes with it, and what the drop zone covered is repainted.
+    pub(super) fn cancel_sidebar_press(&mut self) {
+        self.sidebar.cancel_press();
+        if self.pane_state.drop.take().is_some() {
+            self.layers.repaint_all = true;
+        }
     }
 
     /// A press while an overlay is open goes to it (`true`); otherwise the tooltip goes and a

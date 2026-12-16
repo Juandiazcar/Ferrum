@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use ferrum_proto::SessionId;
-use ferrum_pty::PtySize;
+use ferrum_pty::{PtySize, ResizeOutput};
 use ferrum_scrollback::SealedBlob;
 use ferrum_vt::{Reflowed, Size};
 
@@ -55,18 +55,17 @@ impl Daemon {
             return self.resume_reflow(id);
         };
         session.reflow_resume = None; // a new size rewraps everything
-        let Some(term) = session.term.take() else { return };
+        let Some(mut term) = session.term.take() else { return };
         let _span = tracing::debug_span!("resize", session = id.0).entered();
-        if let Some(pty) = &session.pty
-            && let Some(pty_size) = pty_size(size)
-            && let Err(error) = pty.resize.resize(pty_size)
+        if resize_pty(session.pty.as_ref(), size) == ResizeOutput::VisibleRows
+            && guarded(|| term.expect_repaint()).is_none()
         {
-            tracing::warn!(%error, "a session's PTY could not be resized");
+            session.term = Some(term);
+            return self.fail_session(id, FAILED_IN_REFLOW);
         }
         if term.scrollback().len() > INLINE_REFLOW_LINES {
             return self.lend_reflow(id, term, (ReflowTarget::Resize(size), REFLOW_BUDGET));
         }
-        let mut term = term;
         let applied = guarded(|| term.resize(size));
         session.term = Some(term);
         match applied {
@@ -191,4 +190,17 @@ fn pty_size(size: Size) -> Option<PtySize> {
     let cols = u16::try_from(size.cols()).ok().and_then(std::num::NonZeroU16::new)?;
     let rows = u16::try_from(size.rows()).ok().and_then(std::num::NonZeroU16::new)?;
     Some(PtySize { cols, rows })
+}
+
+/// Resizes the session's PTY; what it writes on its own afterwards (the repaint that follows is
+/// reconciled with the history, Q-48). A PTY that failed to resize writes nothing for it.
+fn resize_pty(pty: Option<&crate::session::Pty>, size: Size) -> ResizeOutput {
+    let (Some(pty), Some(pty_size)) = (pty, pty_size(size)) else { return ResizeOutput::Nothing };
+    match pty.resize.resize(pty_size) {
+        Ok(()) => pty.resize.output_after_resize(),
+        Err(error) => {
+            tracing::warn!(%error, "a session's PTY could not be resized");
+            ResizeOutput::Nothing
+        }
+    }
 }

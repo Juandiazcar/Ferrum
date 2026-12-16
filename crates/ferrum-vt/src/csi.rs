@@ -66,7 +66,15 @@ impl<S: EventSink> Core<S> {
                 self.carriage_return();
             }
             'G' | '`' => self.goto(None, Some(n - 1)),
-            'H' | 'f' => self.goto(Some(n - 1), Some(args.count(1, 1) - 1)),
+            'H' | 'f' => {
+                let (row, col) = (n - 1, args.count(1, 1) - 1);
+                self.goto(Some(row), Some(col));
+                if (row, col) == (0, 0) {
+                    self.repaint_home();
+                } else {
+                    self.repaint_cursor_moved();
+                }
+            }
             'd' => self.goto(Some(n - 1), None),
             'I' => self.tab_forward(n),
             'Z' => self.tab_back(n),

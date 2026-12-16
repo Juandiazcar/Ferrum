@@ -120,6 +120,9 @@ impl<S: EventSink> Core<S> {
                     self.modes.set(flag, switch.is_set());
                     self.screen_mut().grid.damage_mut().mark_all();
                 }
+                if code == number::CURSOR_VISIBLE && switch.is_set() {
+                    self.repaint_cursor_shown();
+                }
             }
         }
     }

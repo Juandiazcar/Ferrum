@@ -16,6 +16,7 @@ impl App {
         for action in actions {
             let Some(window) = &mut self.window else { break };
             let Some(action) = window.act(action) else { continue };
+            let Some(action) = self.project_action(action) else { continue };
             match action {
                 Action::CloseWindow => event_loop.exit(),
                 Action::Input { session, bytes } => {
@@ -47,10 +48,11 @@ impl App {
         match command {
             Command::NewSession => {
                 if let Some(project_id) = self.shown {
+                    let root = self.new_session_root(project_id);
                     self.send(&ClientMessage::CreateSession {
                         project_id,
                         kind: SessionKind::Terminal,
-                        root: 0,
+                        root,
                     });
                 }
             }
@@ -62,6 +64,8 @@ impl App {
             Command::NextSession | Command::PreviousSession | Command::GoToSession(_) => {
                 self.cycle(command);
             }
+            Command::NextProject => self.cycle_project(super::projects::Direction::Forward),
+            Command::PreviousProject => self.cycle_project(super::projects::Direction::Backward),
             Command::FontBigger | Command::FontSmaller | Command::FontReset => self.font(command),
             Command::ToggleFullscreen => {
                 if let Some(window) = &self.window {

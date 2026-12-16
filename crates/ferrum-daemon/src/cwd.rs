@@ -14,15 +14,29 @@ const HEX: u32 = 16;
 pub fn from_uri(uri: &str) -> Option<PathBuf> {
     let rest = uri.strip_prefix(SCHEME)?;
     let path = rest.get(rest.find('/')?..)?;
-    let decoded = percent_decode(path)?;
+    let path = local_path(percent_decode(path)?)?;
+    path.is_absolute().then_some(path)
+}
+
+/// The decoded bytes as a path: on Unix the bytes themselves (a path need not be UTF-8,
+/// `docs/11` §4: never lossy).
+#[cfg(unix)]
+#[expect(clippy::unnecessary_wraps, reason = "the signature of the Windows form, which can fail")]
+fn local_path(decoded: Vec<u8>) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt as _;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(decoded)))
+}
+
+/// The decoded bytes as a path: on Windows UTF-8 text (a Windows path is UTF-16, which OSC 7
+/// carries as UTF-8); shells send `/C:/Users/...`, the drive after the slash.
+#[cfg(windows)]
+fn local_path(decoded: Vec<u8>) -> Option<PathBuf> {
     let text = String::from_utf8(decoded).ok()?;
-    // Windows shells send `/C:/Users/...`: the drive comes after the slash.
     let local = match text.as_bytes() {
-        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() && cfg!(windows) => text.get(1..)?,
+        [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => text.get(1..)?,
         _ => text.as_str(),
     };
-    let path = PathBuf::from(local);
-    path.is_absolute().then_some(path)
+    Some(PathBuf::from(local))
 }
 
 fn percent_decode(text: &str) -> Option<Vec<u8>> {
@@ -53,5 +67,13 @@ mod tests {
         assert_eq!(from_uri("http://host/x"), None);
         assert_eq!(from_uri("file://host/bad%2"), None);
         assert_eq!(from_uri("file://host"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_utf8_keeps_its_bytes() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let path = from_uri("file://host/tmp/%FF%FE").unwrap();
+        assert_eq!(path.as_os_str().as_bytes(), b"/tmp/\xff\xfe");
     }
 }

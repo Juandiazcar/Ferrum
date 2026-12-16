@@ -22,6 +22,27 @@ env:
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  changes:
+    # Whether this change touches what the slow jobs measure (docs/06 §3: memcheck and benches only
+    # when the measured code changed): code, fixtures, assets, manifests and CI count, docs do not;
+    # a diff that cannot be computed counts as everything.
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      pty: ${{ steps.diff.outputs.pty }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          files=$(git diff --name-only "$BASE" HEAD 2>/dev/null) || files=.github/
+          has() { if printf '%s\n' "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
+          echo "code=$(has '^(crates/|xtask/|fixtures/|assets/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "pty=$(has '^(crates/ferrum-(pty|testkit)/|Cargo\.lock|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+
   pr-title:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
@@ -61,6 +82,8 @@ jobs:
   pty-stress:
     # PT-09 (the final output of a fast-exiting child) and the rest of the PtyBackend contract
     # suite, repeated under the parallel load where macOS once lost output (WP-05 audit).
+    needs: changes
+    if: needs.changes.outputs.pty == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -110,87 +133,52 @@ jobs:
       - run: cargo hack check --workspace --each-feature --locked
 
   memcheck:
-    # ADR 0022, docs/03 §6 ("CI on 3 OS (Linux gated automatically; macOS/Windows gated with their
-    # own metric)"), docs/11 §6: `memcheck --daemon-only` (WP-06) and, from WP-08, the full
-    # docs/03 §1 reference scenario with the UI (`AC-MEM-01`, 50 MB gate, warning at 45 MB) on
-    # each OS with its own metric: PSS under Xvfb on Linux, phys_footprint on macOS, Private
-    # Working Set on Windows (the runners' display sessions). The UI-BASE line reports the UI's
-    # process base with the docs/03 §2 accounting (window surface and glyph cache apart).
+    # One job per OS builds the release binaries once for the three measurements of docs/03 §6:
+    # memory (AC-MEM-01, ADR 0022: --daemon-only, then the reference scenario with the UI; PSS under
+    # Xvfb on Linux, phys_footprint on macOS, Private Working Set on Windows; the UI-BASE line
+    # reports the process base), latency (NFR-PERF-01: 6 interleaved runs per revision against the
+    # base, +10 % with 95 % confidence, 2x ceiling, Q-45) and the daemon flood (NFR-PERF-04, p50
+    # against the base, p99 at most 10 ms, Q-34). Skipped, and green, when the change cannot affect
+    # them (docs only).
     name: memcheck (${{ matrix.name }})
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux }
-          - { os: macos-latest, name: macos }
-          - { os: windows-latest, name: windows }
+          - { os: ubuntu-latest, name: linux, run: 'xvfb-run -a -s "-screen 0 1920x1080x24"' }
+          - { os: macos-latest, name: macos, run: '' }
+          - { os: windows-latest, name: windows, run: '' }
     runs-on: ${{ matrix.os }}
+    env:
+      HOT: ${{ needs.changes.outputs.code }}
+      BASE: ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.HOT == 'true'
+        with:
+          fetch-depth: 0
       - uses: ./.github/actions/setup-rust
+        if: env.HOT == 'true'
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - run: cargo xtask memcheck --daemon-only
+        if: env.HOT == 'true'
       - name: X server and the libraries winit loads (Linux)
-        if: matrix.name == 'linux'
+        if: env.HOT == 'true' && matrix.name == 'linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
-      - name: Reference scenario with the UI under Xvfb (AC-MEM-01)
-        if: matrix.name == 'linux'
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask memcheck
+      - name: Daemon alone
+        if: env.HOT == 'true'
+        run: cargo xtask memcheck --daemon-only
       - name: Reference scenario with the UI (AC-MEM-01)
-        if: matrix.name != 'linux'
-        run: cargo xtask memcheck
-
-  latency:
-    # NFR-PERF-01 / AC-PERF-01: keystroke to frame-ready of the real ferrum and ferrumd (the fake PTY
-    # echo inside ferrumd, docs/03 §4), compared with the base commit on the same runner (docs/03
-    # §6, docs/08 §8): 6 interleaved runs per revision, every timed key pooled; fails when the head
-    # is more than 10 % slower at p50 or p99 with 95 % confidence (a seeded bootstrap over the runs),
-    # or above the ceiling of twice the target (8 ms p50, 20 ms p99). A base without the harness is
-    # reported as not comparable and only the ceiling applies. Linux under Xvfb; macOS and Windows
-    # on the runners' display sessions.
-    name: latency (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-latest, name: linux }
-          - { os: macos-latest, name: macos }
-          - { os: windows-latest, name: windows }
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: X server and the libraries winit loads (Linux)
-        if: matrix.name == 'linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
-      - name: Latency under Xvfb, compared with the base commit
-        if: matrix.name == 'linux'
-        run: xvfb-run -a -s "-screen 0 1920x1080x24" cargo xtask latency --against ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
-      - name: Latency, compared with the base commit
-        if: matrix.name != 'linux'
-        run: cargo xtask latency --against ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
-
-  daemon-flood:
-    # NFR-PERF-04 at the daemon level against a release ferrumd: the absolute limit (the test, also
-    # run in the ordinary `test` job against the debug daemon) and the docs/08 §8 comparison with
-    # the daemon of the base commit on the same runner.
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-rust
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Flood isolation, compared with the base commit
-        run: cargo xtask flood --against ${{ github.event.pull_request.base.sha || 'HEAD~1' }}
+        if: env.HOT == 'true'
+        run: ${{ matrix.run }} cargo xtask memcheck
+      - name: Latency, compared with the base commit (AC-PERF-01)
+        if: env.HOT == 'true'
+        run: ${{ matrix.run }} cargo xtask latency --against "$BASE"
+      - name: Flood isolation, compared with the base commit (AC-PERF-04)
+        if: env.HOT == 'true'
+        run: cargo xtask flood --against "$BASE"

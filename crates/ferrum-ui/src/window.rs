@@ -11,6 +11,7 @@ mod events;
 mod focus;
 mod overlays;
 mod paint;
+mod pane_divider;
 mod pane_events;
 mod pane_input;
 mod pane_paint;
@@ -62,6 +63,8 @@ enum PassThrough {
 enum Capture {
     /// The pane of this session.
     Terminal(SessionId),
+    /// Dragging divider `usize` (pre-order split index).
+    Divider(usize),
     Titlebar,
     Sidebar,
     /// Dragging the sidebar's edge.

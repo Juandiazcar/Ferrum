@@ -1,16 +1,19 @@
-//! Pane commands of the window (`FR-UI-004`, `docs/09` §4): splitting the focused pane, refused
-//! below 10 × 3 cells with a shake of its border (one `Action::Animate` wake-up a step), or with a
-//! static danger border when transitions are off.
+//! Pane commands of the window (`FR-UI-004`, `docs/09` §4): focusing a pane by direction (`Focus
+//! pane` arrows), splitting it (refused below 10 × 3 cells with a shake, or a static danger
+//! border when transitions are off), resizing from the keyboard, equalizing, swapping and moving
+//! a pane beside a neighbour. Ratio changes are previewed in place and stored through the daemon
+//! (`Action::SaveLayout`) when the gesture ends: a divider's release, a resize key's release.
 
-use ferrum_project::{Axis, MAX_LAYOUT_DEPTH, SessionKey};
+use ferrum_project::{Axis, Layout, MAX_LAYOUT_DEPTH, SessionKey};
 use ferrum_proto::SessionId;
 
 use super::WindowView;
 use super::pane_state::Refusal;
 use super::settings::Motion;
-use crate::action::{Action, Command};
+use crate::action::{Action, Command, Direction};
 use crate::input::KeyState;
-use crate::layout::panes as geometry;
+use crate::layout::panes::{self as geometry, slot};
+use crate::panes::Placement;
 
 /// The steps of the shake: right, left, back at rest (the fewest that read as a shake).
 pub(super) const SHAKE_STEPS: u8 = 3;
@@ -21,10 +24,28 @@ impl WindowView {
         match command {
             Command::SplitRight => self.split(Axis::Horizontal, out),
             Command::SplitDown => self.split(Axis::Vertical, out),
+            Command::FocusPane(direction) => self.focus_toward(direction, out),
+            Command::ResizePane(direction) => self.resize_by_key(direction, out),
+            Command::EqualizePanes => {
+                if let Some(tree) = self.panes.tree_mut() {
+                    tree.equalize();
+                }
+                self.save_layout(out);
+            }
+            Command::SwapPane(direction) => self.swap(direction, out),
+            Command::MovePane(direction) => self.move_pane(direction, out),
             _ => return false,
         }
         out.push(Action::Redraw);
         true
+    }
+
+    fn focus_toward(&mut self, direction: Direction, out: &mut Vec<Action>) {
+        let Some(focused) = self.model.focused else { return };
+        self.end_zoom(out);
+        if let Some(next) = self.panes.geometry.neighbor(focused, direction) {
+            self.focus_pane(next, out);
+        }
     }
 
     /// Whether the pane of `session` can be split along `axis`: two panes of 10 × 3 cells fit
@@ -79,10 +100,11 @@ impl WindowView {
         out.push(Action::Redraw);
     }
 
-    /// A key reached the window: a press ends a static refusal mark.
+    /// A key reached the window: its release stores a keyboard resize (a held key stores once,
+    /// when let go); a press ends a static refusal mark.
     pub(super) fn pane_input(&mut self, state: KeyState, out: &mut Vec<Action>) {
         match state {
-            KeyState::Released => {}
+            KeyState::Released => self.end_resize(out),
             KeyState::Pressed | KeyState::Repeated => self.clear_refusal(out),
         }
     }
@@ -93,5 +115,99 @@ impl WindowView {
             self.pane_state.refusal = None;
             out.push(Action::Redraw);
         }
+    }
+
+    pub(super) fn set_ratio(&mut self, index: usize, ratio: Option<u16>, out: &mut Vec<Action>) {
+        let (Some(ratio), Some(tree)) = (ratio, self.panes.tree_mut()) else { return };
+        if tree.ratio(index) != Some(ratio) && tree.set_ratio(index, ratio) {
+            out.push(Action::Redraw);
+        }
+    }
+
+    /// Moves the divider nearest the focused pane across `direction`'s axis by
+    /// `window.pane_resize_cells` cells (`docs/09` §4 "keyboard resize"); stored when the key
+    /// is released ([`Self::end_resize`]), so a held key stores once.
+    fn resize_by_key(&mut self, direction: Direction, out: &mut Vec<Action>) {
+        let (Some(focused), Some((sizes, cell))) = (self.model.focused, self.pane_state.laid_out)
+        else {
+            return;
+        };
+        let axis = axis_of(direction);
+        let Some(frame) = self.panes.geometry.frame_of(focused) else { return };
+        let Some(index) = frame.splits.get(slot(axis)).copied().flatten() else { return };
+        let Some(divider) = self.panes.geometry.dividers.get(index).copied() else { return };
+        let cell_px = match axis {
+            Axis::Horizontal => cell.metrics.width,
+            Axis::Vertical => cell.metrics.height,
+        };
+        let step = cell_px.saturating_mul(self.settings.pane_resize_cells);
+        let start = geometry::line_start(&divider);
+        let position = match direction {
+            Direction::Left | Direction::Up => start.saturating_sub(step),
+            Direction::Right | Direction::Down => start.saturating_add(step),
+        };
+        self.set_ratio(index, geometry::ratio_at(&divider, position, sizes.line), out);
+        self.pane_state.resizing = true;
+    }
+
+    /// A key was released (or the window lost the keyboard): a keyboard resize is stored.
+    pub(super) fn end_resize(&mut self, out: &mut Vec<Action>) {
+        if std::mem::take(&mut self.pane_state.resizing) {
+            self.save_layout(out);
+        }
+    }
+
+    /// The focused pane trades places with the next (`Right`) or previous pane, wrapping.
+    fn swap(&mut self, direction: Direction, out: &mut Vec<Action>) {
+        let Some(focused) = self.model.focused else { return };
+        let Some(tree) = self.panes.tree_mut() else { return };
+        let order = tree.sessions();
+        let Some(at) = order.iter().position(|key| key.0 == focused.0) else { return };
+        let count = order.len();
+        let other = match direction {
+            Direction::Right | Direction::Down => (at + 1) % count,
+            Direction::Left | Direction::Up => (at + count - 1) % count,
+        };
+        if let Some(&other) = order.get(other)
+            && tree.swap(SessionKey(focused.0), other)
+        {
+            self.save_layout(out);
+        }
+    }
+
+    /// The keyboard form of dropping a pane on a neighbour's edge zone (`docs/09` §4 "Move
+    /// pane", `FR-UI-014`): the focused pane goes to the `direction` side of its neighbour that
+    /// way, when that neighbour has room for two panes.
+    fn move_pane(&mut self, direction: Direction, out: &mut Vec<Action>) {
+        let Some(focused) = self.model.focused else { return };
+        self.end_zoom(out);
+        let Some(target) = self.panes.geometry.neighbor(focused, direction) else { return };
+        if self.can_split(target, axis_of(direction)) {
+            let placement = Placement::Beside(direction);
+            out.push(Action::PlacePane { session: focused, target, placement });
+        } else {
+            self.refuse(out);
+        }
+    }
+
+    /// Stores the panes' layout when it differs from the project's (`FR-PROJ-005`).
+    pub(super) fn save_layout(&mut self, out: &mut Vec<Action>) {
+        // Without a stored layout the focused session alone is shown: nothing to store.
+        let alone =
+            self.model.layout.is_none() && matches!(self.panes.tree(), Some(Layout::Pane { .. }));
+        if let Some(tree) = self.panes.tree()
+            && !alone
+            && self.model.layout.as_ref() != Some(tree)
+        {
+            out.push(Action::SaveLayout(tree.clone()));
+        }
+    }
+}
+
+/// The axis of a split on `direction`'s side.
+pub(super) const fn axis_of(direction: Direction) -> Axis {
+    match direction {
+        Direction::Left | Direction::Right => Axis::Horizontal,
+        Direction::Up | Direction::Down => Axis::Vertical,
     }
 }

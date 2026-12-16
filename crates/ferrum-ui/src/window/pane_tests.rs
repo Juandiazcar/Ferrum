@@ -1,5 +1,7 @@
-//! Splits in the window without a window (`AC-UI-01`: split and zoom, `FR-UI-004`, `docs/09`
-//! §4): events in, actions out.
+//! Splits in the window without a window (`AC-UI-01`: split, resize, zoom and moving panes,
+//! `FR-UI-004`, `docs/09` §4): events in, actions out.
+
+use std::time::{Duration, Instant};
 
 use ferrum_config::{Keybindings, Settings};
 use ferrum_project::{Axis, Layout, SessionKey, Side};
@@ -9,9 +11,11 @@ use ferrum_render::font::{Family, Fonts};
 
 use super::sidebar_tests::{model, session};
 use super::*;
-use crate::input::KeyEvent;
+use crate::input::{Key, KeyEvent, Modifiers, NamedKey};
+use crate::layout::ResizeEdge;
 use crate::layout::panes::Frame;
-use crate::{Command, Keymap, Theme};
+use crate::widgets::{Click, PointerButton};
+use crate::{Command, CursorIcon, Direction, Keymap, Theme};
 
 /// 1 | 2, each half of the terminal area.
 pub(super) fn side_by_side() -> Layout {
@@ -55,8 +59,26 @@ impl Pane {
         self.event(&UiEvent::Key(press(command)))
     }
 
+    pub(super) fn button(&mut self, point: Point, state: ButtonState, at: Instant) -> Vec<Action> {
+        let click = Click { button: PointerButton::Left, point, at };
+        self.event(&UiEvent::Button(click, state))
+    }
+
+    /// The daemon stores a saved layout and the model shows it.
+    pub(super) fn echo(&mut self, out: &[Action]) {
+        if let Some(layout) = saved(out) {
+            let model = Model { layout: Some(layout.clone()), ..self.view.model().clone() };
+            self.view.set_model(model);
+        }
+    }
+
     pub(super) fn frame(&self, id: u64) -> Frame {
         *self.view.panes.geometry.frame_of(SessionId(id)).unwrap()
+    }
+
+    pub(super) fn divider(&self) -> Point {
+        let line = self.view.panes.geometry.dividers[0].line;
+        Point::new(line.x, line.y + line.height / 2)
     }
 }
 
@@ -65,6 +87,42 @@ pub(super) fn press(command: Command) -> KeyEvent<'static> {
     let info = command.info().unwrap();
     let chord = ferrum_config::Chord::parse(info.chord).unwrap();
     crate::keymap::press_of(&chord).unwrap()
+}
+
+pub(super) fn saved(out: &[Action]) -> Option<&Layout> {
+    out.iter().find_map(|action| match action {
+        Action::SaveLayout(layout) => Some(layout),
+        _ => None,
+    })
+}
+
+#[test]
+fn every_pane_is_attached_and_a_click_or_the_arrows_move_the_focus() {
+    let mut pane = Pane::new(sidebar_tests::SIZE, None);
+    let mut out = Vec::new();
+    pane.view.set_model(Model { layout: Some(side_by_side()), ..pane.view.model().clone() });
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    let attached: Vec<_> = out
+        .iter()
+        .filter_map(|a| match a {
+            Action::AttachSession { session, .. } => Some(*session),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(attached, [SessionId(2)], "the new pane attaches; the focused one already was");
+    let right = pane.frame(2).rect;
+    let at = Point::new(right.x + right.width / 2, right.y + right.height / 2);
+    let out = pane.button(at, ButtonState::Pressed, Instant::now());
+    assert!(out.contains(&Action::FocusSession(SessionId(2))), "a click focuses its pane");
+    let _released = pane.button(at, ButtonState::Released, Instant::now());
+    assert_eq!(pane.view.model().focused, Some(SessionId(2)));
+    let out = pane.command(Command::FocusPane(Direction::Left));
+    assert!(out.contains(&Action::FocusSession(SessionId(1))), "Alt+Left (docs/09 §7)");
+    assert!(
+        pane.command(Command::FocusPane(Direction::Left))
+            .iter()
+            .all(|a| !matches!(a, Action::FocusSession(_)))
+    );
 }
 
 #[test]
@@ -92,6 +150,65 @@ fn a_split_asks_for_a_session_or_shakes_below_ten_by_three_cells() {
 }
 
 #[test]
+fn dragging_a_divider_resizes_and_a_double_click_equalizes() {
+    let mut pane = Pane::new(sidebar_tests::SIZE, Some(side_by_side()));
+    let start = pane.divider();
+    let before = pane.frame(1).rect.width;
+    let now = Instant::now();
+    let out = pane.event(&UiEvent::PointerMoved(start));
+    assert!(out.contains(&Action::SetCursor(CursorIcon::Resize(ResizeEdge::East))));
+    assert_eq!(pane.view.pane_state.hot_divider, Some(0), "the hovered divider shows the accent");
+    let _pressed = pane.button(start, ButtonState::Pressed, now);
+    let moved = Point::new(start.x - 200, start.y);
+    let out = pane.event(&UiEvent::PointerMoved(moved));
+    assert!(out.iter().any(|a| matches!(a, Action::ResizeSession { .. }) || *a == Action::Redraw));
+    let width = pane.frame(1).rect.width;
+    assert!(width.abs_diff(before - 200) <= 1, "the divider follows the pointer: {width}");
+    let out = pane.button(moved, ButtonState::Released, now);
+    let layout = saved(&out).expect("the new ratio is stored");
+    assert!(layout.ratio(0).unwrap() < 500);
+    pane.echo(&out);
+    // Far past the edge: the left pane keeps 10 columns (docs/09 §4).
+    let _pressed = pane.button(pane.divider(), ButtonState::Pressed, now + Duration::from_secs(2));
+    let _moved = pane.event(&UiEvent::PointerMoved(Point::new(0, start.y)));
+    let least = pane.view.pane_state.laid_out.unwrap().0.least.0;
+    assert_eq!(pane.frame(1).rect.width, least);
+    let at = now + Duration::from_secs(3);
+    let out = pane.button(pane.divider(), ButtonState::Released, at);
+    pane.echo(&out);
+    let click = |pane: &mut Pane, ms| {
+        let when = at + Duration::from_millis(ms);
+        let _pressed = pane.button(pane.divider(), ButtonState::Pressed, when);
+        pane.button(pane.divider(), ButtonState::Released, when)
+    };
+    let _first = click(&mut pane, 100);
+    let out = click(&mut pane, 200);
+    assert_eq!(saved(&out).and_then(|l| l.ratio(0)), Some(500), "double-click equalizes");
+}
+
+#[test]
+fn the_keyboard_resizes_by_cells_and_equalizes() {
+    let mut pane = Pane::new(sidebar_tests::SIZE, Some(side_by_side()));
+    let before = pane.frame(1).rect.width;
+    let cell = pane.view.pane_state.laid_out.unwrap().1.metrics.width;
+    let held = pane.command(Command::ResizePane(Direction::Right));
+    assert_eq!(saved(&held), None, "stored when the key is let go, not on every repeat");
+    let mut release = press(Command::ResizePane(Direction::Right));
+    release.state = crate::input::KeyState::Released;
+    let out = pane.event(&UiEvent::Key(release));
+    let ratio = saved(&out).and_then(|l| l.ratio(0)).expect("stored");
+    assert!(ratio > 500);
+    let mut moved = Model { layout: saved(&out).cloned(), ..pane.view.model().clone() };
+    moved.focused = Some(SessionId(1));
+    pane.view.set_model(moved);
+    let _laid = pane.event(&UiEvent::Modifiers(Modifiers::NONE));
+    let grown = pane.frame(1).rect.width - before;
+    assert!(grown.abs_diff(cell) <= 1, "one cell (window.pane_resize_cells): {grown} vs {cell}");
+    let out = pane.command(Command::EqualizePanes);
+    assert_eq!(saved(&out).and_then(|l| l.ratio(0)), Some(500));
+}
+
+#[test]
 fn zoom_fills_the_area_and_toggles_back() {
     let mut pane = Pane::new(sidebar_tests::SIZE, Some(side_by_side()));
     let area = pane.view.layout.terminal;
@@ -101,4 +218,38 @@ fn zoom_fills_the_area_and_toggles_back() {
     assert!(pane.view.layout.sidebar.width > 0);
     let _back = pane.command(Command::ZoomPane);
     assert_eq!(pane.view.panes.geometry.frames.len(), 2);
+}
+
+#[test]
+fn swapping_moves_the_focused_pane() {
+    let mut pane = Pane::new(sidebar_tests::SIZE, Some(side_by_side()));
+    let out = pane.command(Command::SwapPane(Direction::Right));
+    let sessions = saved(&out).unwrap().sessions();
+    assert_eq!(sessions, [SessionKey(2), SessionKey(1)]);
+}
+
+#[test]
+fn q_40_and_every_default_chord_follow_docs_09_section_7() {
+    let mac = Keymap::new(Platform::Mac, &Keybindings::default());
+    let press = |mods: Modifiers| KeyEvent::press(Key::Named(NamedKey::Down), mods);
+    let ctrl_cmd = Modifiers::CTRL.with(Modifiers::SUPER);
+    let cmd_opt = Modifiers::SUPER.with(Modifiers::ALT);
+    assert_eq!(mac.lookup(&press(ctrl_cmd)), Some(Command::NextProject));
+    assert_eq!(mac.lookup(&press(cmd_opt)), Some(Command::FocusPane(Direction::Down)));
+    for platform in [Platform::Mac, Platform::Other] {
+        let mut seen = std::collections::HashSet::new();
+        for info in crate::COMMANDS {
+            let chord = if platform == Platform::Mac { info.chord_mac } else { info.chord };
+            if let Some(press) =
+                ferrum_config::Chord::parse(chord).as_ref().and_then(crate::press_of)
+            {
+                assert!(seen.insert((press.key, press.modifiers)), "{chord} twice ({})", info.name);
+                // docs/09 §7: Ctrl+Shift on Linux/Windows, never Ctrl+Alt (AltGr on Windows).
+                let ctrl_alt = Modifiers::CTRL.with(Modifiers::ALT);
+                let altgr = platform == Platform::Other && press.modifiers.contains(ctrl_alt);
+                let old = ["next_project", "previous_project"]; // docs/09 §7 fixes these two
+                assert!(!altgr || old.contains(&info.name), "{chord} is AltGr ({})", info.name);
+            }
+        }
+    }
 }

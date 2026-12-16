@@ -88,6 +88,28 @@ pub const FOCUS_PANE_DOWN: &str = "Focus pane down";
 /// Command title.
 pub const ZOOM_PANE: &str = "Zoom pane";
 /// Command title.
+pub const RESIZE_PANE_LEFT: &str = "Resize pane left";
+/// Command title.
+pub const RESIZE_PANE_RIGHT: &str = "Resize pane right";
+/// Command title.
+pub const RESIZE_PANE_UP: &str = "Resize pane up";
+/// Command title.
+pub const RESIZE_PANE_DOWN: &str = "Resize pane down";
+/// Command title.
+pub const EQUALIZE_PANES: &str = "Equalize panes";
+/// Command title.
+pub const SWAP_PANE_NEXT: &str = "Swap with next pane";
+/// Command title.
+pub const SWAP_PANE_PREVIOUS: &str = "Swap with previous pane";
+/// Command title.
+pub const MOVE_PANE_LEFT: &str = "Move pane left";
+/// Command title.
+pub const MOVE_PANE_RIGHT: &str = "Move pane right";
+/// Command title.
+pub const MOVE_PANE_UP: &str = "Move pane up";
+/// Command title.
+pub const MOVE_PANE_DOWN: &str = "Move pane down";
+/// Command title.
 pub const RENAME_SESSION: &str = "Rename session";
 /// Command title.
 pub const COMMAND_PALETTE: &str = "Command palette";

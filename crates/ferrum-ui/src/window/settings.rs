@@ -25,6 +25,8 @@ pub(super) struct WindowSettings {
     pub(super) drag_threshold: u32,
     /// Longest project or session name (`projects.limits.max_name_chars`).
     pub(super) name_chars: usize,
+    /// Cells a keyboard resize moves a divider (`window.pane_resize_cells`).
+    pub(super) pane_resize_cells: u32,
     /// Whether transitions move (`appearance.animations` on, `reduced_motion` off).
     pub(super) motion: Motion,
     /// How long the refused-split shake lasts (`appearance.chrome.shake_ms`).
@@ -60,6 +62,7 @@ impl WindowSettings {
             tooltip_delay: Duration::from_millis(u64::from(settings.window.tooltip_delay_ms.get())),
             drag_threshold: u32::from(settings.window.drag_threshold.get()),
             name_chars: usize::from(settings.projects.limits.max_name_chars.get()),
+            pane_resize_cells: u32::from(settings.window.pane_resize_cells.get()),
             motion: if appearance.animations && !appearance.reduced_motion {
                 Motion::Full
             } else {

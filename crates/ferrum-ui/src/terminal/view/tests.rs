@@ -14,8 +14,10 @@ use crate::terminal::colors::BoldIsBright;
 use ferrum_proto::HISTORY_WINDOW_MINOR;
 
 const SESSION: SessionId = SessionId(3);
+/// The stable number of the top row of [`view`].
+pub(super) const TOP: u64 = 100;
 
-fn view(modes: Modes) -> (TerminalView, Glyphs) {
+pub(super) fn view(modes: Modes) -> (TerminalView, Glyphs) {
     let resolver = Resolver::new(Theme::ferrum_dark().unwrap().terminal, BoldIsBright::Off);
     let mut view = TerminalView::new(resolver, KittyKeyboard::Enabled);
     let fonts = Fonts::new(Family::Embedded, None).unwrap();
@@ -47,6 +49,8 @@ fn view(modes: Modes) -> (TerminalView, Glyphs) {
         has_more: false,
         history_rows: 0,
     };
+    let top = DaemonMessage::ScreenTop { session_id: SESSION, numbering: 0, line: TOP };
+    assert_eq!(view.apply(&top).unwrap(), Update::None);
     assert_eq!(view.apply(&DaemonMessage::Snapshot(snapshot)).unwrap(), Update::Redraw);
     (view, Glyphs::new(fonts, 3 << 20))
 }
@@ -254,7 +258,7 @@ fn the_link_under_the_pointer_is_found_and_underlined_with_the_key_held() {
     assert_eq!(view.hovered_link(), Some(&Link::Url("https://x.test/a".into())));
     assert_eq!(view.underlined(), None, "not underlined without the key");
     assert!(view.set_link_modifier(LinkModifier::Held));
-    assert_eq!(view.underlined(), Some((2, 4, 19)));
+    assert_eq!(view.underlined(), Some(((2, 4), (2, 19))));
     assert_eq!(view.link_under(at(0, 2)), None, "`see` is no link");
     // B-4: output elsewhere keeps the hovered link, its target and its underline.
     let damage = |rows: RowBlock| {
@@ -277,7 +281,7 @@ fn the_link_under_the_pointer_is_found_and_underlined_with_the_key_held() {
     clock.push_row(0, cols, [cell("1", Style::default())]).unwrap();
     view.apply(&damage(clock)).unwrap();
     assert_eq!(view.hovered_target(), Some("https://x.test/a"), "still shown");
-    assert_eq!(view.underlined(), Some((2, 4, 19)), "still underlined");
+    assert_eq!(view.underlined(), Some(((2, 4), (2, 19))), "still underlined");
     let mut gone = RowBlock::new();
     gone.push_row(2, cols, [cell("x", Style::default())]).unwrap();
     assert_eq!(view.apply(&damage(gone)).unwrap(), Update::Redraw);

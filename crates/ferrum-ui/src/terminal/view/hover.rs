@@ -3,11 +3,10 @@
 //! the status bar; while Ctrl (Cmd on macOS) is held it is underlined, and a Ctrl/Cmd+click opens
 //! it (`ferrum-app` checks the scheme).
 
-use ferrum_render::Rows as _;
-
 use super::TerminalView;
 use crate::geometry::Point;
-use crate::terminal::links::{self, Found, Link};
+use crate::terminal::links::{self, Found, Link, Place, WrappedRows as _};
+use crate::terminal::viewport::ViewportCache;
 
 /// Whether the link modifier (Ctrl, Cmd on macOS) is held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -32,13 +31,12 @@ impl TerminalView {
         self.set_hovered(found)
     }
 
-    /// After output (B-4): the link at the hovered cell again. While it is the same link it is
-    /// kept as it is, compared in place (no allocation), so its status-bar target and underline
-    /// stay; `true` when it changed.
+    /// After output (B-4) or a scroll: the link at the hovered cell again. While it is the same
+    /// link it is kept as it is, compared in place (no allocation), so its status-bar target and
+    /// underline stay; `true` when it changed.
     pub(super) fn look_again(&mut self) -> bool {
         let Some(cell) = self.hover_cell else { return false };
-        if self.hovered.as_ref().is_some_and(|(row, _)| *row == cell.1) && self.hover_is_still(cell)
-        {
+        if self.hover_is_still(cell) {
             return false;
         }
         let found = self.link_at_cell(cell);
@@ -46,11 +44,11 @@ impl TerminalView {
     }
 
     /// Sets the hovered link; `true` when it changed.
-    fn set_hovered(&mut self, found: Option<(u16, Found)>) -> bool {
+    fn set_hovered(&mut self, found: Option<Found>) -> bool {
         let changed = found != self.hovered;
         if changed {
             self.hover_target.clear();
-            if let Some((_, found)) = &found {
+            if let Some(found) = &found {
                 self.hover_target.push_str(&found.link.target());
             }
         }
@@ -60,17 +58,15 @@ impl TerminalView {
 
     /// Whether the hovered link is still the one at `(col, row)`.
     fn hover_is_still(&mut self, (col, row): (u16, u16)) -> bool {
-        let (Some(cache), Some((_, found))) = (self.cache.as_ref(), self.hovered.as_ref()) else {
+        let (Some(cache), Some(found)) = (self.cache.as_ref(), self.hovered.as_ref()) else {
             return false;
         };
-        match cache.link(row, col) {
+        match set_link(cache, (row, col)) {
             Some((uri, start, end)) => {
                 matches!(&found.link, Link::Url(url) if url == uri)
                     && (start, end) == (found.start, found.end)
             }
-            None => cache
-                .row(row)
-                .is_some_and(|cells| links::still(found, &cells, col, &mut self.link_scratch)),
+            None => links::still(found, cache, (row, col), &mut self.link_scratch),
         }
     }
 
@@ -82,12 +78,12 @@ impl TerminalView {
 
     /// The link at `point` (a Ctrl/Cmd+click).
     pub fn link_under(&mut self, point: Point) -> Option<Link> {
-        self.link_at(point).map(|(_, found)| found.link)
+        self.link_at_cell(self.cell_at(point)?).map(|found| found.link)
     }
 
     /// The link the pointer is on.
     pub fn hovered_link(&self) -> Option<&Link> {
-        self.hovered.as_ref().map(|(_, found)| &found.link)
+        self.hovered.as_ref().map(|found| &found.link)
     }
 
     /// What the status bar shows for the link the pointer is on (`docs/10` §3 item 6).
@@ -107,27 +103,42 @@ impl TerminalView {
         changed
     }
 
-    /// The link at `point`, with its view row.
-    fn link_at(&mut self, point: Point) -> Option<(u16, Found)> {
-        let cell = self.cell_at(point)?;
-        self.link_at_cell(cell)
-    }
-
-    /// The link at `(col, row)`, with its view row.
-    fn link_at_cell(&mut self, (col, row): (u16, u16)) -> Option<(u16, Found)> {
+    /// The link at `(col, row)`.
+    fn link_at_cell(&mut self, (col, row): (u16, u16)) -> Option<Found> {
         let cache = self.cache.as_ref()?;
-        if let Some((uri, start, end)) = cache.link(row, col) {
-            return Some((row, Found { link: Link::Url(uri.to_owned()), start, end }));
+        if let Some((uri, start, end)) = set_link(cache, (row, col)) {
+            return Some(Found { link: Link::Url(uri.to_owned()), start, end });
         }
-        let found = links::detect(&cache.row(row)?, col, &mut self.link_scratch)?;
-        Some((row, found))
+        links::detect(cache, (row, col), &mut self.link_scratch)
     }
 
-    /// The cells to underline (row, first and last column): the hovered link while the key is
-    /// held.
-    pub(super) fn underlined(&self) -> Option<(u16, u16, u16)> {
-        let (row, found) =
-            self.hovered.as_ref().filter(|_| self.link_modifier == LinkModifier::Held)?;
-        Some((*row, found.start, found.end))
+    /// The first and last cells to underline: the link picked by keyboard, else the
+    /// hovered one while the key is held.
+    pub(super) fn underlined(&self) -> Option<(Place, Place)> {
+        let hovered = || self.hovered.as_ref().filter(|_| self.link_modifier == LinkModifier::Held);
+        let found = self.picked.as_ref().or_else(hovered)?;
+        Some((found.start, found.end))
     }
+}
+
+/// The OSC 8 hyperlink at a cell: its URI, first and last cells, over the soft-wrapped rows it goes
+/// on in.
+pub(super) fn set_link(cache: &ViewportCache, (row, col): Place) -> Option<(&str, Place, Place)> {
+    let (uri, first, last) = cache.link(row, col)?;
+    let last_col = cache.size().cols.saturating_sub(1);
+    let same = |row, col| cache.link(row, col).filter(|(other, ..)| *other == uri);
+    let (mut start, mut end) = ((row, first), (row, last));
+    while start.1 == 0
+        && let Some(above) = start.0.checked_sub(1).filter(|&above| cache.is_wrapped(above))
+        && let Some((_, first, _)) = same(above, last_col)
+    {
+        start = (above, first);
+    }
+    while end.1 == last_col
+        && cache.is_wrapped(end.0)
+        && let Some((_, _, last)) = same(end.0.saturating_add(1), 0)
+    {
+        end = (end.0.saturating_add(1), last);
+    }
+    Some((uri, start, end))
 }

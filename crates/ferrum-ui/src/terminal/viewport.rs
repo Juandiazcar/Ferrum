@@ -22,6 +22,7 @@ use ferrum_render::{Row, Rows};
 use super::colors::{Resolver, ScreenVideo};
 use super::encoded::EncodedRows;
 use super::grid::RowGrid;
+use super::links::WrappedRows;
 
 /// The visible screen of one session.
 #[derive(Debug)]
@@ -362,6 +363,12 @@ impl ViewportCache {
             Some(view_row) => self.view.write(view_row, cells, resolver),
             None => Ok(()),
         }
+    }
+}
+
+impl WrappedRows for ViewportCache {
+    fn is_wrapped(&self, y: u16) -> bool {
+        self.view.is_wrapped(y)
     }
 }
 

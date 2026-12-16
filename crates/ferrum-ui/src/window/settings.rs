@@ -34,6 +34,10 @@ pub(super) struct WindowSettings {
     /// How deep a pane's edge zones are for a dragged session, in percent
     /// (`window.drop_edge_percent`).
     pub(super) drop_edge_percent: u8,
+    /// The terminal section (copy, paste, OSC 52 and link settings, WP-11).
+    pub(super) terminal: ferrum_config::Terminal,
+    /// The pace of auto-scroll while a selection is dragged (`terminal.auto_scroll_ms`).
+    pub(super) auto_scroll: Duration,
 }
 
 /// Whether transitions run (`docs/09` §10: "optional"; §11 reduced motion).
@@ -73,6 +77,8 @@ impl WindowSettings {
             },
             shake: Duration::from_millis(u64::from(appearance.chrome.shake_ms.get())),
             drop_edge_percent: settings.window.drop_edge_percent.get(),
+            terminal: settings.terminal.clone(),
+            auto_scroll: Duration::from_millis(u64::from(settings.terminal.auto_scroll_ms.get())),
             font: FontSpec {
                 size_px: appearance.font_size.get(),
                 scale_factor: 1.0,

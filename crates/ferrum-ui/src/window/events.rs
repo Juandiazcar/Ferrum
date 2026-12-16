@@ -2,11 +2,12 @@
 //! the widgets: pointer events by region (resize edges first), keys through the keymap and then
 //! to the terminal, IME and focus to the terminal.
 
-use super::{Capture, PassThrough, WindowView};
+use super::typing::Ime;
+use super::{Capture, WindowView};
 use crate::action::{Action, Command, CursorIcon};
 use crate::draw::TextSize;
 use crate::geometry::{Point, Scale};
-use crate::input::{KeyEvent, Modifiers, MouseAction, MouseButton, ScrollDirection};
+use crate::input::{KeyEvent, Modifiers, MouseAction};
 use crate::layout::{self, ResizeEdge, SidebarMode, WindowState};
 use crate::strings;
 use crate::terminal::WindowFocus;
@@ -80,6 +81,7 @@ impl WindowView {
             UiEvent::PointerMoved(point) => self.pointer_moved(point, out),
             UiEvent::PointerLeft => {
                 self.pointer = None;
+                self.unhover_others(None, out);
                 self.hover_divider(None, out);
                 if self.titlebar.hover(None, out) | self.sidebar.hover(None, out) {
                     out.push(Action::Redraw);
@@ -89,7 +91,10 @@ impl WindowView {
             UiEvent::Button(click, ButtonState::Released) => self.released(click, out),
             UiEvent::Wheel(delta) => self.wheel(delta, out),
             UiEvent::Key(key) => self.key(&key, out),
-            UiEvent::Modifiers(modifiers) => self.modifiers = modifiers,
+            UiEvent::Modifiers(modifiers) => {
+                self.modifiers = modifiers;
+                self.link_modifiers_changed(out);
+            }
             UiEvent::Preedit(text) => self.preedit(text, out),
             UiEvent::Commit(text) => self.commit(text, out),
             UiEvent::Focus(focus) => {
@@ -103,6 +108,12 @@ impl WindowView {
 
     /// The IME's composition goes to the overlay's or the rename's input, else the terminal.
     fn preedit(&mut self, text: &str, out: &mut Vec<Action>) {
+        if !text.is_empty() {
+            let _dropped = self.end_pick(out); // typed text, like any other key
+            if self.overlay_ime(Ime::Preedit, out) {
+                return;
+            }
+        }
         match self.ime_input() {
             Some(input) => input.set_preedit(text, None),
             None => {
@@ -116,6 +127,10 @@ impl WindowView {
 
     /// The IME's text goes where its composition went.
     fn commit(&mut self, text: &str, out: &mut Vec<Action>) {
+        let _dropped = self.end_pick(out); // typed text, like any other key
+        if self.overlay_ime(Ime::Commit, out) {
+            return;
+        }
         match self.ime_input() {
             Some(input) => input.commit(text),
             None => out.extend(self.focused_view().and_then(|view| view.commit(text))),
@@ -129,22 +144,8 @@ impl WindowView {
 
     fn pointer_moved(&mut self, point: Point, out: &mut Vec<Action>) {
         self.pointer = Some(point);
-        if self.overlay_hover(point, out) || self.sidebar_dragged(point, out) {
-            self.hover_divider(None, out); // the overlay or the drag has the pointer
-            return;
-        }
-        self.hover_divider(Some(point), out);
-        if self.captured_motion(point, out) {
-            return;
-        }
-        let edge = layout::resize_edge(&self.spec, point)
-            .or_else(|| {
-                layout::on_sidebar_grip(&self.layout, &self.spec, point).then_some(ResizeEdge::East)
-            })
-            .or_else(|| self.divider_edge(point));
-        if let Some(edge) = edge {
-            out.push(Action::SetCursor(CursorIcon::Resize(edge)));
-            return;
+        if self.pointer_taken(point, out) {
+            return self.unhover_others(None, out);
         }
         let layout = self.layout;
         let title =
@@ -162,17 +163,40 @@ impl WindowView {
             out.push(Action::SetCursor(CursorIcon::Text));
             if let Some(session) = self.pane_at(point) {
                 self.pane_mouse(session, MouseAction::Motion(None), point, out);
+                self.terminal_hover(session, point, out);
+                return;
             }
         }
+        self.unhover_others(None, out);
+    }
+
+    /// Whether the pointer at `point` is an overlay's, a drag's or on an edge to drag, which
+    /// then follows it.
+    fn pointer_taken(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
+        if self.overlay_hover(point, out) || self.sidebar_dragged(point, out) {
+            self.hover_divider(None, out); // the overlay or the drag has the pointer
+            return true;
+        }
+        self.hover_divider(Some(point), out);
+        if self.captured_motion(point, out) {
+            return true;
+        }
+        let edge = layout::resize_edge(&self.spec, point)
+            .or_else(|| {
+                layout::on_sidebar_grip(&self.layout, &self.spec, point).then_some(ResizeEdge::East)
+            })
+            .or_else(|| self.divider_edge(point));
+        if let Some(edge) = edge {
+            out.push(Action::SetCursor(CursorIcon::Resize(edge)));
+        }
+        edge.is_some()
     }
 
     /// Motion while a button is held on the terminal, a divider or the sidebar's edge; `false`
     /// when nothing captured the pointer.
     fn captured_motion(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
         match self.capture {
-            Some(Capture::Terminal(session)) => {
-                self.pane_mouse(session, MouseAction::Motion(None), point, out);
-            }
+            Some(Capture::Terminal(session)) => self.terminal_drag(session, point, out),
             Some(Capture::Divider(index)) => self.drag_divider(index, point, out),
             Some(Capture::SidebarGrip) => self.drag_sidebar(point.x, out),
             Some(Capture::Titlebar | Capture::Sidebar) | None => return false,
@@ -181,7 +205,12 @@ impl WindowView {
     }
 
     fn pressed(&mut self, click: Click, out: &mut Vec<Action>) {
+        if self.is_apart_from_drag(click.button) {
+            return;
+        }
         self.clear_refusal(out);
+        self.clear_notice(out);
+        let _dropped = self.end_pick(out);
         self.pointer_took_over(out);
         let point = click.point;
         if self.pressed_over(click, out) {
@@ -208,8 +237,7 @@ impl WindowView {
         if let Some(session) = self.pane_at(point) {
             self.capture = Some(Capture::Terminal(session));
             self.focus_pane(session, out);
-            let button = mouse_button(click.button);
-            self.pane_mouse(session, MouseAction::Press(button), point, out);
+            self.terminal_press(session, click, out);
         }
     }
 
@@ -229,12 +257,12 @@ impl WindowView {
     }
 
     fn released(&mut self, click: Click, out: &mut Vec<Action>) {
+        if self.is_apart_from_drag(click.button) {
+            return;
+        }
         self.overlay_release(out);
         match self.capture.take() {
-            Some(Capture::Terminal(session)) => {
-                let button = mouse_button(click.button);
-                self.pane_mouse(session, MouseAction::Release(button), click.point, out);
-            }
+            Some(Capture::Terminal(session)) => self.terminal_release(session, click, out),
             Some(Capture::Divider(index)) => {
                 self.divider_released(index, click, out);
                 self.hover_divider(Some(click.point), out);
@@ -308,78 +336,5 @@ impl WindowView {
             view.wheel(lines, point, self.modifiers, out);
             out.push(Action::Redraw);
         }
-    }
-
-    fn key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
-        self.pane_input(event.state, out);
-        if self.overlay_key(event, out) || self.rename_key(event, out) {
-            return;
-        }
-        let command = self.keymap.lookup(event);
-        if self.pass_through == PassThrough::On && command != Some(Command::PassThrough) {
-            self.terminal_key(event, out);
-            return;
-        }
-        match command {
-            Some(command) if self.sidebar_command(command, out) => {}
-            Some(command) if self.pane_command(command, out) => {}
-            Some(Command::PassThrough) => {
-                self.pass_through = match self.pass_through {
-                    PassThrough::On => PassThrough::Off,
-                    PassThrough::Off => PassThrough::On,
-                };
-            }
-            Some(Command::ScrollPageUp) => self.page(ScrollDirection::Up, out),
-            Some(Command::ScrollPageDown) => self.page(ScrollDirection::Down, out),
-            Some(Command::WindowMenu) => {
-                // At the pointer, else at the titlebar's origin (keyboard: `docs/09` §1.1).
-                let origin = Point::new(self.layout.titlebar.x, self.layout.titlebar.bottom());
-                out.push(Action::WindowMenu(self.pointer.unwrap_or(origin)));
-            }
-            Some(Command::MinimizeWindow) => out.push(Action::Minimize),
-            Some(Command::MaximizeWindow) => out.push(Action::ToggleMaximize),
-            Some(Command::CloseWindow) => out.push(Action::CloseWindow),
-            Some(Command::FocusChrome) => self.focus_chrome(),
-            Some(Command::ToggleSidebar) => self.toggle_sidebar(),
-            Some(Command::ZoomPane) => self.zoom_pane(out),
-            Some(command) => out.push(Action::Command(command)),
-            None => {
-                self.unbound_key(event, out);
-                return;
-            }
-        }
-        out.push(Action::Redraw);
-    }
-}
-
-impl WindowView {
-    /// Collapses the sidebar to the rail or expands it (`docs/09` §1).
-    fn toggle_sidebar(&mut self) {
-        self.spec.sidebar = match self.spec.sidebar {
-            SidebarMode::Rail => SidebarMode::Expanded(self.settings.sidebar_width),
-            SidebarMode::Expanded(_) => SidebarMode::Rail,
-        };
-        self.relayout();
-    }
-
-    /// A key for the focused pane's program.
-    pub(super) fn terminal_key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
-        if let Some(view) = self.focused_view() {
-            view.key(event, out);
-        }
-    }
-
-    fn page(&mut self, direction: ScrollDirection, out: &mut Vec<Action>) {
-        if let Some(view) = self.focused_view() {
-            view.page(direction, out);
-        }
-    }
-}
-
-fn mouse_button(button: PointerButton) -> MouseButton {
-    match button {
-        PointerButton::Left => MouseButton::Left,
-        PointerButton::Middle => MouseButton::Middle,
-        PointerButton::Right => MouseButton::Right,
     }
 }

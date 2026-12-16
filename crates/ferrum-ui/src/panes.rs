@@ -237,6 +237,11 @@ impl Panes {
         self.list.iter_mut().find(|pane| pane.session == session).map(|pane| &mut pane.view)
     }
 
+    /// Every pane's session and view.
+    pub(crate) fn views_mut(&mut self) -> impl Iterator<Item = (SessionId, &mut TerminalView)> {
+        self.list.iter_mut().map(|pane| (pane.session, &mut pane.view))
+    }
+
     /// Applies a daemon message to its session's pane: `true` when a frame is needed. A pane
     /// whose cache went stale is attached again with the next layout; a history that moved is
     /// asked for again (`Action::Scroll`).

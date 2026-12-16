@@ -153,11 +153,20 @@ impl QuickSwitch {
         super::Reply::Keep
     }
 
+    /// The query changed: the first result is chosen.
+    pub(super) fn typed(&mut self) {
+        self.chosen = 0;
+    }
+
     fn edit(&mut self, event: &KeyEvent<'_>, ctx: &mut super::Ctx<'_>) -> super::Reply {
         match self.query.handle_key(event, ctx.platform) {
             TextOutcome::Cancel => super::Reply::Close,
             TextOutcome::Changed => {
-                self.chosen = 0;
+                self.typed();
+                super::Reply::Keep
+            }
+            TextOutcome::PasteRequested(input) => {
+                ctx.out.push(Action::PasteText(input));
                 super::Reply::Keep
             }
             TextOutcome::Copy(text) => {

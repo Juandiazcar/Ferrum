@@ -20,13 +20,17 @@ pub enum LinkModifier {
 
 impl TerminalView {
     /// The pointer moved to `point` with no button held; `true` when the hovered link changed
-    /// (the status bar and, with the key held, the underline change).
+    /// (the status bar and, with the key held, the underline change). Along one link it is compared
+    /// in place, with no allocation.
     pub fn hover(&mut self, point: Point) -> bool {
         let cell = self.cell_at(point);
         if cell.is_some() && cell == self.hover_cell {
             return false; // the same cell: the same link
         }
         self.hover_cell = cell;
+        if cell.is_some_and(|cell| self.hover_is_still(cell)) {
+            return false;
+        }
         let found = cell.and_then(|cell| self.link_at_cell(cell));
         self.set_hovered(found)
     }

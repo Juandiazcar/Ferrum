@@ -99,7 +99,12 @@ impl WindowView {
                 self.status.paint_refused(&mut canvas, layout.status, version);
             } else if self.model.is_connected {
                 let status = (&self.model.status, self.settings.status);
-                self.status.paint(&mut canvas, layout.status, status);
+                let message = super::clipboard::status_message(
+                    &self.panes,
+                    (self.model.focused, self.pointer),
+                    self.notice.as_deref(),
+                );
+                self.status.paint(&mut canvas, layout.status, status, message);
             } else {
                 paint_reconnecting(&mut canvas, layout.status);
             }
@@ -145,7 +150,12 @@ impl WindowView {
             }
             Region::Status => {
                 let model = &self.model;
-                hash_of((base, &model.status, model.is_connected, &model.refused))
+                let message = super::clipboard::status_message(
+                    &self.panes,
+                    (self.model.focused, self.pointer),
+                    self.notice.as_deref(),
+                );
+                hash_of((base, &model.status, model.is_connected, &model.refused, message))
             }
             Region::PaneBorder => {
                 let geometry = &self.panes.geometry;

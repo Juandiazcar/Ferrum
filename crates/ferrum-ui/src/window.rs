@@ -7,8 +7,10 @@
 //! terminal pane repaints only changed rows; [`WindowView::paint`] returns the union of
 //! rectangles for `present_with_damage`.
 
+mod clipboard;
 mod events;
 mod focus;
+mod keys;
 mod overlays;
 mod paint;
 mod pane_divider;
@@ -19,6 +21,8 @@ mod pane_paint;
 mod pane_state;
 mod settings;
 mod sidebar_events;
+mod terminal_mouse;
+mod typing;
 
 use std::time::Duration;
 
@@ -33,11 +37,10 @@ use crate::error::UiError;
 use crate::geometry::{Point, Scale};
 use crate::input::{KittyKeyboard, Modifiers};
 use crate::keymap::Keymap;
-use crate::layout::panes::{self as pane_geometry, Sizes};
 use crate::layout::{LayoutSpec, Platform, SidebarMode, TitlebarStyle, WindowLayout, WindowState};
 use crate::model::Model;
 use crate::overlay::Overlay;
-use crate::panes::{CellLayout, Panes};
+use crate::panes::Panes;
 use crate::terminal::{BoldIsBright, Resolver, TerminalView, WindowFocus};
 use crate::theme::Theme;
 use crate::tokens;
@@ -48,6 +51,7 @@ use crate::widgets::status_bar::StatusBar;
 use crate::widgets::titlebar::Titlebar;
 use crate::widgets::tooltip::Tooltip;
 
+pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
 use settings::WindowSettings;
@@ -105,6 +109,16 @@ pub struct WindowView {
     layers: Layers,
     /// What the daemon can do with projects (its protocol minor): the menu disables the rest.
     protocol: crate::overlay::Protocol,
+    /// The platform's clipboard extras (`docs/11` §5).
+    extras: ClipboardExtras,
+    /// A key the window took, while it is held: its repeats and release are the window's too.
+    held_key: Option<crate::input::Key>,
+    /// The status bar's notice, until the next key or click.
+    notice: Option<String>,
+    /// Where the pressed button's events go on a terminal pane.
+    pressed_for: terminal_mouse::PressedFor,
+    /// Whether an auto-scroll step is asked for.
+    auto_scroll: terminal_mouse::AutoScroll,
 }
 
 /// What the window draws over its regions, and its state.
@@ -187,6 +201,11 @@ impl WindowView {
             platform: style.platform,
             layers: Layers::default(),
             protocol: crate::overlay::Protocol::default(),
+            extras: ClipboardExtras::current(),
+            held_key: None,
+            notice: None,
+            pressed_for: terminal_mouse::PressedFor::default(),
+            auto_scroll: terminal_mouse::AutoScroll::default(),
         }
     }
 
@@ -255,6 +274,7 @@ impl WindowView {
         }
         self.model = model;
         if changed {
+            self.close_orphan_dialog();
             self.layout_overlay();
         }
         changed
@@ -338,30 +358,6 @@ impl WindowView {
         Ok(())
     }
 
-    /// How a grid sits in a pane at the current scale.
-    fn cell_layout(&self, metrics: CellMetrics) -> CellLayout {
-        let scale = self.spec.scale;
-        let padding = (scale.px(self.settings.padding.0), scale.px(self.settings.padding.1));
-        let border = scale.line(u32::from(self.settings.chrome.focus_border.get()));
-        CellLayout { metrics, padding, border }
-    }
-
-    /// The divider line and the smallest pane (`docs/09` §4: 10 × 3 cells) in physical pixels.
-    fn pane_sizes(&self, cell: CellLayout) -> Sizes {
-        let frame = |cells: u32, cell_px: u32, pad: u32| {
-            let edges = pad.saturating_add(cell.border).saturating_mul(2);
-            cells.saturating_mul(cell_px).saturating_add(edges)
-        };
-        let metrics = cell.metrics;
-        Sizes {
-            line: self.spec.scale.line(pane_geometry::DIVIDER_LINE),
-            least: (
-                frame(pane_geometry::MIN_PANE_COLS, metrics.width, cell.padding.0),
-                frame(pane_geometry::MIN_PANE_ROWS, metrics.height, cell.padding.1),
-            ),
-        }
-    }
-
     fn relayout(&mut self) {
         self.layout = WindowLayout::compute(&self.spec);
         self.regions.iter_mut().for_each(RegionHistory::clear);
@@ -369,6 +365,8 @@ impl WindowView {
     }
 }
 
+#[cfg(test)]
+mod clipboard_tests;
 #[cfg(test)]
 mod keyboard_tests;
 #[cfg(test)]

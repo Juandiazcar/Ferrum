@@ -278,16 +278,25 @@ impl NewProjectDialog {
             }
             TextOutcome::Submit => return self.create(ctx),
             TextOutcome::Cancel => return Reply::Close,
-            TextOutcome::Changed if focused == Some(Id::Name) => self.name_typed = true,
-            TextOutcome::Changed if focused == Some(Id::Hex) => {
-                if let Some(color) = parse_hex(self.hex.text()) {
-                    self.color = color;
-                }
-            }
+            TextOutcome::Changed => self.typed(),
+            TextOutcome::PasteRequested(input) => ctx.out.push(Action::PasteText(input)),
             TextOutcome::Copy(text) => ctx.out.push(Action::CopyText(text)),
             _ => {}
         }
         Reply::Keep
+    }
+
+    /// The text of the focused field changed: a name typed stays, a color typed shows.
+    pub(super) fn typed(&mut self) {
+        match self.controls.ui.focused {
+            Some(Id::Name) => self.name_typed = true,
+            Some(Id::Hex) => {
+                if let Some(color) = parse_hex(self.hex.text()) {
+                    self.color = color;
+                }
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn paint(&self, canvas: &mut Canvas<'_, '_>) {

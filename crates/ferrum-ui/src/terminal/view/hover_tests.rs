@@ -122,6 +122,9 @@ fn a_scroll_looks_for_the_link_again() {
     assert_eq!(view.hovered_target(), None, "row 1 is under the pointer now");
     view.scroll_history(-1, &mut out);
     assert_eq!(view.hovered_target(), Some("https://x.test/a"));
+    view.scroll_history(1, &mut out);
+    view.back_to_live(&mut out);
+    assert_eq!(view.hovered_target(), Some("https://x.test/a"));
 }
 
 /// Finding 22: a snapshot of the same session (attached again) starts with no selection, as the

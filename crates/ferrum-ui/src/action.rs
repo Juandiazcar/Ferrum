@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use ferrum_project::{Axis, Layout};
-use ferrum_proto::{ProjectId, SelectAction, SessionId, Viewport};
+use ferrum_proto::{ClipboardTarget, ProjectId, SelectAction, SessionId, Viewport};
 use ferrum_render::Rect;
 
 use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit};
@@ -79,6 +79,9 @@ pub enum Command {
     Copy,
     /// Paste the clipboard.
     Paste,
+    /// Pick a link of the focused pane by keyboard, the last one first; `Enter` opens it
+    /// (`FR-TERM-016`, maintainer decision Q-54).
+    OpenLink,
     /// Larger font.
     FontBigger,
     /// Smaller font.
@@ -206,6 +209,9 @@ pub enum Action {
     ImeArea(Rect),
     /// Copy text to the clipboard (text inputs).
     CopyText(String),
+    /// Paste into this text input: read the clipboard, then hand its text to
+    /// [`WindowView::paste_text`](crate::WindowView::paste_text).
+    PasteText(crate::InputId),
     /// The user resized the sidebar to this width in logical pixels (160–420, `docs/09` §1):
     /// remember it in the window state (`docs/02` §8 `window.toml`).
     SidebarResized(u32),
@@ -289,6 +295,57 @@ pub enum Action {
         session: SessionId,
         /// What to do.
         action: SelectAction,
+    },
+    /// Wake the window after `Duration` for the next auto-scroll step of a selection drag:
+    /// call [`WindowView::auto_scroll`](crate::WindowView::auto_scroll) then. Asked only while
+    /// a drag is past a pane's edge; a newer request replaces it.
+    AutoScroll(Duration),
+    /// Put the text of `session`'s selection on `board` (`FR-UI-009`): ask the daemon for it.
+    CopySelection {
+        /// The session.
+        session: SessionId,
+        /// Which clipboard.
+        board: ClipboardTarget,
+    },
+    /// Paste `board` into `session`: read it, then hand the text (or a pasted image's path,
+    /// `FR-UI-011`) to [`WindowView::paste`](crate::WindowView::paste).
+    Paste {
+        /// The session.
+        session: SessionId,
+        /// Which clipboard.
+        board: ClipboardTarget,
+    },
+    /// Put `text` on `board`: a program's OSC 52 write the policy allowed (`docs/10` §3 item 4).
+    WriteClipboard {
+        /// Which clipboard.
+        board: ClipboardTarget,
+        /// The text.
+        text: String,
+    },
+    /// The user allowed `session`'s program to read the clipboard (OSC 52 `ask`): read it and
+    /// answer the program (`ClipboardReply`).
+    AnswerClipboardRead {
+        /// The session.
+        session: SessionId,
+        /// Which clipboard.
+        board: ClipboardTarget,
+        /// The number of the read the user allowed.
+        request: u64,
+    },
+    /// Open a link Ctrl/Cmd+clicked in `session` (`FR-TERM-016`, `docs/10` §3 items 6 and 7).
+    OpenLink {
+        /// The session (its working directory resolves relative paths).
+        session: SessionId,
+        /// What was clicked.
+        link: crate::terminal::Link,
+    },
+    /// Files were dropped on `session`'s pane (`FR-UI-010`): quote them for its shell and hand
+    /// them to [`WindowView::paste`](crate::WindowView::paste).
+    DropOnPane {
+        /// The session.
+        session: SessionId,
+        /// The dropped paths.
+        paths: Vec<std::path::PathBuf>,
     },
 }
 

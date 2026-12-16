@@ -12,12 +12,15 @@ use super::{App, FONT_STEP};
 
 impl App {
     pub(super) fn run_actions(&mut self, event_loop: &ActiveEventLoop) {
-        let actions = std::mem::take(&mut self.actions);
-        for action in actions {
-            let Some(window) = &mut self.window else { break };
-            let Some(action) = window.act(action) else { continue };
-            if let Some(Action::CloseWindow) = self.dispatch(action) {
-                event_loop.exit();
+        // An action can produce others (a drop is pasted as input): they run now too, not with
+        // the next event.
+        while !self.actions.is_empty() {
+            for action in std::mem::take(&mut self.actions) {
+                let Some(window) = &mut self.window else { break };
+                let Some(action) = window.act(action) else { continue };
+                if let Some(Action::CloseWindow) = self.dispatch(action) {
+                    event_loop.exit();
+                }
             }
         }
         self.refresh_model();
@@ -27,6 +30,7 @@ impl App {
     /// the one that needs the event loop (`CloseWindow`).
     pub(super) fn dispatch(&mut self, action: Action) -> Option<Action> {
         let action = self.project_action(action)?;
+        let action = self.clipboard_action(action)?;
         match self.pane_action(action)? {
             Action::Input { session, bytes } => {
                 self.send(&ClientMessage::Input {

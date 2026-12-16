@@ -54,6 +54,8 @@ fn name(event: &UserEvent) -> &'static str {
         UserEvent::Inspected(_) => "inspected",
         UserEvent::Branches(_) => "branches",
         UserEvent::Picked { .. } => "picked",
+        UserEvent::Pasted { .. } => "pasted",
+        UserEvent::ClipboardFailed | UserEvent::LaunchFailed => "clipboard failed",
     }
 }
 
@@ -104,7 +106,8 @@ fn with_picker(picker: FakePicker) -> (Ipc, Receiver<UserEvent>) {
     let wire = welcomed();
     let (sender, events) = channel();
     let connector = FakeConnector { wires: Arc::new(Mutex::new([wire].into())) };
-    let boxes: (Box<dyn Connector>, Box<dyn Picker>) = (Box::new(connector), Box::new(picker));
+    let boxes: Services =
+        (Box::new(connector), Box::new(picker), Box::new(fakes::FakeClipboard::default()));
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
     assert_eq!(names(&events, 2), ["connected", "welcome"]);
     (ipc, events)
@@ -146,7 +149,8 @@ fn without_a_daemon_a_pick_is_refused_at_once_and_starts_nothing() {
     let started = Arc::clone(&picker.started);
     let (sender, events) = channel();
     let connector = FakeConnector { wires: Arc::new(Mutex::new(VecDeque::new())) };
-    let boxes: (Box<dyn Connector>, Box<dyn Picker>) = (Box::new(connector), Box::new(picker));
+    let boxes: Services =
+        (Box::new(connector), Box::new(picker), Box::new(fakes::FakeClipboard::default()));
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
     ipc.pick_folders(6);
     assert_eq!(picked(&events), (6, Picked::Failed), "the dialog falls back to its path field");
@@ -159,8 +163,11 @@ fn a_running_helper_ends_with_the_connection() {
     let wire = welcomed();
     let (sender, events) = channel();
     let connector = FakeConnector { wires: Arc::new(Mutex::new([Arc::clone(&wire)].into())) };
-    let boxes: (Box<dyn Connector>, Box<dyn Picker>) =
-        (Box::new(connector), Box::new(FakePicker::default()));
+    let boxes: Services = (
+        Box::new(connector),
+        Box::new(FakePicker::default()),
+        Box::new(fakes::FakeClipboard::default()),
+    );
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
     assert_eq!(names(&events, 2), ["connected", "welcome"]);
     ipc.pick_folders(5);
@@ -229,3 +236,7 @@ fn the_meter_samples_at_most_every_two_seconds_while_visible() {
     assert!(!meter.due(start + Duration::from_millis(1_999), Visibility::Visible));
     assert!(meter.due(start + METER_PERIOD, Visibility::Visible));
 }
+
+#[cfg(unix)]
+#[path = "clipboard_tests.rs"]
+mod clipboard;

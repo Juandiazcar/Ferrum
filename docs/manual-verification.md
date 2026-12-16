@@ -126,6 +126,21 @@ overlay modules; `ferrum-daemon` `tests/projects.rs`); these rows need a person 
 | MV-09-5 | Drop one and then two folders from the file manager (Finder, Explorer, a Linux file manager) on the sidebar: the new-project dialog lists them with their branches, a dropped file shows *not a folder*; a drop on the terminal area opens nothing (Q-46: macOS and Windows read the pointer at the drop; X11 uses the pointer's last place in the window; Wayland delivers no drop with `winit` 0.30.13) | pending (X11 only; Wayland: Q-46) | pending | pending |
 | MV-09-6 | Empty state: with no project (empty data directory) the card shows; *Quick terminal* opens a shell in the *Scratch* project; Ctrl/Cmd+P finds projects and sessions by fuzzy name | pending | pending | pending |
 
+## Splits and layouts (WP-10)
+
+The logic is tested headless (`ferrum-project` `layout/edit/tests.rs`, `ferrum-ui`
+`panes/tests.rs` and `window/pane_tests.rs`, `ferrum-app` `app/projects/tests/panes.rs`,
+`ferrum-daemon` `tests/projects_files.rs`); these rows need a person at a display.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-10-1 | `AC-UI-01` split: *Split right* and *Split down* (`Ctrl+Shift+D` / `Ctrl+Shift+E`, `Cmd+D` / `Cmd+Shift+D`) open a shell beside or below the focused pane, which then has the focus (accent border); in a pane too small for two panes of 10 columns × 3 rows the split is refused with a short shake of the border that never covers the text; with *animations* off or *reduced motion* on, the border turns the danger color instead until the next key or click, with nothing moving | pending | pending | pending |
+| MV-10-2 | `AC-UI-01` resize: the pointer over a divider shows the resize arrow within 2 px of the 1 px line and the divider turns the accent color (not under an open dialog); dragging it resizes both panes live (each program redraws at its new size, `htop` in one of them) and stops at 10 columns or 3 rows; a double-click on it shares the space evenly (a drag followed by one click does not); `resize_pane_*` (`Ctrl+Shift+Left/Right/Home/End`, `Ctrl+Cmd+Shift+arrows`) moves it one cell and, held, stores once when let go; `equalize_panes` (`Ctrl+Shift+G`, `Ctrl+Cmd+Shift+E`) evens all | pending | pending | pending |
+| MV-10-3 | `AC-UI-01` zoom: *Zoom pane* (`Ctrl+Shift+Z`, `Cmd+Shift+Enter`) makes the focused pane fill the terminal area with the sidebar still shown, and again restores the panes as they were; while zoomed, *Next session*, *Go to session* or a sidebar click on another pane's session ends the zoom and shows that pane focused | pending | pending | pending |
+| MV-10-4 | Keyboard navigation: *Focus pane* (`Alt+arrows`, `Cmd+Opt+arrows`) moves the accent border to the nearest pane that way; only that pane's cursor is solid (the others hollow); on macOS *Next / previous project* is `Ctrl+Cmd+Down / Up` (Q-40); `swap_pane_previous` / `_next` (`Ctrl+Shift+PageUp/PageDown`, `Ctrl+Cmd+Left/Right`) trades the focused pane with the previous or next one; `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`) moves it to that side of its neighbour that way | pending | pending | pending |
+| MV-10-5 | Move a pane by drag and drop (`docs/09` §2, §4): drag a session from the sidebar over a pane: the left, right, top or bottom half (within `window.drop_edge_percent` of that edge), or the whole pane in its middle, is outlined in the accent; dropping splits the pane on that side with the session (a session already shown moves there) or swaps it into the pane; a session of another project moves into this one and lands there; opening the quick switch during the drag cancels it and drops nothing | pending | pending | pending |
+| MV-10-6 | Persistence (`FR-PROJ-005`, `FR-SESS-008`): build a three-pane layout with a moved divider, quit `ferrum`, kill `ferrumd` (`kill -9` / Task Manager), start `ferrum`: the project opens with the same panes, sizes and sessions; with *Projects → restore last layout on launch* off it opens on one pane, and with the setting turned back on the stored layout is still there | pending | pending | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, OS drag and drop, installers and signing are added with WP-11,

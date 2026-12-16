@@ -94,6 +94,25 @@ pattern) and gives `WindowView::paint` the window buffer.
   a path field, color, icon, recipe presets and sessions) and the add-directory dialog, and the
   quick switch (`fuzzy` subsequence matching over projects and sessions). The empty state's card
   shows while there is no project. The overlays emit `Action`s carrying the `edit` values.
+- **Panes** (WP-10, `layout::panes`, `panes`, `window/pane_*.rs`, `docs/09` §4): the shown
+  project's split tree (`Model::layout`; without one the focused session alone) as one
+  `TerminalView` per pane, laid out by a pure geometry (`layout::panes`: ratio per mille of the
+  extent minus the 1 px divider, 4 px hit areas, 10 × 3-cell minimum), attached at their grid
+  size (`Action::AttachSession`) and detached when they go or a zoom hides them (their rows
+  dropped, `docs/03` §3 rule 2); daemon messages reach their session's pane, keys the focused
+  one. A click or the *Focus pane* arrows move the focus, and a focus change ends a zoom on
+  another pane; *Split right/down* asks for a session (`SplitPane`) or answers that the pane
+  cannot hold two: the border shakes inside the padding (`shake_offset`, `shake_ms`, one
+  `Action::Animate` wake-up a step; with no padding it shows the danger color for those steps)
+  or, with animations off or reduced motion, turns the danger
+  color until the next input, with no timer; a divider shows the accent when hovered or dragged,
+  a drag previews the ratio and stores it on release (`SaveLayout`), two clicks that did not
+  move it equalize, as `equalize_panes` does; `resize_pane_*` moves a divider by
+  `pane_resize_cells` and stores when the key is released; *Zoom pane* fills the area;
+  `swap_pane_*`; `move_pane_*` puts the focused pane beside its neighbour; a sidebar session
+  dragged over a pane outlines the half (within `drop_edge_percent` of an edge) or the whole pane
+  it lands on (`PlacePane`), and a cancelled drag drops nothing. Divider drags, focus changes,
+  divider hover, drop zones and the shake allocate nothing per frame (`tests/alloc_panes.rs`).
 - **Strings** (`strings`): every user-facing string, English, whole phrases with placeholders
   (`docs/09` §11).
 
@@ -108,7 +127,14 @@ painting into a buffer with the embedded font), round trips of the key and mouse
 `window/sidebar_tests.rs`, the overlay modules: rename, drag and drop, menus, dialogs, quick
 switch, tooltip, empty state), `tests/alloc_frame.rs` (`dhat`, `harness = false`): 0 allocations
 over 100 steady-state frames of damage applied and painted, and `tests/alloc_sidebar.rs`: 0
-allocations over 100 frames of sidebar hover and 100 of a drag.
+allocations over 100 frames of sidebar hover and 100 of a drag; the panes (`layout/panes/tests.rs`:
+geometry; `panes/tests.rs`: attach and routing, focus; `window/pane_tests.rs`: `AC-UI-01` split, resize, zoom,
+swap, drops, Q-40's chords and no two default chords alike; `window/pane_zoom_tests.rs`: the
+zoom ends on each focus path, hidden panes detached; `window/pane_flow_tests.rs`: the shake and
+the text, transitions off, a cancelled drag, a
+drag then a click, hover under an overlay, moving a pane, a held resize key) and
+`tests/alloc_panes.rs`: 0 allocations over 100 frames each of a divider drag, focus changes,
+divider hover, drop zones and the shake.
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

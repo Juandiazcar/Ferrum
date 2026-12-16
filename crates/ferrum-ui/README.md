@@ -68,7 +68,13 @@ pattern) and gives `WindowView::paint` the window buffer.
   columns per decoded row, made only for rows that have links), and the URLs and
   `path:line[:col]` written in the text, found under the pointer with buffers reused (no
   allocation until a link is found); the view keeps the hovered link and its target for the
-  status bar, and underlines it while Ctrl (Cmd on macOS) is held.
+  status bar, and underlines it while Ctrl (Cmd on macOS) is held. Selection
+  (`terminal::view::select`, WP-11, `FR-TERM-014`): the daemon holds it (protocol 1.4); the view
+  sends where the mouse is (`Action::Select`: a start by cells, a word after two quick clicks on
+  a cell, a line after three, a rectangle with Alt; Shift extends; a click that does not move
+  clears) and paints the cells the daemon sends back (`DaemonMessage::Selection`) on the rows in
+  view, clipped, scrolled with the history; a drag past the top or bottom edge auto-scrolls one
+  line a step.
 - **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
   drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
   new-project button, the rail), the status bar (project, branch, cwd, session count, extension

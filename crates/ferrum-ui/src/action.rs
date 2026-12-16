@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use ferrum_project::{Axis, Layout};
-use ferrum_proto::{ProjectId, SessionId, Viewport};
+use ferrum_proto::{ProjectId, SelectAction, SessionId, Viewport};
 use ferrum_render::Rect;
 
 use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit};
@@ -283,6 +283,13 @@ pub enum Action {
     /// Wake the window after `Duration` to step an animation: call
     /// [`WindowView::animate`](crate::WindowView::animate) then. A newer request replaces it.
     Animate(Duration),
+    /// Change the selection of a session (`FR-TERM-014`; the daemon holds it, protocol 1.4).
+    Select {
+        /// The session.
+        session: SessionId,
+        /// What to do.
+        action: SelectAction,
+    },
 }
 
 mod table;

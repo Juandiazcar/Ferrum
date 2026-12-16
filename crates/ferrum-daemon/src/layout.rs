@@ -1,6 +1,8 @@
 //! Layouts between the project model (a tree of [`SessionKey`]s) and the protocol (a flat
 //! pre-order list of [`SessionId`]s): the daemon's session ids are its project keys.
 //!
+//! The UI (`ferrum-app`) uses the same conversions for the layouts it shows and stores.
+//!
 //! Converting untrusted protocol input never recurses: the list is read with an explicit stack,
 //! and the tree shape and depth are then checked by [`Layout::validate`] (`FR-PROJ-005`).
 
@@ -10,7 +12,7 @@ use ferrum_project::{Axis, Layout, MAX_LAYOUT_DEPTH, SessionKey};
 use ferrum_proto::{self as proto, LayoutNode, List, PerMille, SessionId};
 
 /// The protocol form of a project layout (`None` is an empty layout).
-pub(crate) fn to_proto(layout: Option<&Layout>) -> proto::Layout {
+pub fn to_proto(layout: Option<&Layout>) -> proto::Layout {
     let mut nodes = Vec::new();
     let mut stack: Vec<&Layout> = layout.into_iter().collect();
     while let Some(node) = stack.pop() {
@@ -39,9 +41,14 @@ struct Open {
     first: Option<Layout>,
 }
 
-/// The project layout of a protocol layout whose panes are all in `known`; `None` when the list
-/// is not a well-formed tree within [`MAX_LAYOUT_DEPTH`] or names an unknown session.
-pub(crate) fn from_proto(
+/// The project layout of a protocol layout whose panes are all in `known`; `Ok(None)` for an
+/// empty list.
+///
+/// # Errors
+/// [`InvalidLayout`] when the list is not a well-formed tree within [`MAX_LAYOUT_DEPTH`] or names
+/// an unknown session.
+#[allow(clippy::implicit_hasher, reason = "`Layout::validate` takes the default hasher's set")]
+pub fn from_proto(
     layout: &proto::Layout,
     known: &HashSet<SessionKey>,
 ) -> Result<Option<Layout>, InvalidLayout> {
@@ -56,7 +63,7 @@ pub(crate) fn from_proto(
 
 /// A layout list that is not a valid tree of known sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct InvalidLayout;
+pub struct InvalidLayout;
 
 /// The tree of a non-empty pre-order list, without the session checks.
 fn tree(nodes: &[LayoutNode]) -> Option<Layout> {

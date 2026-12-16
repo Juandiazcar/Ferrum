@@ -6,8 +6,10 @@
 //!   not linked), in points of the global display space (origin at the top left of the main
 //!   display).
 //! - Windows: `GetCursorPos`, in physical pixels (the UI is per-monitor DPI aware).
-//! - Linux: none (X11 would need Xlib, which Ferrum loads only through `winit`; Wayland gives a
-//!   client no global pointer position); the caller treats it as unknown.
+//! - Linux X11: `XQueryPointer` on the window's own display connection ([`pointer_in_window`],
+//!   `docs/14` Q-46 option A), in physical pixels of the window; Xlib is the library `winit`
+//!   already loaded, opened through `x11-dl`. Wayland gives a client no pointer position outside
+//!   its events (and `winit` delivers no drop there, `docs/11` §5).
 
 /// The unit of a [`PointerPosition`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,9 +31,65 @@ pub struct PointerPosition {
     pub unit: PointerUnit,
 }
 
-/// The pointer's position on the desktop, when the platform tells it.
+/// The pointer's position on the desktop, when the platform tells it (macOS, Windows).
 pub fn pointer_position() -> Option<PointerPosition> {
     imp::position()
+}
+
+/// The pointer's place in `window` in physical pixels, asked of the X server (X11 only;
+/// `None` elsewhere, see [`pointer_position`]).
+pub fn pointer_in_window(
+    display: raw_window_handle::RawDisplayHandle,
+    window: raw_window_handle::RawWindowHandle,
+) -> Option<(i32, i32)> {
+    x11::in_window(display, window)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[allow(unsafe_code, reason = "docs/05 §4: one Xlib call with SAFETY")]
+mod x11 {
+    use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+    use x11_dl::xlib::{Display, Xlib};
+
+    pub(super) fn in_window(
+        display: RawDisplayHandle,
+        window: RawWindowHandle,
+    ) -> Option<(i32, i32)> {
+        let (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(window)) = (display, window)
+        else {
+            return None; // Wayland, or an XCB window `winit` does not create
+        };
+        let display = display.display?.as_ptr().cast::<Display>();
+        let xlib = Xlib::open().ok()?;
+        let (mut root, mut child, mut mask) = (0, 0, 0);
+        let (mut root_x, mut root_y, mut x, mut y) = (0, 0, 0, 0);
+        // SAFETY: `display` is the live Xlib connection `winit` owns for this window (the handle
+        // is borrowed from the window during the call), `window.window` is its X window id, and
+        // every out pointer is a valid local of the type Xlib writes.
+        let same_screen = unsafe {
+            (xlib.XQueryPointer)(
+                display,
+                window.window,
+                &raw mut root,
+                &raw mut child,
+                &raw mut root_x,
+                &raw mut root_y,
+                &raw mut x,
+                &raw mut y,
+                &raw mut mask,
+            )
+        };
+        (same_screen != 0).then_some((x, y))
+    }
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+mod x11 {
+    use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+
+    pub(super) fn in_window(_: RawDisplayHandle, _: RawWindowHandle) -> Option<(i32, i32)> {
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]

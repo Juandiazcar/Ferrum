@@ -5,7 +5,9 @@
 //! [`default_shell`], the shell without a profile; and [`ipc`], the daemon's local endpoint (Unix socket or Windows named pipe) with peer checks
 //! behind the [`ipc::Listener`] and [`ipc::Connection`] traits (WP-06); [`present`], the window
 //! presenter behind the [`present::WindowPresenter`] trait (`softbuffer` on Linux and Windows,
-//! `IOSurface`s on macOS, `docs/11` §3). The rest arrives with the
+//! `IOSurface`s on macOS, `docs/11` §3); [`clipboard`] (`arboard`), [`clips`] (pasted images
+//! saved as PNG files), [`launch`] (URLs and the editor opened as argv arrays) and the X11 pointer
+//! at a drop ([`pointer::pointer_in_window`]) (WP-11). The rest arrives with the
 //! work packages that need it (see `docs/spec/docs/12-build-order.md`).
 //!
 //! Allowed internal dependencies: none (leaf service).
@@ -15,9 +17,12 @@
 
 pub mod autostart;
 pub mod child_output;
+pub mod clipboard;
+pub mod clips;
 mod dirs;
 pub mod instance;
 pub mod ipc;
+pub mod launch;
 pub mod memory;
 pub mod pointer;
 pub mod present;

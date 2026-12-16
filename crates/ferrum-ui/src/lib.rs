@@ -19,13 +19,16 @@
 
 mod action;
 pub mod draw;
+pub mod edit;
 mod error;
+mod fuzzy;
 pub mod geometry;
 pub mod icons;
 pub mod input;
 mod keymap;
 pub mod layout;
 pub mod model;
+mod overlay;
 pub mod strings;
 pub mod terminal;
 mod text_input;
@@ -38,6 +41,6 @@ pub use action::{Action, COMMANDS, Command, CommandInfo, CursorIcon, Direction};
 pub use error::UiError;
 pub use geometry::{Point, Scale};
 pub use keymap::{Keymap, press_of};
-pub use text_input::{Preedit, TextInput, TextOutcome};
+pub use text_input::{Cap, Preedit, TextInput, TextOutcome};
 pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme};
 pub use window::{ButtonState, FocusStop, UiEvent, WheelDelta, WindowStyle, WindowView};

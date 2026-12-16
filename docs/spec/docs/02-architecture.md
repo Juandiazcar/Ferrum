@@ -38,7 +38,7 @@ If the UI parsed raw bytes, reattaching would require replaying the whole byte s
 | `ferrum-ui` | lib | Widget toolkit (minimal), layout engine, sidebar/splits/status bar/settings/palette, input mapping, theme application | yes | forbidden |
 | `ferrum-config` | lib | Settings model, TOML (de)serialization, schema versions + migrations, export/import archive | yes | forbidden |
 | `ferrum-project` | lib | Project model, `.git/HEAD` reader, cwd tracking logic, startup recipes | yes | forbidden |
-| `ferrum-platform` | lib | Clipboard, drag-drop paths, default shells, directories, single-instance, own-RSS query, autostart of daemon | no | allowed, audited |
+| `ferrum-platform` | lib | Clipboard, drag-drop paths, default shells, directories, single-instance, own-RSS query, autostart of daemon, the window presenter (`softbuffer` on Linux and Windows, `IOSurface` on macOS) | no | allowed, audited |
 | `ferrum-app` | bin(`ferrum`) | winit glue, event loop, wiring of everything above | no | forbidden |
 | `ferrum-testkit` | dev lib | Fixtures, golden harness, PTY test driver, fake clock | yes | forbidden |
 | `xtask` | bin | `cargo xtask check|bench|memcheck|dist|…` | — | forbidden |
@@ -105,9 +105,9 @@ Rules: no locks in hot paths where ownership transfer works; bounded channels on
 
 ## 6. Rendering (`ferrum-render`, CPU)
 
-- Output target: a `&mut [u32]` (BGRA/ARGB per platform) provided by `softbuffer`. **No intermediate full-window pixmap** (avoids a second framebuffer). Chrome (rounded rects, shadows, gradients) uses `tiny-skia` on small, cached tiles; terminal text bypasses it with a purpose-built blitter.
+- Output target: a `&mut [u32]` (BGRA/ARGB per platform) provided by `ferrum-platform`'s window presenter: `softbuffer` on Linux and Windows, `IOSurface`s on macOS (ADR 0029). **No intermediate full-window pixmap** (avoids a second framebuffer). Chrome (rounded rects, shadows, gradients) uses `tiny-skia` on small, cached tiles; terminal text bypasses it with a purpose-built blitter.
 - **Glyph cache**: key = (font_id, glyph_id, size_q, subpixel_q) → 8-bit coverage mask (or BGRA for color emoji) in a bounded LRU arena (default 3 MB). Rasterization and shaping with `swash`; fonts memory-mapped.
-- **Damage tracking**: each viewport row carries a content hash; the renderer repaints only rows whose hash changed plus cursor/selection overlays, and passes the dirty rect to `softbuffer::Buffer::present_with_damage`.
+- **Damage tracking**: each viewport row carries a content hash; the renderer repaints only rows whose hash changed plus cursor/selection overlays, and passes the dirty rect to the window presenter (`softbuffer::Buffer::present_with_damage` on Linux and Windows).
 - **Frame pacing**: render at most once per display refresh interval and only when something is dirty. During floods, parse continues at full speed while painting is capped (default 60 Hz; adaptive down to 30 Hz under sustained flood).
 - Subpixel (LCD) antialiasing: off by default, grayscale AA default; optional LCD text on opaque backgrounds only.
 - HiDPI: glyph size derived from scale factor; cache keyed by effective pixel size.

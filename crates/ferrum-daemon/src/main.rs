@@ -12,19 +12,20 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::Mutex;
-use std::time::SystemTime;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
-use ferrum_config::{SETTINGS_FILE, Settings};
+use ferrum_config::{SETTINGS_FILE, SETTINGS_SCHEMA, Settings};
 use ferrum_daemon::echo_pty::{ECHO_PTY_VAR, EchoBackend};
 use ferrum_daemon::logging::RotatingFile;
-use ferrum_daemon::{Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
+use ferrum_daemon::{ClipSweep, Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
 use ferrum_platform::instance::{self, InstanceLock, LockError};
 use ferrum_platform::memory::SystemMemory;
-use ferrum_platform::{Dirs, ipc};
+use ferrum_platform::{Dirs, clips, ipc, wake_timer};
 use ferrum_pty::PtyBackend;
 use ferrum_scrollback::{FileSpill, SpillStore};
 
@@ -69,16 +70,21 @@ fn run() -> anyhow::Result<()> {
     };
     let spill = RunDirSpill { dir: dirs.runtime.clone(), cap: config.spill_cap_bytes() };
     spill.remove_leftovers();
+    let clips = Arc::new(OldClips::new(&dirs, &config.settings));
     let ports = Ports {
         pty: pty_backend(),
         exits: ferrum_pty::native_exit_watch().context("the exit watcher could not start")?,
         listener,
         spill: Box::new(spill),
         memory: Box::new(SystemMemory),
+        clips: Arc::clone(&clips) as Arc<dyn ClipSweep>,
         clock: Box::new(SystemClock),
+        timer: wake_timer::wake_timer().context("the timer could not be created")?,
     };
     let result = Daemon::new(config, ports).context("the daemon could not start")?.run();
     remove_run_files(&dirs);
+    // `docs/09` §5: pasted images are removed on daemon exit (`docs/10` §4: best effort).
+    clips.remove_all();
     result.context("the event loop failed")
 }
 
@@ -122,6 +128,47 @@ impl SpillFactory for RunDirSpill {
     }
 }
 
+/// The pasted images, removed at [`clips::CLIP_MAX_AGE`] (`docs/09` §5), in every directory they
+/// were saved in while the daemon runs: the UI saves them where the settings it read at its start
+/// say, which may have changed since the daemon read them.
+struct OldClips {
+    settings: PathBuf,
+    default_dir: PathBuf,
+    dirs: Mutex<BTreeSet<PathBuf>>,
+}
+
+impl OldClips {
+    fn new(dirs: &Dirs, settings: &Settings) -> Self {
+        let default_dir = dirs.runtime.join(clips::CLIPS_DIR);
+        let dir = clips_dir(settings, &default_dir);
+        let settings = dirs.config.join(SETTINGS_FILE);
+        Self { settings, default_dir, dirs: Mutex::new(BTreeSet::from([dir])) }
+    }
+
+    /// Removes the clips `max_age` old at `now`; when to look again, if any is left.
+    fn remove(&self, now: SystemTime, max_age: Duration) -> Option<SystemTime> {
+        let dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
+        dirs.iter().filter_map(|dir| clips::remove_old(dir, now, max_age)).min()
+    }
+
+    /// Removes every clip (best effort).
+    fn remove_all(&self) {
+        let _none_left = self.remove(SystemTime::now(), Duration::ZERO);
+    }
+}
+
+impl ClipSweep for OldClips {
+    fn sweep(&self, now: SystemTime) -> Option<SystemTime> {
+        // Only read: an unusable file is set aside where the settings are used, not here.
+        let read = ferrum_config::store::load::<Settings>(&self.settings, &SETTINGS_SCHEMA);
+        if let Ok(settings) = read {
+            let dir = clips_dir(&settings.value, &self.default_dir);
+            self.dirs.lock().unwrap_or_else(PoisonError::into_inner).insert(dir);
+        }
+        self.remove(now, clips::CLIP_MAX_AGE)
+    }
+}
+
 /// The settings file, or the defaults when it is missing or unusable (it is set aside).
 fn load_settings(dirs: &Dirs) -> Settings {
     match Settings::load(&dirs.config.join(SETTINGS_FILE), SystemTime::now()) {
@@ -147,6 +194,11 @@ fn init_logging(dirs: &Dirs) {
         let location = info.location().map(|at| format!("{}:{}", at.file(), at.line()));
         tracing::error!(location, "panic (isolated per session where possible)");
     }));
+}
+
+/// Where pasted images are saved (`terminal.clips_dir`, else `runtime_dir/clips`, `docs/09` §5).
+fn clips_dir(settings: &Settings, default_dir: &Path) -> PathBuf {
+    settings.terminal.clips_dir.clone().unwrap_or_else(|| default_dir.to_owned())
 }
 
 /// The socket and nonce of this daemon; the lock file stays (the OS releases the lock).

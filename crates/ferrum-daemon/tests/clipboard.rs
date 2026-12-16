@@ -238,3 +238,71 @@ fn a_1_3_client_gets_no_selection_and_no_clipboard_request() {
     assert_eq!(client.selections, 0, "a 1.3 client got a selection or an OSC 52 request");
     kill(&mut daemon);
 }
+
+/// A clip saved in `dir` two days ago. It is put there with its date: a sweep running meanwhile
+/// would date one that looks newer than the sweep itself.
+fn old_clip(dir: &std::path::Path) -> std::path::PathBuf {
+    let image = ferrum_platform::clipboard::Image { width: 1, height: 1, rgba: vec![0; 4] };
+    let saved = std::time::SystemTime::now() - std::time::Duration::from_hours(48);
+    let made = ferrum_platform::clips::save(&dir.with_extension("made"), &image, saved).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&made).unwrap();
+    file.set_modified(saved).unwrap();
+    std::fs::create_dir_all(dir).unwrap();
+    let clip = dir.join(made.file_name().unwrap());
+    std::fs::rename(made, &clip).unwrap();
+    clip
+}
+
+fn wait_removed(clip: &std::path::Path) {
+    let start = std::time::Instant::now();
+    while clip.exists() {
+        assert!(start.elapsed() < harness::DEADLINE, "the old clip was not removed");
+        std::thread::yield_now();
+    }
+}
+
+/// `docs/09` §5: a clip over a day old goes when the daemon starts, the others when it exits; the
+/// user's own files in a directory they chose stay.
+#[test]
+fn clips_are_removed_when_the_daemon_starts_and_exits() {
+    use std::time::SystemTime;
+
+    use ferrum_platform::{clipboard::Image, clips};
+
+    let home = Home::new("clips");
+    // Nobody connects: the daemon exits after this grace, long after its first sweep.
+    home.write_settings(|settings| {
+        let grace = ferrum_config::DaemonExitGraceSecs::new(5).unwrap();
+        settings.performance.daemon_exit_grace_secs = grace;
+    });
+    let dir = home.run_dir().join(clips::CLIPS_DIR);
+    let image = Image { width: 1, height: 1, rgba: vec![0; 4] };
+    let now = SystemTime::now();
+    let old = old_clip(&dir);
+    let young = clips::save(&dir, &image, now).unwrap();
+    let foreign = dir.join("1.png");
+    std::fs::write(&foreign, b"not a clip").unwrap();
+    let mut daemon = home.start_daemon();
+    wait_removed(&old);
+    assert!(young.exists(), "removed before its day and before the exit");
+    harness::wait_success(&mut daemon, "the idle daemon");
+    assert!(!young.exists(), "the daemon left a clip behind");
+    assert!(foreign.exists());
+}
+
+/// The UI saves its clips where the settings it read at its start say. A daemon that runs on with
+/// older settings finds them there too, and still where they were before.
+#[test]
+fn clips_are_removed_where_a_later_ui_saves_them() {
+    let home = Home::new("cdir");
+    let mut daemon = home.start_daemon();
+    drop(home.connect());
+    let before = old_clip(&home.run_dir().join(ferrum_platform::clips::CLIPS_DIR));
+    let moved = home.run_dir().join("moved");
+    let after = old_clip(&moved);
+    home.write_settings(|settings| settings.terminal.clips_dir = Some(moved.clone()));
+    let _client = home.connect(); // the UI, started again
+    wait_removed(&after);
+    wait_removed(&before);
+    kill(&mut daemon);
+}

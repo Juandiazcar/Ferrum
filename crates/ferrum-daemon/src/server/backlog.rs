@@ -1,7 +1,7 @@
 //! Jobs that did not fit the worker's channel, kept in order for the next turn (`docs/05` §5:
 //! bounded queues). The backlog stays bounded: seals, reflows and closes are bounded by the
 //! sessions (at most two pending chunks each, one reflow, one close), copies by the clients (one
-//! each, `copy.rs`), a newer search of a session replaces its older
+//! each, `copy.rs`), the clip sweep is one, a newer search of a session replaces its older
 //! one, as a newer walk of a view replaces its cancelled one, a newer
 //! write of a file replaces the older one where it stands (it carries every change before it, so
 //! an announcement queued after the older write still follows a write that holds its change), and

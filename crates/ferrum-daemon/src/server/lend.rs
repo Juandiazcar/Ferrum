@@ -127,6 +127,7 @@ impl Daemon {
                 Done::Walked { client, session, line, cancel } => {
                     self.walked((client, session), line, &cancel);
                 }
+                Done::Swept(next) => self.swept(next),
                 Done::Announced(message) => self.announced(*message),
                 Done::Replied { client, message } => self.replies.push((client, *message)),
             }

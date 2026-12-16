@@ -68,6 +68,20 @@ variables move the per-user directories (`docs/11` §1).
   else takes the window), a project opened only on an explicit show or at a first startup,
   next/previous project, the sidebar chips' branches, and the folder picker's answer handed to
   the dialog that asked.
+- **Layouts** (`app/panes.rs`, `state/layouts.rs`, WP-10): each project's split tree from the
+  daemon's state and `LayoutEvent`s (read with `ferrum_daemon::layout`, checked against the
+  project's sessions); the window's pane actions as protocol 1.0 messages (`SaveLayout`; a
+  split's `CreateSession`, then the new session beside the pane; a dropped session placed beside
+  or in place of a pane, moved in with `MoveSession` first when it is another project's; the
+  quick switch's *open in split*, in any project); a focused session the layout does not show
+  takes the focused pane's place. A save shows at once and stays in flight until the daemon
+  answers it: the echo of an older save is skipped while a newer one is in flight, and an answer
+  matching no save (a refusal, another client) is the daemon's layout and wins. With
+  `projects.restore_last_layout` off a project opens on one pane in this launch, its stored
+  layout untouched until the window edits it (a reconnect changes nothing). The refused-split
+  shake's `Action::Animate`, dispatched by `App::dispatch` (what `run_actions` calls), arms one
+  wake-up a step (`pending.animation_at`); `step_animation` (what `new_events` calls) consumes it
+  and steps the window; a disconnect keeps the armed step, so the shake ends.
 - **Folder picker** (`pick.rs`, `ipc/chores.rs`, ADR 0025 decision 3, `docs/14` Q-06): `ferrum
   --pick-folder <token>` opens the native dialog (`rfd`), prints the chosen folders (each path as
   the OS holds it, then a zero unit) and exits; the IPC thread starts it, one at a time, and
@@ -89,7 +103,9 @@ runs.
 ## Tests
 
 `state`, `script`, `ipc` (the chores: path checks, helpers started on the IPC thread) and
-`app/projects` (drafts, the 1.0 forms) unit tests. The system tests run this binary (release, driven by its test
+`app/projects` (drafts, the 1.0 forms; `tests/panes.rs`: splits, drops, open in split, stale
+echoes and refusals, `restore_last_layout` across a reconnect and the shake's wake-ups, each
+through a fake daemon on protocol 1.0 and on 1.3) unit tests. The system tests run this binary (release, driven by its test
 script) with a real `ferrumd`, from `ferrum-daemon/tests/`: `latency.rs` (`cargo xtask latency`,
 `NFR-PERF-01`: keystroke to frame-ready with a fake PTY echo), `memcheck_ui.rs`
 (`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2) and `soak.rs`

@@ -35,7 +35,11 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
 - **`Layout`** (`FR-PROJ-005`): `Pane { session }` or `Split { axis, ratio, first, second }` with
   the ratio in per mille (1–999). `Layout::equal` builds a balanced tree (any number of sessions,
   depth ⌈log2 n⌉). Validation checks depth (≤ 32), ratios, and that every pane shows a distinct
-  known session, walking with an explicit stack; deserializing the tree is recursive, bounded by
+  known session, walking with an explicit stack. Edits (WP-10, `FR-UI-004`) keep a tree valid:
+  `split` a pane before or after with half the space (refused past the depth cap), `replace` the
+  session a pane shows, `swap` two panes, `without` a pane (its sibling takes the split's
+  place), `set_ratio`/`ratio` of split N in pre-order, `equalize` (every pane of a same-axis
+  run gets the same share); deserializing the tree is recursive, bounded by
   the `toml` parser's nesting limit and the 1 MiB file cap.
 - **`Recipe`** (`FR-PROJ-007`, `docs/09` §3): sessions to open (name, profile, root index,
   relative sub-directory that may not leave its root, one-line startup command without control

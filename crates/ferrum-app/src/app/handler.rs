@@ -1,6 +1,7 @@
 //! The event loop's callbacks: the window is created on resume, the IPC thread's events and the
-//! window's events are handled, the actions they produce are run, and the cursor blink is the
-//! only timer, armed only while the cursor blinks (`NFR-PERF-06`).
+//! window's events are handled, the actions they produce are run, and the loop's deadlines are
+//! the cursor blink, armed only while the cursor blinks, the sidebar tooltip's delay, and a frame
+//! waiting for a free buffer, only while one waits (`NFR-PERF-06`).
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -36,6 +37,9 @@ impl ApplicationHandler<UserEvent> for App {
             {
                 window.window.request_redraw();
             }
+        }
+        if self.window.as_mut().is_some_and(|window| window.retry.due(now)) {
+            self.paint(); // the frame that waited for a free buffer
         }
         self.run_script(event_loop);
     }
@@ -108,14 +112,18 @@ impl ApplicationHandler<UserEvent> for App {
             self.next_blink = None;
         }
         let script = self.script.as_ref().and_then(|script| script.resume_at);
-        let timers = self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at);
+        // A frame waiting for a free buffer (only while one waits).
+        let retry = self.window.as_ref().and_then(|window| window.retry.deadline());
+        let timers =
+            self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at).chain(retry);
         event_loop.set_control_flow(control_flow(timers));
     }
 }
 
 /// How long the loop sleeps: until the earliest of `timers` (the cursor blink, armed only while
-/// the cursor blinks in a focused window; a test script's pacing), or with none, until an event
-/// arrives (`NFR-PERF-06`: an idle app has no wake-ups).
+/// the cursor blinks in a focused window; a test script's pacing; the sidebar tooltip's delay; a
+/// frame waiting for a free buffer), or with none, until an event arrives (`NFR-PERF-06`: an idle
+/// app has no wake-ups).
 fn control_flow(timers: impl Iterator<Item = Instant>) -> ControlFlow {
     timers.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
 }

@@ -689,7 +689,6 @@ dependencies = [
  "lexopt",
  "mimalloc",
  "rfd",
- "softbuffer",
  "tracing",
  "tracing-subscriber",
  "winit",
@@ -743,7 +742,14 @@ dependencies = [
  "libc",
  "libmimalloc-sys",
  "mio",
+ "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-io-surface",
+ "objc2-quartz-core 0.3.2",
+ "raw-window-handle",
  "rustix 1.1.6",
+ "softbuffer",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
 ]
@@ -1551,6 +1557,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "180788110936d59bab6bd83b6060ffdfffb3b922ba1396b312ae795e1de9d81d"
 dependencies = [
  "bitflags 2.13.2",
+ "libc",
  "objc2 0.6.5",
  "objc2-core-foundation",
 ]

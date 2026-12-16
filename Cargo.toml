@@ -34,6 +34,13 @@ ferrum-testkit    = { path = "crates/ferrum-testkit", version = "0.1.0" }
 # windowing & rendering
 winit             = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 softbuffer        = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+# ferrum-platform: the window presenter (docs/02 §6; the objc2 crates on macOS only, docs/11 §3)
+objc2             = { version = "0.6.5", default-features = false, features = ["std"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes", "CFDictionary", "CFNumber", "CFString"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["std", "CGColorSpace"] }
+objc2-io-surface  = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "IOSurfaceRef", "IOSurfaceTypes", "libc"] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "CALayer", "CATransaction"] }
+raw-window-handle = { version = "0.6.2", default-features = false, features = ["std"] }
 tiny-skia         = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
 swash             = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
 fontdb            = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }

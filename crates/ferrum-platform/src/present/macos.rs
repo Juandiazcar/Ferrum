@@ -8,10 +8,10 @@
 //! to three (`docs/03` §2), else the frame waits ([`PresentError::Busy`]) and the caller asks for
 //! it again one display interval later ([`WindowPresenter::refresh_interval`]). Each frame
 //! reports its buffer age (frames since that surface was shown), so a frame repaints only what
-//! changed. The surfaces not shown are purgeable while they wait, so a window at rest counts one
-//! frame of pixels. The surfaces are made as needed and dropped by
-//! [`LayerPresenter::release`] (a hidden window) or a new size. Everything runs on the main
-//! thread, where `AppKit` lives.
+//! changed. The surfaces not shown are purgeable while they wait, once the compositor lets go
+//! of them, so a window at rest counts one frame of pixels. The surfaces are made as needed and
+//! dropped by [`LayerPresenter::release`] (a hidden window) or a new size. Everything runs on
+//! the main thread, where `AppKit` lives.
 
 use std::time::Duration;
 
@@ -178,12 +178,13 @@ impl LayerPresenter {
     }
 
     /// Lets the system discard every surface but the shown one while it waits: a window at
-    /// rest holds one frame.
+    /// rest holds one frame. A surface the compositor still reads is spared at a later frame:
+    /// the system would discard its pixels under memory pressure while they are on screen.
     fn spare_others(&mut self) {
         let front = self.front;
         for (index, buffer) in self.buffers.iter_mut().enumerate() {
             let Some(buffer) = buffer else { continue };
-            if Some(index) != front && !buffer.spared {
+            if Some(index) != front && !buffer.spared && !buffer.surface.in_use() {
                 buffer.surface.spare();
                 buffer.spared = true;
             }

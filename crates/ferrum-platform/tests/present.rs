@@ -53,6 +53,10 @@ mod mac {
     const BLUE_MODULUS: u32 = 251;
     /// The `IOSurface` pixel format, `'BGRA'`.
     const BGRA: [u8; 4] = *b"BGRA";
+    /// `kIOSurfacePurgeableKeepCurrent` (asks for the state, changes nothing) and
+    /// `kIOSurfacePurgeableNonVolatile` (the system may not discard the pixels).
+    const KEEP_CURRENT: u32 = 3;
+    const NON_VOLATILE: u32 = 0;
 
     #[link(name = "AppKit", kind = "framework")]
     unsafe extern "C" {}
@@ -200,6 +204,14 @@ mod mac {
         (surface.pixel_format(), bytes)
     }
 
+    /// Whether the system may discard the pixels of `surface` (volatile, or already discarded).
+    fn purgeable(surface: &IOSurfaceRef) -> bool {
+        let mut state = NON_VOLATILE;
+        // SAFETY: a valid surface and a live `u32`; `KeepCurrent` only reads the state.
+        assert_eq!(unsafe { surface.set_purgeable(KEEP_CURRENT, &raw mut state) }, 0);
+        state != NON_VOLATILE
+    }
+
     fn the_surface_holds_the_softbuffer_frame_upright_and_opaque() {
         let (width, height) = KNOWN;
         let view = View::new();
@@ -271,6 +283,8 @@ mod mac {
         assert_eq!((refused, painted), (Presented::Busy, 0), "nothing painted");
         assert_eq!(presenter.surfaces(), 3, "never more than three");
         for (read, fill) in [(&read_first, first), (&read_second, second)] {
+            // A volatile surface's pixels may be discarded at any time: written over with zeros.
+            assert!(!purgeable(as_surface(read)), "never made purgeable while read");
             let (_, bytes) = surface_bytes(as_surface(read));
             let kept = (ALPHA | fill).to_le_bytes();
             assert!(bytes.as_chunks::<4>().0.iter().all(|pixel| *pixel == kept), "never written");
@@ -283,7 +297,12 @@ mod mac {
         };
         let outcome = WindowPresenter::present(&mut presenter, &mut fill);
         assert_eq!(outcome, Presented::Shown, "painted once the compositor let go, age 3");
+        assert!(!purgeable(as_surface(&read_second)), "still read: still kept");
         as_surface(&read_second).decrement_use_count();
+        let mut unchanged = |_: Canvas<'_>| true;
+        let outcome = WindowPresenter::present(&mut presenter, &mut unchanged);
+        assert_eq!(outcome, Presented::Unchanged);
+        assert!(purgeable(as_surface(&read_second)), "let go: purgeable at the next frame");
     }
 
     fn two_surfaces_suffice_while_the_compositor_lets_go() {

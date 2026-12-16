@@ -167,7 +167,8 @@ impl WindowView {
             titlebar: Titlebar::new(style.platform, button_height),
             sidebar: Sidebar::default(),
             status: StatusBar::default(),
-            panes: Panes::new(resolver, kitty),
+            panes: Panes::new(resolver, kitty)
+                .with_links(settings.terminal.link_characters.clone()),
             window_focus: WindowFocus::Focused,
             pane_state: pane_state::PaneState::default(),
             model: Model::default(),

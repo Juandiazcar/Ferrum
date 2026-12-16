@@ -1,17 +1,25 @@
 //! Rows kept in the protocol's row encoding (`docs/03` §2: viewport caches hold "encoded rows
-//! only"): the screen rows of a session, re-encoded from the daemon's messages without their
-//! hyperlinks (the painter draws none), and decoded into render cells only while visible.
-//! Storing a row reuses its buffer, so a frame allocates nothing once the rows have their size.
+//! only"): the screen rows of a session, re-encoded from the daemon's messages with their
+//! hyperlinks (a row with links has its own link table, capped (`row_uris`), so a row's URIs go
+//! with it and nothing grows with the output; rows without links have none), and decoded into
+//! render cells only while visible. Storing a row reuses its buffers, so a frame allocates nothing
+//! once the rows have their size.
 
-use ferrum_proto::{CellRef, LinkTable, ProtoError, RowCells, Style, decode_row, encode_row};
+use ferrum_proto::{CellRef, LinkTable, ProtoError, RowCells, decode_row, encode_row};
+
+use super::row_uris::RowUris;
 
 /// Encoded rows of a fixed count; an empty row is blank.
 #[derive(Debug, Default)]
 pub(crate) struct EncodedRows {
     cols: u16,
     rows: Vec<Vec<u8>>,
-    /// Always empty: rows are stored without hyperlinks.
-    links: LinkTable,
+    /// The hyperlinks of each row that has some (kept once made, so storing reuses it).
+    links: Vec<Option<Box<LinkTable>>>,
+    /// Where a row's links are encoded first; empty between two stores.
+    scratch: LinkTable,
+    /// The URIs of the row being stored.
+    known: RowUris,
 }
 
 impl EncodedRows {
@@ -20,6 +28,8 @@ impl EncodedRows {
         self.cols = cols;
         self.rows.resize_with(usize::from(rows), Vec::new);
         self.rows.iter_mut().for_each(Vec::clear);
+        self.links.resize_with(usize::from(rows), || None);
+        self.links.iter_mut().flatten().for_each(|table| table.clear());
     }
 
     /// Replaces row `y` with `cells` (ignored outside the rows).
@@ -27,12 +37,21 @@ impl EncodedRows {
     /// # Errors
     /// [`ProtoError`] for a malformed row; the row is blank then.
     pub(crate) fn store(&mut self, y: u16, cells: RowCells<'_>) -> Result<(), ProtoError> {
-        let Some(out) = self.rows.get_mut(usize::from(y)) else { return Ok(()) };
+        let (Some(out), Some(links)) =
+            (self.rows.get_mut(usize::from(y)), self.links.get_mut(usize::from(y)))
+        else {
+            return Ok(());
+        };
         out.clear();
+        if let Some(table) = links {
+            table.clear();
+        }
+        self.known.clear();
         let mut malformed = Ok(());
         let refs = cells.map_while(|cell| match cell {
             Ok(cell) => {
-                let style = Style { link: None, ..cell.style };
+                let mut style = cell.style;
+                style.link = style.link.filter(|uri| self.known.place(uri).is_some());
                 Some(CellRef { text: cell.text, width: cell.width, style })
             }
             Err(error) => {
@@ -40,7 +59,11 @@ impl EncodedRows {
                 None
             }
         });
-        let encoded = encode_row(self.cols, refs, out, &mut self.links);
+        let encoded = encode_row(self.cols, refs, out, &mut self.scratch);
+        if !self.scratch.is_empty() {
+            std::mem::swap(&mut **links.get_or_insert_with(Box::default), &mut self.scratch);
+            self.scratch.clear();
+        }
         if encoded.is_err() || malformed.is_err() {
             out.clear();
         }
@@ -53,9 +76,11 @@ impl EncodedRows {
         let lines = usize::try_from(delta.unsigned_abs()).unwrap_or(usize::MAX).min(count);
         if delta > 0 {
             self.rows.rotate_left(lines);
+            self.links.rotate_left(lines);
             self.rows.iter_mut().skip(count - lines).for_each(Vec::clear);
         } else {
             self.rows.rotate_right(lines);
+            self.links.rotate_right(lines);
             self.rows.iter_mut().take(lines).for_each(Vec::clear);
         }
     }
@@ -63,19 +88,24 @@ impl EncodedRows {
     /// The cells of row `y`; `None` for a blank row or one outside the rows.
     pub(crate) fn row(&self, y: u16) -> Option<Result<RowCells<'_>, ProtoError>> {
         let bytes = self.rows.get(usize::from(y)).filter(|bytes| !bytes.is_empty())?;
-        Some(decode_row(bytes, &self.links))
+        let links = self.links.get(usize::from(y))?.as_deref().unwrap_or(&self.scratch);
+        Some(decode_row(bytes, links))
     }
 
     /// Heap bytes held.
     pub(crate) fn heap_bytes(&self) -> usize {
         let rows: usize = self.rows.iter().map(Vec::capacity).sum();
-        rows + self.rows.capacity() * size_of::<Vec<u8>>()
+        let links: usize =
+            self.links.iter().flatten().map(|t| size_of::<LinkTable>() + t.as_bytes().len()).sum();
+        rows + links
+            + self.rows.capacity() * size_of::<Vec<u8>>()
+            + self.links.capacity() * size_of::<Option<Box<LinkTable>>>()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use ferrum_proto::{CellWidth, RowBlock};
+    use ferrum_proto::{CellWidth, RowBlock, Style};
 
     use super::*;
 
@@ -86,7 +116,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_round_trip_shift_and_drop_their_links() {
+    fn rows_round_trip_and_shift_with_their_links() {
         let mut block = RowBlock::new();
         let link = Style { link: Some("https://example.test"), ..Style::default() };
         let cell = |text| CellRef { text, width: CellWidth::Single, style: link };
@@ -103,11 +133,32 @@ mod tests {
             ("ab".into(), "c".into(), String::new())
         );
         let first = rows.row(0).unwrap().unwrap().next().unwrap().unwrap();
-        assert_eq!(first.style.link, None);
+        assert_eq!(first.style.link, Some("https://example.test"));
         rows.shift(1);
+        let moved = rows.row(0).unwrap().unwrap().next().unwrap().unwrap();
+        assert_eq!(moved.style.link, Some("https://example.test"), "the link moved with its row");
         assert_eq!((text(&rows, 0), text(&rows, 2)), ("c".into(), String::new()));
         rows.shift(-2);
         assert_eq!((text(&rows, 0), text(&rows, 2)), (String::new(), "c".into()));
         assert!(rows.row(9).is_none());
+    }
+
+    /// Finding 13: a row of different long links keeps a capped table.
+    #[test]
+    fn the_links_of_a_row_are_capped() {
+        let uris: Vec<String> = (0..100).map(|i| format!("{i}:{}", "u".repeat(4_000))).collect();
+        let cells = uris.iter().map(|uri| CellRef {
+            text: "x",
+            width: CellWidth::Single,
+            style: Style { link: Some(uri), ..Style::default() },
+        });
+        let mut block = RowBlock::new();
+        block.push_row(0, 100, cells).unwrap();
+        let mut rows = EncodedRows::default();
+        rows.reset(100, 1);
+        let (y, cells) = block.rows().next().unwrap().unwrap();
+        rows.store(y, cells).unwrap();
+        assert!(rows.heap_bytes() < 32 * 1_024, "{}", rows.heap_bytes());
+        assert_eq!(text(&rows, 0).len(), 100, "the text stays");
     }
 }

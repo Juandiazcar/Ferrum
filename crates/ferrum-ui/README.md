@@ -63,7 +63,12 @@ pattern) and gives `WindowView::paint` the window buffer.
   while the window is focused), and the
   `TerminalView` widget (grid from the pane and the padding settings, key/mouse/wheel/focus/IME,
   hollow cursor when unfocused, the IME composition drawn over the cursor row, damage-limited
-  painting through `ferrum-render`'s `Painter`).
+  painting through `ferrum-render`'s `Painter`). Links (`terminal::links`, WP-11,
+  `FR-TERM-016`): the OSC 8 hyperlinks of the rows (kept with each row's encoding and as runs of
+  columns per decoded row, made only for rows that have links), and the URLs and
+  `path:line[:col]` written in the text, found under the pointer with buffers reused (no
+  allocation until a link is found); the view keeps the hovered link and its target for the
+  status bar, and underlines it while Ctrl (Cmd on macOS) is held.
 - **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
   drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
   new-project button, the rail), the status bar (project, branch, cwd, session count, extension

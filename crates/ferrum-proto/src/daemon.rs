@@ -26,8 +26,8 @@ use crate::handshake::Refusal;
 use crate::list::List;
 use crate::redact::{Bytes, Text};
 use crate::types::{
-    Cursor, Layout, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion, SessionId,
-    SessionKind, SessionStatus, TerminalModes, Viewport,
+    ClipboardRequest, Cursor, Layout, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion,
+    SelectionSpan, SessionId, SessionKind, SessionStatus, TerminalModes, Viewport,
 };
 use crate::version::ProtocolVersion;
 
@@ -128,7 +128,38 @@ pub enum DaemonMessage {
         /// The session to show.
         session: Option<SessionId>,
     },
+    /// The session's selection as this client shows it (protocol 1.4, `FR-TERM-014`), in the
+    /// line coordinates of the frame sent just before it; `None`: no selection. Sent when it
+    /// changes: after a `Select`, and after a frame whose scroll moved it.
+    Selection {
+        /// The session.
+        session_id: SessionId,
+        /// The cells selected.
+        span: Option<SelectionSpan>,
+    },
+    /// The text of a session's selection, answering `CopySelection` (protocol 1.4). At most
+    /// [`MAX_SELECTION_TEXT_BYTES`]; a longer selection is cut there and `is_truncated` set.
+    SelectionText {
+        /// The client's number of the `CopySelection`.
+        request: u64,
+        /// The text.
+        text: Text,
+        /// The selection held more than [`MAX_SELECTION_TEXT_BYTES`].
+        is_truncated: bool,
+    },
+    /// A program asked to write or read the clipboard with OSC 52 (protocol 1.4, `docs/10` §3
+    /// item 4); the UI's policy decides. A read is answered with `ClipboardReply`.
+    Clipboard {
+        /// The session.
+        session_id: SessionId,
+        /// What the program asked.
+        request: ClipboardRequest,
+    },
 }
+
+/// The most text a [`DaemonMessage::SelectionText`] carries: 3 MiB, so the message fits one
+/// frame ([`crate::MAX_PAYLOAD_LEN`], 4 MiB) with room to spare for its header.
+pub const MAX_SELECTION_TEXT_BYTES: usize = 3 * 1_024 * 1_024;
 
 /// One match of a search: from `start` to `end` (exclusive column), in the line coordinates of
 /// [`Point`] at the time of the search.

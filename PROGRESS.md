@@ -2,6 +2,101 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-10 Splits and layouts (stacked PRs: project → config → ui table → ui geometry → ui panes → ui split → ui dividers and keys → ui drop → app → docs)
+
+Done: `ferrum-project` edits a layout and keeps it valid (one pane per session, ratios 1–999,
+depth ≤ 32): split a pane before/after with half the space (refused past the cap), replace the
+session a pane shows, swap, take a pane out (moved from the daemon), set the ratio of split N in
+pre-order, equalize (every pane of a same-axis run gets the same share). `ferrum-config` (Q-30):
+`window.pane_resize_cells` (1, 1–50), `window.drop_edge_percent` (25 %, 10–45),
+`appearance.chrome.shake_offset` (4 px, 1–16) and `appearance.chrome.shake_ms` (120 ms, 30–120,
+the `docs/09` §10 limit). `ferrum-ui`: the command table moved to `action/table.rs`; the pure pane
+geometry is `layout::panes` (1 px divider, 4 px hit area, 10 × 3-cell minimum, `docs/09` §4); the
+terminal area shows the shown project's split tree, one `TerminalView` per pane, attached at its
+grid size and detached when it leaves the layout or a zoom hides it (its rows dropped, `docs/03`
+§3 rule 2); messages reach their session's pane, keys the focused one, focus-in/out only to the
+focused pane of a focused window. A click or *Focus pane* moves the focus; a focus change to
+another pane ends a zoom; *Split right/down* asks for a session or, when the pane cannot hold two,
+shakes the border inside the padding (never over the text; with no padding the border shows the
+danger color for the shake's steps; one wake-up a step, none after) or, with animations off or
+reduced motion, shows a static danger border until the next input; a
+divider shows the accent when hovered or dragged (not under an overlay), a drag previews the ratio
+and stores it on release, two clicks that did not move it equalize; keyboard resize (stored once
+when the key is released), equalize, zoom (the sidebar stays), swap with the previous/next pane,
+move the focused pane beside a neighbour (the keyboard form of the edge-zone drop); a sidebar
+session dragged over a pane outlines the half (within `drop_edge_percent` of an edge) or the whole
+pane (center: swap) it lands on, and an overlay opened during the drag cancels it. `ferrum-daemon`:
+every `SaveLayout` is answered (announced when stored, sent back to its sender with the stored
+layout when refused or dropped by the rate limit); its layout wire conversions are public.
+`ferrum-app`: the projects' layouts from the daemon's state and `LayoutEvent`s; a save shows at
+once and stays in flight until answered, the echo of an older save is skipped while a newer one is
+in flight, an answer matching no save (a refusal, another client) wins; the window's pane actions
+as protocol 1.0 messages (`SaveLayout`; a split's `CreateSession` then the new session beside the
+pane; a dropped or moved pane beside or in place of its target, another project's session moved in
+first with `MoveSession`; the quick switch's *open in split* in any project); a focused session the
+layout does not show takes the focused pane's place (`docs/09` §2); with
+`projects.restore_last_layout` off every project opens on one pane in that launch, its stored
+layout untouched until the window edits it (a reconnect changes nothing); the shake's one-shot
+wake-ups, armed through the app's dispatch and kept across a disconnect so a shake always ends. No new protocol message.
+
+PROVISIONAL (no chord in `docs/09` §7; `FR-UI-014` asks for one), chosen by the §7 principle
+(`Ctrl+Shift+…` on Linux/Windows, never a `Ctrl+Alt` chord, which is AltGr there; `Cmd` on
+macOS): `resize_pane_left`/`_right` `Ctrl+Shift+Left/Right` and `resize_pane_up`/`_down`
+`Ctrl+Shift+Home/End` (`Ctrl+Shift+Up/Down` are prompt navigation) — `Ctrl+Cmd+Shift+arrows` on
+macOS; `equalize_panes` `Ctrl+Shift+G` (`Ctrl+Cmd+Shift+E`); `swap_pane_previous`/`_next`
+`Ctrl+Shift+PageUp/PageDown` (`Ctrl+Cmd+Left/Right`); `move_pane_left`/`_down`/`_up`/`_right`
+`Ctrl+Shift+H/J/K/L` (`Ctrl+Cmd+H/J/K/L`). All rebindable in `keybindings.toml` and listed for the
+command palette.
+
+Exit clauses of `docs/12` WP-10 ("layout round-trip tests; manual checklist") and the clauses WP-09
+left to it:
+
+| Clause | Covered by |
+|---|---|
+| Layout round trip (daemon, restart) | `ferrum-daemon` `tests/projects_files.rs` `an_edited_layout_round_trips_through_the_daemon_and_a_restart`; `tests/projects.rs` `a_refused_layout_is_answered_with_the_stored_one` |
+| Layout round trip (model, file format) | `ferrum-project` `layout/edit/tests.rs` (edits keep the tree valid; an edited tree round-trips through TOML) |
+| Layout round trip (UI ↔ daemon) | `ferrum-app` `app/projects/tests/panes.rs`, every test on protocol 1.0 and on 1.3: splits, drops, a replaced pane, the daemon's `LayoutEvent`, stale echoes and a refusal, `restore_last_layout` across a reconnect |
+| `AC-UI-01` split | `ferrum-ui` `window/pane_tests.rs` `a_split_asks_for_a_session_or_shakes_below_ten_by_three_cells`; `window/pane_flow_tests.rs` (the text kept during the shake, the shake without padding, transitions off); `ferrum-app` `a_split_creates_a_session_and_stores_it_beside_the_pane`, `tests/animate.rs` (the wake-ups through `App::dispatch` and `step_animation`, across a disconnect) |
+| `AC-UI-01` resize | `window/pane_tests.rs` `dragging_a_divider_resizes_and_a_double_click_equalizes`, `the_keyboard_resizes_by_cells_and_equalizes`; `window/pane_flow_tests.rs` `a_drag_then_a_click_is_not_a_double_click`, `a_held_resize_key_stores_once_when_let_go`; `layout/panes/tests.rs` `a_divider_moves_within_the_least_sizes_of_both_sides` |
+| `AC-UI-01` zoom | `window/pane_tests.rs` `zoom_fills_the_area_and_toggles_back`; `window/pane_zoom_tests.rs` (the zoom ends on each focus path, hidden panes detached); `layout/panes/tests.rs` `a_zoomed_pane_fills_the_area_alone` |
+| Move a pane by DnD | `window/pane_tests.rs` `a_session_dragged_onto_a_pane_lands_in_the_zone_under_the_pointer`, `window/pane_drop.rs`, `window/pane_flow_tests.rs` `an_overlay_opened_during_a_drag_over_a_pane_drops_nothing`, `a_pane_moves_beside_a_neighbour_from_the_keyboard`; `ferrum-app` `a_dropped_session_lands_beside_or_in_place_of_the_pane`, `a_session_of_another_project_moves_in_before_it_is_placed` |
+| Keyboard navigation | `layout/panes/tests.rs` `the_neighbor_is_the_nearest_pane_that_way`; `window/pane_tests.rs` `every_pane_is_attached_and_a_click_or_the_arrows_move_the_focus`, `swapping_moves_the_focused_pane`, `q_40_and_every_default_chord_follow_docs_09_section_7` |
+| Manual checklist | `docs/manual-verification.md` MV-10-1 to MV-10-6 |
+
+Measured on the maintainer's Mac (Apple M2, release builds) on 2026-12-16, each run started only
+with the 1-minute load under 8 (the Mac is shared with other agents), runs alternating between
+this stack's tip `c46f3df` and its base `2c9a7be` (`main` after the memory work item, #144–#147):
+
+| Measurement | WP-10 | Base `2c9a7be` |
+|---|---|---|
+| Pane paths (`ferrum-ui` `tests/alloc_panes.rs`, `dhat`) | 0 allocations over 100 frames each of a divider drag, focus changes, divider hover, a session dragged between drop zones and the refused-split shake | — |
+| Steady-state and sidebar frames (`tests/alloc_frame.rs`, `tests/alloc_sidebar.rs`) | 0 allocations | 0 |
+| `cargo xtask memcheck` (`AC-MEM-01`, `phys_footprint`, 3 alternating pairs) | UI 29.02 / 23.84 / 23.71 MB, daemon 12.67 / 12.94 / 13.50 MB, combined 41.68 / 36.78 / 37.21 MB | UI 29.02 / 28.85 / 23.81 MB, daemon 12.42 / 12.14 / 12.71 MB, combined 41.44 / 40.99 / 36.52 MB |
+| UI process base (`UI-BASE`, base excluding surface and glyphs) | 14.67 / 14.60 / 14.68 MB | 14.62 / 14.60 / 14.63 MB |
+| `cargo xtask memcheck --daemon-only` | 11.55 MB | 11.57 MB |
+| `cargo xtask latency --against 2c9a7be` (6 alternating pairs, 300 keys each) | p50 0.50–0.53 ms, p99 0.95–5.12 ms | p50 0.33–0.52 ms, p99 1.18–2.29 ms |
+| Paired latency ratios WP-10 / base (pooled; 95 % lower bound) | p50 1.053 (1.000), p99 0.999 (0.669): not regressed (the lower bounds are under 1.10, Q-45) | — |
+| Release `ferrum` / `ferrumd` (macOS arm64, `NFR-SIZE-01`) | 3.46 MB / 2.46 MB | — |
+
+Every run is under the 50 MB gate (`AC-MEM-01`) and the 4 ms / 10 ms latency targets. The scenario
+shows one session without a stored layout, so it runs the one-pane path; the panes' own per-frame
+cost is the `dhat` line above. A first set of pairs was discarded: two measurement scripts ran at
+once by mistake and shared the Mac. Per-commit clippy (`-D warnings`) and nextest passed on every
+commit of the stack after the rebase on `2c9a7be` (884 to 922 tests), `cargo xtask check` passed at
+the tip (922 tests) and the MSRV 1.97 `cargo check --workspace --all-targets --locked` passed.
+
+Open items / not verified:
+- What a person must see in a window (the shake, the divider's hover look, drops from the
+  sidebar, HiDPI hit areas) is MV-10-1 to MV-10-6 (`docs/manual-verification.md`).
+- The optional pane header (`docs/09` §1 "(optional) pane header per split") is not built, so its
+  grip is not a drag source; panes move by dragging their sidebar item (`docs/09` §4 "or its
+  sidebar item") or from the keyboard (`move_pane_*`, `swap_pane_*`).
+- Zoom is the window's state, not stored with the layout (`docs/09` §4 persists the layout).
+- A daemon older than WP-10 does not answer a refused save; against one, the window keeps its own
+  layout until the daemon's next `LayoutEvent`.
+
+Next: WP-11 selection, clipboard, drag and drop, images.
+
 ## Memory work item (Q-38, Q-47, Q-48, Q-42; stacked PRs #144 → #145 → #146 and this record)
 
 Done: the window presenter behind `ferrum-platform`'s `WindowPresenter` trait (`present`, ADR
@@ -103,7 +198,7 @@ Exit clauses of `docs/12` WP-09 ("AC-PROJ-01, AC-UI-01 (logic part)"):
 | `AC-PROJ-01` branch shown | `ferrum-app` `app/projects/tests/branches.rs`: the IPC thread reads each session's branch, the sidebar model's chip shows it |
 | `AC-UI-01` rename | `ferrum-ui` `widgets/sidebar/tests.rs`, `window/keyboard_tests.rs` |
 | `AC-UI-01` reorder, move between projects via DnD | `ferrum-ui` `widgets/sidebar/tests.rs` (and by keyboard, `window/keyboard_tests.rs`) |
-| `AC-UI-01` split, resize, zoom | pending for WP-10 (`docs/12` "Splits and layouts": split tree, resize, zoom) |
+| `AC-UI-01` split, resize, zoom | WP-10 (see its section above) |
 
 Measured on the maintainer's Mac (Apple M2, release builds) on 2026-12-10, the WP-08 tip
 `bc435a4` measured in the same session, runs alternating between the two trees:

@@ -12,6 +12,7 @@ mod focus;
 mod overlays;
 mod paint;
 mod pane_divider;
+mod pane_drop;
 mod pane_events;
 mod pane_input;
 mod pane_paint;

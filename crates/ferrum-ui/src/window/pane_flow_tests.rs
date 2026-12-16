@@ -1,5 +1,6 @@
 //! Splits in the window, the flows around the gestures (`docs/09` §1, §4, §10): the shake never
-//! erases text, shows without padding and never runs with transitions off, a drag is not a click, the divider's hover look is not shown under an overlay, a pane moves
+//! erases text, shows without padding and never runs with transitions off, a cancelled drag drops
+//! nothing, a drag is not a click, the divider's hover look is not shown under an overlay, a pane moves
 //! beside a neighbour from the keyboard, a held resize key stores once.
 
 use std::time::{Duration, Instant};
@@ -13,9 +14,10 @@ use ferrum_render::Target;
 
 use super::pane_state::Refusal;
 use super::pane_tests::{Pane, press, saved, side_by_side};
-use super::sidebar_tests::SIZE;
+use super::sidebar_tests::{SIZE, row_center};
 use super::*;
 use crate::input::{KeyEvent, KeyState, Modifiers};
+use crate::widgets::sidebar::SidebarRow;
 use crate::{Command, Direction, Placement};
 
 fn snapshot(session: u64, viewport: ferrum_proto::Viewport) -> DaemonMessage {
@@ -123,6 +125,22 @@ fn with_transitions_off_a_refused_split_is_marked_until_the_next_input_without_a
         let _typed = small.event(&UiEvent::Key(KeyEvent::typed("a", Modifiers::NONE)));
         assert_eq!(small.view.pane_state.refusal, None, "the next key ends it");
     }
+}
+
+#[test]
+fn an_overlay_opened_during_a_drag_over_a_pane_drops_nothing() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let item = row_center(&pane.view, SidebarRow::Session(0, 2));
+    let now = Instant::now();
+    let _pressed = pane.button(item, ButtonState::Pressed, now);
+    let right = pane.frame(2).rect;
+    let edge = Point::new(right.right() - 5, right.y + right.height / 2);
+    let _moved = pane.event(&UiEvent::PointerMoved(edge));
+    assert!(pane.view.pane_state.drop.is_some());
+    let _switch = pane.command(Command::QuickSwitch);
+    assert_eq!(pane.view.pane_state.drop, None, "the drop zone goes with the drag");
+    let out = pane.button(edge, ButtonState::Released, now);
+    assert!(out.iter().all(|a| !matches!(a, Action::PlacePane { .. })), "{out:?}");
 }
 
 #[test]

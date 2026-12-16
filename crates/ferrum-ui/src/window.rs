@@ -7,6 +7,7 @@
 //! terminal pane repaints only changed rows; [`WindowView::paint`] returns the union of
 //! rectangles for `present_with_damage`.
 
+mod clipboard;
 mod events;
 mod focus;
 mod overlays;
@@ -19,6 +20,7 @@ mod pane_paint;
 mod pane_state;
 mod settings;
 mod sidebar_events;
+mod terminal_mouse;
 
 use std::time::Duration;
 
@@ -48,6 +50,7 @@ use crate::widgets::status_bar::StatusBar;
 use crate::widgets::titlebar::Titlebar;
 use crate::widgets::tooltip::Tooltip;
 
+pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
 use settings::WindowSettings;
@@ -105,6 +108,14 @@ pub struct WindowView {
     layers: Layers,
     /// What the daemon can do with projects (its protocol minor): the menu disables the rest.
     protocol: crate::overlay::Protocol,
+    /// The platform's clipboard extras (`docs/11` §5).
+    extras: ClipboardExtras,
+    /// The status bar's notice, until the next key or click.
+    notice: Option<String>,
+    /// Where the pressed button's events go on a terminal pane.
+    pressed_for: terminal_mouse::PressedFor,
+    /// Whether an auto-scroll step is asked for.
+    auto_scroll: terminal_mouse::AutoScroll,
 }
 
 /// What the window draws over its regions, and its state.
@@ -186,6 +197,10 @@ impl WindowView {
             platform: style.platform,
             layers: Layers::default(),
             protocol: crate::overlay::Protocol::default(),
+            extras: ClipboardExtras::current(),
+            notice: None,
+            pressed_for: terminal_mouse::PressedFor::default(),
+            auto_scroll: terminal_mouse::AutoScroll::default(),
         }
     }
 
@@ -368,6 +383,8 @@ impl WindowView {
     }
 }
 
+#[cfg(test)]
+mod clipboard_tests;
 #[cfg(test)]
 mod keyboard_tests;
 #[cfg(test)]

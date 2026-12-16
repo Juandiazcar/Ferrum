@@ -40,12 +40,14 @@ impl StatusBar {
         self.items.push(item);
     }
 
-    /// Paints the strip into `strip`.
+    /// Paints the strip into `strip`; `message` (a hovered link's target or a notice,
+    /// `docs/10` §3 item 6) takes the place of the left items while there is one.
     pub fn paint(
         &mut self,
         canvas: &mut Canvas<'_, '_>,
         strip: Rect,
         (line, shown): (&StatusLine, StatusSettings),
+        message: Option<&str>,
     ) {
         let chrome = canvas.theme.chrome;
         let scale = canvas.scale;
@@ -60,7 +62,13 @@ impl StatusBar {
         }
         right = self.paint_items(canvas, strip, right);
         let left_area = Rect { width: right.saturating_sub(strip.x), ..strip };
-        self.paint_left(canvas, left_area, (line, shown));
+        match message {
+            Some(message) => {
+                let x = left_area.x.saturating_add(canvas.scale.px(tokens::SPACING * 3));
+                canvas.text(message, x, left_area, plain_style(canvas));
+            }
+            None => self.paint_left(canvas, left_area, (line, shown)),
+        }
     }
 
     /// Paints the extension items right-aligned at `right`; returns the new right edge.

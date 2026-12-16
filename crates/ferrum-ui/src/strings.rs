@@ -41,6 +41,34 @@ pub const DAEMON_REFUSED: &str =
 /// Command title.
 pub const RESTART_DAEMON: &str = "Restart daemon";
 
+/// Paste confirmation title (`docs/09` §5); [`COUNT`] stands for the lines.
+pub const PASTE_LINES: &str = "Paste {n} lines?";
+/// Why the paste of [`PASTE_LINES`] asks.
+pub const PASTE_LINES_WHY: &str =
+    "The program did not ask for bracketed paste: each line runs as it arrives.";
+/// Large paste confirmation title (`docs/09` §12); [`COUNT`] stands for the size in MB.
+pub const PASTE_LARGE: &str = "Paste {n} MB of text?";
+/// Why the paste of [`PASTE_LARGE`] asks.
+pub const PASTE_LARGE_WHY: &str = "A paste this large can take the program a while to read.";
+/// Status bar: a paste over the limit was not sent; [`COUNT`] stands for its size in MB.
+pub const PASTE_TOO_LARGE: &str = "Paste not sent: {n} MB is over the 3 MB limit.";
+/// Status bar: a program wrote the clipboard (OSC 52, `docs/10` §3 item 4); [`COUNT`] stands
+/// for the session's name.
+pub const CLIPBOARD_SET: &str = "{n} set the clipboard.";
+/// OSC 52 read confirmation title (`docs/10` §3 item 4: the `ask` policy).
+pub const CLIPBOARD_READ: &str = "Allow a clipboard read?";
+/// Why [`CLIPBOARD_READ`] asks; [`COUNT`] stands for the session's name.
+pub const CLIPBOARD_READ_WHY: &str = "{n} asks to read the clipboard.";
+/// The button that allows it.
+pub const ALLOW: &str = "Allow";
+/// Status bar: a copy was cut at the limit (3 MB).
+pub const COPY_TRUNCATED: &str = "Copied the first 3 MB of the selection.";
+/// Status bar: a link whose scheme may not open (`docs/10` §3 item 6); [`COUNT`] stands for the
+/// scheme.
+pub const LINK_REFUSED: &str = "{n} links do not open (Settings, Terminal, URL schemes).";
+/// Status bar: the clipboard could not be read or written.
+pub const CLIPBOARD_FAILED: &str = "The clipboard is not available.";
+
 /// Command titles (`docs/09` §6: the palette lists every command).
 pub const NEW_SESSION: &str = "New session";
 /// Command title.

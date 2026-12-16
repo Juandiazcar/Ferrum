@@ -58,6 +58,18 @@
   shown; 0 when new, resized, or discarded by the system). The surfaces not shown are marked
   purgeable (`IOSurfaceSetPurgeable` volatile), so a window at rest counts one frame of pixels; the alpha byte of the damage is set opaque at present. Main thread only
   (`PresentError::NotMainThread`).
+- `clipboard` (WP-11): the `Clipboard` trait and `SystemClipboard` (`arboard`, opened on first
+  use): text both ways, a clipboard image read as RGBA, the primary selection on Linux only
+  (`docs/11` §5); every call may block, so the UI calls it on its IPC thread. On X11 `arboard`
+  serves the selections on a thread of its own (`docs/14` Q-50).
+- `clips` (WP-11): a pasted image saved as `<clips dir>/<milliseconds>.png`, owner-only
+  (`docs/10` §4), and `remove_old`, which removes the clips older than 24 h (`docs/09` §5) and
+  only files named like a clip; the daemon removes them all when it exits.
+- `launch` (WP-11): `Launcher` opens URLs with the platform's opener (`open`, `xdg-open`,
+  `url.dll`) and runs the editor command template, both as argv arrays (`docs/10` §3 item 7),
+  at most 16 processes not yet reaped; `host_name` for `file://` links.
+- `pointer::pointer_in_window` (WP-11): `XQueryPointer` on the window's Xlib connection at a
+  drop on X11 (`docs/14` Q-46 option A, `x11-dl`).
 
 | | |
 |---|---|

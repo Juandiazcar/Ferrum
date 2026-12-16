@@ -27,7 +27,7 @@ impl App {
     /// the one that needs the event loop (`CloseWindow`).
     pub(super) fn dispatch(&mut self, action: Action) -> Option<Action> {
         let action = self.project_action(action)?;
-        match action {
+        match self.pane_action(action)? {
             Action::Input { session, bytes } => {
                 self.send(&ClientMessage::Input {
                     session_id: session,

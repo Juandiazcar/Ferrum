@@ -31,13 +31,19 @@ pub(super) enum Awaiting {
     /// A 1.0 `CreateProject` of this name: its `Created` is shown (and opened), and gets the
     /// color and icon the older daemon could not take with it.
     Project { name: String, color: Option<Rgb>, icon: Option<String> },
+    /// A split's `CreateSession` in this project: its next `Created` there goes beside the pane
+    /// of `beside` (`panes.rs`).
+    Split { project: ProjectId, beside: SessionId, axis: ferrum_project::Axis },
+    /// A dropped session's `MoveSession` into the shown project: once it moved it is placed on
+    /// the pane of `target` (`panes.rs`).
+    Place { session: SessionId, target: SessionId, placement: ferrum_ui::Placement },
 }
 
 /// What the window waits for from the daemon and the IPC thread.
 #[derive(Debug, Default)]
 pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
-    awaiting: Option<Awaiting>,
+    pub(super) awaiting: Option<Awaiting>,
     /// The last request id: unique in this process (`Answered` names it).
     last_request: u64,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
@@ -161,7 +167,7 @@ impl App {
             return;
         };
         self.shown = Some(project);
-        if let Some(&session) = self.state.sessions_of(project).first() {
+        if let Some(session) = self.first_shown(project) {
             self.focus(session);
         } else if !self.pending.opened_at_startup && !self.state.has_any_session() {
             self.open_project(project);
@@ -172,7 +178,7 @@ impl App {
     /// Shows `project` (the user chose it): its first session, or it opens.
     pub(super) fn show_project(&mut self, project: ProjectId) {
         self.shown = Some(project);
-        if let Some(&session) = self.state.sessions_of(project).first() {
+        if let Some(session) = self.first_shown(project) {
             self.focus(session);
             return;
         }

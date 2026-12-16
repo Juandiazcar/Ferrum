@@ -3,7 +3,8 @@
 //! directory of an earlier build (`<id>.toml.toml` files) is migrated at start, so a removed
 //! project stays removed; and `AC-PROJ-01` (`docs/08` §5): a project with two roots groups its
 //! sessions and its layout survives a restart of the daemon (the branch shown is the UI's, in
-//! `ferrum-app`'s state tests).
+//! `ferrum-app`'s state tests); WP-10: an edited split layout round-trips through the daemon and
+//! a restart.
 
 #![allow(clippy::unwrap_used, clippy::panic, clippy::indexing_slicing, reason = "test code")]
 
@@ -152,6 +153,73 @@ fn ac_proj_01_two_roots_group_sessions_and_the_layout_survives_a_restart() {
     assert_eq!(listed.roots.as_slice().len(), 2, "both roots");
     assert_eq!(listed.sessions.as_slice().len(), 2, "its sessions stay grouped under it");
     assert_eq!(Some(listed.layout), layout, "the layout persisted across the restart");
+}
+
+/// WP-10 exit (`docs/12`: "layout round-trip tests"): a layout edited as the UI edits it (a
+/// split, a moved divider, a nested split, a swap) is stored with `SaveLayout`, echoed as it was
+/// sent, and listed unchanged after a restart of the daemon; a closed session's pane goes.
+#[test]
+fn an_edited_layout_round_trips_through_the_daemon_and_a_restart() {
+    use std::collections::HashSet;
+
+    use ferrum_project::{Axis, SessionKey, Side};
+
+    let home = Home::new("p-wp10");
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let [front, back] = two_roots(&home);
+    let spec = ferrum_proto::NewProject {
+        name: Text::new("Panes"),
+        roots: List::new(vec![text_of(&front), text_of(&back)]).unwrap(),
+        color: ferrum_proto::Rgb { r: 1, g: 2, b: 3 },
+        icon: None,
+        recipe: Some(ferrum_proto::RecipeSpec {
+            sessions: List::new(vec![entry("a", 0), entry("b", 1), entry("c", 0)]).unwrap(),
+            arrangement: ferrum_proto::Arrangement::Single,
+        }),
+        request: 1,
+    };
+    let (seen, _shown) = request(&mut client, 1, &ClientMessage::NewProject(spec));
+    let project = projects::projects_created(&seen)[0];
+    let keys: Vec<SessionKey> = seen
+        .iter()
+        .filter_map(|m| match m {
+            DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(_) } => {
+                Some(SessionKey(session_id.0))
+            }
+            _ => None,
+        })
+        .collect();
+    let [a, b, c] = keys[..] else { panic!("three sessions: {keys:?}") };
+    let mut tree = ferrum_project::Layout::Pane { session: a };
+    assert!(tree.split(a, b, Axis::Horizontal, Side::After));
+    assert!(tree.set_ratio(0, 618));
+    assert!(tree.split(b, c, Axis::Vertical, Side::Before));
+    assert!(tree.swap(a, c));
+    let wire = ferrum_daemon::layout::to_proto(Some(&tree));
+    client.send(&ClientMessage::SaveLayout { project_id: project, layout: wire.clone() });
+    let echo = client.wait_for("the layout", |m| matches!(m, DaemonMessage::LayoutEvent { .. }));
+    assert_eq!(echo, DaemonMessage::LayoutEvent { project_id: project, layout: wire.clone() });
+    drop(client);
+    kill(&mut daemon);
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let listed = client.state.iter().find_map(|m| match m {
+        DaemonMessage::ProjectEvent(ProjectEvent::Created(info)) if info.project_id == project => {
+            Some(info.layout.clone())
+        }
+        _ => None,
+    });
+    assert_eq!(listed, Some(wire), "the edited layout persisted across the restart");
+    let known: HashSet<SessionKey> = keys.iter().copied().collect();
+    let back = ferrum_daemon::layout::from_proto(&listed.unwrap(), &known).unwrap();
+    assert_eq!(back, Some(tree.clone()), "the same tree");
+    client.send(&ClientMessage::CloseSession { session_id: ferrum_proto::SessionId(c.0) });
+    let closed = client.wait_for("the layout", |m| matches!(m, DaemonMessage::LayoutEvent { .. }));
+    let without = ferrum_daemon::layout::to_proto(tree.without(c).as_ref());
+    assert_eq!(closed, DaemonMessage::LayoutEvent { project_id: project, layout: without });
+    drop(client);
+    kill(&mut daemon);
 }
 
 /// Whether `message` lists project `id`.

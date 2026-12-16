@@ -86,10 +86,6 @@ impl App {
             Action::QuickTerminal => self.quick_terminal(),
             Action::PickFolders(purpose) => self.pick(purpose),
             Action::InspectPaths(paths) => self.ipc.inspect(paths),
-            Action::OpenInSplit(session) => {
-                tracing::debug!("splits arrive with WP-10 (docs/12); the session is shown");
-                self.focus(session);
-            }
             Action::StartTimer(delay) => self.pending.tooltip_at = Some(Instant::now() + delay),
             other => return Some(other),
         }

@@ -234,13 +234,7 @@ impl TerminalView {
         if self.scratch.is_empty() {
             return;
         }
-        if cache.offset() > 0 {
-            if let Err(error) = cache.scroll_by(i64::MIN, &self.resolver) {
-                // The rows are this cache's own encoding; a failure leaves that row incomplete.
-                tracing::warn!(%error, "a screen row did not decode");
-            }
-            out.push(Action::Scroll { session: cache.session(), offset: 0 });
-        }
+        self.back_to_live(out);
         self.blink = BlinkPhase::Shown;
         out.extend(self.input_action());
     }

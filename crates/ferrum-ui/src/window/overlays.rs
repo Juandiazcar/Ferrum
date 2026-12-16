@@ -241,9 +241,17 @@ impl WindowView {
     /// Paths were dropped on the window at `at` (physical pixels in the window; `None` when
     /// the platform did not tell, then the pointer's last known place counts): over the
     /// sidebar they start a new project (`FR-PROJ-002`, `docs/09` §3: "drop one/more folders
-    /// on the sidebar"); elsewhere, or with no place at all, the drop is not taken.
+    /// on the sidebar"); over a pane, with no dialog open, they are pasted into its session
+    /// (`FR-UI-010`, [`Action::DropOnPane`]); elsewhere, or with no place at all, the drop is
+    /// not taken.
     pub fn drop_paths(&mut self, paths: &[PathBuf], at: Option<Point>, out: &mut Vec<Action>) {
-        if !at.or(self.pointer).is_some_and(|point| point.is_in(self.layout.sidebar)) {
+        let at = at.or(self.pointer);
+        let pane = at.and_then(|point| self.pane_at(point));
+        if let Some(session) = pane.filter(|_| self.layers.overlay.is_none()) {
+            // `FR-UI-010`: the shell-quoted paths are pasted into the pane under the drop.
+            return out.push(Action::DropOnPane { session, paths: paths.to_vec() });
+        }
+        if !at.is_some_and(|point| point.is_in(self.layout.sidebar)) {
             return;
         }
         if !matches!(self.layers.overlay, Some(Overlay::NewProject(_))) {

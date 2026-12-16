@@ -49,4 +49,6 @@ pub use keymap::{Keymap, press_of};
 pub use panes::Placement;
 pub use text_input::{Cap, Preedit, TextInput, TextOutcome};
 pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme};
-pub use window::{ButtonState, FocusStop, UiEvent, WheelDelta, WindowStyle, WindowView};
+pub use window::{
+    ButtonState, ClipboardExtras, FocusStop, Notice, UiEvent, WheelDelta, WindowStyle, WindowView,
+};

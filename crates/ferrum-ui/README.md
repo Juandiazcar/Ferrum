@@ -3,8 +3,8 @@
 **Responsibility:** minimal widget toolkit, layout engine, sidebar/titlebar/status bar, the
 terminal pane, input mapping and theme application (`docs/02` §7).
 
-**Status:** WP-08 core and WP-09 projects and sidebar. Settings panels, the palette, splits,
-file drops onto the terminal and the clipboard arrive with WP-10 to WP-13.
+**Status:** WP-08 core, WP-09 projects and sidebar, WP-10 splits, WP-11 selection, clipboard,
+drops and links. Settings panels and the palette arrive with WP-13.
 
 | | |
 |---|---|
@@ -74,7 +74,22 @@ pattern) and gives `WindowView::paint` the window buffer.
   a cell, a line after three, a rectangle with Alt; Shift extends; a click that does not move
   clears) and paints the cells the daemon sends back (`DaemonMessage::Selection`) on the rows in
   view, clipped, scrolled with the history; a drag past the top or bottom edge auto-scrolls one
-  line a step.
+  line a step (`Action::AutoScroll`, one wake-up at a time, `terminal.auto_scroll_ms`, none once
+  the drag ends). Mouse reporting wins unless Shift is held.
+- **Copy and paste** (`paste`, `quote`, `window::clipboard`, WP-11, `FR-UI-009` to
+  `FR-UI-011`): *Copy* and *Paste*, smart copy (`terminal.smart_copy`: Ctrl+C copies a
+  selection, Ctrl+V pastes off the alternate screen; `docs/14` Q-51), copy-on-select, the primary
+  selection on Linux (a mouse selection goes to it, the middle button pastes it), the Windows
+  right-click (`terminal.right_click`), `ClipboardExtras` (`docs/11` §5). A paste is sent as
+  `paste` decides: bracketed and sanitized (`docs/10` §3 item 2), or plain after a confirmation
+  dialog for more than one line (`terminal.paste_confirmation`), a confirmation with the size
+  over 1 MB (`docs/09` §12), refused over 3 MiB. Files dropped on a pane become
+  `Action::DropOnPane`, which `ferrum-app` quotes per shell (`quote`, `docs/10` §3 item 5) and
+  pastes. OSC 52 requests follow `terminal.osc52` (`docs/10` §3 item 4): writes with a notice
+  unless denied, reads only under `ask` after the user allows them. The status bar shows the
+  hovered link's target or a notice until the next key or click; Ctrl/Cmd+click opens a link
+  (`Action::OpenLink`). `tests/alloc_selection.rs`: a selection drag with its painting and the
+  pointer moving over text allocate nothing per frame.
 - **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
   drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
   new-project button, the rail), the status bar (project, branch, cwd, session count, extension

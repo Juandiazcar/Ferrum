@@ -6,7 +6,7 @@ use super::{Capture, PassThrough, WindowView};
 use crate::action::{Action, Command, CursorIcon};
 use crate::draw::TextSize;
 use crate::geometry::{Point, Scale};
-use crate::input::{KeyEvent, Modifiers, MouseAction, MouseButton, ScrollDirection};
+use crate::input::{KeyEvent, Modifiers, MouseAction, ScrollDirection};
 use crate::layout::{self, ResizeEdge, SidebarMode, WindowState};
 use crate::strings;
 use crate::terminal::WindowFocus;
@@ -80,6 +80,7 @@ impl WindowView {
             UiEvent::PointerMoved(point) => self.pointer_moved(point, out),
             UiEvent::PointerLeft => {
                 self.pointer = None;
+                self.unhover_others(None);
                 self.hover_divider(None, out);
                 if self.titlebar.hover(None, out) | self.sidebar.hover(None, out) {
                     out.push(Action::Redraw);
@@ -89,7 +90,10 @@ impl WindowView {
             UiEvent::Button(click, ButtonState::Released) => self.released(click, out),
             UiEvent::Wheel(delta) => self.wheel(delta, out),
             UiEvent::Key(key) => self.key(&key, out),
-            UiEvent::Modifiers(modifiers) => self.modifiers = modifiers,
+            UiEvent::Modifiers(modifiers) => {
+                self.modifiers = modifiers;
+                self.link_modifiers_changed(out);
+            }
             UiEvent::Preedit(text) => self.preedit(text, out),
             UiEvent::Commit(text) => self.commit(text, out),
             UiEvent::Focus(focus) => {
@@ -162,17 +166,18 @@ impl WindowView {
             out.push(Action::SetCursor(CursorIcon::Text));
             if let Some(session) = self.pane_at(point) {
                 self.pane_mouse(session, MouseAction::Motion(None), point, out);
+                self.terminal_hover(session, point, out);
+                return;
             }
         }
+        self.unhover_others(None);
     }
 
     /// Motion while a button is held on the terminal, a divider or the sidebar's edge; `false`
     /// when nothing captured the pointer.
     fn captured_motion(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
         match self.capture {
-            Some(Capture::Terminal(session)) => {
-                self.pane_mouse(session, MouseAction::Motion(None), point, out);
-            }
+            Some(Capture::Terminal(session)) => self.terminal_drag(session, point, out),
             Some(Capture::Divider(index)) => self.drag_divider(index, point, out),
             Some(Capture::SidebarGrip) => self.drag_sidebar(point.x, out),
             Some(Capture::Titlebar | Capture::Sidebar) | None => return false,
@@ -182,6 +187,7 @@ impl WindowView {
 
     fn pressed(&mut self, click: Click, out: &mut Vec<Action>) {
         self.clear_refusal(out);
+        self.clear_notice(out);
         self.pointer_took_over(out);
         let point = click.point;
         if self.pressed_over(click, out) {
@@ -208,8 +214,7 @@ impl WindowView {
         if let Some(session) = self.pane_at(point) {
             self.capture = Some(Capture::Terminal(session));
             self.focus_pane(session, out);
-            let button = mouse_button(click.button);
-            self.pane_mouse(session, MouseAction::Press(button), point, out);
+            self.terminal_press(session, click, out);
         }
     }
 
@@ -231,10 +236,7 @@ impl WindowView {
     fn released(&mut self, click: Click, out: &mut Vec<Action>) {
         self.overlay_release(out);
         match self.capture.take() {
-            Some(Capture::Terminal(session)) => {
-                let button = mouse_button(click.button);
-                self.pane_mouse(session, MouseAction::Release(button), click.point, out);
-            }
+            Some(Capture::Terminal(session)) => self.terminal_release(session, click, out),
             Some(Capture::Divider(index)) => {
                 self.divider_released(index, click, out);
                 self.hover_divider(Some(click.point), out);
@@ -312,7 +314,13 @@ impl WindowView {
 
     fn key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
         self.pane_input(event.state, out);
+        if event.state == crate::input::KeyState::Pressed {
+            self.clear_notice(out);
+        }
         if self.overlay_key(event, out) || self.rename_key(event, out) {
+            return;
+        }
+        if self.pass_through == PassThrough::Off && self.smart_key(event, out) {
             return;
         }
         let command = self.keymap.lookup(event);
@@ -342,6 +350,10 @@ impl WindowView {
             Some(Command::FocusChrome) => self.focus_chrome(),
             Some(Command::ToggleSidebar) => self.toggle_sidebar(),
             Some(Command::ZoomPane) => self.zoom_pane(out),
+            Some(Command::Copy) => {
+                let _copied = self.copy(ferrum_proto::ClipboardTarget::Clipboard, out);
+            }
+            Some(Command::Paste) => self.paste_board(ferrum_proto::ClipboardTarget::Clipboard, out),
             Some(command) => out.push(Action::Command(command)),
             None => {
                 self.unbound_key(event, out);
@@ -373,13 +385,5 @@ impl WindowView {
         if let Some(view) = self.focused_view() {
             view.page(direction, out);
         }
-    }
-}
-
-fn mouse_button(button: PointerButton) -> MouseButton {
-    match button {
-        PointerButton::Left => MouseButton::Left,
-        PointerButton::Middle => MouseButton::Middle,
-        PointerButton::Right => MouseButton::Right,
     }
 }

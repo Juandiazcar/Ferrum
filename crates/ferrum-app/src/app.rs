@@ -20,7 +20,6 @@ use ferrum_proto::{
 use ferrum_render::font::{Family, Fonts, SystemFonts};
 use ferrum_render::{Antialias, Glyphs};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
-use ferrum_ui::terminal::Update;
 use ferrum_ui::{Action, Theme, WindowStyle};
 use winit::event_loop::{ControlFlow, EventLoop};
 
@@ -246,48 +245,31 @@ impl App {
 
     fn apply_to_view(&mut self, message: &DaemonMessage) {
         let Some(window) = &mut self.window else { return };
-        match window.view.apply(message) {
-            Ok(Update::Redraw) => {
+        match window.view.apply(message, &mut self.actions) {
+            Ok(true) => {
                 // The daemon already paces frames (`docs/02` §4: damage coalesced per frame
                 // interval): paint now rather than wait for the platform's next redraw cycle.
                 self.script_echo();
                 self.paint();
             }
-            Ok(Update::Reattach) => {
-                let viewport = window.view.terminal().grid_size();
-                if let Some(session) = self.focused {
-                    self.attach(session, viewport);
-                }
-            }
-            Ok(Update::Rescroll(offset)) => {
-                if let Some(session_id) = self.focused {
-                    self.send(&ClientMessage::Scroll { session_id, offset });
-                }
-            }
-            Ok(Update::None) => {}
+            Ok(false) => {}
             Err(error) => tracing::warn!(%error, "a row from the daemon did not decode"),
         }
     }
 
+    /// Focuses `session`: the window shows its pane (attached by the window at the pane's grid
+    /// size, `Action::AttachSession`).
     pub(super) fn focus(&mut self, session: SessionId) {
         if self.focused == Some(session) {
             return;
         }
-        if let Some(previous) = self.focused {
-            self.send(&ClientMessage::Detach { session_id: previous });
-        }
         self.focused = Some(session);
         self.state.mark_seen(session);
-        let viewport = self.window.as_mut().and_then(|window| {
-            window.view.clear_terminal();
-            window.view.terminal().grid_size()
-        });
-        self.attach(session, viewport);
         self.request_branch();
     }
 
-    fn attach(&mut self, session_id: SessionId, viewport: Option<Viewport>) {
-        let Some(viewport) = viewport else { return };
+    /// Attaches a pane to `session_id` at its grid size.
+    fn attach(&mut self, session_id: SessionId, viewport: Viewport) {
         self.send(&ClientMessage::Attach { session_id, viewport, want_scrollback_rows: 0 });
     }
 

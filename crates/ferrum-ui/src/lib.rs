@@ -29,6 +29,7 @@ mod keymap;
 pub mod layout;
 pub mod model;
 mod overlay;
+mod panes;
 pub mod strings;
 pub mod terminal;
 mod text_input;

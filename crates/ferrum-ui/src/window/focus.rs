@@ -55,7 +55,7 @@ impl WindowView {
         if self.focus.is_some() {
             self.chrome_key(event, out);
         } else {
-            self.terminal.key(event, out);
+            self.terminal_key(event, out);
         }
     }
 

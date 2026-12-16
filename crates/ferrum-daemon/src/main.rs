@@ -15,7 +15,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 use ferrum_config::{SETTINGS_FILE, Settings};
@@ -24,7 +24,7 @@ use ferrum_daemon::logging::RotatingFile;
 use ferrum_daemon::{Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
 use ferrum_platform::instance::{self, InstanceLock, LockError};
 use ferrum_platform::memory::SystemMemory;
-use ferrum_platform::{Dirs, ipc};
+use ferrum_platform::{Dirs, clips, ipc};
 use ferrum_pty::PtyBackend;
 use ferrum_scrollback::{FileSpill, SpillStore};
 
@@ -69,6 +69,8 @@ fn run() -> anyhow::Result<()> {
     };
     let spill = RunDirSpill { dir: dirs.runtime.clone(), cap: config.spill_cap_bytes() };
     spill.remove_leftovers();
+    let clips = clips_dir(&dirs, &config.settings);
+    let _next = clips::remove_old(&clips, SystemTime::now(), clips::CLIP_MAX_AGE);
     let ports = Ports {
         pty: pty_backend(),
         exits: ferrum_pty::native_exit_watch().context("the exit watcher could not start")?,
@@ -79,6 +81,8 @@ fn run() -> anyhow::Result<()> {
     };
     let result = Daemon::new(config, ports).context("the daemon could not start")?.run();
     remove_run_files(&dirs);
+    // `docs/09` §5: pasted images are removed on daemon exit (`docs/10` §4: best effort).
+    let _none_left = clips::remove_old(&clips, SystemTime::now(), Duration::ZERO);
     result.context("the event loop failed")
 }
 
@@ -150,6 +154,11 @@ fn init_logging(dirs: &Dirs) {
 }
 
 /// The socket and nonce of this daemon; the lock file stays (the OS releases the lock).
+/// Where pasted images are saved (`terminal.clips_dir`, else `runtime_dir/clips`, `docs/09` §5).
+fn clips_dir(dirs: &Dirs, settings: &Settings) -> PathBuf {
+    settings.terminal.clips_dir.clone().unwrap_or_else(|| dirs.runtime.join(clips::CLIPS_DIR))
+}
+
 fn remove_run_files(dirs: &Dirs) {
     for name in [ipc::SOCKET_FILE, instance::NONCE_FILE] {
         let _removed = std::fs::remove_file(dirs.runtime.join(name)); // absent on Windows: fine

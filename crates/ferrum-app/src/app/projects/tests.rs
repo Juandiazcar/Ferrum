@@ -380,4 +380,5 @@ fn a_session_works_in_the_deepest_root_holding_its_cwd() {
     assert_eq!(root_index(&roots, Path::new("/elsewhere")), None);
 }
 
+mod animate;
 mod branches;

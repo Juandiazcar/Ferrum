@@ -1,6 +1,7 @@
 //! Splits allocate nothing per frame (`docs/03` §3 rule 8, `FR-UI-004`): with two panes attached
 //! and their glyphs cached, frames where a click moves the focus between the panes (the focus
-//! border, the cursors, the focus reports) lay out and paint without one allocation.
+//! border, the cursors, the focus reports) and the refused-split shake's frames lay out and paint
+//! without one allocation.
 //! One test per binary: `dhat` profiles the process (`harness = false`, main thread).
 
 #![allow(
@@ -19,6 +20,7 @@ use ferrum_proto::{
 };
 use ferrum_render::font::{Family, Fonts};
 use ferrum_render::{Glyphs, Rgb, Target};
+use ferrum_ui::input::{Key, KeyEvent, Modifiers};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::model::{
     Model, ProjectEntry, SessionChips, SessionDetails, SessionEntry, SessionState,
@@ -36,6 +38,8 @@ const SIZE: (u32, u32) = (1440, 900);
 const FRAMES: u32 = 100;
 /// Frames before measuring: every glyph cached, every buffer at its working size.
 const WARM_UP: u32 = 8;
+/// A window too small for a split: every split is refused with the shake.
+const SMALL: (u32, u32) = (400, 300);
 
 fn blocks() -> u64 {
     dhat::HeapStats::get().total_blocks
@@ -152,6 +156,28 @@ fn clicks(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> u64 {
     })
 }
 
+/// Frames of the refused-split shake in a window too small for a split.
+fn shake(glyphs: &mut Glyphs) -> u64 {
+    let mut actions = Vec::with_capacity(64);
+    let mut view = view(SMALL, glyphs, &mut actions);
+    let mut pixels = vec![0; (SMALL.0 * SMALL.1) as usize];
+    let mut target = Target::new(&mut pixels, SMALL.0, SMALL.1).unwrap();
+    view.paint(glyphs, &mut target, 0);
+    let split = KeyEvent::press(Key::Char('d'), Modifiers::CTRL.with(Modifiers::SHIFT));
+    let mut paint = Paint { glyphs, target: &mut target, actions: &mut actions };
+    measure(|index| {
+        if index % 3 == 0 {
+            frame(&mut view, &UiEvent::Key(split), &mut paint);
+            assert!(paint.actions.iter().any(|a| matches!(a, Action::Animate(_))));
+        } else {
+            paint.actions.clear();
+            view.animate(paint.actions);
+            view.prepare(paint.glyphs, paint.actions).unwrap();
+            view.paint(paint.glyphs, paint.target, 1);
+        }
+    })
+}
+
 fn panes_allocate_nothing() {
     let _profiler = dhat::Profiler::builder().testing().build();
     let mut glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 3 << 20);
@@ -165,7 +191,9 @@ fn panes_allocate_nothing() {
     view.paint(&mut glyphs, &mut target, 0);
     let mut paint = Paint { glyphs: &mut glyphs, target: &mut target, actions: &mut actions };
     let focus = clicks(&mut view, &mut paint);
+    let shake = shake(&mut glyphs);
     assert_eq!(focus, 0, "{focus} allocations in {FRAMES} frames of focus changes");
+    assert_eq!(shake, 0, "{shake} allocations in {FRAMES} shake frames");
 }
 
 fn main() {

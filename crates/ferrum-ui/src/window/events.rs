@@ -174,6 +174,7 @@ impl WindowView {
     }
 
     fn pressed(&mut self, click: Click, out: &mut Vec<Action>) {
+        self.clear_refusal(out);
         self.pointer_took_over(out);
         let point = click.point;
         if self.pressed_over(click, out) {
@@ -299,6 +300,7 @@ impl WindowView {
     }
 
     fn key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
+        self.pane_input(event.state, out);
         if self.overlay_key(event, out) || self.rename_key(event, out) {
             return;
         }
@@ -309,6 +311,7 @@ impl WindowView {
         }
         match command {
             Some(command) if self.sidebar_command(command, out) => {}
+            Some(command) if self.pane_command(command, out) => {}
             Some(Command::PassThrough) => {
                 self.pass_through = match self.pass_through {
                     PassThrough::On => PassThrough::Off,

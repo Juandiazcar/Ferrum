@@ -148,6 +148,28 @@ bounded!(
     default = 520
 );
 
+bounded!(
+    /// How far the focused pane's border moves to each side in the shake that answers a refused
+    /// split (`docs/09` §4: "the split refuses with a subtle shake feedback"), in logical pixels.
+    /// Default 4: one spacing step (`docs/09` §9), visible without moving the text. Bounds: 1 px
+    /// to 16 px (four steps; past it the shake is no longer subtle).
+    ShakeOffset(u16),
+    min = 1,
+    max = 16,
+    default = 4
+);
+
+bounded!(
+    /// How long the refused-split shake lasts, in milliseconds (`docs/09` §4 "subtle shake
+    /// feedback"). Default 120: the longest a transition may take (`docs/09` §10: "All transitions
+    /// ≤ 120 ms"), so the three steps of the shake read as motion. Bounds: 30 ms (10 ms a step,
+    /// under one 60 Hz frame below it) to the 120 ms limit.
+    ShakeMs(u16),
+    min = 30,
+    max = 120,
+    default = 120
+);
+
 /// The chrome metrics (`appearance.chrome`).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -185,6 +207,10 @@ pub struct Chrome {
     pub selected_tint: SelectedTint,
     /// Dialog and quick-switch width.
     pub dialog_width: DialogWidth,
+    /// Refused-split shake distance.
+    pub shake_offset: ShakeOffset,
+    /// Refused-split shake duration.
+    pub shake_ms: ShakeMs,
 }
 
 #[cfg(test)]
@@ -206,5 +232,11 @@ mod tests {
         assert!(toml::from_str::<Chrome>("focus_ring = 5").is_err());
         assert_eq!(chrome.dialog_width.get(), 520);
         assert!(toml::from_str::<Chrome>("dialog_width = 200").is_err());
+        assert_eq!(chrome.shake_offset.get(), 4);
+        assert!(toml::from_str::<Chrome>("shake_offset = 0").is_err());
+        assert!(toml::from_str::<Chrome>("shake_offset = 17").is_err());
+        assert_eq!(chrome.shake_ms.get(), 120);
+        assert!(toml::from_str::<Chrome>("shake_ms = 29").is_err());
+        assert!(toml::from_str::<Chrome>("shake_ms = 121").is_err(), "docs/09 §10: ≤ 120 ms");
     }
 }

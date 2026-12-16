@@ -122,6 +122,30 @@ bounded!(
     default = 4
 );
 
+bounded!(
+    /// How many cells one keyboard resize moves a pane's divider (`docs/09` §4: "keyboard
+    /// resize"). Default 1: tmux's `resize-pane` step, the finest the grid allows; a held key
+    /// repeats it. Bounds: 1 to 50 cells (a quarter of the reference 200-column grid, `docs/03`
+    /// §1).
+    PaneResizeCells(u16),
+    min = 1,
+    max = 50,
+    default = 1
+);
+
+bounded!(
+    /// How deep the edge zones of a pane are, in percent of its width or height, when a session
+    /// is dragged over it (`docs/09` §2: "drop on the terminal area to place it into a split zone
+    /// (left/right/top/bottom/center swap)"): within it the pane splits on that side, inside them
+    /// it swaps. Default 25: a quarter, so on a square pane each edge zone is as deep as the
+    /// center is wide. Bounds: 10 % keeps an edge zone hittable on a 10-column pane; past 45 % the
+    /// center swap zone is gone.
+    DropEdgePercent(u8),
+    min = 10,
+    max = 45,
+    default = 25
+);
+
 /// Window section.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -143,6 +167,10 @@ pub struct Window {
     pub tooltip_delay_ms: TooltipDelayMs,
     /// Drag threshold.
     pub drag_threshold: DragThreshold,
+    /// Keyboard pane resize step.
+    pub pane_resize_cells: PaneResizeCells,
+    /// Edge zones of a pane for a dragged session.
+    pub drop_edge_percent: DropEdgePercent,
 }
 
 /// Root a new session starts in when none is chosen ("default roots behavior", `docs/09` §8).
@@ -206,5 +234,11 @@ mod tests {
         assert!(toml::from_str::<Window>("tooltip_delay_ms = 50").is_err());
         assert!(toml::from_str::<Window>("drag_threshold = 0").is_err());
         assert!(toml::from_str::<Window>("drag_threshold = 33").is_err());
+        assert_eq!(window.pane_resize_cells.get(), 1);
+        assert!(toml::from_str::<Window>("pane_resize_cells = 0").is_err());
+        assert!(toml::from_str::<Window>("pane_resize_cells = 51").is_err());
+        assert_eq!(window.drop_edge_percent.get(), 25);
+        assert!(toml::from_str::<Window>("drop_edge_percent = 9").is_err());
+        assert!(toml::from_str::<Window>("drop_edge_percent = 46").is_err());
     }
 }

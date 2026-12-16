@@ -252,6 +252,57 @@ pub enum SelectionKind {
     Block,
 }
 
+/// The shape of a [`SelectionSpan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SelectionShape {
+    /// Along the text, from `start` to `end`.
+    Linear,
+    /// The rectangle with `start` and `end` as its top-left and bottom-right cells.
+    Block,
+}
+
+/// The cells of a selection, both ends included (protocol 1.4): `start` is before `end` in
+/// reading order; words and lines are already expanded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SelectionSpan {
+    /// The first cell.
+    pub start: Point,
+    /// The last cell.
+    pub end: Point,
+    /// Its shape.
+    pub shape: SelectionShape,
+}
+
+/// Which clipboard an OSC 52 request names (`docs/11` §5: the primary selection is Linux's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ClipboardTarget {
+    /// The clipboard.
+    Clipboard,
+    /// The primary selection (`p` in OSC 52).
+    Primary,
+}
+
+/// What a program asked of the clipboard with OSC 52 (protocol 1.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ClipboardRequest {
+    /// Write `text` (decoded from the program's base64, at most 1 MB of it, `docs/10` §3
+    /// item 4).
+    Store {
+        /// The clipboard named.
+        target: ClipboardTarget,
+        /// The text.
+        text: Text,
+    },
+    /// Read the clipboard.
+    Load {
+        /// The clipboard named.
+        target: ClipboardTarget,
+    },
+}
+
 /// Search options (`FR-TERM-015`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub struct SearchOptions {

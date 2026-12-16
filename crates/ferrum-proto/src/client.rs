@@ -182,6 +182,22 @@ pub enum ClientMessage {
         /// The client's number for this request, echoed in `Answered`.
         request: u64,
     },
+    /// Send the text of the session's selection (set with `Select`) to copy it (protocol 1.4,
+    /// `FR-UI-009`). Answered with `SelectionText`.
+    CopySelection {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number for this request, echoed in `SelectionText`.
+        request: u64,
+    },
+    /// The clipboard text a program asked for with OSC 52 and the user allowed it to read
+    /// (protocol 1.4, `docs/10` §3 item 4): it answers the session's pending read, if any.
+    ClipboardReply {
+        /// The session.
+        session_id: SessionId,
+        /// The clipboard text.
+        text: Text,
+    },
 }
 
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.

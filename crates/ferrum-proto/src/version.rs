@@ -22,8 +22,10 @@ pub struct ProtocolVersion {
 /// addressed with `u32` and the history's length, so scrollback past 65 535 lines can be shown);
 /// 1.3 adds the project messages of the sidebar (`NewProject`, `RemoveProject`, `OpenProject`,
 /// `QuickTerminal`, `DuplicateLayout`, `ProjectChange::SetRoots`, `ProjectEvent::Removed`),
-/// `SessionEvent::Started`, and `Answered` (the end of a client's request).
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 3 };
+/// `SessionEvent::Started`, and `Answered` (the end of a client's request); 1.4 adds the
+/// selection and the clipboard (`Selection`, `CopySelection` and `SelectionText`, OSC 52's
+/// `Clipboard` and `ClipboardReply`).
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 4 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
@@ -32,6 +34,11 @@ pub const HISTORY_WINDOW_MINOR: u16 = 2;
 /// negotiated less never receives them: the daemon leaves them out, the UI falls back to the 1.0
 /// messages.
 pub const PROJECTS_MINOR: u16 = 3;
+
+/// The first minor version with the messages 1.4 adds (see [`PROTOCOL_VERSION`]). Before it the
+/// daemon ignores `Select` and never sends a selection, so the UI selects nothing; OSC 52
+/// requests are dropped as before.
+pub const CLIPBOARD_MINOR: u16 = 4;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message
@@ -44,7 +51,7 @@ impl ProtocolVersion {
     ///
     /// ```
     /// use ferrum_proto::ProtocolVersion;
-    /// let ours = ProtocolVersion { major: 1, minor: 3 };
+    /// let ours = ProtocolVersion { major: 1, minor: 4 };
     /// let theirs = ProtocolVersion { major: 1, minor: 1 };
     /// assert_eq!(ours.negotiate(theirs)?, theirs);
     /// assert!(ours.negotiate(ProtocolVersion { major: 2, minor: 0 }).is_err());

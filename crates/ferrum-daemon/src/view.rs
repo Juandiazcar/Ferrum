@@ -73,6 +73,10 @@ pub struct View {
     pub(crate) history: Option<std::ops::Range<u32>>,
     /// How the owed history rows go out.
     pub(crate) history_form: crate::frame::HistoryReply,
+    /// The client's selection of the session (protocol 1.4).
+    pub(crate) selection: Option<crate::selection::Selected>,
+    /// The selection cells the client last got.
+    pub(crate) sent_selection: Option<ferrum_proto::SelectionSpan>,
 }
 
 impl View {

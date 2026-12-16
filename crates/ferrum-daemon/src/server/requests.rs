@@ -41,9 +41,15 @@ impl Daemon {
             ClientMessage::Search { session_id, query, options } => {
                 self.search(client, session_id, &query, options);
             }
-            // Selection belongs to WP-11 (selection and clipboard, `docs/12`): the request is
-            // accepted and has no effect until then.
-            ClientMessage::Select { .. } => {}
+            ClientMessage::Select { session_id, action } => {
+                self.select(client, session_id, action);
+            }
+            ClientMessage::CopySelection { session_id, request } => {
+                self.copy_selection(client, session_id, request);
+            }
+            ClientMessage::ClipboardReply { session_id, text } => {
+                self.clipboard_reply(session_id, &text);
+            }
             ClientMessage::Hello(_) => {
                 tracing::warn!("a client sent a second hello; it is disconnected");
                 if let Some(c) = self.clients.get_mut(&client) {
@@ -103,6 +109,7 @@ impl Daemon {
         if current != Some(size) || session.pending_size.is_some() {
             session.pending_size = Some(size);
             session.reflow_cancel.store(true, Ordering::Release);
+            self.clear_selections(id); // a reflow renumbers the lines
         }
     }
 

@@ -31,6 +31,9 @@ pub(super) struct WindowSettings {
     pub(super) motion: Motion,
     /// How long the refused-split shake lasts (`appearance.chrome.shake_ms`).
     pub(super) shake: Duration,
+    /// How deep a pane's edge zones are for a dragged session, in percent
+    /// (`window.drop_edge_percent`).
+    pub(super) drop_edge_percent: u8,
 }
 
 /// Whether transitions run (`docs/09` §10: "optional"; §11 reduced motion).
@@ -69,6 +72,7 @@ impl WindowSettings {
                 Motion::Still
             },
             shake: Duration::from_millis(u64::from(appearance.chrome.shake_ms.get())),
+            drop_edge_percent: settings.window.drop_edge_percent.get(),
             font: FontSpec {
                 size_px: appearance.font_size.get(),
                 scale_factor: 1.0,

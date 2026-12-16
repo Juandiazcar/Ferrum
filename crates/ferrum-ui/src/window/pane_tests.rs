@@ -9,13 +9,14 @@ use ferrum_proto::SessionId;
 use ferrum_render::Glyphs;
 use ferrum_render::font::{Family, Fonts};
 
-use super::sidebar_tests::{model, session};
+use super::sidebar_tests::{model, row_center, session};
 use super::*;
 use crate::input::{Key, KeyEvent, Modifiers, NamedKey};
 use crate::layout::ResizeEdge;
 use crate::layout::panes::Frame;
+use crate::widgets::sidebar::SidebarRow;
 use crate::widgets::{Click, PointerButton};
-use crate::{Command, CursorIcon, Direction, Keymap, Theme};
+use crate::{Command, CursorIcon, Direction, Keymap, Placement, Theme};
 
 /// 1 | 2, each half of the terminal area.
 pub(super) fn side_by_side() -> Layout {
@@ -226,6 +227,35 @@ fn swapping_moves_the_focused_pane() {
     let out = pane.command(Command::SwapPane(Direction::Right));
     let sessions = saved(&out).unwrap().sessions();
     assert_eq!(sessions, [SessionKey(2), SessionKey(1)]);
+}
+
+#[test]
+fn a_session_dragged_onto_a_pane_lands_in_the_zone_under_the_pointer() {
+    let mut pane = Pane::new(sidebar_tests::SIZE, Some(side_by_side()));
+    let now = Instant::now();
+    let item = row_center(&pane.view, SidebarRow::Session(0, 2));
+    let _pressed = pane.button(item, ButtonState::Pressed, now);
+    let right = pane.frame(2).rect;
+    let edge = Point::new(right.right() - 5, right.y + right.height / 2);
+    let out = pane.event(&UiEvent::PointerMoved(edge));
+    assert!(out.contains(&Action::Redraw), "the drop zone shows");
+    let out = pane.button(edge, ButtonState::Released, now);
+    let place = Action::PlacePane {
+        session: SessionId(3),
+        target: SessionId(2),
+        placement: Placement::Beside(Direction::Right),
+    };
+    assert!(out.contains(&place), "{out:?}");
+    let center = Point::new(right.x + right.width / 2, right.y + right.height / 2);
+    let _pressed = pane.button(item, ButtonState::Pressed, now);
+    let _moved = pane.event(&UiEvent::PointerMoved(center));
+    let out = pane.button(center, ButtonState::Released, now);
+    let swap = Action::PlacePane {
+        session: SessionId(3),
+        target: SessionId(2),
+        placement: Placement::Swap,
+    };
+    assert!(out.contains(&swap));
 }
 
 #[test]

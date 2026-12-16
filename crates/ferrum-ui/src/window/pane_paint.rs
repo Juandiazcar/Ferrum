@@ -1,6 +1,6 @@
 //! Painting the terminal area (`docs/09` §1, §4): each pane's rows, the panes' borders (the
 //! focused one's accent, shaken or in the danger color after a refused split), the 1 px
-//! dividers.
+//! dividers, and the drop zone of a session dragged over a pane.
 //!
 //! A border is drawn in the band between a pane's frame and its grid: the border itself plus,
 //! for the shake, at most the horizontal padding. The band is cleared before the border is drawn,
@@ -11,6 +11,9 @@ use ferrum_render::{Glyphs, Rect, Target};
 use super::WindowView;
 use super::pane_events::SHAKE_STEPS;
 use super::pane_state::Refusal;
+use crate::action::Direction;
+use crate::panes::Placement;
+use crate::tokens;
 
 /// How a pane's border is drawn this frame.
 #[derive(Debug, Clone, Copy)]
@@ -31,6 +34,7 @@ impl WindowView {
             return;
         }
         self.panes.paint(glyphs, target, age, &mut self.damage);
+        self.paint_drop_zone(target);
     }
 
     /// Paints every pane's border (the accent on the focused one, `docs/09` §1: "One pane has
@@ -72,6 +76,17 @@ impl WindowView {
         let padding = self.pane_state.laid_out.map_or(0, |(_, cell)| cell.padding.0);
         BorderLook { line, reach: shake.min(padding) }
     }
+
+    /// The half (or the whole) of the pane a dragged session would land on, outlined with the
+    /// 2 px accent drop line (`docs/09` §2).
+    fn paint_drop_zone(&mut self, target: &mut Target<'_>) {
+        let Some((_, pane, placement)) = self.pane_state.drop else { return };
+        let Some(frame) = self.panes.geometry.frame_of(pane) else { return };
+        let zone = zone_rect(frame.rect, placement);
+        let line = self.spec.scale.line(tokens::DROP_LINE);
+        crate::icons::outline(target, zone, line, self.theme.chrome.accent);
+        self.damage.push(zone);
+    }
 }
 
 /// Fills the band of `frame` a border may be drawn in: the border on every side, plus the
@@ -95,5 +110,23 @@ fn wobble(frame: Rect, step: u8, reach: u32) -> Rect {
         0 => Rect { x: frame.x.saturating_add(reach), width, ..frame },
         step if step.saturating_add(1) < SHAKE_STEPS => Rect { width, ..frame },
         _ => frame,
+    }
+}
+
+/// The part of `pane` a placement fills: a half for a split, all of it for a swap.
+pub(super) fn zone_rect(pane: Rect, placement: Placement) -> Rect {
+    let (half_w, half_h) = (pane.width / 2, pane.height / 2);
+    let rest_w = pane.width.saturating_sub(half_w);
+    let rest_h = pane.height.saturating_sub(half_h);
+    match placement {
+        Placement::Swap => pane,
+        Placement::Beside(Direction::Left) => Rect { width: half_w, ..pane },
+        Placement::Beside(Direction::Right) => {
+            Rect { x: pane.x.saturating_add(half_w), width: rest_w, ..pane }
+        }
+        Placement::Beside(Direction::Up) => Rect { height: half_h, ..pane },
+        Placement::Beside(Direction::Down) => {
+            Rect { y: pane.y.saturating_add(half_h), height: rest_h, ..pane }
+        }
     }
 }

@@ -12,6 +12,7 @@ use ferrum_render::{Cell, Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
 use self::cursor::BlinkPhase;
 use self::scroll::HistoryReplies;
 use super::colors::Resolver;
+use super::links::{self, Found, LinkRows};
 use super::preedit::PreeditRows;
 use super::viewport::{FrameState, ViewportCache, WindowHeader};
 use crate::action::Action;
@@ -65,6 +66,16 @@ pub struct TerminalView {
     scratch: Vec<u8>,
     /// Whether a blinking cursor is in its shown or hidden half.
     blink: BlinkPhase,
+    /// The link under the pointer and its view row, and the cell it was looked for at.
+    hovered: Option<(u16, Found)>,
+    hover_cell: Option<(u16, u16)>,
+    /// The hovered link's target, as the status bar shows it.
+    hover_target: String,
+    link_scratch: links::Scratch,
+    /// Whether Ctrl/Cmd is held (the hovered link is underlined).
+    link_modifier: LinkModifier,
+    /// Cells of the hovered link's row with the link underlined.
+    link_row: Vec<Cell>,
 }
 
 impl TerminalView {
@@ -86,6 +97,12 @@ impl TerminalView {
             kitty,
             scratch: Vec::new(),
             blink: BlinkPhase::Shown,
+            hovered: None,
+            hover_cell: None,
+            hover_target: String::new(),
+            link_scratch: links::Scratch::default(),
+            link_modifier: LinkModifier::Up,
+            link_row: Vec::new(),
         }
     }
 
@@ -147,6 +164,10 @@ impl TerminalView {
     /// # Errors
     /// [`ProtoError`] for a malformed row.
     pub fn apply(&mut self, message: &DaemonMessage) -> Result<Update, ProtoError> {
+        if self.cache.is_some() && !matches!(message, DaemonMessage::Selection { .. }) {
+            // The rows may move under it: the next motion looks again.
+            (self.hovered, self.hover_cell) = (None, None);
+        }
         let state = match message {
             DaemonMessage::Snapshot(snapshot) => match &mut self.cache {
                 Some(cache) if cache.session() == snapshot.session_id => {
@@ -314,7 +335,9 @@ impl TerminalView {
             return std::slice::from_ref(&self.pane);
         };
         let overlay = Overlay { cursor: self.cursor(cache), selection: None };
+        let underlined = self.underlined();
         let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
+        let rows = LinkRows::new(&rows, underlined, &mut self.link_row);
         let frame = Frame { grid, rows: &rows, overlay, buffer_age };
         self.painter.paint(glyphs, target, &frame)
     }
@@ -338,6 +361,9 @@ impl CellRect for Grid {
 }
 
 mod cursor;
+mod hover;
 mod scroll;
+
+pub use hover::LinkModifier;
 #[cfg(test)]
 mod tests;

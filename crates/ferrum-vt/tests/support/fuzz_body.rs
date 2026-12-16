@@ -36,7 +36,7 @@ pub(crate) fn run(input: &[u8]) {
     }
     term.resize(size).ok();
     let at = Point { line: term.screen_line(term.cursor().y), col: term.cursor().x };
-    let word = term.select_word(at);
+    let word = term.select_word(at, "-_.~/:@");
     let line = term.select_logical_line(at);
     std::hint::black_box((term.selection_text(&word), term.selection_text(&line)));
     std::hint::black_box((term.dump(), term.logical_text()));

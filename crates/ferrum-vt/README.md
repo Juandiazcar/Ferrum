@@ -46,7 +46,7 @@ selection model, damage tracking and the event sink (`docs/02` §3).
 | `grid()`, `screen()`, `cursor()`, `modes()`, `scrollback()`, `palette()`, `extras()`, `title()`, `cwd()`, `keyboard_flags()`, `cursor_style()` | read the state |
 | `take_pending_chunk()` / `install_sealed_chunk(SealedBlob)` | hand full history chunks to the worker between reads and put the sealed blobs back (`docs/02` §5, ADR 0028 decision 8) |
 | `damage()` / `take_damage()` | dirty rows since the last take |
-| `select_word`, `select_logical_line`, `selection_text`, `screen_line` | selection model (`Selection`, `Point`, `SelectionKind`) |
+| `select_word` (with the word characters of the setting), `select_logical_line`, `selection_text`, `selection_text_within` (cut at a byte cap, `Copied`), `screen_line` | selection model (`Selection`, `Point`, `SelectionKind`) |
 | `answer_clipboard_request`, `set_palette` | owner decisions fed back |
 | `dump()`, `logical_text()` | text renderings for snapshots and diagnostics |
 | `CellStyle::from_style` | decode a scrollback `Style` |

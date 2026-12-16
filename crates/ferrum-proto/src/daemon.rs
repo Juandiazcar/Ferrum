@@ -118,6 +118,16 @@ pub enum DaemonMessage {
         /// More rows of the same window follow.
         has_more: bool,
     },
+    /// The client's request `request` (`NewProject`, `OpenProject`, `QuickTerminal`,
+    /// `DuplicateLayout`) was handled (protocol 1.3). Sent to that client only, after every
+    /// event the request caused, so the window shows `session`: the first session it started,
+    /// none when it was refused or started none.
+    Answered {
+        /// The client's number for the request.
+        request: u64,
+        /// The session to show.
+        session: Option<SessionId>,
+    },
 }
 
 /// One match of a search: from `start` to `end` (exclusive column), in the line coordinates of
@@ -227,6 +237,16 @@ pub enum SessionEvent {
     /// Spilling history to disk stopped for this session (disk full or cap): the oldest lines
     /// are dropped from now on (protocol 1.1, `docs/02` §10: "user notified once").
     SpillDisabled,
+    /// The session's process started (protocol 1.3, `docs/09` §2 tooltip: profile, PID and
+    /// uptime).
+    Started {
+        /// Its process id.
+        pid: u32,
+        /// When it started, in seconds since the Unix epoch.
+        started_at: u64,
+        /// The shell profile it started with; none: the default profile.
+        profile: Option<Text>,
+    },
 }
 
 /// A project with every field of `FR-PROJ-001`.
@@ -276,5 +296,10 @@ pub enum ProjectEvent {
         project_id: ProjectId,
         /// Position in that project's sessions.
         index: u32,
+    },
+    /// A project was removed, with its sessions (protocol 1.3).
+    Removed {
+        /// The project.
+        project_id: ProjectId,
     },
 }

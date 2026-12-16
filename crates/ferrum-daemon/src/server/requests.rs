@@ -64,6 +64,10 @@ impl Daemon {
             if let Some(request) = request_of(&message) {
                 self.answer(client, request, None);
             }
+            // So is a dropped layout: the window goes back to the stored one.
+            if let ClientMessage::SaveLayout { project_id, .. } = message {
+                self.layout_reply(client, project_id);
+            }
             return;
         }
         self.handle_mutation(client, message);

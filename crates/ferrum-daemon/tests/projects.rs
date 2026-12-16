@@ -244,3 +244,27 @@ fn duplicate_layout_copies_the_tree_with_new_sessions() {
     let expected = [split, LayoutNode::Pane(new[0]), LayoutNode::Pane(new[1])];
     assert_eq!(layout.unwrap().0.as_slice(), expected, "same shape, pane for pane");
 }
+
+/// Every `SaveLayout` is answered (`docs/02` §4: the daemon is authoritative): a stored one is
+/// announced, a refused one (a session the project does not hold) is answered to its sender
+/// with the layout stored, so the window goes back to it.
+#[test]
+fn a_refused_layout_is_answered_with_the_stored_one() {
+    let home = Home::new("p-lay");
+    let _daemon = home.start_daemon();
+    let mut client = home.connect();
+    let project = client.create_project(&home.dir("data"));
+    let (first, second) = (client.create_session(project), client.create_session(project));
+    let split = LayoutNode::Split { axis: Axis::Horizontal, ratio: PerMille::HALF };
+    let stored =
+        Layout(List::new(vec![split, LayoutNode::Pane(first), LayoutNode::Pane(second)]).unwrap());
+    client.send(&ClientMessage::SaveLayout { project_id: project, layout: stored.clone() });
+    let echo = client.wait_for("the echo", |m| matches!(m, DaemonMessage::LayoutEvent { .. }));
+    assert_eq!(echo, DaemonMessage::LayoutEvent { project_id: project, layout: stored.clone() });
+    let unknown = SessionId(second.0 + 1_000);
+    let bad =
+        Layout(List::new(vec![split, LayoutNode::Pane(first), LayoutNode::Pane(unknown)]).unwrap());
+    client.send(&ClientMessage::SaveLayout { project_id: project, layout: bad });
+    let answer = client.wait_for("the answer", |m| matches!(m, DaemonMessage::LayoutEvent { .. }));
+    assert_eq!(answer, DaemonMessage::LayoutEvent { project_id: project, layout: stored });
+}

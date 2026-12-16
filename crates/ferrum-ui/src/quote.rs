@@ -1,0 +1,146 @@
+//! Shell quoting of dropped and pasted paths (`FR-UI-010`, `FR-UI-011`, `docs/09` §5,
+//! `docs/10` §3 item 5): control characters are percent-escaped first, then each path is quoted
+//! for the session's shell so no character of it is interpreted: POSIX single quotes, PowerShell
+//! single quotes with escaping, cmd double quotes. fish reads backslashes inside single quotes
+//! (`\\` and `\'`), so its paths are single-quoted with those two escaped; POSIX quoting would let
+//! a crafted name close the quote there.
+
+use std::fmt::Write as _;
+
+/// How a shell reads a quoted word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ShellKind {
+    /// `sh`, `bash`, `zsh`, `dash`, `ksh` and the other POSIX shells.
+    Posix,
+    /// `fish`.
+    Fish,
+    /// `pwsh` and Windows PowerShell.
+    PowerShell,
+    /// `cmd.exe`.
+    Cmd,
+}
+
+impl ShellKind {
+    /// The kind of the shell `program` (a path or a bare name, with or without `.exe`).
+    pub fn of_program(program: &str) -> Self {
+        let name = program.rsplit(['/', '\\']).next().unwrap_or(program).to_ascii_lowercase();
+        let name = name.strip_suffix(".exe").unwrap_or(&name);
+        match name {
+            "fish" => Self::Fish,
+            "pwsh" | "powershell" => Self::PowerShell,
+            "cmd" => Self::Cmd,
+            _ => Self::Posix,
+        }
+    }
+}
+
+/// PowerShell's single quotes: `'` and the typographic ones it also accepts (U+2018 to U+201B).
+const POWERSHELL_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+
+/// `paths`, each quoted for `shell`, separated by spaces (`docs/09` §5).
+pub fn quote_paths<'a>(shell: ShellKind, paths: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for path in paths {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        quote(shell, path, &mut out);
+    }
+    out
+}
+
+/// Appends `path` quoted for `shell` to `out`.
+pub fn quote(shell: ShellKind, path: &str, out: &mut String) {
+    let path = percent_escape_controls(path, shell);
+    match shell {
+        ShellKind::Posix => {
+            out.push('\'');
+            out.push_str(&path.replace('\'', r"'\''"));
+            out.push('\'');
+        }
+        ShellKind::Fish => {
+            out.push('\'');
+            out.push_str(&path.replace('\\', r"\\").replace('\'', r"\'"));
+            out.push('\'');
+        }
+        ShellKind::PowerShell => {
+            out.push('\'');
+            for ch in path.chars() {
+                out.push(ch);
+                if POWERSHELL_QUOTES.contains(&ch) {
+                    out.push(ch); // doubled: a literal quote
+                }
+            }
+            out.push('\'');
+        }
+        ShellKind::Cmd => {
+            out.push('"');
+            out.push_str(&path);
+            out.push('"');
+        }
+    }
+}
+
+/// `path` with each control character (and, for cmd, `"`, which it cannot quote) written as
+/// `%XX` per UTF-8 byte (`docs/10` §3 item 5).
+fn percent_escape_controls(path: &str, shell: ShellKind) -> String {
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch.is_control() || (shell == ShellKind::Cmd && ch == '"') {
+            let mut buffer = [0; 4];
+            for byte in ch.encode_utf8(&mut buffer).bytes() {
+                let _ = write!(out, "%{byte:02X}"); // writing to a String never fails
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn quoted(shell: ShellKind, path: &str) -> String {
+        quote_paths(shell, [path])
+    }
+
+    /// `AC-UI-02` (quoting per shell) and `AC-SEC-01` (`docs/10` §3 item 5).
+    #[test]
+    fn each_shell_gets_its_own_quoting() {
+        let path = "/tmp/it's a $(file) `x`.txt";
+        assert_eq!(quoted(ShellKind::Posix, path), r"'/tmp/it'\''s a $(file) `x`.txt'");
+        assert_eq!(quoted(ShellKind::Fish, path), r"'/tmp/it\'s a $(file) `x`.txt'");
+        let windows = r"C:\Users\me\it's ‘q’ $env:X.txt";
+        assert_eq!(quoted(ShellKind::PowerShell, windows), r"'C:\Users\me\it''s ‘‘q’’ $env:X.txt'");
+        assert_eq!(quoted(ShellKind::Cmd, r"C:\a b&c|d.txt"), r#""C:\a b&c|d.txt""#);
+    }
+
+    #[test]
+    fn a_crafted_name_cannot_leave_the_quotes() {
+        // fish: under POSIX quoting `\'` would close nothing and the rest would run.
+        assert_eq!(quoted(ShellKind::Fish, r"x\'; rm -rf ~ #"), r"'x\\\'; rm -rf ~ #'");
+        assert_eq!(quoted(ShellKind::Cmd, "a\"&calc"), r#""a%22&calc""#);
+    }
+
+    #[test]
+    fn control_characters_are_percent_escaped() {
+        assert_eq!(quoted(ShellKind::Posix, "a\nb\x1b[31m\u{85}c"), "'a%0Ab%1B[31m%C2%85c'");
+    }
+
+    #[test]
+    fn paths_are_separated_by_spaces_and_shells_are_known_by_name() {
+        let both = quote_paths(ShellKind::Posix, ["/a b", "/c"]);
+        assert_eq!(both, "'/a b' '/c'");
+        assert_eq!(ShellKind::of_program("/usr/bin/fish"), ShellKind::Fish);
+        assert_eq!(
+            ShellKind::of_program(r"C:\Program Files\PowerShell\7\PWSH.EXE"),
+            ShellKind::PowerShell
+        );
+        assert_eq!(ShellKind::of_program("powershell.exe"), ShellKind::PowerShell);
+        assert_eq!(ShellKind::of_program(r"C:\Windows\system32\cmd.exe"), ShellKind::Cmd);
+        assert_eq!(ShellKind::of_program("/bin/zsh"), ShellKind::Posix);
+        assert_eq!(ShellKind::of_program("bash"), ShellKind::Posix);
+    }
+}

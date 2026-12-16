@@ -92,7 +92,8 @@ impl WindowView {
             UiEvent::Preedit(text) => self.preedit(text, out),
             UiEvent::Commit(text) => self.commit(text, out),
             UiEvent::Focus(focus) => {
-                out.extend(self.terminal.set_focus(focus));
+                self.window_focus = focus;
+                self.panes.sync_focus(self.model.focused, focus, out);
                 out.push(Action::Redraw);
             }
         }
@@ -102,7 +103,11 @@ impl WindowView {
     fn preedit(&mut self, text: &str, out: &mut Vec<Action>) {
         match self.ime_input() {
             Some(input) => input.set_preedit(text, None),
-            None => self.terminal.set_preedit(text),
+            None => {
+                if let Some(view) = self.focused_view() {
+                    view.set_preedit(text);
+                }
+            }
         }
         out.push(Action::Redraw);
     }
@@ -111,7 +116,7 @@ impl WindowView {
     fn commit(&mut self, text: &str, out: &mut Vec<Action>) {
         match self.ime_input() {
             Some(input) => input.commit(text),
-            None => out.extend(self.terminal.commit(text)),
+            None => out.extend(self.focused_view().and_then(|view| view.commit(text))),
         }
         out.push(Action::Redraw);
     }
@@ -125,20 +130,14 @@ impl WindowView {
         if self.overlay_hover(point, out) || self.sidebar_dragged(point, out) {
             return;
         }
-        if self.capture == Some(Capture::Terminal) {
-            self.terminal.mouse(MouseAction::Motion(None), point, self.modifiers, out);
+        if self.captured_motion(point, out) {
             return;
         }
-        if self.capture == Some(Capture::SidebarGrip) {
-            self.drag_sidebar(point.x, out);
-            return;
-        }
-        if let Some(edge) = layout::resize_edge(&self.spec, point) {
+        let edge = layout::resize_edge(&self.spec, point).or_else(|| {
+            layout::on_sidebar_grip(&self.layout, &self.spec, point).then_some(ResizeEdge::East)
+        });
+        if let Some(edge) = edge {
             out.push(Action::SetCursor(CursorIcon::Resize(edge)));
-            return;
-        }
-        if layout::on_sidebar_grip(&self.layout, &self.spec, point) {
-            out.push(Action::SetCursor(CursorIcon::Resize(ResizeEdge::East)));
             return;
         }
         let layout = self.layout;
@@ -155,8 +154,23 @@ impl WindowView {
         self.hover_empty(point, out);
         if point.is_in(layout.terminal) {
             out.push(Action::SetCursor(CursorIcon::Text));
-            self.terminal.mouse(MouseAction::Motion(None), point, self.modifiers, out);
+            if let Some(session) = self.pane_at(point) {
+                self.pane_mouse(session, MouseAction::Motion(None), point, out);
+            }
         }
+    }
+
+    /// Motion while a button is held on the terminal or the sidebar's edge; `false`
+    /// when nothing captured the pointer.
+    fn captured_motion(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
+        match self.capture {
+            Some(Capture::Terminal(session)) => {
+                self.pane_mouse(session, MouseAction::Motion(None), point, out);
+            }
+            Some(Capture::SidebarGrip) => self.drag_sidebar(point.x, out),
+            Some(Capture::Titlebar | Capture::Sidebar) | None => return false,
+        }
+        true
     }
 
     fn pressed(&mut self, click: Click, out: &mut Vec<Action>) {
@@ -165,23 +179,7 @@ impl WindowView {
         if self.pressed_over(click, out) {
             return;
         }
-        if click.button == PointerButton::Left
-            && let Some(edge) = layout::resize_edge(&self.spec, point)
-        {
-            out.push(Action::ResizeWindow(edge));
-            return;
-        }
-        if click.button == PointerButton::Left
-            && self.model.refused.is_some()
-            && point.is_in(self.layout.status)
-        {
-            out.push(Action::Command(Command::RestartDaemon));
-            return;
-        }
-        if click.button == PointerButton::Left
-            && layout::on_sidebar_grip(&self.layout, &self.spec, point)
-        {
-            self.capture = Some(Capture::SidebarGrip);
+        if click.button == PointerButton::Left && self.edge_pressed(point, out) {
             return;
         }
         let layout = self.layout;
@@ -199,19 +197,35 @@ impl WindowView {
             self.sidebar_pressed(row, click, out);
             return;
         }
-        if point.is_in(layout.terminal) {
-            self.capture = Some(Capture::Terminal);
+        if let Some(session) = self.pane_at(point) {
+            self.capture = Some(Capture::Terminal(session));
+            self.focus_pane(session, out);
             let button = mouse_button(click.button);
-            self.terminal.mouse(MouseAction::Press(button), point, self.modifiers, out);
+            self.pane_mouse(session, MouseAction::Press(button), point, out);
         }
+    }
+
+    /// A left press on a window edge, the status bar's restart offer or the sidebar's edge;
+    /// `false` elsewhere.
+    fn edge_pressed(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
+        if let Some(edge) = layout::resize_edge(&self.spec, point) {
+            out.push(Action::ResizeWindow(edge));
+        } else if self.model.refused.is_some() && point.is_in(self.layout.status) {
+            out.push(Action::Command(Command::RestartDaemon));
+        } else if layout::on_sidebar_grip(&self.layout, &self.spec, point) {
+            self.capture = Some(Capture::SidebarGrip);
+        } else {
+            return false;
+        }
+        true
     }
 
     fn released(&mut self, click: Click, out: &mut Vec<Action>) {
         self.overlay_release(out);
         match self.capture.take() {
-            Some(Capture::Terminal) => {
+            Some(Capture::Terminal(session)) => {
                 let button = mouse_button(click.button);
-                self.terminal.mouse(MouseAction::Release(button), click.point, self.modifiers, out);
+                self.pane_mouse(session, MouseAction::Release(button), click.point, out);
             }
             Some(Capture::Titlebar) => {
                 let width = self.search_text_width();
@@ -260,9 +274,8 @@ impl WindowView {
                 return;
             }
         }
-        let Some(point) = self.pointer.filter(|point| point.is_in(self.layout.terminal)) else {
-            return;
-        };
+        let Some(point) = self.pointer else { return };
+        let Some(session) = self.pane_at(point) else { return };
         let speed = f64::from(self.settings.scroll_speed);
         let lines = match delta {
             WheelDelta::Lines(notches) => f64::from(notches) * speed,
@@ -277,8 +290,10 @@ impl WindowView {
         // `as` saturates; a wheel never turns billions of lines.
         #[allow(clippy::cast_possible_truncation, reason = "saturating")]
         let lines = lines.round() as i32;
-        if lines != 0 {
-            self.terminal.wheel(lines, point, self.modifiers, out);
+        if lines != 0
+            && let Some(view) = self.panes.view_mut(session)
+        {
+            view.wheel(lines, point, self.modifiers, out);
             out.push(Action::Redraw);
         }
     }
@@ -289,7 +304,7 @@ impl WindowView {
         }
         let command = self.keymap.lookup(event);
         if self.pass_through == PassThrough::On && command != Some(Command::PassThrough) {
-            self.terminal.key(event, out);
+            self.terminal_key(event, out);
             return;
         }
         match command {
@@ -300,8 +315,8 @@ impl WindowView {
                     PassThrough::Off => PassThrough::On,
                 };
             }
-            Some(Command::ScrollPageUp) => self.terminal.page(ScrollDirection::Up, out),
-            Some(Command::ScrollPageDown) => self.terminal.page(ScrollDirection::Down, out),
+            Some(Command::ScrollPageUp) => self.page(ScrollDirection::Up, out),
+            Some(Command::ScrollPageDown) => self.page(ScrollDirection::Down, out),
             Some(Command::WindowMenu) => {
                 // At the pointer, else at the titlebar's origin (keyboard: `docs/09` §1.1).
                 let origin = Point::new(self.layout.titlebar.x, self.layout.titlebar.bottom());
@@ -311,13 +326,8 @@ impl WindowView {
             Some(Command::MaximizeWindow) => out.push(Action::ToggleMaximize),
             Some(Command::CloseWindow) => out.push(Action::CloseWindow),
             Some(Command::FocusChrome) => self.focus_chrome(),
-            Some(Command::ToggleSidebar) => {
-                self.spec.sidebar = match self.spec.sidebar {
-                    SidebarMode::Rail => SidebarMode::Expanded(self.settings.sidebar_width),
-                    SidebarMode::Expanded(_) => SidebarMode::Rail,
-                };
-                self.relayout();
-            }
+            Some(Command::ToggleSidebar) => self.toggle_sidebar(),
+            Some(Command::ZoomPane) => self.zoom_pane(out),
             Some(command) => out.push(Action::Command(command)),
             None => {
                 self.unbound_key(event, out);
@@ -325,6 +335,30 @@ impl WindowView {
             }
         }
         out.push(Action::Redraw);
+    }
+}
+
+impl WindowView {
+    /// Collapses the sidebar to the rail or expands it (`docs/09` §1).
+    fn toggle_sidebar(&mut self) {
+        self.spec.sidebar = match self.spec.sidebar {
+            SidebarMode::Rail => SidebarMode::Expanded(self.settings.sidebar_width),
+            SidebarMode::Expanded(_) => SidebarMode::Rail,
+        };
+        self.relayout();
+    }
+
+    /// A key for the focused pane's program.
+    pub(super) fn terminal_key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) {
+        if let Some(view) = self.focused_view() {
+            view.key(event, out);
+        }
+    }
+
+    fn page(&mut self, direction: ScrollDirection, out: &mut Vec<Action>) {
+        if let Some(view) = self.focused_view() {
+            view.page(direction, out);
+        }
     }
 }
 

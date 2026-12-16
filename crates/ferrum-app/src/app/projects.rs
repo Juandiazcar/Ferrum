@@ -145,11 +145,7 @@ impl App {
             self.pending.opened_at_startup = true;
             return;
         }
-        if self.focused.take().is_some()
-            && let Some(window) = &mut self.window
-        {
-            window.view.clear_terminal();
-        }
+        self.focused = None;
         let shown = self.shown.filter(|project| self.state.has_project(*project));
         let Some(project) = shown.or_else(|| self.state.first_project()) else {
             // No project at startup: the empty state; a project made later opens by its own
@@ -174,11 +170,7 @@ impl App {
             self.focus(session);
             return;
         }
-        if self.focused.take().is_some()
-            && let Some(window) = &mut self.window
-        {
-            window.view.clear_terminal();
-        }
+        self.focused = None;
         self.open_project(project);
     }
 

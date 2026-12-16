@@ -240,6 +240,15 @@ pub enum Action {
     /// Wake the window after `Duration` (the sidebar tooltip's delay): call
     /// [`WindowView::timer`](crate::WindowView::timer) then. A newer request replaces it.
     StartTimer(Duration),
+    /// Attach a pane to its session at its grid size (the daemon answers with a `Snapshot`).
+    AttachSession {
+        /// The session.
+        session: SessionId,
+        /// The pane's grid size.
+        viewport: Viewport,
+    },
+    /// A pane of this session went away: stop sending its frames.
+    DetachSession(SessionId),
 }
 
 mod table;

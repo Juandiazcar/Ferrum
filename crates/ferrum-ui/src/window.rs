@@ -1,9 +1,9 @@
-//! One window's UI (`docs/09` §1): the layout, the titlebar, sidebar, terminal pane and status
+//! One window's UI (`docs/09` §1): the layout, the titlebar, sidebar, terminal panes and status
 //! bar, their events and their painting. `ferrum-app` feeds it [`UiEvent`]s, interprets the
 //! [`Action`]s it returns and gives it the window buffer to paint.
 //!
 //! Painting is damage-limited (`docs/02` §6): each chrome region repaints only when its look
-//! differs from what the buffer holds ([`RegionHistory`], by the buffer's age), and the
+//! differs from what the buffer holds ([`RegionHistory`], by the buffer's age), and each
 //! terminal pane repaints only changed rows; [`WindowView::paint`] returns the union of
 //! rectangles for `present_with_damage`.
 
@@ -11,6 +11,9 @@ mod events;
 mod focus;
 mod overlays;
 mod paint;
+mod pane_input;
+mod pane_paint;
+mod pane_state;
 mod settings;
 mod sidebar_events;
 
@@ -27,10 +30,12 @@ use crate::error::UiError;
 use crate::geometry::{Point, Scale};
 use crate::input::{KittyKeyboard, Modifiers};
 use crate::keymap::Keymap;
+use crate::layout::panes::{self as pane_geometry, Sizes};
 use crate::layout::{LayoutSpec, Platform, SidebarMode, TitlebarStyle, WindowLayout, WindowState};
 use crate::model::Model;
 use crate::overlay::Overlay;
-use crate::terminal::{BoldIsBright, Resolver, TerminalView, Update};
+use crate::panes::{CellLayout, Panes};
+use crate::terminal::{BoldIsBright, Resolver, TerminalView, WindowFocus};
 use crate::theme::Theme;
 use crate::tokens;
 use crate::widgets::RegionHistory;
@@ -54,7 +59,8 @@ enum PassThrough {
 /// Where a pressed button was pressed, so its motion and release go there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Capture {
-    Terminal,
+    /// The pane of this session.
+    Terminal(SessionId),
     Titlebar,
     Sidebar,
     /// Dragging the sidebar's edge.
@@ -71,7 +77,11 @@ pub struct WindowView {
     titlebar: Titlebar,
     sidebar: Sidebar,
     status: StatusBar,
-    terminal: TerminalView,
+    panes: Panes,
+    /// Whether the window has the keyboard focus (`FR-TERM-017`).
+    window_focus: WindowFocus,
+    /// What the panes were last laid out with (`pane_state.rs`).
+    pane_state: pane_state::PaneState,
     model: Model,
     keymap: Keymap,
     modifiers: Modifiers,
@@ -152,7 +162,9 @@ impl WindowView {
             titlebar: Titlebar::new(style.platform, button_height),
             sidebar: Sidebar::default(),
             status: StatusBar::default(),
-            terminal: TerminalView::new(resolver, kitty),
+            panes: Panes::new(resolver, kitty),
+            window_focus: WindowFocus::Focused,
+            pane_state: pane_state::PaneState::default(),
             model: Model::default(),
             keymap,
             modifiers: Modifiers::NONE,
@@ -186,12 +198,13 @@ impl WindowView {
     /// How often the cursor blinks while it does (`appearance.cursor_blink_ms`); `None` when it
     /// does not, so no timer runs (`NFR-PERF-06`: blink only when focused and enabled).
     pub fn cursor_blink(&self) -> Option<Duration> {
-        self.terminal.cursor_blinks().then_some(self.settings.cursor_blink)
+        let blinks = self.terminal().is_some_and(TerminalView::cursor_blinks);
+        blinks.then_some(self.settings.cursor_blink)
     }
 
-    /// The blink timer fired: flips the cursor; `true` when a frame is needed.
+    /// The blink timer fired: flips the focused pane's cursor; `true` when a frame is needed.
     pub fn blink(&mut self) -> bool {
-        self.terminal.blink()
+        self.focused_view().is_some_and(TerminalView::blink)
     }
 
     /// The terminal font size in logical pixels (13 pt = 13 px, Q-36).
@@ -221,9 +234,19 @@ impl WindowView {
         &self.model
     }
 
-    /// Replaces the model; `true` when it changed (repaint).
+    /// Replaces the model; `true` when it changed (repaint). A new layout or focused session
+    /// changes the panes: the ones that went are detached and the new ones attached by the next
+    /// [`prepare`](Self::prepare).
     pub fn set_model(&mut self, model: Model) -> bool {
         let changed = self.model != model;
+        if (&model.layout, model.focused) != (&self.model.layout, self.model.focused) {
+            self.panes.show(model.layout.as_ref(), model.focused);
+            // The keyboard went to another pane (Ctrl+Tab, Go to session, a sidebar click): a
+            // zoom on another pane ends, so the focused pane is the one shown (`docs/09` §1).
+            if self.panes.zoomed().is_some_and(|zoomed| Some(zoomed) != model.focused) {
+                self.panes.end_zoom();
+            }
+        }
         self.model = model;
         if changed {
             self.layout_overlay();
@@ -231,16 +254,30 @@ impl WindowView {
         changed
     }
 
-    /// The terminal view (session attached, grid size).
-    pub fn terminal(&self) -> &TerminalView {
-        &self.terminal
+    /// The focused pane's terminal view (session attached, grid size), if a pane is focused.
+    pub fn terminal(&self) -> Option<&TerminalView> {
+        self.panes.view(self.model.focused?)
+    }
+
+    /// The terminal view of `session`'s pane, if one shows it.
+    pub fn pane_view(&self, session: SessionId) -> Option<&TerminalView> {
+        self.panes.view(session)
+    }
+
+    fn focused_view(&mut self) -> Option<&mut TerminalView> {
+        self.panes.view_mut(self.model.focused?)
+    }
+
+    /// Where the input method should place its window: the focused pane's cursor cell.
+    pub fn ime_area(&self) -> Option<Rect> {
+        self.terminal()?.ime_area()
     }
 
     /// Sets the protocol minor version negotiated with the daemon (its `Welcome`): below
     /// [`ferrum_proto::HISTORY_WINDOW_MINOR`] the history does not scroll (see
     /// [`TerminalView::set_protocol_minor`]).
     pub fn set_protocol_minor(&mut self, minor: u16) {
-        self.terminal.set_protocol_minor(minor);
+        self.panes.set_protocol_minor(minor);
         self.protocol = if minor >= ferrum_proto::PROJECTS_MINOR {
             crate::overlay::Protocol::Projects
         } else {
@@ -248,22 +285,23 @@ impl WindowView {
         };
     }
 
-    /// Detaches the terminal view from its session.
-    pub fn clear_terminal(&mut self) {
-        self.terminal.clear();
-    }
-
-    /// Applies a daemon message to the terminal pane.
+    /// Applies a daemon message to the pane of its session; `true` when a frame is needed.
+    /// A pane that must be attached again, or a history to ask for again, pushes its action.
     ///
     /// # Errors
     /// [`ProtoError`] for a malformed row.
-    pub fn apply(&mut self, message: &DaemonMessage) -> Result<Update, ProtoError> {
-        self.terminal.apply(message)
+    pub fn apply(
+        &mut self,
+        message: &DaemonMessage,
+        out: &mut Vec<Action>,
+    ) -> Result<bool, ProtoError> {
+        self.panes.apply(message, out)
     }
 
-    /// Recomputes the metrics and the layout for the glyphs' fonts; pushes the session resize
-    /// the new grid needs. Call after a resize, a scale change or a font change, and before
-    /// painting.
+    /// Recomputes the metrics and the panes' layout for the glyphs' fonts; pushes the session
+    /// resizes the new grids need, the attachments of new panes, the detachments of panes that
+    /// went and the focus reports. Call after a resize, a scale change, a font change or a new
+    /// model, and before painting.
     ///
     /// # Errors
     /// [`UiError::Font`] when the fonts cannot draw at the size.
@@ -284,14 +322,38 @@ impl WindowView {
                 metrics
             }
         };
+        let cell = self.cell_layout(metrics);
+        let sizes = self.pane_sizes(cell);
+        self.pane_state.laid_out = Some((sizes, cell));
+        if self.panes.lay_out(self.layout.terminal, sizes, cell, out) {
+            self.layers.repaint_all = true; // panes moved: every row is somewhere else
+        }
+        self.panes.sync_focus(self.model.focused, self.window_focus, out);
+        Ok(())
+    }
+
+    /// How a grid sits in a pane at the current scale.
+    fn cell_layout(&self, metrics: CellMetrics) -> CellLayout {
         let scale = self.spec.scale;
         let padding = (scale.px(self.settings.padding.0), scale.px(self.settings.padding.1));
         let border = scale.line(u32::from(self.settings.chrome.focus_border.get()));
-        let pane = crate::geometry::inset(self.layout.terminal, border, border);
-        if let Some(resize) = self.terminal.set_layout(pane, metrics, padding) {
-            out.push(resize);
+        CellLayout { metrics, padding, border }
+    }
+
+    /// The divider line and the smallest pane (`docs/09` §4: 10 × 3 cells) in physical pixels.
+    fn pane_sizes(&self, cell: CellLayout) -> Sizes {
+        let frame = |cells: u32, cell_px: u32, pad: u32| {
+            let edges = pad.saturating_add(cell.border).saturating_mul(2);
+            cells.saturating_mul(cell_px).saturating_add(edges)
+        };
+        let metrics = cell.metrics;
+        Sizes {
+            line: self.spec.scale.line(pane_geometry::DIVIDER_LINE),
+            least: (
+                frame(pane_geometry::MIN_PANE_COLS, metrics.width, cell.padding.0),
+                frame(pane_geometry::MIN_PANE_ROWS, metrics.height, cell.padding.1),
+            ),
         }
-        Ok(())
     }
 
     fn relayout(&mut self) {
@@ -303,6 +365,8 @@ impl WindowView {
 
 #[cfg(test)]
 mod keyboard_tests;
+#[cfg(test)]
+mod pane_zoom_tests;
 #[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]

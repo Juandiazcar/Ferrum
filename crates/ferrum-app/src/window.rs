@@ -153,7 +153,7 @@ impl AppWindow {
                 tracing::warn!(%error, "the frame could not be presented");
             }
         }
-        if let Some(area) = self.view.terminal().ime_area() {
+        if let Some(area) = self.view.ime_area() {
             let position = PhysicalPosition::new(area.x, area.y);
             self.window.set_ime_cursor_area(position, PhysicalSize::new(area.width, area.height));
         }

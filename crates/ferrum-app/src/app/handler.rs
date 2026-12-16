@@ -151,10 +151,6 @@ impl App {
                 event_loop.exit();
             }
         }
-        if let Some(session) = self.focused {
-            let viewport = self.window.as_ref().and_then(|w| w.view.terminal().grid_size());
-            self.attach(session, viewport);
-        }
         self.refresh_model();
     }
 
@@ -181,10 +177,7 @@ impl App {
         if self.extras.refused.is_none() {
             self.daemon_pid = None; // a refusing daemon's pid stays, for its restart
         }
-        if let Some(window) = &mut self.window {
-            window.view.clear_terminal();
-        }
-        self.refresh_model();
+        self.refresh_model(); // no session focused: the panes go
     }
 
     /// Follows what happened to the window: closing, visibility (the meter), focus (the branch

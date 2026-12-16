@@ -3,6 +3,8 @@
 //! hit areas of a client-drawn window (`docs/09` §1.1). Pure: rectangles in, rectangles out, so it is tested
 //! without a window (`docs/08` §2, UI logic).
 
+pub mod panes;
+
 use ferrum_render::Rect;
 
 use crate::geometry::{Point, Scale, split_bottom, split_left, split_top};

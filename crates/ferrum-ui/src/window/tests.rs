@@ -34,8 +34,8 @@ fn window(platform: Platform) -> (WindowView, Glyphs) {
     let mut out = Vec::new();
     view.handle(&UiEvent::Resized { size: SIZE, scale_factor: 1.0 }, &mut out);
     let glyphs = glyphs();
-    view.prepare(&glyphs, &mut out).unwrap();
     view.set_model(model());
+    view.prepare(&glyphs, &mut out).unwrap();
     (view, glyphs)
 }
 
@@ -68,6 +68,7 @@ fn model() -> Model {
         }],
         shown: Some(id),
         focused: Some(SessionId(1)),
+        layout: None,
         status: StatusLine {
             project: "Helpdesk".into(),
             branch: Some("main".into()),
@@ -107,8 +108,8 @@ fn click(x: u32, y: u32, at: Instant) -> Click {
 }
 
 fn attach(view: &mut WindowView, glyphs: &Glyphs, modes: Modes) -> Viewport {
-    let viewport = view.terminal().grid_size().unwrap();
-    view.apply(&snapshot(SessionId(1), viewport, modes)).unwrap();
+    let viewport = view.terminal().unwrap().grid_size().unwrap();
+    view.apply(&snapshot(SessionId(1), viewport, modes), &mut Vec::new()).unwrap();
     let mut out = Vec::new();
     view.prepare(glyphs, &mut out).unwrap();
     assert!(out.is_empty(), "the snapshot has the pane's size");
@@ -118,7 +119,7 @@ fn attach(view: &mut WindowView, glyphs: &Glyphs, modes: Modes) -> Viewport {
 #[test]
 fn the_reference_window_holds_a_200_column_grid() {
     let (view, _) = window(Platform::Other);
-    let viewport = view.terminal().grid_size().unwrap();
+    let viewport = view.terminal().unwrap().grid_size().unwrap();
     // 1192 px wide terminal area minus 2 x 8 px padding, 13 px JetBrains Mono cells of 8 px.
     assert!((140..=150).contains(&viewport.cols), "{viewport:?}");
     assert!(viewport.rows >= 45, "{viewport:?}");
@@ -258,7 +259,7 @@ fn ime_preedit_and_commit_reach_the_terminal() {
     out.clear();
     view.handle(&UiEvent::Commit("日本"), &mut out);
     assert_eq!(out[0], Action::Input { session: SessionId(1), bytes: "日本".as_bytes().to_vec() });
-    assert!(view.terminal().ime_area().is_some());
+    assert!(view.ime_area().is_some());
 }
 
 #[test]
@@ -323,8 +324,8 @@ fn window_with_focus_chord() -> (WindowView, Glyphs, KeyEvent<'static>) {
         WindowView::new(style, &Settings::default(), Theme::ferrum_dark().unwrap(), keymap);
     let (mut out, glyphs) = (Vec::new(), glyphs());
     view.handle(&UiEvent::Resized { size: SIZE, scale_factor: 1.0 }, &mut out);
-    view.prepare(&glyphs, &mut out).unwrap();
     view.set_model(model());
+    view.prepare(&glyphs, &mut out).unwrap();
     let ctrl_shift = Modifiers::CTRL.with(Modifiers::SHIFT);
     (view, glyphs, KeyEvent::press(Key::Named(NamedKey::F(6)), ctrl_shift))
 }

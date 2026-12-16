@@ -295,6 +295,7 @@ impl ClientState {
             projects,
             shown,
             focused,
+            layout: None,
             status: StatusLine {
                 project: project.map(|p| p.name.clone()).unwrap_or_default(),
                 branch,

@@ -1,0 +1,273 @@
+//! The terminal area's panes (`FR-UI-004`, `docs/09` §4): one [`TerminalView`] per session of
+//! the shown layout, laid out by [`geometry`], each attached to its session once its grid size
+//! is known and detached when it leaves the layout. Daemon messages go to the pane of their
+//! session; the keyboard goes to the focused pane.
+
+use std::hash::{Hash, Hasher as _};
+
+use ferrum_project::{Layout, SessionKey};
+use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
+use ferrum_render::font::CellMetrics;
+use ferrum_render::{Glyphs, Rect, Target};
+
+use crate::action::Action;
+use crate::geometry::inset;
+use crate::input::KittyKeyboard;
+use crate::layout::panes::{Geometry, Sizes};
+use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
+
+/// How a pane's grid sits in its frame: cell metrics, padding and the focus border (physical).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct CellLayout {
+    pub(crate) metrics: CellMetrics,
+    pub(crate) padding: (u32, u32),
+    pub(crate) border: u32,
+}
+
+/// One pane.
+#[derive(Debug)]
+pub(crate) struct Pane {
+    pub(crate) session: SessionId,
+    pub(crate) view: TerminalView,
+    /// `Attach` went out for it.
+    attached: bool,
+    /// The focus its program was last told about.
+    focus: WindowFocus,
+    /// It has a frame (not hidden by a zoomed pane).
+    shown: bool,
+}
+
+/// The panes of the shown layout.
+#[derive(Debug)]
+pub(crate) struct Panes {
+    list: Vec<Pane>,
+    /// The layout shown; `None`: no pane.
+    tree: Option<Layout>,
+    pub(crate) geometry: Geometry,
+    /// The pane that fills the area, if one is zoomed (`docs/09` §4).
+    zoomed: Option<SessionId>,
+    resolver: Resolver,
+    kitty: KittyKeyboard,
+    minor: Option<u16>,
+    /// Sessions whose pane went away while attached: `Detach` goes out with the next layout.
+    detached: Vec<SessionId>,
+    /// A hash of the frames and dividers last laid out (a change repaints them).
+    look: u64,
+}
+
+impl Panes {
+    /// No panes; new ones get `resolver`'s colors and `kitty`.
+    pub(crate) fn new(resolver: Resolver, kitty: KittyKeyboard) -> Self {
+        Self {
+            list: Vec::new(),
+            tree: None,
+            geometry: Geometry::default(),
+            zoomed: None,
+            resolver,
+            kitty,
+            minor: None,
+            detached: Vec::new(),
+            look: 0,
+        }
+    }
+
+    /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).
+    pub(crate) fn set_protocol_minor(&mut self, minor: u16) {
+        self.minor = Some(minor);
+        self.list.iter_mut().for_each(|pane| pane.view.set_protocol_minor(minor));
+    }
+
+    /// Shows `tree`, or with none the one pane of `focused`: panes of sessions it does not show
+    /// go (detached with the next layout), new ones come. A zoom ends when its pane goes or the
+    /// set of panes changes.
+    pub(crate) fn show(&mut self, tree: Option<&Layout>, focused: Option<SessionId>) {
+        let pane = focused.map(|id| Layout::Pane { session: SessionKey(id.0) });
+        let tree = tree.or(pane.as_ref());
+        if tree == self.tree.as_ref() {
+            return;
+        }
+        let sessions: Vec<SessionId> =
+            tree.map(|t| t.sessions().iter().map(|k| SessionId(k.0)).collect()).unwrap_or_default();
+        let detached = &mut self.detached;
+        let before = self.list.len();
+        self.list.retain(|pane| {
+            let keep = sessions.contains(&pane.session);
+            if !keep && pane.attached {
+                detached.push(pane.session);
+            }
+            keep
+        });
+        let mut changed = self.list.len() != before;
+        for &session in &sessions {
+            if self.list.iter().all(|pane| pane.session != session) {
+                self.list.push(self.pane(session));
+                changed = true;
+            }
+        }
+        if changed || self.zoomed.is_some_and(|z| !sessions.contains(&z)) {
+            self.zoomed = None;
+        }
+        self.tree = tree.cloned();
+    }
+
+    fn pane(&self, session: SessionId) -> Pane {
+        let mut view = TerminalView::new(self.resolver.clone(), self.kitty);
+        let _no_report = view.set_focus(WindowFocus::Unfocused); // nothing attached yet
+        if let Some(minor) = self.minor {
+            view.set_protocol_minor(minor);
+        }
+        Pane { session, view, attached: false, focus: WindowFocus::Unfocused, shown: false }
+    }
+
+    /// The zoomed pane, if any.
+    pub(crate) fn zoomed(&self) -> Option<SessionId> {
+        self.zoomed
+    }
+
+    /// Zooms the pane of `session`, or ends the zoom (`docs/09` §4: "Zoom pane (toggle)").
+    pub(crate) fn toggle_zoom(&mut self, session: SessionId) {
+        let shows = self.tree.as_ref().is_some_and(|t| t.contains(SessionKey(session.0)));
+        self.zoomed = if self.zoomed.is_some() || !shows { None } else { Some(session) };
+    }
+
+    /// Ends a zoom.
+    pub(crate) fn end_zoom(&mut self) {
+        self.zoomed = None;
+    }
+
+    /// Lays the panes out over `area`; sizes the grids (session resizes), attaches the panes
+    /// that can be and detaches the ones that went or that a zoom hides. `true` when frames or dividers moved.
+    pub(crate) fn lay_out(
+        &mut self,
+        area: Rect,
+        sizes: Sizes,
+        cell: CellLayout,
+        out: &mut Vec<Action>,
+    ) -> bool {
+        if let Some(tree) = &self.tree {
+            self.geometry.lay_out(tree, area, sizes, self.zoomed);
+        } else {
+            self.geometry.frames.clear();
+            self.geometry.dividers.clear();
+        }
+        self.list.iter_mut().for_each(|pane| pane.shown = false);
+        for frame in &self.geometry.frames {
+            let Some(pane) = self.list.iter_mut().find(|p| p.session == frame.session) else {
+                continue;
+            };
+            pane.shown = true;
+            let rect = inset(frame.rect, cell.border, cell.border);
+            out.extend(pane.view.set_layout(rect, cell.metrics, cell.padding));
+            if !pane.attached
+                && let Some(viewport) = pane.view.grid_size()
+            {
+                pane.attached = true;
+                out.push(Action::AttachSession { session: pane.session, viewport });
+            }
+        }
+        self.detach_hidden(out);
+        out.extend(self.detached.drain(..).map(Action::DetachSession));
+        let look = hash_of((&self.geometry.frames, &self.geometry.dividers));
+        std::mem::replace(&mut self.look, look) != look
+    }
+
+    /// Panes a zoom hides are detached and drop their rows (`docs/03` §3 rule 2: "Hidden
+    /// sessions cost the UI nothing"); the next layout that shows them attaches them again.
+    fn detach_hidden(&mut self, out: &mut Vec<Action>) {
+        for pane in self.list.iter_mut().filter(|pane| !pane.shown && pane.attached) {
+            pane.attached = false;
+            pane.view.clear();
+            out.push(Action::DetachSession(pane.session));
+        }
+    }
+
+    /// Tells each pane's program whether it has the focus: the pane of `focused` while the
+    /// window has it (`FR-TERM-017`: the others show a hollow cursor and get focus-out).
+    pub(crate) fn sync_focus(
+        &mut self,
+        focused: Option<SessionId>,
+        window: WindowFocus,
+        out: &mut Vec<Action>,
+    ) {
+        for pane in &mut self.list {
+            let focus = if Some(pane.session) == focused { window } else { WindowFocus::Unfocused };
+            if pane.focus != focus {
+                pane.focus = focus;
+                out.extend(pane.view.set_focus(focus));
+            }
+        }
+    }
+
+    /// The view of `session`'s pane.
+    pub(crate) fn view(&self, session: SessionId) -> Option<&TerminalView> {
+        self.list.iter().find(|pane| pane.session == session).map(|pane| &pane.view)
+    }
+
+    /// The view of `session`'s pane, to change.
+    pub(crate) fn view_mut(&mut self, session: SessionId) -> Option<&mut TerminalView> {
+        self.list.iter_mut().find(|pane| pane.session == session).map(|pane| &mut pane.view)
+    }
+
+    /// Applies a daemon message to its session's pane: `true` when a frame is needed. A pane
+    /// whose cache went stale is attached again with the next layout; a history that moved is
+    /// asked for again (`Action::Scroll`).
+    ///
+    /// # Errors
+    /// [`ProtoError`] for a malformed row.
+    pub(crate) fn apply(
+        &mut self,
+        message: &DaemonMessage,
+        out: &mut Vec<Action>,
+    ) -> Result<bool, ProtoError> {
+        let Some(session) = session_of(message) else { return Ok(false) };
+        let Some(pane) = self.list.iter_mut().find(|pane| pane.session == session) else {
+            return Ok(false);
+        };
+        Ok(match pane.view.apply(message)? {
+            Update::Redraw => true,
+            Update::None => false,
+            Update::Reattach => {
+                pane.attached = false;
+                out.push(Action::Redraw);
+                false
+            }
+            Update::Rescroll(offset) => {
+                out.push(Action::Scroll { session, offset });
+                false
+            }
+        })
+    }
+
+    /// Paints the shown panes; their damage goes to `damage`.
+    pub(crate) fn paint(
+        &mut self,
+        glyphs: &mut Glyphs,
+        target: &mut Target<'_>,
+        buffer_age: u8,
+        damage: &mut Vec<Rect>,
+    ) {
+        for pane in self.list.iter_mut().filter(|pane| pane.shown) {
+            damage.extend_from_slice(pane.view.paint(glyphs, target, buffer_age));
+        }
+    }
+}
+
+/// The session a message is about, for the messages a pane takes.
+fn session_of(message: &DaemonMessage) -> Option<SessionId> {
+    match message {
+        DaemonMessage::Snapshot(snapshot) => Some(snapshot.session_id),
+        DaemonMessage::Damage(damage) => Some(damage.session_id),
+        DaemonMessage::Rows { session_id, .. }
+        | DaemonMessage::HistoryWindow { session_id, .. } => Some(*session_id),
+        _ => None,
+    }
+}
+
+fn hash_of(value: impl Hash) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[cfg(test)]
+mod tests;

@@ -32,6 +32,10 @@ impl App {
                     self.send(&ClientMessage::Resize { session_id: session, viewport });
                 }
                 Action::FocusSession(session) => self.focus(session),
+                Action::AttachSession { session, viewport } => self.attach(session, viewport),
+                Action::DetachSession(session_id) => {
+                    self.send(&ClientMessage::Detach { session_id });
+                }
                 Action::Command(command) => self.command(command),
                 Action::SidebarResized(width) => {
                     let state = self.window_state;

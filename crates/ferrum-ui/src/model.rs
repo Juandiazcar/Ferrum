@@ -1,6 +1,7 @@
 //! What the window shows besides the terminal: the project, its sessions and the status line,
 //! as plain values `ferrum-app` builds from the daemon's events (`docs/02` §4).
 
+use ferrum_project::Layout;
 use ferrum_proto::{ProjectId, SessionId};
 use ferrum_render::Rgb;
 
@@ -99,6 +100,9 @@ pub struct Model {
     pub shown: Option<ProjectId>,
     /// The session in the focused pane.
     pub focused: Option<SessionId>,
+    /// The shown project's layout (`FR-PROJ-005`; its keys are session ids); `None`: the
+    /// focused session alone fills the terminal area.
+    pub layout: Option<Layout>,
     /// The status line.
     pub status: StatusLine,
     /// Whether the daemon is connected (`docs/09` §12: "Reconnecting…" otherwise).

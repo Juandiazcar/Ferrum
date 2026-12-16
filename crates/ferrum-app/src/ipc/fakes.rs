@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
-use ferrum_platform::ipc::{Readout, Watch};
+use ferrum_platform::ipc::{Readout, Until, Waker, Watch, wait};
 use ferrum_proto::{DaemonMessage, encode_frame};
 
 use super::wire::Greeting;
@@ -27,13 +27,23 @@ pub(crate) struct Fake {
     written: Vec<u8>,
 }
 
-/// A connection whose bytes the test queues; reads block until bytes arrive, it closes or it is
-/// woken. It counts its reads and keeps what is written.
-#[derive(Debug, Default)]
+/// A connection whose bytes the test queues; reads block until bytes arrive, it closes, it is
+/// woken or something else ends the wait. It counts its reads and keeps what is written.
+#[derive(Debug)]
 pub(crate) struct FakeWire {
     state: Mutex<Fake>,
-    ready: Condvar,
+    /// Something was written.
+    written: Condvar,
+    /// Ends the reader's wait, to look at `state` again.
+    changed: Waker,
     pub(crate) reads: AtomicUsize,
+}
+
+impl Default for FakeWire {
+    fn default() -> Self {
+        let (state, written, reads) = Default::default();
+        Self { state, written, changed: Waker::new().unwrap(), reads }
+    }
 }
 
 impl FakeWire {
@@ -41,19 +51,19 @@ impl FakeWire {
         let mut frame = Vec::new();
         encode_frame(message, &mut frame).unwrap();
         self.state.lock().unwrap().bytes.extend(frame);
-        self.ready.notify_all();
+        self.changed.wake().unwrap();
     }
 
     pub(crate) fn close(&self) {
         self.state.lock().unwrap().closed = true;
-        self.ready.notify_all();
+        self.changed.wake().unwrap();
     }
 
     /// Waits until what was written ends with `tail`; returns everything written.
     pub(crate) fn written_until(&self, tail: &[u8]) -> Vec<u8> {
         let state = self.state.lock().unwrap();
         let (state, timeout) = self
-            .ready
+            .written
             .wait_timeout_while(state, DEADLINE, |state| !state.written.ends_with(tail))
             .unwrap();
         assert!(!timeout.timed_out(), "the frame was never written");
@@ -62,11 +72,15 @@ impl FakeWire {
 }
 
 impl Wire for FakeWire {
-    fn read(&self, buffer: &mut [u8], _watch: Option<Watch<'_>>) -> io::Result<Readout> {
+    fn read(&self, buffer: &mut [u8], until: Until<'_>) -> io::Result<Readout> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let mut state = self.state.lock().unwrap();
         while state.bytes.is_empty() && !state.closed && !state.woken {
-            state = self.ready.wait(state).unwrap();
+            drop(state);
+            if wait(&self.changed, until)? == Readout::Watched {
+                return Ok(Readout::Watched);
+            }
+            state = self.state.lock().unwrap();
         }
         if std::mem::take(&mut state.woken) {
             return Ok(Readout::Woken);
@@ -80,14 +94,13 @@ impl Wire for FakeWire {
 
     fn write_all(&self, frame: &[u8]) -> io::Result<()> {
         self.state.lock().unwrap().written.extend_from_slice(frame);
-        self.ready.notify_all();
+        self.written.notify_all();
         Ok(())
     }
 
     fn wake(&self) -> io::Result<()> {
         self.state.lock().unwrap().woken = true;
-        self.ready.notify_all();
-        Ok(())
+        self.changed.wake()
     }
 
     fn daemon_pid(&self) -> u32 {

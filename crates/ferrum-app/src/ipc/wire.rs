@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::process::Child;
 use std::sync::Arc;
 
-use ferrum_platform::ipc::{self, Endpoint, Readout, Waker, Watch};
+use ferrum_platform::ipc::{self, Endpoint, Readout, Until, Waker};
 use ferrum_proto::{DaemonMessage, NONCE_LEN, decode_message, split_frame};
 use interprocess::local_socket::Stream;
 
@@ -19,12 +19,12 @@ const KEEP_BUFFER: usize = 256 * 1_024;
 
 /// A connected daemon, read and written by the IPC thread only; other threads only wake it.
 pub(crate) trait Wire: Send + Sync + std::fmt::Debug {
-    /// Blocks until bytes arrive (0 at the end), [`wake`](Self::wake) is called or `watch` is
-    /// ready; a wake while no read is in progress ends the next read.
+    /// Blocks until bytes arrive (0 at the end), [`wake`](Self::wake) is called or `until` ends
+    /// the wait; a wake while no read is in progress ends the next read.
     ///
     /// # Errors
     /// The I/O error.
-    fn read(&self, buffer: &mut [u8], watch: Option<Watch<'_>>) -> io::Result<Readout>;
+    fn read(&self, buffer: &mut [u8], until: Until<'_>) -> io::Result<Readout>;
 
     /// Writes all of `frame`.
     ///
@@ -101,21 +101,21 @@ struct Socket {
 
 impl Wire for Socket {
     #[cfg(unix)]
-    fn read(&self, buffer: &mut [u8], watch: Option<Watch<'_>>) -> io::Result<Readout> {
+    fn read(&self, buffer: &mut [u8], until: Until<'_>) -> io::Result<Readout> {
         use std::os::fd::AsFd as _;
         match &self.stream {
             Stream::UdSocket(socket) => {
-                ipc::read_or_wake(socket.as_fd(), (&self.waker, watch), buffer)
+                ipc::read_or_wake(socket.as_fd(), (&self.waker, until), buffer)
             }
         }
     }
 
     #[cfg(windows)]
-    fn read(&self, buffer: &mut [u8], watch: Option<Watch<'_>>) -> io::Result<Readout> {
+    fn read(&self, buffer: &mut [u8], until: Until<'_>) -> io::Result<Readout> {
         use std::os::windows::io::AsHandle as _;
         match &self.stream {
             Stream::NamedPipe(pipe) => {
-                ipc::read_or_wake(pipe.as_handle(), (&self.waker, watch), buffer)
+                ipc::read_or_wake(pipe.as_handle(), (&self.waker, until), buffer)
             }
         }
     }
@@ -164,15 +164,6 @@ fn server_pid(stream: &Stream) -> io::Result<u32> {
     }
 }
 
-/// What a read gave.
-#[derive(Debug)]
-pub(crate) enum Frames {
-    /// The whole messages that arrived (none when the read was woken).
-    Messages(Vec<DaemonMessage>),
-    /// The watched helper is ready.
-    Watched,
-}
-
 /// Bytes read and not yet a whole frame.
 #[derive(Debug, Default)]
 pub(crate) struct FrameReader {
@@ -182,15 +173,18 @@ pub(crate) struct FrameReader {
 
 impl FrameReader {
     /// Reads once and returns the whole messages that arrived (a message that does not decode is
-    /// logged and skipped); none when the read was woken.
+    /// logged and skipped); none when the read was woken or `until` ended it.
     ///
     /// # Errors
     /// The end of the connection (`UnexpectedEof`), a read error, or a malformed frame.
-    pub(crate) fn read(&mut self, wire: &dyn Wire, watch: Option<Watch<'_>>) -> io::Result<Frames> {
+    pub(crate) fn read(
+        &mut self,
+        wire: &dyn Wire,
+        until: Until<'_>,
+    ) -> io::Result<Vec<DaemonMessage>> {
         self.chunk.resize(READ_CHUNK, 0);
-        let read = match wire.read(&mut self.chunk, watch)? {
-            Readout::Woken => return Ok(Frames::Messages(Vec::new())),
-            Readout::Watched => return Ok(Frames::Watched),
+        let read = match wire.read(&mut self.chunk, until)? {
+            Readout::Woken | Readout::Watched => return Ok(Vec::new()),
             Readout::Bytes(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
             Readout::Bytes(read) => read,
         };
@@ -201,7 +195,7 @@ impl FrameReader {
         if self.buffer.is_empty() && self.buffer.capacity() > KEEP_BUFFER {
             self.buffer.shrink_to(KEEP_BUFFER);
         }
-        Ok(Frames::Messages(messages))
+        Ok(messages)
     }
 
     /// Decodes the whole frames at the start of the buffer; returns the bytes they took.

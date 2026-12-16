@@ -15,7 +15,7 @@ use ferrum_proto::HISTORY_WINDOW_MINOR;
 
 const SESSION: SessionId = SessionId(3);
 
-fn view(modes: Modes) -> (TerminalView, Glyphs) {
+pub(super) fn view(modes: Modes) -> (TerminalView, Glyphs) {
     let resolver = Resolver::new(Theme::ferrum_dark().unwrap().terminal, BoldIsBright::Off);
     let mut view = TerminalView::new(resolver, KittyKeyboard::Enabled);
     let fonts = Fonts::new(Family::Embedded, None).unwrap();

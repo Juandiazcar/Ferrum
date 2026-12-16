@@ -66,6 +66,8 @@ pub struct TerminalView {
     scratch: Vec<u8>,
     /// Whether a blinking cursor is in its shown or hidden half.
     blink: BlinkPhase,
+    /// The selection shown and the mouse gesture making one.
+    select: select::Selecting,
     /// The link under the pointer and its view row, and the cell it was looked for at.
     hovered: Option<(u16, Found)>,
     hover_cell: Option<(u16, u16)>,
@@ -97,6 +99,7 @@ impl TerminalView {
             kitty,
             scratch: Vec::new(),
             blink: BlinkPhase::Shown,
+            select: select::Selecting::default(),
             hovered: None,
             hover_cell: None,
             hover_target: String::new(),
@@ -157,6 +160,7 @@ impl TerminalView {
     pub fn clear(&mut self) {
         self.cache = None;
         self.painter = Painter::new();
+        self.select = select::Selecting::default();
     }
 
     /// Applies a daemon message for this view's session (or a snapshot that attaches it).
@@ -174,6 +178,7 @@ impl TerminalView {
                     cache.apply_snapshot(snapshot, &mut self.resolver)?
                 }
                 _ => {
+                    self.select = select::Selecting::default(); // another session's selection
                     let cache = ViewportCache::from_snapshot(snapshot, &mut self.resolver)?;
                     let partial = cache.is_partial();
                     self.cache = Some(cache);
@@ -201,6 +206,12 @@ impl TerminalView {
                     }
                     _ => return Ok(Update::None),
                 }
+            }
+            DaemonMessage::Selection { session_id, span }
+                if self.session() == Some(*session_id) =>
+            {
+                self.select.span = *span;
+                return Ok(Update::Redraw);
             }
             _ => return Ok(Update::None),
         };
@@ -334,7 +345,7 @@ impl TerminalView {
             self.painter = Painter::new();
             return std::slice::from_ref(&self.pane);
         };
-        let overlay = Overlay { cursor: self.cursor(cache), selection: None };
+        let overlay = Overlay { cursor: self.cursor(cache), selection: self.painted_selection() };
         let underlined = self.underlined();
         let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
         let rows = LinkRows::new(&rows, underlined, &mut self.link_row);
@@ -363,7 +374,11 @@ impl CellRect for Grid {
 mod cursor;
 mod hover;
 mod scroll;
+mod select;
 
 pub use hover::LinkModifier;
+pub use select::Edge;
+#[cfg(test)]
+mod select_tests;
 #[cfg(test)]
 mod tests;

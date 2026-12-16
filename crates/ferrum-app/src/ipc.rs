@@ -22,6 +22,7 @@
 //! ([`Ipc::reconnect`], `docs/02` §4); a refused nonce is read again and retried with backoff.
 
 mod chores;
+mod desk;
 mod pacing;
 mod wire;
 mod worker;
@@ -38,6 +39,7 @@ use ferrum_proto::MAX_FRAME_LEN;
 use crate::app::UserEvent;
 use crate::script::Chore;
 pub(crate) use chores::{HelperPicker, PICK_FOLDER_OPTION, Picker};
+pub(crate) use desk::{DeskChore, MAX_DESK_CHORES, Pasted};
 pub(crate) use wire::{Connector, DaemonConnector, Wire};
 use worker::Worker;
 
@@ -53,6 +55,11 @@ const OUTBOX_MAX: usize = MAX_FRAME_LEN;
 const KEEP_OUTBOX: usize = 64 * 1_024;
 
 /// Where the IPC thread's events go: the event loop (its proxy), or a test.
+/// What the IPC thread serves besides the daemon: the connector, the folder picker and the
+/// clipboard (`ferrum_platform::clipboard`, WP-11).
+pub(crate) type Services =
+    (Box<dyn Connector>, Box<dyn Picker>, Box<dyn ferrum_platform::clipboard::Clipboard>);
+
 pub(crate) trait Events: Send + 'static {
     /// Delivers `event`; `false` when the receiver is gone (the UI is exiting).
     fn send(&self, event: UserEvent) -> bool;
@@ -109,6 +116,7 @@ struct Requests {
     branches: Mutex<Vec<PathBuf>>,
     /// Folder pickers to start, by token.
     pick: Mutex<Vec<u64>>,
+    desk: Mutex<VecDeque<DeskChore>>,
     outbox: Mutex<Outbox>,
     /// The current connection, whose read a wake ends.
     wire: Mutex<Option<Arc<dyn Wire>>>,
@@ -130,17 +138,18 @@ impl Ipc {
     /// # Errors
     /// The OS error of spawning the thread.
     pub(crate) fn start(
-        (connector, picker): (Box<dyn Connector>, Box<dyn Picker>),
+        (connector, picker, clipboard): Services,
         meter: MeterSetting,
         events: impl Events,
     ) -> io::Result<Self> {
         let requests = Arc::new(Requests::default());
         requests.visible.store(true, Ordering::Release);
         let shared = Arc::clone(&requests);
-        let thread = std::thread::Builder::new()
-            .name("ipc".into())
-            .stack_size(IPC_STACK)
-            .spawn(move || Worker::new((connector, picker), meter, shared, events).run())?;
+        let thread = std::thread::Builder::new().name("ipc".into()).stack_size(IPC_STACK).spawn(
+            move || {
+                Worker::new((connector, picker, clipboard), meter, shared, events).run();
+            },
+        )?;
         Ok(Self { requests, thread: Some(thread) })
     }
 
@@ -186,6 +195,19 @@ impl Ipc {
     }
 
     /// Connects again after a refusal (the user restarted the daemon).
+    /// Queues a clipboard, clip or launch chore (WP-11), at most [`MAX_DESK_CHORES`].
+    pub(crate) fn desk(&self, chore: DeskChore) {
+        {
+            let mut queue = lock(&self.requests.desk);
+            if queue.len() >= MAX_DESK_CHORES {
+                tracing::warn!("the IPC thread is behind; a clipboard or link request is dropped");
+                return;
+            }
+            queue.push_back(chore);
+        }
+        self.wake();
+    }
+
     pub(crate) fn reconnect(&self) {
         self.requests.reconnect.store(true, Ordering::Release);
         self.wake();

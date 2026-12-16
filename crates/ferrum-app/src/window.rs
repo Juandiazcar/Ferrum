@@ -387,7 +387,14 @@ fn cursor(icon: CursorIcon) -> WinitCursor {
 /// (`ferrum_platform::pointer`, `docs/14` Q-46) and the window's inner origin taken off. `None`
 /// where the platform does not tell (Linux) or the pointer is outside the window.
 fn drop_point(window: &Window) -> Option<Point> {
-    use ferrum_platform::pointer::{PointerUnit, pointer_position};
+    use ferrum_platform::pointer::{PointerUnit, pointer_in_window, pointer_position};
+    use winit::raw_window_handle::{HasDisplayHandle as _, HasWindowHandle as _};
+    // X11: the X server tells where the pointer is in the window (`docs/14` Q-46 option A).
+    if let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle())
+        && let Some((x, y)) = pointer_in_window(display.as_raw(), handle.as_raw())
+    {
+        return Some(Point::new(u32::try_from(x).ok()?, u32::try_from(y).ok()?));
+    }
     let pointer = pointer_position()?;
     let origin = window.inner_position().ok()?;
     let scale = match pointer.unit {

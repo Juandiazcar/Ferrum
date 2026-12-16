@@ -88,9 +88,24 @@ variables move the per-user directories (`docs/11` §1).
   waits on its output pipe (Unix) or process handle (Windows) in the same wait as its read of
   the daemon. The dialog's libraries never load in the UI process; the dialogs' path field is
   the fallback when the helper cannot answer.
+- **Selection, clipboard, drops and links** (`app/clipboard.rs`, `app/clipboard/links.rs`,
+  `ipc/desk.rs`, WP-11): `Select` goes to the daemon, a copy asks it for the selection's text
+  (protocol 1.4; none against a 1.3 daemon) and the IPC thread writes it to the clipboard or the
+  primary selection (`ferrum_platform::clipboard`, never on the main thread: a read may wait for
+  an X11 owner); a paste reads the clipboard there and hands the text, or a pasted image saved as
+  a clip and its quoted path (`FR-UI-011`), to the window's paste policy; the paths of one drop
+  (collected over the turn of the event loop) are quoted for the session's shell (its profile's
+  program, else the default profile's, else the login shell) and pasted (`FR-UI-010`); on X11 the
+  drop's place is asked of the X server (`docs/14` Q-46). OSC 52 requests go to the window's
+  policy and an allowed read is answered (`ClipboardReply`). A URL opens only when its scheme is
+  in `terminal.url_schemes` (a `file:` URL only for this host), a `path:line[:col]` with the
+  editor command template run as an argv array (`docs/10` §3 items 6 and 7). At most 64 chores
+  wait for the IPC thread.
 - **Timers** (deadlines of the event loop): the cursor blink, armed while a blinking cursor shows
   in a focused window; the sidebar tooltip's one-shot delay, armed when the pointer comes to rest
-  on a session item; a frame waiting for a free buffer (above), only while one waits.
+  on a session item; a frame waiting for a free buffer (above), only while one waits; a selection
+  drag's auto-scroll step, only while the drag is past a pane's edge; the clips' sweep, when the
+  oldest clip is a day old (`docs/09` §5), only while a clip is kept.
 - **State** (`state.rs`): projects and sessions from the daemon's events, the sidebar model and
   `docs/09` §2 name resolution (user name, program title when `terminal.use_program_title`,
   profile name and directory).

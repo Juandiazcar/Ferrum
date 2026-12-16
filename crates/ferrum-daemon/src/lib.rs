@@ -37,6 +37,7 @@ pub mod logging;
 mod os_source;
 mod projects;
 pub mod search;
+mod selection;
 mod server;
 mod session;
 mod view;

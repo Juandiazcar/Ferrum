@@ -107,6 +107,7 @@ impl Daemon {
                 }
                 encoder.damage(term, id, &mut view, &mut send);
                 send_history(client, (encoder, term), id, &mut view);
+                super::clipboard::send_selection(client, term, id, &mut view);
             });
             // A panic while reading the terminal fails the session (`docs/02` §10); the view
             // gets a fresh snapshot of the blank failed screen.

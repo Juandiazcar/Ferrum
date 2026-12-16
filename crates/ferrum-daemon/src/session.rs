@@ -174,6 +174,9 @@ pub(crate) struct Session {
     pub(crate) search_cancel: Arc<AtomicBool>,
     /// Chunks sealed while the terminal was lent, installed when it comes back.
     pub(crate) sealed_waiting: Vec<ferrum_scrollback::SealedBlob>,
+    /// The selection letters of the program's OSC 52 read waiting for the user's answer
+    /// (`ClipboardReply`); a newer read replaces it.
+    pub(crate) pending_read: Option<String>,
 }
 
 /// What a new session is made of.
@@ -217,6 +220,7 @@ impl Session {
             last_frame: None,
             search_cancel: Arc::new(AtomicBool::new(false)),
             sealed_waiting: Vec::new(),
+            pending_read: None,
         }
     }
 

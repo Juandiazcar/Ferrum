@@ -2,7 +2,7 @@
 //! profile name sessions are named after, the test script) and the window state it writes after
 //! the loop ends (`docs/02` §8: `state_dir/ferrum/window.toml`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use ferrum_config::{
@@ -23,6 +23,17 @@ pub(super) struct Startup {
     pub(super) window_state: WindowState,
     pub(super) naming: Naming,
     pub(super) script: Option<Script>,
+    pub(super) desk: Desk,
+}
+
+/// What the clipboard, drops and links need from the system, read once (WP-11).
+pub(super) struct Desk {
+    /// Where pasted images are saved (`docs/09` §5).
+    pub(super) clips_dir: PathBuf,
+    /// The login shell's program.
+    pub(super) default_shell: String,
+    /// This machine's host name.
+    pub(super) host: String,
 }
 
 impl Startup {
@@ -43,8 +54,18 @@ impl Startup {
                 .map(|l| l.value),
             "the window state could not be read; the reference window is used",
         );
+        let shell = ferrum_platform::default_shell().to_string_lossy().into_owned();
+        let desk = Desk {
+            clips_dir: settings
+                .terminal
+                .clips_dir
+                .clone()
+                .unwrap_or_else(|| dirs.runtime.join(ferrum_platform::clips::CLIPS_DIR)),
+            default_shell: shell.clone(),
+            host: ferrum_platform::launch::host_name().unwrap_or_default(),
+        };
         let naming = Naming {
-            profile: profile_name(&settings),
+            profile: profile_name(&settings, &shell),
             program_title: if settings.terminal.use_program_title {
                 ProgramTitle::Use
             } else {
@@ -52,7 +73,7 @@ impl Startup {
             },
         };
         let script = Script::from_env();
-        Self { options, settings, keybindings, window_state, naming, script }
+        Self { options, settings, keybindings, window_state, naming, script, desk }
     }
 }
 
@@ -72,13 +93,11 @@ fn or_default<T: Default>(value: Result<T, ConfigError>, what: &'static str) -> 
 
 /// The profile new sessions start with (`docs/09` §2 "profile name"): `shells.default_profile`,
 /// else the name of the login shell (`FR-SESS-004`).
-fn profile_name(settings: &Settings) -> String {
+fn profile_name(settings: &Settings, shell: &str) -> String {
     settings.shells.default_profile.clone().unwrap_or_else(|| {
-        let shell = ferrum_platform::default_shell();
-        Path::new(&shell).file_stem().map_or_else(
-            || shell.to_string_lossy().into_owned(),
-            |name| name.to_string_lossy().into_owned(),
-        )
+        Path::new(shell)
+            .file_stem()
+            .map_or_else(|| shell.to_owned(), |name| name.to_string_lossy().into_owned())
     })
 }
 

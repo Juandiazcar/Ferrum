@@ -11,10 +11,7 @@ use ferrum_proto::{
     SessionStatus,
 };
 use ferrum_render::Rgb;
-use ferrum_ui::model::{
-    Model, ProjectEntry, SessionDetails, SessionEntry, SessionState, StatusLine,
-};
-use ferrum_ui::strings;
+use ferrum_ui::model::SessionState;
 
 /// A session as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +83,10 @@ pub(crate) struct ClientState {
     pub(crate) is_synced: bool,
     /// The branches of the directories sessions work in (`chips.rs`).
     branches: chips::Branches,
+    /// Each project's layout (`layouts.rs`).
+    layouts: HashMap<ProjectId, ferrum_project::Layout>,
+    /// The layouts the window saved that the daemon has not answered yet (`layouts.rs`).
+    saving: HashMap<ProjectId, std::collections::VecDeque<ferrum_project::Layout>>,
 }
 
 impl ClientState {
@@ -104,6 +105,9 @@ impl ClientState {
         match message {
             DaemonMessage::Synced => self.is_synced = true,
             DaemonMessage::ProjectEvent(event) => self.project_event(event),
+            DaemonMessage::LayoutEvent { project_id, layout } => {
+                self.set_wire_layout(*project_id, layout);
+            }
             DaemonMessage::SessionEvent { session_id, event } => {
                 self.session_event(*session_id, event);
             }
@@ -119,7 +123,11 @@ impl ClientState {
                     project.change(change);
                 }
             }
-            ProjectEvent::Removed { project_id } => self.projects.retain(|p| p.id != *project_id),
+            ProjectEvent::Removed { project_id } => {
+                self.projects.retain(|p| p.id != *project_id);
+                self.layouts.remove(project_id);
+                self.saving.remove(project_id);
+            }
             ProjectEvent::SessionMoved { session_id, project_id, index } => {
                 self.projects.iter_mut().for_each(|p| p.sessions.retain(|id| id != session_id));
                 if let Some(project) = self.projects.iter_mut().find(|p| p.id == *project_id) {
@@ -152,6 +160,7 @@ impl ClientState {
             roots: texts(&info.roots),
             sessions: info.sessions.as_slice().to_vec(),
         });
+        self.set_wire_layout(info.project_id, &info.layout);
     }
 
     fn session_event(&mut self, id: SessionId, event: &SessionEvent) {
@@ -277,87 +286,6 @@ impl ClientState {
             project.roots.first().map(Path::new)
         })
     }
-
-    /// The window's model for `shown` with `focused` in the pane.
-    pub(crate) fn model(
-        &self,
-        view: (Option<ProjectId>, Option<SessionId>),
-        extras: Extras,
-    ) -> Model {
-        let (shown, focused) = view;
-        let Extras { branch, memory: memory_bytes, refused } = extras;
-        let projects = self.projects.iter().map(|p| self.entry(p)).collect();
-        let project = shown.and_then(|id| self.projects.iter().find(|p| p.id == id));
-        let cwd = focused
-            .and_then(|id| self.sessions.get(&id))
-            .and_then(|s| shown_path(s.cwd.as_deref()));
-        Model {
-            projects,
-            shown,
-            focused,
-            layout: None,
-            status: StatusLine {
-                project: project.map(|p| p.name.clone()).unwrap_or_default(),
-                branch,
-                cwd,
-                session_count: project.map_or(0, |p| p.sessions.len()),
-                memory_bytes,
-            },
-            is_connected: self.is_synced,
-            refused,
-        }
-    }
-
-    fn entry(&self, project: &Project) -> ProjectEntry {
-        let sessions = project
-            .sessions
-            .iter()
-            .filter_map(|id| {
-                let session = self.sessions.get(id)?;
-                let profile = session.profile.as_ref().unwrap_or(&self.naming.profile);
-                let details = SessionDetails {
-                    cwd: shown_path(session.cwd.as_deref()),
-                    profile: profile.clone(),
-                    process: session.process,
-                };
-                Some(SessionEntry {
-                    id: *id,
-                    name: name_of(project, session, &self.naming),
-                    state: session.state,
-                    details,
-                    chips: self.chips(project, session),
-                })
-            })
-            .collect();
-        ProjectEntry {
-            id: project.id,
-            name: project.name.clone(),
-            color: project.color,
-            icon: project.icon.clone(),
-            roots: project.roots.clone(),
-            sessions,
-        }
-    }
-}
-
-/// `docs/09` §2 name resolution: the user's name, the program's title (when
-/// `terminal.use_program_title` is on), then the profile name with the cwd's (or the project
-/// root's) directory name.
-fn name_of(project: &Project, session: &Session, naming: &Naming) -> String {
-    if let Some(name) = &session.name {
-        return name.clone();
-    }
-    if naming.program_title == ProgramTitle::Use && !session.title.is_empty() {
-        return session.title.clone();
-    }
-    let directory =
-        session.cwd.as_deref().or(project.roots.first().map(Path::new)).unwrap_or(Path::new(""));
-    let basename = directory
-        .file_name()
-        .map_or_else(|| directory.display().to_string(), |name| name.display().to_string());
-    strings::PROFILE_AND_DIR
-        .replace(strings::PROFILE, &naming.profile)
-        .replace(strings::DIR, &basename)
 }
 
 impl Project {
@@ -393,6 +321,8 @@ fn state_of(status: &SessionStatus) -> SessionState {
 }
 
 mod chips;
+mod layouts;
+mod model;
 
 pub(crate) use chips::changes_dirs;
 #[cfg(test)]

@@ -2,6 +2,85 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-11 Selection, clipboard, drag and drop, images (stacked PRs: vt → proto → daemon → platform → config → ui paste and quoting → ui links → ui selection → ui window → app → docs)
+
+Done: protocol 1.4 (`Selection`, `CopySelection`/`SelectionText`, OSC 52's `Clipboard` and
+`ClipboardReply`; the 1.0–1.3 bytes unchanged, a 1.4 daemon sends the new messages only to 1.4
+clients). `ferrum-vt`: words by `terminal.word_characters`, a copy cut at a byte cap. `ferrum-daemon`:
+each client's selection of a session in stable line numbers (word and line extension, rectangles;
+ended by a resize or a change of screen), its cells sent after the frame they belong to, its text
+on request (3 MiB cap); the latest OSC 52 request of a turn goes to 1.4 clients, a read waits for
+the user's answer; clips older than a day removed at start, all at exit; `ferrumd` links with
+`-dead_strip_dylibs` on macOS (the release binary loads `libSystem` only). `ferrum-platform`:
+`Clipboard` (`arboard`, text, images, the Linux primary selection), clips saved owner-only as PNG,
+`Launcher` (URLs and the editor as argv arrays), `XQueryPointer` at an X11 drop (Q-46 option A).
+`ferrum-config`: `terminal.auto_scroll_ms`, `terminal.right_click`. `ferrum-ui`: the paste policy
+(bracketed and sanitized; confirmations for multi-line plain pastes and over 1 MB; refused over
+3 MiB) and shell quoting (POSIX, fish, PowerShell, cmd; controls percent-escaped); links (OSC 8,
+URLs, `path:line[:col]`) under the pointer, shown in the status bar and underlined with Ctrl/Cmd;
+selection by cells, words, lines and rectangles, Shift-extend, auto-scroll only while a drag is
+past an edge; *Copy*/*Paste*, smart copy, copy-on-select, primary selection and middle-click
+(Linux), right-click (Windows); OSC 52 by policy with a notice or an *ask* dialog; files dropped on
+a pane. `ferrum-app`: the chores on the IPC thread (clipboard, clips, launching), the protocol
+messages, drops quoted per the session's shell, the clips' daily sweep as a one-shot deadline.
+
+Exit clauses of `docs/12` WP-11 (`AC-UI-02`, `AC-SEC-01` for paste, OSC 52 and hyperlinks):
+
+| Clause | Covered by |
+|---|---|
+| `AC-UI-02` drop file → quoted path (per shell), unit | `ferrum-ui` `quote.rs` `each_shell_gets_its_own_quoting`, `a_crafted_name_cannot_leave_the_quotes`, `paths_are_separated_by_spaces_and_shells_are_known_by_name`; `window/clipboard_tests.rs` `files_dropped_on_a_pane_are_pasted_into_it`; `ferrum-app` `app/projects/tests/clipboard.rs` `auto_scroll_arms_one_wake_up_and_shells_come_from_profiles`; manual MV-11-5 |
+| `AC-UI-02` paste image → path | `ferrum-platform` `clips.rs` `an_image_is_saved_as_a_png_named_after_the_time`, `only_clips_are_removed_and_the_next_expiry_is_told`; `ferrum-app` `ipc/desk.rs` `an_image_is_saved_and_its_path_pasted_and_text_comes_as_text`; manual MV-11-6 |
+| `AC-SEC-01` paste (`docs/10` §3 item 2) | `ferrum-ui` `paste.rs` `a_bracketed_paste_drops_the_end_marker_and_controls`, `multi_line_plain_pastes_ask_and_bracketed_ones_do_not`, `large_pastes_ask_with_their_size_and_huge_ones_are_refused`; `window/clipboard_tests.rs` `pastes_follow_the_policy`; manual MV-11-4 |
+| `AC-SEC-01` dropped/pasted paths (item 5) | `quote.rs` `control_characters_are_percent_escaped`, `a_crafted_name_cannot_leave_the_quotes` |
+| `AC-SEC-01` OSC 52 (item 4) | `ferrum-daemon` `tests/clipboard.rs` `osc_52_reaches_the_client_and_an_allowed_read_is_answered`, `a_1_3_client_gets_no_selection_and_no_clipboard_request`, `session/sink.rs` `the_latest_osc_52_request_is_kept_with_its_clipboard`; `ferrum-ui` `window/clipboard_tests.rs` `osc_52_follows_the_policy`; `ferrum-app` `app/projects/tests/clipboard.rs` `an_allowed_clipboard_read_answers_the_program`; `ferrum-proto` `tests/frame_budget.rs` (1 MB fits a frame); manual MV-11-7 |
+| `AC-SEC-01` hyperlinks (items 6, 7) | `ferrum-app` `app/clipboard/links.rs` `only_allowed_schemes_and_local_files_open`, `the_editor_template_is_filled_into_an_argv_array`; `ferrum-ui` `window/clipboard_tests.rs` `links_show_on_hover_and_open_on_ctrl_click`, `terminal/view/tests.rs` `the_link_under_the_pointer_is_found_and_underlined_with_the_key_held`, `terminal/links.rs` tests; `ferrum-platform` `launch.rs` `programs_run_as_argv_are_reaped_and_capped`; manual MV-11-8 |
+| Selection modes + auto-scroll (`FR-TERM-014`) | `ferrum-vt` `tests/selection.rs`; `ferrum-daemon` `selection.rs` tests, `tests/clipboard.rs` `a_selection_is_painted_back_and_copied`; `ferrum-ui` `terminal/view/select_tests.rs`, `window/clipboard_tests.rs` `the_mouse_selects_by_cells_words_lines_and_rectangles`, `dragging_past_an_edge_auto_scrolls_only_while_the_drag_lasts`, `a_program_tracking_the_mouse_gets_the_clicks_unless_shift_is_held`; `tests/alloc_selection.rs` (`dhat`); manual MV-11-1 |
+| Copy/paste policies (`FR-UI-009`) | `window/clipboard_tests.rs` `copy_paste_and_the_selection_from_the_daemon`, `smart_copy_copies_with_a_selection_and_pastes_off_the_alternate_screen`, `the_platform_clipboard_buttons`; `ferrum-app` `a_copy_goes_through_the_daemon_to_the_clipboard`, `a_1_3_daemon_is_asked_for_no_copy`; manual MV-11-2, MV-11-3 |
+| Manual checklist | `docs/manual-verification.md` MV-11-1 to MV-11-9 |
+
+Measured on the maintainer's Mac (Apple M2, release builds) on 2026-12-16, each run started at a
+1-minute load under 8, runs alternating between this stack's tip and its base `2b09314` (the WP-10
+stack's tip):
+
+| Measurement | WP-11 | Base `2b09314` |
+|---|---|---|
+| Selection paths (`ferrum-ui` `tests/alloc_selection.rs`, `dhat`) | 0 allocations over 100 frames of a selection drag (painted) and 100 frames of the pointer over text | — |
+| `alloc_frame`, `alloc_sidebar`, `alloc_panes` | 0 | 0 |
+| `cargo xtask memcheck` (`AC-MEM-01`, `phys_footprint`, 3 alternating pairs; load at start) | UI 23.05 / 28.48 / 28.48 MB, daemon 12.24 / 12.29 / 12.35 MB, combined 35.29 / 40.76 / 40.83 MB (load 3.7, 8.0, 5.7) | UI 28.56 / 28.56 / 23.23 MB, daemon 12.98 / 12.85 / 12.98 MB, combined 41.54 / 41.40 / 36.21 MB (load 5.7, 6.7, 4.7) |
+| UI process base (`UI-BASE`, excluding surface and glyphs) | 14.57 / 14.57 / 14.53 MB | 14.62 / 14.50 / 14.44 MB |
+| `cargo xtask memcheck --daemon-only` | 10.98 MB (load 3.0) | 11.57 MB (load 2.7) |
+| `cargo xtask latency --against 2b09314` (6 alternating pairs, 300 keys; load 2.7 at start, 4.2 at the end) | p50 0.527–0.600 ms, p99 1.42–4.01 ms | p50 0.495–0.597 ms, p99 2.81–4.86 ms |
+| Pooled ratios WP-11 / base (95 % lower bound) | p50 1.021 (0.976), p99 1.001 (0.908): not regressed (Q-45) | — |
+| Release `ferrum` / `ferrumd` (macOS arm64, `NFR-SIZE-01`) | 3.98 MB / 2.48 MB | 3.46 MB / 2.46 MB |
+
+Every run is under the 50 MB gate and the 4 ms / 10 ms targets. The daemon is about 0.6 MB lower:
+`-dead_strip_dylibs` drops the frameworks `ferrum-platform` links for the UI (it now loads
+`libSystem` only). The UI's two levels (23 and 28 MB) are the presenter's second surface counted or
+not at the sample, as before (Q-49). `ferrum` grew 0.5 MB with `arboard` and `image` (`docs/07`).
+Per-commit clippy (`-D warnings`) passed on every commit; nextest passed on every commit (924 to 972
+tests), two runs aside: during the first per-commit pass (1-minute load about 19, the gates of all
+commits running back to back) `ferrum-platform::present`
+`a_surface_the_compositor_reads_is_never_painted` failed once at the `ferrum-vt` commit and once at
+the `ferrum-config` commit, and once more in six full runs at the tip while a release build loaded
+the Mac; it passed 40 of 40 runs alone at load 4–5 and every rerun of those commits. That test and
+the presenter are the memory work item's (#144), not changed here. `cargo xtask check` passed at the
+tip and the MSRV 1.97 `cargo check --workspace --all-targets --locked` passed.
+
+Open items / not verified:
+- Q-50 (open): `arboard` serves the X11 selections on a thread of its own; built with it behind
+  `ferrum_platform::clipboard::Clipboard`, used on the IPC thread only.
+- Q-51 (open): smart copy and Ctrl+V; built as one setting on every OS.
+- The macOS and Windows clipboards, file managers, X11 and Wayland behavior are MV-11-1 to MV-11-9.
+- Against a 1.3 daemon there is no selection (it ignores `Select`) and OSC 52 requests are dropped
+  as before.
+- Windows: ConPTY does not pass a program's OSC 52 read on to the terminal (measured on the
+  windows-latest runner, run 49742994118; writes do pass), so the *ask* dialog never comes up
+  there; `tests/clipboard.rs` asserts the read is not seen on Windows and answered elsewhere.
+- `ferrum-platform::present` `a_surface_the_compositor_reads_is_never_painted` fails now and then
+  under heavy load (above); not investigated further here.
+
+Next: WP-12 search, prompt navigation, shell integration.
+
 ## WP-10 Splits and layouts (stacked PRs: project → config → ui table → ui geometry → ui panes → ui split → ui dividers and keys → ui drop → app → docs)
 
 Done: `ferrum-project` edits a layout and keeps it valid (one pane per session, ratios 1–999,

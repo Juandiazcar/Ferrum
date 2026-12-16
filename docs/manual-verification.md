@@ -141,7 +141,26 @@ The logic is tested headless (`ferrum-project` `layout/edit/tests.rs`, `ferrum-u
 | MV-10-5 | Move a pane by drag and drop (`docs/09` §2, §4): drag a session from the sidebar over a pane: the left, right, top or bottom half (within `window.drop_edge_percent` of that edge), or the whole pane in its middle, is outlined in the accent; dropping splits the pane on that side with the session (a session already shown moves there) or swaps it into the pane; a session of another project moves into this one and lands there; opening the quick switch during the drag cancels it and drops nothing | pending | pending | pending |
 | MV-10-6 | Persistence (`FR-PROJ-005`, `FR-SESS-008`): build a three-pane layout with a moved divider, quit `ferrum`, kill `ferrumd` (`kill -9` / Task Manager), start `ferrum`: the project opens with the same panes, sizes and sessions; with *Projects → restore last layout on launch* off it opens on one pane, and with the setting turned back on the stored layout is still there | pending | pending | pending |
 
+## Selection, clipboard, drag and drop, links (WP-11)
+
+The behavior is tested without a window (`ferrum-ui` `window/clipboard_tests.rs`,
+`terminal/view/select_tests.rs`, `paste.rs`, `quote.rs`; `ferrum-daemon` `tests/clipboard.rs`;
+`ferrum-app` `app/projects/tests/clipboard.rs`, `ipc/desk.rs`, `app/clipboard/links.rs`). What only
+a person at a real desktop can see, with the system clipboard, a file manager and other programs:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-11-1 | `FR-TERM-014`: drag selects along the text, a double-click a word (`/usr/lib/x.so` whole with the default word characters), a triple-click a whole wrapped line, Alt+drag a rectangle, Shift+click extends; dragging above or below the pane scrolls the history and keeps selecting, and stops when the button is let go; the selection stays on its text while output scrolls; in `htop` (mouse tracking) a click goes to the program and Shift+drag selects | pending | pending | pending |
+| MV-11-2 | `FR-UI-009`: *Copy* (`Ctrl+Shift+C` / `Cmd+C`) then *Paste* (`Ctrl+Shift+V` / `Cmd+V`) into another app and back, including CJK and emoji; with *copy on select* the clipboard changes at the mouse release; with *smart copy*, `Ctrl+C` copies a selection and sends SIGINT without one, `Ctrl+V` pastes at the shell prompt and reaches `vim` in insert mode as `^V` (`docs/14` Q-51) | pending | pending | pending |
+| MV-11-3 | `docs/11` §5: Linux — a selection is in the primary selection (middle-click in another app pastes it) and the middle button pastes the primary selection into the terminal (X11 and Wayland); Windows — right-click pastes with no selection and copies (and ends) a selection; macOS — neither | pending | n/a | pending |
+| MV-11-4 | `AC-SEC-01` (`docs/10` §3 item 2): paste `echo a` then a newline then `echo b` at a `bash` prompt with bracketed paste on: both lines appear at the prompt, nothing runs before Enter; in `cat` (no bracketed paste) the confirmation dialog asks "Paste 2 lines?" (Enter pastes, Esc cancels); a text with `ESC[201~` in it pasted into `bash` does not run its tail; a 2 MB paste asks with its size, a 4 MB one is refused with a status-bar notice | pending | pending | pending |
+| MV-11-5 | `AC-UI-02` drop: drag a file with a space, a quote and `$` in its name from the file manager (Files / Finder / Explorer) onto a pane: its quoted absolute path is inserted at the prompt (POSIX quotes in `bash`/`zsh`, the fish form in `fish`, PowerShell quotes in `pwsh`, double quotes in `cmd`); `ls` on it works; several files at once arrive on one line separated by spaces; on X11 a drop lands in the pane under the pointer; on Wayland nothing is received (`docs/11` §5, `docs/14` Q-46) | pending | pending | pending |
+| MV-11-6 | `AC-UI-02` image: copy an image (a screenshot to the clipboard), paste in a pane: a path `<runtime dir>/clips/<ms>.png` is inserted, quoted, and the file opens as that image, mode 0600 (Unix); with *paste images* off nothing is pasted; the clip is gone after quitting the UI and letting the daemon exit | pending | pending | pending |
+| MV-11-7 | `AC-SEC-01` (`docs/10` §3 item 4): `printf '\e]52;c;aGVsbG8=\a'` sets the clipboard to `hello` with a status-bar notice (write-only, default); with the OSC 52 policy *deny* nothing changes; `printf '\e]52;c;?\a'` gets no answer by default, and with *ask* a dialog asks; *Allow* answers the program with the clipboard (Windows: ConPTY does not pass the read on, so no dialog) | pending | pending | pending |
+| MV-11-8 | `FR-TERM-016` (`docs/10` §3 items 6, 7): hovering `https://example.com` printed by `echo` and an OSC 8 link (`printf '\e]8;;https://example.com\e\\link\e]8;;\e\\'`) shows the URL in the status bar; holding `Ctrl` (`Cmd`) underlines it and a click opens the browser; an `ssh://` link does not open and the status bar says why; `src/main.rs:12:5` printed in a project opens `$EDITOR` (or the editor template) at that line | pending | pending | pending |
+| MV-11-9 | Clipboard ownership: copy in Ferrum, quit the UI, paste elsewhere (Linux: the clipboard may vanish with the UI, `docs/11` §2); the daemon keeps running; Linux: `ps -T` lists the `ipc` thread and `arboard`'s X11 thread after the first copy (`docs/14` Q-50) | pending | n/a | n/a |
+
 ## Later work packages
 
-Rows for IME, compositor behavior, OS drag and drop, installers and signing are added with WP-11,
-WP-16 and WP-18 (`docs/spec/docs/12-build-order.md`); HiDPI rows are in the renderer section.
+Rows for IME, compositor behavior, installers and signing are added with the later work packages
+(`docs/spec/docs/12-build-order.md`); HiDPI rows are in the renderer section.

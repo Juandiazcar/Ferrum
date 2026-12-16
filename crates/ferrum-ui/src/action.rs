@@ -7,13 +7,14 @@
 
 use std::time::Duration;
 
-use ferrum_project::Axis;
+use ferrum_project::{Axis, Layout};
 use ferrum_proto::{ProjectId, SessionId, Viewport};
 use ferrum_render::Rect;
 
 use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit};
 use crate::geometry::Point;
 use crate::layout::ResizeEdge;
+use crate::panes::Placement;
 
 /// A pane direction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -56,6 +57,16 @@ pub enum Command {
     FocusPane(Direction),
     /// Zoom the focused pane.
     ZoomPane,
+    /// Move the focused pane's divider that way (`docs/09` §4 "keyboard resize").
+    ResizePane(Direction),
+    /// Share the space evenly between the panes (`docs/09` §4, the divider's double-click).
+    EqualizePanes,
+    /// Trade places with the next (`Right`) or previous (`Left`) pane (`FR-UI-004` "swap/move
+    /// panes" by keyboard, `FR-UI-014`).
+    SwapPane(Direction),
+    /// Move the focused pane to that side of its neighbour that way (the keyboard form of
+    /// dropping it on the neighbour's edge zone, `docs/09` §4, `FR-UI-014`).
+    MovePane(Direction),
     /// Rename the focused session.
     RenameSession,
     /// Open the command palette.
@@ -250,6 +261,8 @@ pub enum Action {
     },
     /// A pane of this session went away: stop sending its frames.
     DetachSession(SessionId),
+    /// Store the shown project's layout (`FR-PROJ-005`, the daemon persists it).
+    SaveLayout(Layout),
     /// Split the pane of `session` along `axis` with a new session of the project on its right
     /// or below it (`docs/09` §4 *Split right / down*).
     SplitPane {
@@ -257,6 +270,15 @@ pub enum Action {
         session: SessionId,
         /// Its direction.
         axis: Axis,
+    },
+    /// Place `session` on the pane of `target` (`docs/09` §2, §4: a session dropped on a pane).
+    PlacePane {
+        /// The session dragged.
+        session: SessionId,
+        /// The pane it was dropped on.
+        target: SessionId,
+        /// Where on it.
+        placement: Placement,
     },
     /// Wake the window after `Duration` to step an animation: call
     /// [`WindowView::animate`](crate::WindowView::animate) then. A newer request replaces it.

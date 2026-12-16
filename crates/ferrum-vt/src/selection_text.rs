@@ -13,9 +13,6 @@ use crate::selection::{Point, Selection, SelectionKind};
 use crate::terminal::Terminal;
 use crate::width::{cluster_width, clusters};
 
-/// Characters that end a word on a double-click (Alacritty's default set).
-const WORD_SEPARATORS: &str = ",│`|:\"' ()[]{}<>\t";
-
 /// One cluster of a row: where it starts and how wide it is.
 struct Cluster {
     text: String,
@@ -52,10 +49,11 @@ impl RowView {
         self.clusters.iter().position(|c| (c.col..c.col + c.width).contains(&col))
     }
 
-    fn is_separator(&self, index: usize) -> bool {
-        self.clusters
-            .get(index)
-            .is_some_and(|c| c.text.chars().any(|ch| WORD_SEPARATORS.contains(ch)))
+    /// Whether cluster `index` belongs to a word: letters, digits and `word_chars`.
+    fn is_word(&self, index: usize, word_chars: &str) -> bool {
+        self.clusters.get(index).is_some_and(|c| {
+            c.text.chars().next().is_some_and(|ch| ch.is_alphanumeric() || word_chars.contains(ch))
+        })
     }
 
     /// The text of the clusters that overlap columns `from..=to`, without trailing blanks unless
@@ -110,18 +108,20 @@ impl<S: EventSink> Terminal<S> {
         Some(RowView::from_text(&text, row.is_wrapped()))
     }
 
-    /// The word under `at` (a run of word characters, or of separators), as a selection.
-    pub fn select_word(&self, at: Point) -> Selection {
+    /// The word under `at` (a run of word characters, or of other characters), as a selection.
+    /// Word characters are letters, digits and the characters of `word_chars` (the
+    /// `terminal.word_characters` setting, `docs/09` §8).
+    pub fn select_word(&self, at: Point, word_chars: &str) -> Selection {
         let plain = Selection::new(SelectionKind::Word, at);
         let Some(view) = self.row_view(at.line) else { return plain };
         let Some(index) = view.cluster_at(at.col) else { return plain };
-        let class = view.is_separator(index);
+        let class = view.is_word(index, word_chars);
         let mut first = index;
-        while first > 0 && view.is_separator(first - 1) == class {
+        while first > 0 && view.is_word(first - 1, word_chars) == class {
             first -= 1;
         }
         let mut last = index;
-        while last + 1 < view.clusters.len() && view.is_separator(last + 1) == class {
+        while last + 1 < view.clusters.len() && view.is_word(last + 1, word_chars) == class {
             last += 1;
         }
         let (Some(start), Some(end)) = (view.clusters.get(first), view.clusters.get(last)) else {
@@ -156,6 +156,13 @@ impl<S: EventSink> Terminal<S> {
     /// The text to copy for `selection`: rows are separated by a newline, except where a row is
     /// soft-wrapped into the next one; trailing blanks of a row are dropped.
     pub fn selection_text(&self, selection: &Selection) -> String {
+        self.selection_text_within(selection, usize::MAX).text
+    }
+
+    /// [`selection_text`](Self::selection_text) cut to at most `max_bytes` (on a character
+    /// boundary): rows past the cap are not read, so a selection over the whole history costs
+    /// at most the cap.
+    pub fn selection_text_within(&self, selection: &Selection, max_bytes: usize) -> Copied {
         let (start, end) = selection.range();
         let cols = self.size().cols();
         let mut out = String::new();
@@ -174,7 +181,24 @@ impl<S: EventSink> Terminal<S> {
             }
             out.push_str(&view.slice(from, to));
             joined = view.wrapped && selection.kind() != SelectionKind::Block;
+            if out.len() > max_bytes {
+                let mut cut = max_bytes;
+                while !out.is_char_boundary(cut) {
+                    cut -= 1;
+                }
+                out.truncate(cut);
+                return Copied { text: out, is_truncated: true };
+            }
         }
-        out
+        Copied { text: out, is_truncated: false }
     }
+}
+
+/// The text of a selection ([`Terminal::selection_text_within`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copied {
+    /// The text.
+    pub text: String,
+    /// The selection held more than the cap: `text` is its beginning.
+    pub is_truncated: bool,
 }

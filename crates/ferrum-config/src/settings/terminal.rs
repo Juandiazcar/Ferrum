@@ -46,6 +46,29 @@ bounded!(
     default = 3
 );
 
+bounded!(
+    /// Milliseconds between two lines of auto-scroll while a selection is dragged past the top
+    /// or bottom of a pane (`FR-TERM-014`). Default 50: 20 lines a second, slow enough to stop
+    /// on the line wanted. Bounds: 10 ms (100 lines a second) to 500 ms (two a second).
+    AutoScrollMs(u16),
+    min = 10,
+    max = 500,
+    default = 50
+);
+
+/// What a right-click on a terminal does on Windows (`docs/11` §4 *Defaults*, §5: the right-click
+/// behavior is a Windows clipboard extra; other systems report the click to the program).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RightClick {
+    /// Copies when a selection exists, else pastes (the Windows Terminal default).
+    #[default]
+    CopyOrPaste,
+    /// Reported to the program like the other buttons.
+    Report,
+}
+
 /// Bell behavior (`FR-TERM-018`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -199,6 +222,10 @@ pub struct Terminal {
     pub paste_images: bool,
     /// Directory for pasted images; `None` uses `runtime_dir/clips` (`docs/09` §5).
     pub clips_dir: Option<PathBuf>,
+    /// Auto-scroll pace while dragging a selection.
+    pub auto_scroll_ms: AutoScrollMs,
+    /// Right-click on Windows.
+    pub right_click: RightClick,
 }
 
 impl Default for Terminal {
@@ -223,6 +250,8 @@ impl Default for Terminal {
             images: true,
             paste_images: true,
             clips_dir: None,
+            auto_scroll_ms: AutoScrollMs::default(),
+            right_click: RightClick::default(),
         }
     }
 }
@@ -236,6 +265,17 @@ mod tests {
         assert_eq!(Terminal::default().title_reporting, TitleReporting::Off);
         assert!(toml::from_str::<Terminal>("title_reporting = \"off\"").is_ok());
         assert!(toml::from_str::<Terminal>("title_reporting = \"on\"").is_err());
+    }
+
+    #[test]
+    fn auto_scroll_is_bounded_and_right_click_is_named() {
+        let parsed: Terminal =
+            toml::from_str("auto_scroll_ms = 10\nright_click = \"report\"").unwrap();
+        assert_eq!((parsed.auto_scroll_ms.get(), parsed.right_click), (10, RightClick::Report));
+        assert_eq!(Terminal::default().right_click, RightClick::CopyOrPaste);
+        assert_eq!(Terminal::default().auto_scroll_ms.get(), 50);
+        assert!(toml::from_str::<Terminal>("auto_scroll_ms = 9").is_err());
+        assert!(toml::from_str::<Terminal>("auto_scroll_ms = 501").is_err());
     }
 
     #[test]

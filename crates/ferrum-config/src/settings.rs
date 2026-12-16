@@ -39,9 +39,9 @@ pub use performance::{
 pub use project_limits::{MaxNameChars, MaxRecipeSessions, MaxRoots, MaxSessions, ProjectLimits};
 pub use shells::{Profile, Shells};
 pub use terminal::{
-    Bell, COLUMN_PLACEHOLDER, DEFAULT_URL_SCHEMES, DEFAULT_WORD_CHARACTERS, EDITOR_PLACEHOLDER,
-    EditorCommand, FILE_PLACEHOLDER, LINE_PLACEHOLDER, OptionAsAlt, Osc52Policy, ScrollSpeed,
-    ScrollbackLines, Terminal, TitleReporting,
+    AutoScrollMs, Bell, COLUMN_PLACEHOLDER, DEFAULT_URL_SCHEMES, DEFAULT_WORD_CHARACTERS,
+    EDITOR_PLACEHOLDER, EditorCommand, FILE_PLACEHOLDER, LINE_PLACEHOLDER, OptionAsAlt,
+    Osc52Policy, RightClick, ScrollSpeed, ScrollbackLines, Terminal, TitleReporting,
 };
 pub use window::{
     DoubleClickMs, DragThreshold, DropEdgePercent, KeepSessions, NewSessionRoot, OpenProjectIn,

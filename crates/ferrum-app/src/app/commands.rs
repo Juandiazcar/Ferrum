@@ -16,38 +16,74 @@ impl App {
         for action in actions {
             let Some(window) = &mut self.window else { break };
             let Some(action) = window.act(action) else { continue };
-            let Some(action) = self.project_action(action) else { continue };
-            match action {
-                Action::CloseWindow => event_loop.exit(),
-                Action::Input { session, bytes } => {
-                    self.send(&ClientMessage::Input {
-                        session_id: session,
-                        bytes: ferrum_proto::Bytes::new(bytes),
-                    });
-                }
-                Action::Scroll { session, offset } => {
-                    self.send(&ClientMessage::Scroll { session_id: session, offset });
-                }
-                Action::ResizeSession { session, viewport } => {
-                    self.send(&ClientMessage::Resize { session_id: session, viewport });
-                }
-                Action::FocusSession(session) => self.focus(session),
-                Action::AttachSession { session, viewport } => self.attach(session, viewport),
-                Action::DetachSession(session_id) => {
-                    self.send(&ClientMessage::Detach { session_id });
-                }
-                Action::Command(command) => self.command(command),
-                Action::SidebarResized(width) => {
-                    let state = self.window_state;
-                    let size = (f64::from(state.width.get()), f64::from(state.height.get()));
-                    self.window_state = WindowState::new(size, state.position, Some(width));
-                }
-                _ => {}
+            if let Some(Action::CloseWindow) = self.dispatch(action) {
+                event_loop.exit();
             }
         }
         self.refresh_model();
     }
 
+    /// Runs one action of the window that is not the window's own (`AppWindow::act`); returns
+    /// the one that needs the event loop (`CloseWindow`).
+    pub(super) fn dispatch(&mut self, action: Action) -> Option<Action> {
+        let action = self.project_action(action)?;
+        match action {
+            Action::Input { session, bytes } => {
+                self.send(&ClientMessage::Input {
+                    session_id: session,
+                    bytes: ferrum_proto::Bytes::new(bytes),
+                });
+            }
+            Action::Scroll { session, offset } => {
+                self.send(&ClientMessage::Scroll { session_id: session, offset });
+            }
+            Action::ResizeSession { session, viewport } => {
+                self.send(&ClientMessage::Resize { session_id: session, viewport });
+            }
+            Action::FocusSession(session) => self.focus(session),
+            Action::AttachSession { session, viewport } => self.attach(session, viewport),
+            Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),
+            Action::Animate(delay) => self.animate_after(delay),
+            Action::Command(command) => self.command(command),
+            Action::SidebarResized(width) => {
+                let state = self.window_state;
+                let size = (f64::from(state.width.get()), f64::from(state.height.get()));
+                self.window_state = WindowState::new(size, state.position, Some(width));
+            }
+            close @ Action::CloseWindow => return Some(close),
+            _ => {}
+        }
+        None
+    }
+
+    /// Arms the window's animation step (the refused-split shake): one wake-up after `delay`,
+    /// replaced by a newer one; the event loop calls `WindowView::animate` then, which asks for
+    /// the next step or none (`handler.rs`, `NFR-PERF-06`: no wake-up once it ends).
+    fn animate_after(&mut self, delay: std::time::Duration) {
+        self.pending.animation_at = Some(std::time::Instant::now() + delay);
+    }
+}
+
+/// The animation wake-up (`pending.animation_at`) at `now`: when it is due it is consumed and the
+/// window, if there is one, takes its next step, pushing its actions (the next `Animate`, if
+/// any) into `actions`; `true` when it fired. A wake-up never stays due, so the loop never spins.
+pub(super) fn step_animation(
+    pending: &mut super::projects::Pending,
+    view: Option<&mut ferrum_ui::WindowView>,
+    now: std::time::Instant,
+    actions: &mut Vec<Action>,
+) -> bool {
+    if pending.animation_at.is_none_or(|at| at > now) {
+        return false;
+    }
+    pending.animation_at = None;
+    if let Some(view) = view {
+        view.animate(actions);
+    }
+    true
+}
+
+impl App {
     fn command(&mut self, command: Command) {
         match command {
             Command::NewSession => {

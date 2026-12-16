@@ -7,6 +7,7 @@
 
 use std::time::Duration;
 
+use ferrum_project::Axis;
 use ferrum_proto::{ProjectId, SessionId, Viewport};
 use ferrum_render::Rect;
 
@@ -249,6 +250,17 @@ pub enum Action {
     },
     /// A pane of this session went away: stop sending its frames.
     DetachSession(SessionId),
+    /// Split the pane of `session` along `axis` with a new session of the project on its right
+    /// or below it (`docs/09` §4 *Split right / down*).
+    SplitPane {
+        /// The pane split.
+        session: SessionId,
+        /// Its direction.
+        axis: Axis,
+    },
+    /// Wake the window after `Duration` to step an animation: call
+    /// [`WindowView::animate`](crate::WindowView::animate) then. A newer request replaces it.
+    Animate(Duration),
 }
 
 mod table;

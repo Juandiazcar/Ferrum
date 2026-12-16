@@ -77,6 +77,11 @@ impl Panes {
         self.list.iter_mut().for_each(|pane| pane.view.set_protocol_minor(minor));
     }
 
+    /// The layout shown.
+    pub(crate) fn tree(&self) -> Option<&Layout> {
+        self.tree.as_ref()
+    }
+
     /// Shows `tree`, or with none the one pane of `focused`: panes of sessions it does not show
     /// go (detached with the next layout), new ones come. A zoom ends when its pane goes or the
     /// set of panes changes.

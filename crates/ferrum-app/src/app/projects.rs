@@ -48,16 +48,22 @@ pub(crate) struct Pending {
     opened_at_startup: bool,
     /// When the sidebar tooltip's delay ends (`Action::StartTimer`).
     pub(crate) tooltip_at: Option<Instant>,
+    /// When the window's animation (the refused-split shake) takes its next step
+    /// (`Action::Animate`; one wake-up a step, none once it ends).
+    pub(crate) animation_at: Option<Instant>,
 }
 
 impl Pending {
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
-    /// (the IPC thread ends it and reports it), and ids stay unique.
+    /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation keeps
+    /// its next step.
     pub(crate) fn reset(&mut self) {
         *self = Self {
             pick: self.pick,
             last_token: self.last_token,
             last_request: self.last_request,
+            // The window's shake is the window's, not the connection's: it ends by its steps.
+            animation_at: self.animation_at,
             ..Self::default()
         };
     }

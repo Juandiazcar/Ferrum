@@ -11,6 +11,7 @@ mod events;
 mod focus;
 mod overlays;
 mod paint;
+mod pane_events;
 mod pane_input;
 mod pane_paint;
 mod pane_state;
@@ -80,7 +81,7 @@ pub struct WindowView {
     panes: Panes,
     /// Whether the window has the keyboard focus (`FR-TERM-017`).
     window_focus: WindowFocus,
-    /// What the panes were last laid out with (`pane_state.rs`).
+    /// Pane gestures under way (`pane_events.rs`).
     pane_state: pane_state::PaneState,
     model: Model,
     keymap: Keymap,
@@ -365,6 +366,10 @@ impl WindowView {
 
 #[cfg(test)]
 mod keyboard_tests;
+#[cfg(test)]
+mod pane_flow_tests;
+#[cfg(test)]
+mod pane_tests;
 #[cfg(test)]
 mod pane_zoom_tests;
 #[cfg(test)]

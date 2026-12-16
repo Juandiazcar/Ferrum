@@ -45,6 +45,14 @@ impl WindowView {
         }
     }
 
+    /// Ends a zoom, if one is on, and lays the panes out again.
+    pub(super) fn end_zoom(&mut self, out: &mut Vec<Action>) {
+        if let Some(zoomed) = self.panes.zoomed() {
+            self.panes.toggle_zoom(zoomed);
+            self.relayout_panes(out);
+        }
+    }
+
     /// *Zoom pane* (`docs/09` §4: "Zoom pane (toggle): fills the area; sidebar remains").
     pub(super) fn zoom_pane(&mut self, out: &mut Vec<Action>) {
         if let Some(session) = self.model.focused {

@@ -1,9 +1,25 @@
 //! Painting the terminal area (`docs/09` §1, §4): each pane's rows, the panes' borders (the
-//! focused one's accent) and the 1 px dividers.
+//! focused one's accent, shaken or in the danger color after a refused split), the 1 px
+//! dividers.
+//!
+//! A border is drawn in the band between a pane's frame and its grid: the border itself plus,
+//! for the shake, at most the horizontal padding. The band is cleared before the border is drawn,
+//! so the shake never covers or erases the pane's text.
 
-use ferrum_render::{Glyphs, Target};
+use ferrum_render::{Glyphs, Rect, Target};
 
 use super::WindowView;
+use super::pane_events::SHAKE_STEPS;
+use super::pane_state::Refusal;
+
+/// How a pane's border is drawn this frame.
+#[derive(Debug, Clone, Copy)]
+struct BorderLook {
+    /// The border's width.
+    line: u32,
+    /// How far the shake may move it into the padding.
+    reach: u32,
+}
 
 impl WindowView {
     /// Paints the shown panes, or the empty terminal area when there is none.
@@ -20,18 +36,62 @@ impl WindowView {
     /// Paints every pane's border (the accent on the focused one, `docs/09` §1: "One pane has
     /// focus (accent border, 1–2 px)") and the dividers in the theme's border color.
     pub(super) fn paint_pane_borders(&mut self, target: &mut Target<'_>) {
-        let line = self.spec.scale.line(u32::from(self.settings.chrome.focus_border.get()));
+        let look = self.border_look();
         let chrome = self.theme.chrome;
         let background = self.theme.terminal.background;
         for frame in &self.panes.geometry.frames {
+            clear_band(target, frame.rect, look, background);
             let focused = self.model.focused == Some(frame.session);
-            let color = if focused { chrome.accent } else { background };
-            crate::icons::outline(target, frame.rect, line, color);
+            let (rect, color) = match self.pane_state.refusal {
+                _ if !focused => (frame.rect, background),
+                // No padding to move into: the border shows the refusal in the danger color for
+                // the shake's steps instead, so a refused split is never silent (`docs/09` §4).
+                Some(Refusal::Shaking(_)) if look.reach == 0 => (frame.rect, chrome.danger),
+                Some(Refusal::Shaking(step)) => {
+                    (wobble(frame.rect, step, look.reach), chrome.accent)
+                }
+                Some(Refusal::Marked) => (frame.rect, chrome.danger),
+                None => (frame.rect, chrome.accent),
+            };
+            crate::icons::outline(target, rect, look.line, color);
             self.damage.push(frame.rect);
         }
         for divider in &self.panes.geometry.dividers {
             target.fill(divider.line, chrome.border);
             self.damage.push(divider.line);
         }
+    }
+
+    /// The border's width and how far the shake may move it: `appearance.chrome.shake_offset`,
+    /// never past the horizontal padding (the grid starts there).
+    fn border_look(&self) -> BorderLook {
+        let line = self.spec.scale.line(u32::from(self.settings.chrome.focus_border.get()));
+        let shake = self.spec.scale.px(u32::from(self.settings.chrome.shake_offset.get()));
+        let padding = self.pane_state.laid_out.map_or(0, |(_, cell)| cell.padding.0);
+        BorderLook { line, reach: shake.min(padding) }
+    }
+}
+
+/// Fills the band of `frame` a border may be drawn in: the border on every side, plus the
+/// shake's reach on the left and right (padding, never the grid).
+fn clear_band(target: &mut Target<'_>, frame: Rect, look: BorderLook, color: ferrum_render::Rgb) {
+    let side = look.line.saturating_add(look.reach).min(frame.width);
+    let edge = look.line.min(frame.height);
+    let right = frame.right().saturating_sub(side);
+    let bottom = frame.bottom().saturating_sub(edge);
+    target.fill(Rect { width: side, ..frame }, color);
+    target.fill(Rect { x: right, width: side, ..frame }, color);
+    target.fill(Rect { height: edge, ..frame }, color);
+    target.fill(Rect { y: bottom, height: edge, ..frame }, color);
+}
+
+/// The border's rectangle at shake step `step`: its left edge moved in by `reach`, then its
+/// right edge, then at rest (it stays inside the frame, within the padding).
+fn wobble(frame: Rect, step: u8, reach: u32) -> Rect {
+    let width = frame.width.saturating_sub(reach);
+    match step {
+        0 => Rect { x: frame.x.saturating_add(reach), width, ..frame },
+        step if step.saturating_add(1) < SHAKE_STEPS => Rect { width, ..frame },
+        _ => frame,
     }
 }

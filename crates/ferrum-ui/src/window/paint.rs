@@ -18,7 +18,7 @@ enum Region {
     Titlebar,
     Sidebar,
     Status,
-    /// The focused pane's accent border.
+    /// The panes' borders (the focused one's accent) and the dividers.
     PaneBorder,
     /// The window's 1 px border.
     WindowBorder,
@@ -57,8 +57,7 @@ impl WindowView {
         let card = self.empty_card();
         self.paint_bars(glyphs, target, repaint);
         self.paint_borders(target, repaint);
-        let terminal = self.terminal.paint(glyphs, target, buffer_age);
-        self.damage.extend_from_slice(terminal);
+        self.paint_panes(glyphs, target, buffer_age);
         let mut canvas = Canvas {
             target,
             glyphs,
@@ -108,15 +107,12 @@ impl WindowView {
         }
     }
 
-    /// Paints the focused pane's border and the window's border where they changed.
+    /// Paints the panes' borders and dividers and the window's border where they changed.
     fn paint_borders(&mut self, target: &mut Target<'_>, repaint: Repaint) {
         let layout = self.layout;
         let chrome = self.theme.chrome;
         if repaint.has(Region::PaneBorder) {
-            // The focused pane's accent border (`docs/09` §1: one pane has focus).
-            let line = self.spec.scale.px(u32::from(self.settings.chrome.focus_border.get()));
-            crate::icons::outline(target, layout.terminal, line, chrome.accent);
-            self.damage.push(layout.terminal);
+            self.paint_pane_borders(target);
         }
         let frame = crate::layout::window_border(&self.spec);
         if repaint.has(Region::WindowBorder) && frame > 0 {
@@ -151,7 +147,11 @@ impl WindowView {
                 let model = &self.model;
                 hash_of((base, &model.status, model.is_connected, &model.refused))
             }
-            Region::PaneBorder => hash_of((base, self.terminal.pane())),
+            Region::PaneBorder => {
+                let geometry = &self.panes.geometry;
+                let state = (self.pane_state.refusal, self.pane_state.hot_divider);
+                hash_of((base, &geometry.frames, &geometry.dividers, self.model.focused, state))
+            }
             Region::WindowBorder => hash_of((base, self.spec.state)),
         }
     }

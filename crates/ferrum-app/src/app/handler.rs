@@ -30,6 +30,10 @@ impl ApplicationHandler<UserEvent> for App {
                 window.window.request_redraw();
             }
         }
+        let view = self.window.as_mut().map(|window| &mut window.view);
+        if super::commands::step_animation(&mut self.pending, view, now, &mut self.actions) {
+            self.run_actions(event_loop);
+        }
         if self.next_blink.is_some_and(|at| at <= now) {
             self.next_blink = None;
             if let Some(window) = &mut self.window
@@ -114,8 +118,9 @@ impl ApplicationHandler<UserEvent> for App {
         let script = self.script.as_ref().and_then(|script| script.resume_at);
         // A frame waiting for a free buffer (only while one waits).
         let retry = self.window.as_ref().and_then(|window| window.retry.deadline());
-        let timers =
-            self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at).chain(retry);
+        let animation = self.pending.animation_at;
+        let timers = self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at);
+        let timers = timers.chain(retry).chain(animation);
         event_loop.set_control_flow(control_flow(timers));
     }
 }
@@ -151,10 +156,6 @@ impl App {
                 event_loop.exit();
             }
         }
-        if let Some(session) = self.focused {
-            let viewport = self.window.as_ref().and_then(|w| w.view.terminal().grid_size());
-            self.attach(session, viewport);
-        }
         self.refresh_model();
     }
 
@@ -181,10 +182,7 @@ impl App {
         if self.extras.refused.is_none() {
             self.daemon_pid = None; // a refusing daemon's pid stays, for its restart
         }
-        if let Some(window) = &mut self.window {
-            window.view.clear_terminal();
-        }
-        self.refresh_model();
+        self.refresh_model(); // no session focused: the panes go
     }
 
     /// Follows what happened to the window: closing, visibility (the meter), focus (the branch

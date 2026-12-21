@@ -32,7 +32,7 @@ pub mod echo_pty;
 mod encode;
 mod error;
 pub mod frame;
-mod layout;
+pub mod layout;
 pub mod logging;
 mod os_source;
 mod projects;

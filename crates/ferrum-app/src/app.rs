@@ -20,12 +20,12 @@ use ferrum_proto::{
 use ferrum_render::font::{Family, Fonts, SystemFonts};
 use ferrum_render::{Antialias, Glyphs};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
-use ferrum_ui::terminal::Update;
 use ferrum_ui::{Action, Theme, WindowStyle};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 mod commands;
 mod handler;
+mod panes;
 mod projects;
 mod scripted;
 mod startup;
@@ -135,6 +135,8 @@ struct App {
     extras: Extras,
     /// What the window waits for from the daemon (`projects.rs`).
     pending: projects::Pending,
+    /// Whether stored layouts show in this launch (`panes.rs`).
+    restore: panes::Restore,
     has_system_fonts: bool,
     actions: Vec<Action>,
     /// When the cursor blinks next (`appearance.cursor_blink_ms`, only while it blinks).
@@ -154,12 +156,10 @@ impl App {
         let mut glyphs = Glyphs::new(fonts, cache);
         // `docs/02` §6: LCD text only over opaque backgrounds; the window is opaque, and the
         // renderer falls back to grayscale over a translucent backdrop by itself.
-        glyphs.set_antialias(if settings.appearance.lcd_text {
-            Antialias::Lcd
-        } else {
-            Antialias::Grayscale
-        });
+        let lcd = settings.appearance.lcd_text;
+        glyphs.set_antialias(if lcd { Antialias::Lcd } else { Antialias::Grayscale });
         let theme = theme(&settings)?;
+        let restore = panes::Restore::of(settings.projects.restore_last_layout);
         if settings.appearance.font_family != ferrum_config::DEFAULT_FONT_FAMILY {
             ipc.scan_fonts();
         }
@@ -180,6 +180,7 @@ impl App {
             focused: None,
             extras: Extras::default(),
             pending: projects::Pending::default(),
+            restore,
             has_system_fonts: false,
             actions: Vec::new(),
             next_blink: None,
@@ -208,7 +209,8 @@ impl App {
 
     /// Hands the model to the window and asks for a frame when it changed.
     fn refresh_model(&mut self) {
-        let model = self.state.model((self.shown, self.focused), self.extras.clone());
+        let mut model = self.state.model((self.shown, self.focused), self.extras.clone());
+        model.layout = self.shown_layout();
         if let Some(window) = &mut self.window
             && window.view.set_model(model)
         {
@@ -219,6 +221,7 @@ impl App {
     fn daemon_message(&mut self, message: &DaemonMessage) {
         self.state.apply(message);
         self.project_message(message);
+        self.pane_message(message);
         if let Some(version) = refused_version(message) {
             self.extras.refused = Some(version);
         }
@@ -246,48 +249,34 @@ impl App {
 
     fn apply_to_view(&mut self, message: &DaemonMessage) {
         let Some(window) = &mut self.window else { return };
-        match window.view.apply(message) {
-            Ok(Update::Redraw) => {
+        match window.view.apply(message, &mut self.actions) {
+            Ok(true) => {
                 // The daemon already paces frames (`docs/02` §4: damage coalesced per frame
                 // interval): paint now rather than wait for the platform's next redraw cycle.
                 self.script_echo();
                 self.paint();
             }
-            Ok(Update::Reattach) => {
-                let viewport = window.view.terminal().grid_size();
-                if let Some(session) = self.focused {
-                    self.attach(session, viewport);
-                }
-            }
-            Ok(Update::Rescroll(offset)) => {
-                if let Some(session_id) = self.focused {
-                    self.send(&ClientMessage::Scroll { session_id, offset });
-                }
-            }
-            Ok(Update::None) => {}
+            Ok(false) => {}
             Err(error) => tracing::warn!(%error, "a row from the daemon did not decode"),
         }
     }
 
+    /// Focuses `session`: the window shows its project (`FR-UI-018`) and its pane, which takes
+    /// the place of the focused one when the layout does not show it yet (`panes.rs`); the
+    /// window attaches it at the pane's grid size (`Action::AttachSession`).
     pub(super) fn focus(&mut self, session: SessionId) {
         if self.focused == Some(session) {
             return;
         }
-        if let Some(previous) = self.focused {
-            self.send(&ClientMessage::Detach { session_id: previous });
-        }
-        self.focused = Some(session);
+        let previous = self.focused.replace(session);
+        self.shown = self.state.project_of(session).or(self.shown);
+        self.show_in_pane(session, previous);
         self.state.mark_seen(session);
-        let viewport = self.window.as_mut().and_then(|window| {
-            window.view.clear_terminal();
-            window.view.terminal().grid_size()
-        });
-        self.attach(session, viewport);
         self.request_branch();
     }
 
-    fn attach(&mut self, session_id: SessionId, viewport: Option<Viewport>) {
-        let Some(viewport) = viewport else { return };
+    /// Attaches a pane to `session_id` at its grid size.
+    fn attach(&mut self, session_id: SessionId, viewport: Viewport) {
         self.send(&ClientMessage::Attach { session_id, viewport, want_scrollback_rows: 0 });
     }
 

@@ -18,6 +18,7 @@ use ferrum_render::Glyphs;
 use ferrum_render::Target;
 use ferrum_render::font::{Family, Fonts};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
+use ferrum_ui::model::Model;
 use ferrum_ui::{Keymap, Theme, UiEvent, WindowStyle, WindowView};
 
 #[cfg(not(miri))] // dhat is not supported under Miri
@@ -73,8 +74,9 @@ fn frames_allocate_nothing() {
     let mut glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 3 << 20);
     let mut actions = Vec::new();
     view.handle(&UiEvent::Resized { size: SIZE, scale_factor: 1.0 }, &mut actions);
+    view.set_model(Model { focused: Some(SESSION), ..Model::default() });
     view.prepare(&glyphs, &mut actions).unwrap();
-    let viewport: Viewport = view.terminal().grid_size().unwrap();
+    let viewport: Viewport = view.terminal().unwrap().grid_size().unwrap();
     let snapshot = DaemonMessage::Snapshot(Snapshot {
         session_id: SESSION,
         viewport,
@@ -85,7 +87,7 @@ fn frames_allocate_nothing() {
         has_more: false,
         history_rows: 0,
     });
-    view.apply(&snapshot).unwrap();
+    view.apply(&snapshot, &mut actions).unwrap();
     let messages: Vec<DaemonMessage> =
         (0..WARM_UP + FRAMES).map(|i| damage(i, viewport.cols)).collect();
     let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
@@ -97,7 +99,7 @@ fn frames_allocate_nothing() {
         if index == usize::from(WARM_UP) {
             before = blocks();
         }
-        view.apply(message).unwrap();
+        view.apply(message, &mut actions).unwrap();
         view.prepare(&glyphs, &mut actions).unwrap();
         view.paint(&mut glyphs, &mut target, 1);
     }

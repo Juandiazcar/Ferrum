@@ -31,13 +31,19 @@ pub(super) enum Awaiting {
     /// A 1.0 `CreateProject` of this name: its `Created` is shown (and opened), and gets the
     /// color and icon the older daemon could not take with it.
     Project { name: String, color: Option<Rgb>, icon: Option<String> },
+    /// A split's `CreateSession` in this project: its next `Created` there goes beside the pane
+    /// of `beside` (`panes.rs`).
+    Split { project: ProjectId, beside: SessionId, axis: ferrum_project::Axis },
+    /// A dropped session's `MoveSession` into the shown project: once it moved it is placed on
+    /// the pane of `target` (`panes.rs`).
+    Place { session: SessionId, target: SessionId, placement: ferrum_ui::Placement },
 }
 
 /// What the window waits for from the daemon and the IPC thread.
 #[derive(Debug, Default)]
 pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
-    awaiting: Option<Awaiting>,
+    pub(super) awaiting: Option<Awaiting>,
     /// The last request id: unique in this process (`Answered` names it).
     last_request: u64,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
@@ -48,16 +54,22 @@ pub(crate) struct Pending {
     opened_at_startup: bool,
     /// When the sidebar tooltip's delay ends (`Action::StartTimer`).
     pub(crate) tooltip_at: Option<Instant>,
+    /// When the window's animation (the refused-split shake) takes its next step
+    /// (`Action::Animate`; one wake-up a step, none once it ends).
+    pub(crate) animation_at: Option<Instant>,
 }
 
 impl Pending {
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
-    /// (the IPC thread ends it and reports it), and ids stay unique.
+    /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation keeps
+    /// its next step.
     pub(crate) fn reset(&mut self) {
         *self = Self {
             pick: self.pick,
             last_token: self.last_token,
             last_request: self.last_request,
+            // The window's shake is the window's, not the connection's: it ends by its steps.
+            animation_at: self.animation_at,
             ..Self::default()
         };
     }
@@ -145,11 +157,7 @@ impl App {
             self.pending.opened_at_startup = true;
             return;
         }
-        if self.focused.take().is_some()
-            && let Some(window) = &mut self.window
-        {
-            window.view.clear_terminal();
-        }
+        self.focused = None;
         let shown = self.shown.filter(|project| self.state.has_project(*project));
         let Some(project) = shown.or_else(|| self.state.first_project()) else {
             // No project at startup: the empty state; a project made later opens by its own
@@ -159,7 +167,7 @@ impl App {
             return;
         };
         self.shown = Some(project);
-        if let Some(&session) = self.state.sessions_of(project).first() {
+        if let Some(session) = self.first_shown(project) {
             self.focus(session);
         } else if !self.pending.opened_at_startup && !self.state.has_any_session() {
             self.open_project(project);
@@ -170,15 +178,11 @@ impl App {
     /// Shows `project` (the user chose it): its first session, or it opens.
     pub(super) fn show_project(&mut self, project: ProjectId) {
         self.shown = Some(project);
-        if let Some(&session) = self.state.sessions_of(project).first() {
+        if let Some(session) = self.first_shown(project) {
             self.focus(session);
             return;
         }
-        if self.focused.take().is_some()
-            && let Some(window) = &mut self.window
-        {
-            window.view.clear_terminal();
-        }
+        self.focused = None;
         self.open_project(project);
     }
 

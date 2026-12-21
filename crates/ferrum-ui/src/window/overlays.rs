@@ -49,7 +49,7 @@ impl WindowView {
 
     /// Opens `overlay` in place of any other, laid out at once for hit tests.
     pub(super) fn open(&mut self, mut overlay: Overlay) {
-        self.sidebar.cancel_press();
+        self.cancel_sidebar_press();
         self.set_focus(None);
         self.hide_tooltip();
         overlay.layout(&self.overlay_frame(), &self.model);

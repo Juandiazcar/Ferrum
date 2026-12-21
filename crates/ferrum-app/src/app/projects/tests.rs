@@ -42,6 +42,11 @@ struct Harness {
 }
 
 fn harness(minor: u16) -> Harness {
+    harness_with(minor, Settings::default())
+}
+
+/// [`harness`] with `settings`.
+fn harness_with(minor: u16, settings: Settings) -> Harness {
     let wire = Arc::new(FakeWire::default());
     let version = ProtocolVersion { minor, ..PROTOCOL_VERSION };
     wire.push(&DaemonMessage::Welcome { protocol_version: version });
@@ -53,7 +58,7 @@ fn harness(minor: u16) -> Harness {
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
     let startup = Startup {
         options: crate::Options::default(),
-        settings: Settings::default(),
+        settings,
         keybindings: Keybindings::default(),
         window_state: WindowState::default(),
         naming: Naming::default(),
@@ -380,4 +385,6 @@ fn a_session_works_in_the_deepest_root_holding_its_cwd() {
     assert_eq!(root_index(&roots, Path::new("/elsewhere")), None);
 }
 
+mod animate;
 mod branches;
+mod panes;

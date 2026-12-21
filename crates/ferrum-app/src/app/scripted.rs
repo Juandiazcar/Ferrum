@@ -32,13 +32,17 @@ impl App {
     fn script_step(&mut self, step: &Step, event_loop: &ActiveEventLoop) -> bool {
         let Some(window) = &mut self.window else { return false };
         let input = matches!(step, Step::Type(_) | Step::Key(_) | Step::Latency { .. });
-        if input && window.view.terminal().session().is_none() {
+        if input
+            && window.view.terminal().and_then(ferrum_ui::terminal::TerminalView::session).is_none()
+        {
             return false; // keys wait for a session to type into
         }
         match step {
             Step::WaitText(text) => {
                 let mut screen = String::new();
-                window.view.terminal().screen_text(&mut screen);
+                if let Some(view) = window.view.terminal() {
+                    view.screen_text(&mut screen);
+                }
                 return screen.contains(text.as_str());
             }
             Step::Type(text) => {

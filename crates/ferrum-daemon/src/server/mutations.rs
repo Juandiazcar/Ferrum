@@ -55,7 +55,7 @@ impl Daemon {
                 self.reorder_project(project_id, index);
             }
             ClientMessage::SaveLayout { project_id, layout } => {
-                self.save_layout(project_id, &layout);
+                self.save_layout(client, project_id, &layout);
             }
             ClientMessage::RemoveProject { project_id } => self.remove_project(project_id),
             message @ (ClientMessage::NewProject(_)
@@ -139,8 +139,7 @@ impl Daemon {
     fn forget_session(&mut self, project: ProjectId, id: SessionId) {
         let removed = self.change_project(project, |parts| {
             parts.sessions.retain(|entry| entry.key.0 != id.0);
-            parts.layout =
-                parts.layout.take().and_then(|tree| layout::without(tree, SessionKey(id.0)));
+            parts.layout = parts.layout.take().and_then(|tree| tree.without(SessionKey(id.0)));
             Ok(())
         });
         if removed {
@@ -298,18 +297,31 @@ impl Daemon {
         }));
     }
 
-    fn save_layout(&mut self, project_id: ProjectId, wire: &Layout) {
+    /// Stores a project's layout and announces it; a refused layout is answered to its sender
+    /// with the stored one, so every `SaveLayout` gets a `LayoutEvent` back and the window
+    /// can follow the authoritative layout (`docs/02` §4).
+    fn save_layout(&mut self, client: u64, project_id: ProjectId, wire: &Layout) {
         let Some(project) = self.projects.get(key(project_id)) else { return };
         let known: HashSet<SessionKey> = project.sessions().iter().map(|entry| entry.key).collect();
         let Ok(tree) = layout::from_proto(wire, &known) else {
             tracing::warn!("a layout that is not a valid tree was refused");
-            return;
+            return self.layout_reply(client, project_id);
         };
         if self.change_project(project_id, |parts| {
             parts.layout = tree;
             Ok(())
         }) {
             self.announce(DaemonMessage::LayoutEvent { project_id, layout: wire.clone() });
+        } else {
+            self.layout_reply(client, project_id);
         }
+    }
+
+    /// Sends `client` the stored layout of `project_id` (a save of it was refused or dropped).
+    pub(super) fn layout_reply(&mut self, client: u64, project_id: ProjectId) {
+        let Some(project) = self.projects.get(key(project_id)) else { return };
+        let layout = layout::to_proto(project.layout());
+        let message = Box::new(DaemonMessage::LayoutEvent { project_id, layout });
+        self.submit(Job::Reply { client, message });
     }
 }

@@ -1,0 +1,122 @@
+//! The panes' lifetime without a window (`docs/08` §2, UI logic): attach, routing, detach,
+//! focus.
+
+use ferrum_project::{Axis, Layout, SessionKey, Side};
+use ferrum_proto::{Cursor, CursorShape, RowBlock, Snapshot, TerminalModes, Text, Viewport};
+use ferrum_render::font::{Family, FontSpec, Fonts};
+
+use super::*;
+use crate::terminal::BoldIsBright;
+use crate::theme::Theme;
+
+const AREA: Rect = Rect::new(100, 50, 1001, 601);
+const SIZES: Sizes = Sizes { line: 1, least: (100, 60) };
+
+/// 1 | (2 over 3), each split in half.
+fn three() -> Layout {
+    let mut layout = Layout::Pane { session: SessionKey(1) };
+    assert!(layout.split(SessionKey(1), SessionKey(2), Axis::Horizontal, Side::After));
+    assert!(layout.split(SessionKey(2), SessionKey(3), Axis::Vertical, Side::After));
+    layout
+}
+
+fn panes() -> Panes {
+    let theme = Theme::ferrum_dark().unwrap();
+    Panes::new(Resolver::new(theme.terminal, BoldIsBright::Off), KittyKeyboard::Disabled)
+}
+
+fn cell() -> CellLayout {
+    let fonts = Fonts::new(Family::Embedded, None).unwrap();
+    let spec =
+        FontSpec { size_px: 13.0, scale_factor: 1.0, line_height: 1.0, letter_spacing_px: 0.0 };
+    CellLayout { metrics: fonts.cell_metrics(&spec).unwrap(), padding: (0, 0), border: 1 }
+}
+
+fn snapshot(session: u64, viewport: Viewport) -> DaemonMessage {
+    DaemonMessage::Snapshot(Snapshot {
+        session_id: SessionId(session),
+        viewport,
+        cursor: Cursor {
+            col: 0,
+            row: 0,
+            shape: CursorShape::Block,
+            is_blinking: false,
+            is_visible: true,
+        },
+        modes: TerminalModes::default(),
+        title: Text::new(""),
+        rows: RowBlock::new(),
+        has_more: false,
+        history_rows: 0,
+    })
+}
+
+#[test]
+fn panes_attach_once_sized_route_messages_and_detach_when_they_go() {
+    let mut panes = panes();
+    let mut out = Vec::new();
+    panes.show(Some(&three()), Some(SessionId(1)));
+    assert!(panes.lay_out(AREA, SIZES, cell(), &mut out));
+    let attached: Vec<_> = out
+        .iter()
+        .filter_map(|a| match a {
+            Action::AttachSession { session, viewport } => Some((session.0, *viewport)),
+            _ => None,
+        })
+        .collect();
+    // The pane inside its 1 px border: 498 × 599 px.
+    let metrics = cell().metrics;
+    let cols = u16::try_from(498 / metrics.width).unwrap();
+    let rows = u16::try_from(599 / metrics.height).unwrap();
+    assert_eq!(attached[0], (1, Viewport { cols, rows }));
+    assert_eq!(attached.iter().map(|a| a.0).collect::<Vec<_>>(), [1, 2, 3]);
+    out.clear();
+    assert!(!panes.lay_out(AREA, SIZES, cell(), &mut out), "nothing moved");
+    assert!(out.is_empty(), "attached once");
+    let size = panes.view(SessionId(2)).unwrap().grid_size().unwrap();
+    assert!(panes.apply(&snapshot(2, size), &mut out).unwrap());
+    assert_eq!(panes.view(SessionId(2)).unwrap().session(), Some(SessionId(2)));
+    assert_eq!(panes.view(SessionId(1)).unwrap().session(), None, "routed to its pane only");
+    assert!(!panes.apply(&snapshot(9, size), &mut out).unwrap(), "no pane shows 9");
+    let two = three().without(SessionKey(3)).unwrap();
+    panes.show(Some(&two), Some(SessionId(1)));
+    assert!(panes.lay_out(AREA, SIZES, cell(), &mut out));
+    assert!(out.contains(&Action::DetachSession(SessionId(3))));
+    assert!(panes.view(SessionId(3)).is_none());
+}
+
+#[test]
+fn without_a_layout_the_focused_session_fills_the_area_and_zoom_ends_with_a_change() {
+    let mut panes = panes();
+    let mut out = Vec::new();
+    panes.show(None, Some(SessionId(4)));
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    assert_eq!(panes.geometry.frames.len(), 1);
+    assert_eq!(panes.geometry.frames[0].rect, AREA);
+    panes.show(Some(&three()), Some(SessionId(1)));
+    panes.toggle_zoom(SessionId(2));
+    assert_eq!(panes.zoomed(), Some(SessionId(2)));
+    let mut ratio = three();
+    assert!(ratio.set_ratio(0, 300));
+    panes.show(Some(&ratio), Some(SessionId(1)));
+    assert_eq!(panes.zoomed(), Some(SessionId(2)), "a ratio change keeps the zoom");
+    panes.show(Some(&three().without(SessionKey(3)).unwrap()), Some(SessionId(1)));
+    assert_eq!(panes.zoomed(), None, "a pane went: the zoom ends");
+    panes.toggle_zoom(SessionId(9));
+    assert_eq!(panes.zoomed(), None, "no pane shows 9");
+}
+
+#[test]
+fn only_the_focused_pane_of_a_focused_window_has_the_focus() {
+    let mut panes = panes();
+    let mut out = Vec::new();
+    panes.show(Some(&three()), Some(SessionId(1)));
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    panes.sync_focus(Some(SessionId(2)), WindowFocus::Focused, &mut out);
+    let focus =
+        |panes: &Panes, id| panes.list.iter().find(|p| p.session == SessionId(id)).unwrap().focus;
+    assert_eq!(focus(&panes, 2), WindowFocus::Focused);
+    assert_eq!(focus(&panes, 1), WindowFocus::Unfocused);
+    panes.sync_focus(Some(SessionId(2)), WindowFocus::Unfocused, &mut out);
+    assert_eq!(focus(&panes, 2), WindowFocus::Unfocused);
+}

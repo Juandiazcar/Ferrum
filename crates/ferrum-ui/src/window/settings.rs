@@ -25,6 +25,25 @@ pub(super) struct WindowSettings {
     pub(super) drag_threshold: u32,
     /// Longest project or session name (`projects.limits.max_name_chars`).
     pub(super) name_chars: usize,
+    /// Cells a keyboard resize moves a divider (`window.pane_resize_cells`).
+    pub(super) pane_resize_cells: u32,
+    /// Whether transitions move (`appearance.animations` on, `reduced_motion` off).
+    pub(super) motion: Motion,
+    /// How long the refused-split shake lasts (`appearance.chrome.shake_ms`).
+    pub(super) shake: Duration,
+    /// How deep a pane's edge zones are for a dragged session, in percent
+    /// (`window.drop_edge_percent`).
+    pub(super) drop_edge_percent: u8,
+}
+
+/// Whether transitions run (`docs/09` §10: "optional"; §11 reduced motion).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Motion {
+    /// They run.
+    Full,
+    /// They do not (animations off or reduced motion): no timed effect at all; a refused split
+    /// shows a static mark instead of the shake.
+    Still,
 }
 
 impl WindowSettings {
@@ -46,6 +65,14 @@ impl WindowSettings {
             tooltip_delay: Duration::from_millis(u64::from(settings.window.tooltip_delay_ms.get())),
             drag_threshold: u32::from(settings.window.drag_threshold.get()),
             name_chars: usize::from(settings.projects.limits.max_name_chars.get()),
+            pane_resize_cells: u32::from(settings.window.pane_resize_cells.get()),
+            motion: if appearance.animations && !appearance.reduced_motion {
+                Motion::Full
+            } else {
+                Motion::Still
+            },
+            shake: Duration::from_millis(u64::from(appearance.chrome.shake_ms.get())),
+            drop_edge_percent: settings.window.drop_edge_percent.get(),
             font: FontSpec {
                 size_px: appearance.font_size.get(),
                 scale_factor: 1.0,

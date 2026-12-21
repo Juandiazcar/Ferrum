@@ -15,7 +15,7 @@ mod rename;
 use std::time::{Duration, Instant};
 
 use ferrum_config::Chrome;
-use ferrum_proto::ProjectId;
+use ferrum_proto::{ProjectId, SessionId};
 use ferrum_render::Rect;
 
 use crate::action::{Action, Command, CursorIcon};
@@ -210,6 +210,13 @@ impl Sidebar {
         let changed = self.drag != next;
         self.drag = next;
         changed
+    }
+
+    /// The session being dragged, if a session item is (`docs/09` §2: it may be dropped on a
+    /// pane).
+    pub fn dragged_session(&self, model: &Model) -> Option<SessionId> {
+        let SidebarRow::Session(project, index) = self.drag?.source else { return None };
+        model.projects.get(project)?.sessions.get(index).map(|session| session.id)
     }
 
     /// Whether a drag is under way.

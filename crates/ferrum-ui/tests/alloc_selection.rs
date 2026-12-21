@@ -1,8 +1,9 @@
 //! Selecting allocates nothing per frame (`docs/03` §3 rule 8, `FR-TERM-014`): with a pane
 //! attached and its glyphs cached, frames of a selection drag (the pointer moving between cells,
 //! the `Select` actions, the daemon's `Selection` answer applied and the selected cells painted)
-//! and frames of the pointer moving over text with no link (the link lookup under it) lay out and
-//! paint without one allocation. One test per binary: `dhat` profiles the process
+//! frames of the pointer moving over text with no link (the link lookup under it), and frames of
+//! output on another row while the pointer rests on a link (the link looked for again and kept)
+//! lay out and paint without one allocation. One test per binary: `dhat` profiles the process
 //! (`harness = false`, main thread).
 
 #![allow(
@@ -15,8 +16,8 @@ use std::time::Instant;
 
 use ferrum_config::{Keybindings, Settings};
 use ferrum_proto::{
-    CellRef, CellWidth, Cursor, CursorShape, DaemonMessage, Point as Cell, ProjectId, RowBlock,
-    SelectionShape, SelectionSpan, SessionId, Snapshot, Style, TerminalModes, Text, Uuid,
+    CellRef, CellWidth, Cursor, CursorShape, DaemonMessage, Damage, Point as Cell, ProjectId,
+    RowBlock, SelectionShape, SelectionSpan, SessionId, Snapshot, Style, TerminalModes, Text, Uuid,
 };
 use ferrum_render::font::{Family, Fonts};
 use ferrum_render::{Glyphs, Rgb, Target};
@@ -39,6 +40,10 @@ const FRAMES: u32 = 100;
 const WARM_UP: u32 = 8;
 /// The text of every row.
 const TEXT: &str = "fn main() { println!(\"selected text\"); } // no link here";
+/// The text of the row with a link.
+const LINK_ROW: &str = "see https://example.test/a for more";
+/// The row it is on.
+const LINK_Y: u16 = 10;
 const SESSION: SessionId = SessionId(1);
 
 fn blocks() -> u64 {
@@ -77,19 +82,13 @@ fn view(glyphs: &Glyphs, actions: &mut Vec<Action>) -> WindowView {
     let viewport = view.terminal().unwrap().grid_size().unwrap();
     let mut rows = RowBlock::new();
     for y in 0..viewport.rows {
-        let cells = TEXT.char_indices().map(|(at, ch)| CellRef {
-            text: &TEXT[at..at + ch.len_utf8()],
-            width: CellWidth::Single,
-            style: Style::default(),
-        });
-        rows.push_row(y, viewport.cols, cells).unwrap();
+        let text = if y == LINK_Y { LINK_ROW } else { TEXT };
+        rows.push_row(y, viewport.cols, cells(text)).unwrap();
     }
-    let cursor =
-        Cursor { col: 0, row: 0, shape: CursorShape::Block, is_blinking: false, is_visible: true };
     let snapshot = DaemonMessage::Snapshot(Snapshot {
         session_id: SESSION,
         viewport,
-        cursor,
+        cursor: CURSOR,
         modes: TerminalModes::default(),
         title: Text::new(""),
         rows,
@@ -98,6 +97,31 @@ fn view(glyphs: &Glyphs, actions: &mut Vec<Action>) -> WindowView {
     });
     view.apply(&snapshot, actions).unwrap();
     view
+}
+
+const CURSOR: Cursor =
+    Cursor { col: 0, row: 0, shape: CursorShape::Block, is_blinking: false, is_visible: true };
+
+fn cells(text: &str) -> impl Iterator<Item = CellRef<'_>> {
+    text.char_indices().map(|(at, ch)| CellRef {
+        text: &text[at..at + ch.len_utf8()],
+        width: CellWidth::Single,
+        style: Style::default(),
+    })
+}
+
+/// Output that rewrites row 0 with `text`.
+fn output(cols: u16, text: &str) -> DaemonMessage {
+    let mut rows = RowBlock::new();
+    rows.push_row(0, cols, cells(text)).unwrap();
+    DaemonMessage::Damage(Damage {
+        session_id: SESSION,
+        rows,
+        cursor: CURSOR,
+        scroll_delta: 0,
+        modes: None,
+        has_more: false,
+    })
 }
 
 /// Runs `frame` for warm-up plus measured frames; the blocks allocated while measuring.
@@ -170,6 +194,17 @@ fn selecting_allocates_nothing() {
         let col = if index % 2 == 0 { 5 } else { 40 };
         frame(&mut view, &UiEvent::PointerMoved(at(col, 6)), None, &mut paint);
     });
+    let cols = view.terminal().unwrap().grid_size().unwrap().cols;
+    let ticks = [output(cols, "12:00:01"), output(cols, "12:00:02")];
+    frame(&mut view, &UiEvent::PointerMoved(at(8, u32::from(LINK_Y))), None, &mut paint);
+    let target = Some("https://example.test/a");
+    assert_eq!(view.terminal().unwrap().hovered_target(), target);
+    let resting = measure(|index| {
+        let tick = &ticks[usize::try_from(index % 2).unwrap()];
+        frame(&mut view, &UiEvent::PointerMoved(at(8, u32::from(LINK_Y))), Some(tick), &mut paint);
+    });
+    assert_eq!(view.terminal().unwrap().hovered_target(), target, "kept through the output");
+    assert_eq!(resting, 0, "{resting} allocations in {FRAMES} frames of output under a link");
     assert_eq!(drag, 0, "{drag} allocations in {FRAMES} selection-drag frames");
     assert_eq!(hover, 0, "{hover} allocations in {FRAMES} frames of the pointer over text");
 }

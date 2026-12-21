@@ -256,8 +256,22 @@ fn pastes_follow_the_policy() {
         UiEvent::Key(KeyEvent::press(Key::Named(crate::input::NamedKey::Enter), Modifiers::NONE));
     assert_eq!(inputs(&term.event(&enter)), [b"one\rtwo".to_vec()]);
     out.clear();
-    term.view.paste(SESSION, &"x".repeat(crate::paste::MAX_PASTE_BYTES + 1), &mut out);
+    // B-3, `docs/09` §12: over 1 MB asks with the size, up to the limit (3 MB by default).
+    let large = "x".repeat(3_000_000);
+    term.view.paste(SESSION, &large, &mut out);
+    assert_eq!(inputs(&out), Vec::<Vec<u8>>::new(), "asks first");
+    assert_eq!(inputs(&term.event(&enter)), [large.into_bytes()]);
+    out.clear();
+    term.view.paste(SESSION, &"x".repeat(3_000_001), &mut out);
     assert_eq!(inputs(&out), Vec::<Vec<u8>>::new(), "refused");
+    let notice = "Paste not sent: 3.0 MB is over the 3 MB limit (Settings, Terminal, paste limit).";
+    assert_eq!(term.view.notice.as_deref(), Some(notice), "the size and the limit");
+    let mut settings = Settings::default();
+    settings.terminal.paste_limit_mb = ferrum_config::PasteLimitMb::new(1).unwrap();
+    let mut small = term_with(&settings);
+    small.view.paste(SESSION, &"x".repeat(1_000_001), &mut out);
+    assert_eq!(inputs(&out), Vec::<Vec<u8>>::new());
+    assert!(small.view.notice.as_deref().is_some_and(|n| n.contains("over the 1 MB limit")));
     let mut bracketed =
         Term::new(&Settings::default(), Modes::BRACKETED_PASTE, ClipboardExtras::None);
     out.clear();

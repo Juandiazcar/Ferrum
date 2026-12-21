@@ -15,8 +15,8 @@ use crate::paste::{self, BracketedSetting, Bracketing, Check, Confirmation};
 use crate::strings;
 use crate::terminal::TerminalView;
 
-/// Bytes in a megabyte, for the sizes the dialogs show.
-const MEGABYTE: f64 = 1_000_000.0;
+/// Bytes in a megabyte, for the sizes the dialogs show and the paste limit.
+const MEGABYTE: usize = 1_000_000;
 
 /// The clipboard extras of the platform (`docs/11` §5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,6 +51,8 @@ pub enum Notice {
     ClipboardFailed,
     /// A link's scheme may not open.
     LinkRefused(String),
+    /// A dropped or pasted path is not valid text, so it is not pasted (`docs/11` §4).
+    PathNotText,
 }
 
 impl WindowView {
@@ -65,6 +67,7 @@ impl WindowView {
             Notice::CopyTruncated => strings::COPY_TRUNCATED.to_owned(),
             Notice::ClipboardFailed => strings::CLIPBOARD_FAILED.to_owned(),
             Notice::LinkRefused(scheme) => filled(strings::LINK_REFUSED, scheme),
+            Notice::PathNotText => strings::PATH_NOT_TEXT.to_owned(),
         };
         self.notice = Some(text);
     }
@@ -175,9 +178,12 @@ impl WindowView {
             if terminal.paste_confirmation { Confirmation::On } else { Confirmation::Off };
         let bracketing = Bracketing::of(modes, setting);
         let mut bytes = Vec::new();
-        let ask = match paste::check(text, bracketing, confirmation) {
+        let limit_mb = terminal.paste_limit_mb.get();
+        let limit = usize::from(limit_mb).saturating_mul(MEGABYTE);
+        let ask = match paste::check(text, bracketing, confirmation, limit) {
             Check::TooLarge(size) => {
-                self.notice = Some(filled(strings::PASTE_TOO_LARGE, megabytes(size)));
+                let notice = filled(strings::PASTE_TOO_LARGE, megabytes(size));
+                self.notice = Some(notice.replace(strings::LIMIT, &limit_mb.to_string()));
                 return out.push(Action::Redraw);
             }
             Check::Send => None,
@@ -260,6 +266,6 @@ fn filled(template: &str, value: impl std::fmt::Display) -> String {
 /// `bytes` in MB with one decimal.
 fn megabytes(bytes: usize) -> String {
     #[allow(clippy::cast_precision_loss, reason = "a size shown with one decimal")]
-    let size = bytes as f64 / MEGABYTE;
+    let size = bytes as f64 / MEGABYTE as f64;
     format!("{size:.1}")
 }

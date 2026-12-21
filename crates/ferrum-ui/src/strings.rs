@@ -50,8 +50,15 @@ pub const PASTE_LINES_WHY: &str =
 pub const PASTE_LARGE: &str = "Paste {n} MB of text?";
 /// Why the paste of [`PASTE_LARGE`] asks.
 pub const PASTE_LARGE_WHY: &str = "A paste this large can take the program a while to read.";
-/// Status bar: a paste over the limit was not sent; [`COUNT`] stands for its size in MB.
-pub const PASTE_TOO_LARGE: &str = "Paste not sent: {n} MB is over the 3 MB limit.";
+/// Status bar: a paste over the limit was not sent; [`COUNT`] stands for its size in MB and
+/// [`LIMIT`] for the limit (`terminal.paste_limit_mb`).
+pub const PASTE_TOO_LARGE: &str =
+    "Paste not sent: {n} MB is over the {limit} MB limit (Settings, Terminal, paste limit).";
+/// Stands for the limit in [`PASTE_TOO_LARGE`].
+pub const LIMIT: &str = "{limit}";
+/// Status bar: a dropped or pasted path is not valid text in this system's encoding, so it
+/// cannot be quoted for the shell without changing it (`docs/11` §4: never lossy).
+pub const PATH_NOT_TEXT: &str = "Not pasted: a file name is not valid text and cannot be quoted.";
 /// Status bar: a program wrote the clipboard (OSC 52, `docs/10` §3 item 4); [`COUNT`] stands
 /// for the session's name.
 pub const CLIPBOARD_SET: &str = "{n} set the clipboard.";

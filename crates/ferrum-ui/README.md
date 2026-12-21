@@ -68,7 +68,9 @@ pattern) and gives `WindowView::paint` the window buffer.
   columns per decoded row, made only for rows that have links), and the URLs and
   `path:line[:col]` written in the text, found under the pointer with buffers reused (no
   allocation until a link is found); the view keeps the hovered link and its target for the
-  status bar, and underlines it while Ctrl (Cmd on macOS) is held. Selection
+  status bar, and underlines it while Ctrl (Cmd on macOS) is held; output that leaves the link
+  under the pointer alone keeps it (compared in place, no allocation). The characters that cut a
+  link out of the text are `terminal.link_characters`. Selection
   (`terminal::view::select`, WP-11, `FR-TERM-014`): the daemon holds it (protocol 1.4); the view
   sends where the mouse is (`Action::Select`: a start by cells, a word after two quick clicks on
   a cell, a line after three, a rectangle with Alt; Shift extends; a click that does not move
@@ -83,13 +85,16 @@ pattern) and gives `WindowView::paint` the window buffer.
   right-click (`terminal.right_click`), `ClipboardExtras` (`docs/11` §5). A paste is sent as
   `paste` decides: bracketed and sanitized (`docs/10` §3 item 2), or plain after a confirmation
   dialog for more than one line (`terminal.paste_confirmation`), a confirmation with the size
-  over 1 MB (`docs/09` §12), refused over 3 MiB. Files dropped on a pane become
+  over 1 MB (`docs/09` §12), refused over `terminal.paste_limit_mb` with the size and the limit.
+  Paths are quoted per shell; cmd gets `%` and `!` outside its double quotes, caret-escaped (it
+  expands variables inside them). Files dropped on a pane become
   `Action::DropOnPane`, which `ferrum-app` quotes per shell (`quote`, `docs/10` §3 item 5) and
   pastes. OSC 52 requests follow `terminal.osc52` (`docs/10` §3 item 4): writes with a notice
   unless denied, reads only under `ask` after the user allows them. The status bar shows the
   hovered link's target or a notice until the next key or click; Ctrl/Cmd+click opens a link
   (`Action::OpenLink`). `tests/alloc_selection.rs`: a selection drag with its painting and the
-  pointer moving over text allocate nothing per frame.
+  pointer moving over text, and output while the pointer rests on a link, allocate nothing per
+  frame.
 - **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
   drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
   new-project button, the rail), the status bar (project, branch, cwd, session count, extension

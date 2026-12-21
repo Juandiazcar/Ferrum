@@ -95,7 +95,8 @@ variables move the per-user directories (`docs/11` §1).
   an X11 owner); a paste reads the clipboard there and hands the text, or a pasted image saved as
   a clip and its quoted path (`FR-UI-011`), to the window's paste policy; the paths of one drop
   (collected over the turn of the event loop) are quoted for the session's shell (its profile's
-  program, else the default profile's, else the login shell) and pasted (`FR-UI-010`); on X11 the
+  program, else the default profile's, else the login shell) and pasted (`FR-UI-010`); a path
+  that is not valid text is refused with a notice, never pasted changed (`docs/11` §4); on X11 the
   drop's place is asked of the X server (`docs/14` Q-46). OSC 52 requests go to the window's
   policy and an allowed read is answered (`ClipboardReply`). A URL opens only when its scheme is
   in `terminal.url_schemes` (a `file:` URL only for this host), a `path:line[:col]` with the

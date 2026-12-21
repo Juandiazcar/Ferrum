@@ -1,7 +1,7 @@
 //! Jobs that did not fit the worker's channel, kept in order for the next turn (`docs/05` §5:
 //! bounded queues). The backlog stays bounded: seals, reflows and closes are bounded by the
 //! sessions (at most two pending chunks each, one reflow, one close), a newer search of a session
-//! replaces its older one, a newer write of a file replaces the older one where it stands (it
+//! replaces its older one, as a newer copy of a client replaces its older one, a newer write of a file replaces the older one where it stands (it
 //! carries every change before it, so an announcement queued after the older write still follows
 //! a write that holds its change), and mutations (announcements) are refused while the backlog
 //! holds [`MAX_BACKLOG_JOBS`] jobs (`requests.rs`).
@@ -48,6 +48,11 @@ impl Backlog {
                 self.jobs
                     .retain(|queued| !matches!(queued, Job::Search(s) if s.session == session));
                 self.jobs.push_back(Job::Search(search));
+            }
+            Job::Copy(copy) => {
+                let client = copy.client;
+                self.jobs.retain(|queued| !matches!(queued, Job::Copy(c) if c.client == client));
+                self.jobs.push_back(Job::Copy(copy));
             }
             other => self.jobs.push_back(other),
         }

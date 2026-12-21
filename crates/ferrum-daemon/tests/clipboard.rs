@@ -30,16 +30,24 @@ fn helper_child() {
     helper::run_if_child_with(osc52);
 }
 
-/// `osc52 set`: writes `hello` to the clipboard; `osc52 get`: asks to read it; a line holding an
-/// OSC 52 answer is echoed back as `GOT <base64>`.
+/// `osc52 set`: writes `hello` to the clipboard; `osc52 get`: asks to read it; `osc52 raw`:
+/// turns off the line discipline's line editing and echo (a canonical line holds only a few KiB,
+/// an answer up to 1 MB), then asks; a line holding an OSC 52 answer is echoed back as
+/// `GOT <first base64 characters> LEN <base64 length>`.
 fn osc52(line: &str, out: &mut dyn Write) -> Option<std::io::Result<()>> {
     let answer = match line {
         "osc52 set" => write!(out, "\x1b]52;c;aGVsbG8=\x07"),
         "osc52 get" => write!(out, "\x1b]52;c;?\x07READING\r\n"),
+        "osc52 raw" => std::process::Command::new("stty")
+            .args(["-icanon", "-echo"])
+            .stdin(std::process::Stdio::inherit())
+            .status()
+            .and_then(|_| write!(out, "\x1b]52;c;?\x07READING\r\n")),
         _ => {
             let (_, rest) = line.split_once("]52;c;")?;
             let payload: String = rest.chars().take_while(char::is_ascii_alphanumeric).collect();
-            write!(out, "GOT {payload}\r\n")
+            let head: String = payload.chars().take(8).collect();
+            write!(out, "GOT {head} LEN {}\r\n", payload.len())
         }
     };
     Some(answer.and_then(|()| out.flush()))
@@ -122,7 +130,8 @@ fn osc_52_reaches_the_client_and_an_allowed_read_is_answered() {
     client.wait_text(session, "READING", |text| text.contains("READING"));
     if cfg!(windows) {
         // ConPTY does not pass a program's OSC 52 read on to the terminal (measured on the
-        // windows-latest runner, run 49742994118): nothing to answer there.
+        // windows-latest runner, run 49742994118; the documented difference of `docs/14` Q-52
+        // and `docs/11` §5): nothing to answer there.
         assert_eq!(client.clipboard.len(), 1, "ConPTY passed the read on");
         return kill(&mut daemon);
     }
@@ -137,6 +146,65 @@ fn osc_52_reaches_the_client_and_an_allowed_read_is_answered() {
     client.type_line(session, "lines 1");
     client.wait_text(session, "DONE1", |text| text.contains("DONE1"));
     assert_eq!(client.mirrors[&session].text().matches("GOT").count(), 1);
+    kill(&mut daemon);
+}
+
+/// A-02: an allowed read whose answer is as large as OSC 52 allows (750 000 bytes, 1 MB of
+/// base64, `docs/10` §3 item 4) reaches the program whole.
+#[cfg(unix)] // Windows: ConPTY does not pass the read on (`docs/14` Q-52)
+#[test]
+fn an_allowed_read_of_the_largest_answer_reaches_the_program() {
+    let home = Home::new("osc52l");
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let (session, _) = session_with_lines(&mut client, &home);
+    client.type_line(session, "osc52 raw");
+    client.wait_text(session, "READING", |text| text.contains("READING"));
+    let load = ClipboardRequest::Load { target: ClipboardTarget::Clipboard };
+    assert_eq!(client.clipboard.last(), Some(&load), "the read reached the client");
+    let text = Text::new("x".repeat(ferrum_vt::MAX_CLIPBOARD_REPLY_BYTES));
+    client.send(&ClientMessage::ClipboardReply { session_id: session, text });
+    client.type_line(session, "");
+    client.wait_text(session, "the whole answer", |text| text.contains("GOT eHh4eHh4 LEN 1000000"));
+    kill(&mut daemon);
+}
+
+/// A-03: the text of a copy at its cap reaches a client that stopped reading while output kept
+/// coming, once it reads again, without costing it the connection.
+#[test]
+fn a_copy_at_its_cap_reaches_a_client_that_was_behind() {
+    let home = Home::new("clipbig");
+    home.write_settings(|settings| {
+        settings.terminal.scrollback_lines = ferrum_config::ScrollbackLines::new(50_000).unwrap();
+    });
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let mut watcher = home.connect();
+    let (session, _) = session_with_lines(&mut client, &home);
+    watcher.attach(session, 0);
+    // 20 000 lines of 60 columns: more than 1 MB of text, all of it kept.
+    client.type_line(session, "wide 20000");
+    client.wait_text(session, "DONE20000", |text| text.contains("DONE20000"));
+    let all = SelectAction::Start {
+        point: Point { line: i32::MIN, col: 0 },
+        kind: SelectionKind::Simple,
+    };
+    select(&mut client, session, all);
+    select(&mut client, session, SelectAction::Extend(Point { line: 23, col: 79 }));
+    // The client stops reading; output for it piles up while its copy is answered.
+    client.hold_reading();
+    client.type_line(session, "lines 3000");
+    client.send(&ClientMessage::CopySelection { session_id: session, request: 7 });
+    watcher.wait_text(session, "DONE3000", |text| text.contains("DONE3000"));
+    watcher.type_line(session, "lines 2");
+    watcher.wait_text(session, "DONE2", |text| text.contains("DONE2"));
+    client.release_reading();
+    let message = client
+        .wait_for("the copy", |m| matches!(m, DaemonMessage::SelectionText { request: 7, .. }));
+    let DaemonMessage::SelectionText { text, is_truncated, .. } = message else { unreachable!() };
+    let (len, cap) = (text.as_str().len(), ferrum_proto::MAX_SELECTION_TEXT_BYTES);
+    assert!(is_truncated && len <= cap && len > cap - 100, "{len} bytes, cut: {is_truncated}");
+    client.wait_text(session, "the output after", |text| text.contains("DONE2"));
     kill(&mut daemon);
 }
 

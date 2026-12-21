@@ -53,6 +53,10 @@ pub(crate) struct Sink {
     progress: Option<(ProgressState, u8)>,
     spill_disabled: bool,
     clipboard: Option<ClipboardEvent>,
+    /// Set while the daemon frames the answer to an OSC 52 read the user allowed: that one reply
+    /// is not held to [`MAX_PENDING_REPLY_BYTES`] (it is at most 1 MB of base64, `docs/10` §3
+    /// item 4, and goes to the session's bounded input queue).
+    answering: bool,
 }
 
 /// The non-reply part of [`Sink`], taken at once.
@@ -79,6 +83,9 @@ impl Sink {
 
     pub(crate) fn clear_replies(&mut self) {
         self.replies.clear();
+        if self.replies.capacity() > MAX_PENDING_REPLY_BYTES {
+            self.replies = Vec::new(); // an OSC 52 answer does not keep its buffer
+        }
     }
 
     /// Takes the recorded changes.
@@ -103,8 +110,13 @@ impl Sink {
         self.clipboard.take()
     }
 
+    /// Marks the next replies as the answer to an allowed OSC 52 read (`false` ends it).
+    pub(crate) fn set_answering(&mut self, answering: bool) {
+        self.answering = answering;
+    }
+
     fn reply(&mut self, bytes: &[u8]) {
-        if self.replies.len() + bytes.len() > MAX_PENDING_REPLY_BYTES {
+        if !self.answering && self.replies.len() + bytes.len() > MAX_PENDING_REPLY_BYTES {
             // A program flooding queries does not read the answers either: the excess is dropped.
             return;
         }
@@ -151,6 +163,23 @@ mod tests {
         let changes = sink.take();
         assert!(changes.title && changes.bell && !changes.cwd);
         assert_eq!(sink.take(), Changes::default());
+    }
+
+    /// A-02: the answer to an allowed OSC 52 read, up to the 1 MB of base64 OSC 52 allows, is
+    /// not dropped by the cap on query replies.
+    #[test]
+    fn an_allowed_clipboard_answer_is_not_held_to_the_reply_cap() {
+        let mut sink = Sink::default();
+        let answer = vec![b'A'; ferrum_vt::MAX_CLIPBOARD_BYTES];
+        sink.event(Event::Reply(&answer));
+        assert!(sink.replies().is_empty(), "a query flood is capped");
+        sink.set_answering(true);
+        sink.event(Event::Reply(&answer));
+        sink.set_answering(false);
+        assert_eq!(sink.replies().len(), answer.len());
+        sink.clear_replies();
+        sink.event(Event::Reply(&answer));
+        assert!(sink.replies().is_empty(), "only the answer passes");
     }
 
     #[test]

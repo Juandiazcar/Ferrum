@@ -1,7 +1,10 @@
 //! A client's selection in one session (`FR-TERM-014`, protocol 1.4). The daemon holds it, in the
 //! terminal's stable line numbers (`ferrum_vt::Point`), so it stays on its text while output
 //! scrolls; the client gets the cells to paint (`DaemonMessage::Selection`) in the line
-//! coordinates of the frame sent just before them, and the text to copy (`SelectionText`).
+//! coordinates of the frame sent just before them, and the text to copy (`SelectionText`). The
+//! points a client sends are in the coordinates of the last frame it got, which may be older
+//! than the terminal (frames are coalesced, and skipped for a congested client): they are
+//! converted with the top line of that frame (`View::screen_top`), not the terminal's own.
 //!
 //! A double-click selects a word (the `terminal.word_characters` setting) and a triple-click a
 //! logical line; dragging after either extends by whole words or lines. A selection ends when
@@ -34,14 +37,15 @@ pub(crate) struct Selected {
 }
 
 impl Selected {
-    /// A selection started at `at` (protocol coordinates) with `kind`.
+    /// A selection started at `at` (protocol coordinates of a frame whose top row is stable
+    /// line `top`) with `kind`.
     pub(crate) fn start(
-        term: &Term,
+        (term, top): (&Term, u64),
         at: ferrum_proto::Point,
         kind: SelectionKind,
         word_chars: &str,
     ) -> Self {
-        let point = to_stable(term, at);
+        let point = to_stable(top, at);
         let selection = match kind {
             SelectionKind::Word => term.select_word(point, word_chars),
             SelectionKind::Line => term.select_logical_line(point),
@@ -51,9 +55,15 @@ impl Selected {
         Self { selection, origin: selection.range(), screen: screen_of(term) }
     }
 
-    /// Moves the end to `at`: by cells, or by whole words or lines for those kinds.
-    pub(crate) fn extend(&mut self, term: &Term, at: ferrum_proto::Point, word_chars: &str) {
-        let point = to_stable(term, at);
+    /// Moves the end to `at` (as in [`start`](Self::start)): by cells, or by whole words or
+    /// lines for those kinds.
+    pub(crate) fn extend(
+        &mut self,
+        (term, top): (&Term, u64),
+        at: ferrum_proto::Point,
+        word_chars: &str,
+    ) {
+        let point = to_stable(top, at);
         let kind = self.selection.kind();
         let unit = match kind {
             VtKind::Word => term.select_word(point, word_chars).range(),
@@ -94,10 +104,10 @@ impl Selected {
     }
 }
 
-/// A protocol point (line 0 is the top screen row, negative lines are in the history) as a
-/// stable line number; lines before the first one ever written are line 0.
-fn to_stable(term: &Term, at: ferrum_proto::Point) -> Point {
-    let top = i64::try_from(term.screen_line(0)).unwrap_or(i64::MAX);
+/// A protocol point (line 0 is the top screen row, stable line `top`; negative lines are in the
+/// history) as a stable line number; lines before the first one ever written are line 0.
+fn to_stable(top: u64, at: ferrum_proto::Point) -> Point {
+    let top = i64::try_from(top).unwrap_or(i64::MAX);
     let line = u64::try_from(top.saturating_add(i64::from(at.line))).unwrap_or(0);
     Point { line, col: usize::from(at.col) }
 }
@@ -142,8 +152,9 @@ mod tests {
     #[test]
     fn a_selection_stays_on_its_text_while_output_scrolls() {
         let mut term = term(b"one\r\ntwo\r\nthree");
-        let mut selected = Selected::start(&term, at(1, 0), SelectionKind::Simple, WORDS);
-        selected.extend(&term, at(2, 2), WORDS);
+        let mut selected =
+            Selected::start((&term, term.screen_line(0)), at(1, 0), SelectionKind::Simple, WORDS);
+        selected.extend((&term, term.screen_line(0)), at(2, 2), WORDS);
         assert_eq!(selected.span(&term), Some(linear((1, 0), (2, 2))));
         term.parse(b"\r\nfour\r\nfive");
         assert_eq!(selected.span(&term), Some(linear((-1, 0), (0, 2))), "two lines up");
@@ -151,24 +162,41 @@ mod tests {
         assert_eq!(text, "two\nthr");
     }
 
+    /// A-05: a client that got its last frame before more output scrolled selects the text it
+    /// showed, not the text now at those rows.
+    #[test]
+    fn a_lagging_client_selects_the_text_of_the_frame_it_saw() {
+        let mut term = term(b"one\r\ntwo\r\nthree");
+        let seen_top = term.screen_line(0);
+        term.parse(b"\r\nfour\r\nfive");
+        let mut selected = Selected::start((&term, seen_top), at(1, 0), SelectionKind::Simple, "");
+        selected.extend((&term, seen_top), at(1, 2), "");
+        assert_eq!(term.selection_text(selected.current(&term).unwrap()), "two");
+        let now = Selected::start((&term, term.screen_line(0)), at(1, 0), SelectionKind::Line, "");
+        assert_eq!(term.selection_text(now.current(&term).unwrap()), "four");
+    }
+
     #[test]
     fn words_and_lines_extend_whole_in_both_directions() {
         let term = term(b"alpha beta gamma");
-        let mut word = Selected::start(&term, at(0, 7), SelectionKind::Word, WORDS);
+        let mut word =
+            Selected::start((&term, term.screen_line(0)), at(0, 7), SelectionKind::Word, WORDS);
         assert_eq!(word.span(&term), Some(linear((0, 6), (0, 9))));
-        word.extend(&term, at(0, 12), WORDS);
+        word.extend((&term, term.screen_line(0)), at(0, 12), WORDS);
         assert_eq!(word.span(&term), Some(linear((0, 6), (0, 15))));
-        word.extend(&term, at(0, 1), WORDS);
+        word.extend((&term, term.screen_line(0)), at(0, 1), WORDS);
         assert_eq!(word.span(&term), Some(linear((0, 0), (0, 9))), "back over alpha");
-        let line = Selected::start(&term, at(0, 3), SelectionKind::Line, WORDS);
+        let line =
+            Selected::start((&term, term.screen_line(0)), at(0, 3), SelectionKind::Line, WORDS);
         assert_eq!(line.span(&term), Some(linear((0, 0), (0, 19))));
     }
 
     #[test]
     fn a_block_is_a_rectangle_and_ends_when_the_screen_changes() {
         let mut term = term(b"abcdef\r\nghijkl");
-        let mut block = Selected::start(&term, at(1, 4), SelectionKind::Block, WORDS);
-        block.extend(&term, at(0, 1), WORDS);
+        let mut block =
+            Selected::start((&term, term.screen_line(0)), at(1, 4), SelectionKind::Block, WORDS);
+        block.extend((&term, term.screen_line(0)), at(0, 1), WORDS);
         let span = block.span(&term).unwrap();
         assert_eq!((span.start, span.end, span.shape), (at(0, 1), at(1, 4), SelectionShape::Block));
         assert_eq!(term.selection_text(block.current(&term).unwrap()), "bcde\nhijk");
@@ -179,7 +207,12 @@ mod tests {
     #[test]
     fn far_points_saturate() {
         let term = term(b"x");
-        let selected = Selected::start(&term, at(i32::MIN, u16::MAX), SelectionKind::Simple, "");
+        let selected = Selected::start(
+            (&term, term.screen_line(0)),
+            at(i32::MIN, u16::MAX),
+            SelectionKind::Simple,
+            "",
+        );
         let span = selected.span(&term).unwrap();
         assert_eq!(span.start, at(0, u16::MAX), "clamped to the first line");
     }

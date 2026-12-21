@@ -120,6 +120,9 @@ impl Daemon {
                 Done::Searched { session, client, found, cancel } => {
                     self.searched(session, client, found, &cancel);
                 }
+                Done::Copied { client, request, copied } => {
+                    self.send_copy(client, request, copied);
+                }
                 Done::Announced(message) => self.announced(*message),
                 Done::Replied { client, message } => self.replies.push((client, *message)),
             }

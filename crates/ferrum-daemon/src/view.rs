@@ -77,6 +77,9 @@ pub struct View {
     pub(crate) selection: Option<crate::selection::Selected>,
     /// The selection cells the client last got.
     pub(crate) sent_selection: Option<ferrum_proto::SelectionSpan>,
+    /// The stable line of the top screen row of the last frame the client got: its `Select`
+    /// points are in that frame's coordinates (A-05).
+    pub(crate) screen_top: Option<u64>,
 }
 
 impl View {

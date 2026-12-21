@@ -8,6 +8,9 @@
 //!   is spent, so the session's output is read before it resumes (`docs/02` §3.2).
 //! - **Search**: compiles the query and searches a history snapshot and a screen copy, while the
 //!   session runs on.
+//! - **Copy**: the text of a client's selection, read from a copy source taken off the terminal
+//!   (history handles and the screen rows), so a copy over a long or spilled history never holds
+//!   the I/O thread (A-04).
 //! - **Close**: ends a session's processes (`PtyChild::close` can take a moment on old `ConPTY`
 //!   builds).
 //! - **Write**: atomic writes of project files (`docs/02` §8).
@@ -57,6 +60,15 @@ pub(crate) struct SearchJob {
     pub(crate) cancel: Arc<AtomicBool>,
 }
 
+/// A copy for the worker: the text of `selection`, read from `source`, for the client's
+/// `CopySelection` number `request`.
+pub(crate) struct CopyJob {
+    pub(crate) client: u64,
+    pub(crate) request: u64,
+    pub(crate) source: ferrum_vt::CopySource,
+    pub(crate) selection: ferrum_vt::Selection,
+}
+
 /// What a reflow does: a new size, or the rest of a reflow that yielded at the current size.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReflowTarget {
@@ -83,6 +95,7 @@ pub(crate) enum Job {
     },
     Reflow(Box<ReflowJob>),
     Search(Box<SearchJob>),
+    Copy(Box<CopyJob>),
     Close(Box<dyn PtyChild>),
     Write(Write),
     /// Delete a project file (the project was removed).
@@ -115,6 +128,12 @@ pub(crate) enum Done {
         client: u64,
         found: Option<Found>,
         cancel: Arc<AtomicBool>,
+    },
+    /// A copy's text; `None` when the copy panicked.
+    Copied {
+        client: u64,
+        request: u64,
+        copied: Option<ferrum_vt::Copied>,
     },
     Announced(Box<DaemonMessage>),
     Replied {
@@ -190,6 +209,16 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
                 tracing::error!(session = session.0, "a search panicked");
             }
             Some(Done::Searched { session, client, found: found.ok(), cancel })
+        }
+        Job::Copy(job) => {
+            let CopyJob { client, request, source, selection } = *job;
+            let copied = catch_unwind(AssertUnwindSafe(|| {
+                source.text_within(&selection, ferrum_proto::MAX_SELECTION_TEXT_BYTES)
+            }));
+            if copied.is_err() {
+                tracing::error!("a copy panicked");
+            }
+            Some(Done::Copied { client, request, copied: copied.ok() })
         }
         Job::Announce(message) => Some(Done::Announced(message)),
         Job::Reply { client, message } => Some(Done::Replied { client, message }),

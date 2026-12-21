@@ -106,6 +106,7 @@ impl Daemon {
                     encoder.snapshot(term, (id, history), &mut view, &mut send);
                 }
                 encoder.damage(term, id, &mut view, &mut send);
+                view.screen_top = Some(term.screen_line(0)); // the client's screen is current
                 send_history(client, (encoder, term), id, &mut view);
                 super::clipboard::send_selection(client, term, id, &mut view);
             });

@@ -4,16 +4,17 @@
 //! as `ClipboardReply`.
 
 use ferrum_proto::{
-    CLIPBOARD_MINOR, ClipboardRequest, DaemonMessage, MAX_SELECTION_TEXT_BYTES, SelectAction,
-    SelectionKind, SessionId, Text,
+    CLIPBOARD_MINOR, ClipboardRequest, DaemonMessage, SelectAction, SelectionKind, SessionId, Text,
 };
+use ferrum_vt::Copied;
 
 use super::Daemon;
-use crate::client::Client;
+use crate::client::{Client, Whole};
 use crate::encode::Term;
 use crate::selection::Selected;
 use crate::session::sink::ClipboardEvent;
 use crate::view::View;
+use crate::worker::{CopyJob, Job};
 
 impl Daemon {
     /// A client changes its selection of session `id`; the cells to paint follow the next frame.
@@ -25,16 +26,18 @@ impl Daemon {
         let Some(view) = self.clients.get_mut(&client).and_then(|c| c.views.get_mut(&id)) else {
             return;
         };
+        // The points are in the coordinates of the last frame this client got (A-05).
+        let seen = (term, view.screen_top.unwrap_or_else(|| term.screen_line(0)));
         match action {
             SelectAction::Start { point, kind } => {
-                view.selection = Some(Selected::start(term, point, kind, word_chars));
+                view.selection = Some(Selected::start(seen, point, kind, word_chars));
             }
             SelectAction::Extend(point) => {
                 if let Some(selected) = &mut view.selection {
-                    selected.extend(term, point, word_chars);
+                    selected.extend(seen, point, word_chars);
                 } else {
                     let kind = SelectionKind::Simple;
-                    view.selection = Some(Selected::start(term, point, kind, word_chars));
+                    view.selection = Some(Selected::start(seen, point, kind, word_chars));
                 }
             }
             _ => view.selection = None,
@@ -42,22 +45,34 @@ impl Daemon {
         self.schedule_frame(id);
     }
 
-    /// Answers `CopySelection` with the text of the client's selection (empty without one).
+    /// Answers `CopySelection` with the text of the client's selection (empty without one). The
+    /// text is read on the worker from a copy source taken now (`docs/02` §5, A-04).
     pub(super) fn copy_selection(&mut self, client: u64, id: SessionId, request: u64) {
         let term = self.sessions.get(&id).and_then(|s| s.term.as_deref());
-        let Some(c) = self.clients.get_mut(&client) else { return };
+        let Some(c) = self.clients.get(&client) else { return };
+        if c.version().is_none_or(|version| version.minor < CLIPBOARD_MINOR) {
+            return;
+        }
         let selected = c.views.get(&id).and_then(|view| view.selection);
-        let copied = term.and_then(|term| {
+        let job = term.and_then(|term| {
             let selection = selected?.current(term).copied()?;
-            crate::session::guarded(|| {
-                term.selection_text_within(&selection, MAX_SELECTION_TEXT_BYTES)
-            })
+            let source = crate::session::guarded(|| term.copy_source())?;
+            Some(CopyJob { client, request, source, selection })
         });
+        match job {
+            Some(job) => self.submit(Job::Copy(Box::new(job))),
+            None => self.send_copy(client, request, None),
+        }
+    }
+
+    /// Sends a copy's text whole to the client that asked (A-03: never at the cost of its
+    /// connection).
+    pub(super) fn send_copy(&mut self, client: u64, request: u64, copied: Option<Copied>) {
+        let Some(c) = self.clients.get_mut(&client) else { return };
         let (text, is_truncated) =
             copied.map_or((String::new(), false), |c| (c.text, c.is_truncated));
-        if c.version().is_some_and(|version| version.minor >= CLIPBOARD_MINOR) {
-            c.send(&DaemonMessage::SelectionText { request, text: Text::new(text), is_truncated });
-        }
+        let message = DaemonMessage::SelectionText { request, text: Text::new(text), is_truncated };
+        c.send_whole(&message, Whole::Copy);
     }
 
     /// Ends every selection of session `id` (its lines were renumbered by a resize).
@@ -89,7 +104,13 @@ impl Daemon {
                 ClipboardRequest::Load { target }
             }
         };
-        self.broadcast(&DaemonMessage::Clipboard { session_id: id, request });
+        // Whole to each 1.4 client: a 1 MB write must not cost a client its connection (A-03).
+        let message = DaemonMessage::Clipboard { session_id: id, request };
+        for client in self.clients.values_mut() {
+            if client.version().is_some_and(|version| version.minor >= CLIPBOARD_MINOR) {
+                client.send_whole(&message, Whole::Clipboard);
+            }
+        }
     }
 
     /// The user allowed a program's clipboard read: the session's pending read is answered.
@@ -100,7 +121,11 @@ impl Daemon {
             tracing::debug!(session = id.0, "a clipboard reply with no read waiting was dropped");
             return;
         };
+        // The answer is up to 1 MB of base64 (A-02): past the cap on query replies, into the
+        // session's input queue.
+        term.sink_mut().set_answering(true);
         term.answer_clipboard_request(&selection, text.as_str().as_bytes());
+        term.sink_mut().set_answering(false);
         self.after_output(id); // writes the reply to the program
     }
 }

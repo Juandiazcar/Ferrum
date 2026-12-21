@@ -8,6 +8,12 @@
 //! client whose buffer would pass [`MAX_OUTBOX_BYTES`], or whose backlog would push all clients'
 //! output past [`TOTAL_OUTBOX_BYTES`], is disconnected. Together these keep client buffers within
 //! the daemon's 2 MB reserve (`docs/03` §2), plus at most one message per client.
+//!
+//! Two messages are exempt, because they are bounded and must not cost the client its connection
+//! (A-03): the text of the client's copy and a program's OSC 52 request
+//! ([`Client::send_whole`]). Each waits, at most one of each kind, until the outbox is empty, then
+//! goes out first and uncounted; their caps (`MAX_SELECTION_TEXT_BYTES`, the 1 MB of OSC 52)
+//! are below [`MAX_OUTBOX_BYTES`], so a client holds at most that much more.
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
@@ -33,7 +39,7 @@ const KEEP_INBOX_BYTES: usize = 2 * READ_BYTES;
 /// (`frame::BLOCK_FLUSH_BYTES`, 128 KiB), more than a full screen of damage at 200×55.
 pub(crate) const CONGESTED_BYTES: usize = 256 * 1_024;
 /// Pending output above which one client is dropped: a client this far behind is not reading.
-const MAX_OUTBOX_BYTES: usize = 1_024 * 1_024;
+pub(crate) const MAX_OUTBOX_BYTES: usize = 1_024 * 1_024;
 /// Pending output of all clients together above which the client being written to is dropped:
 /// the daemon's reserve (`docs/03` §2: 2 MB of the 18 MB allowance).
 const TOTAL_OUTBOX_BYTES: usize = 2 * 1_024 * 1_024;
@@ -101,6 +107,21 @@ pub(crate) struct Client {
     sent: usize,
     encode: Vec<u8>,
     total: Arc<AtomicUsize>,
+    /// The outbox starts with a whole message this long (see [`Client::send_whole`]); its
+    /// bytes are not counted against the slow-client limits.
+    whole_end: usize,
+    /// Whole messages waiting for the outbox to empty, one per [`Whole`] kind.
+    held: [Option<Vec<u8>>; 2],
+}
+
+/// A large message the client asked for, or must not miss, sent whole outside the slow-client
+/// limits ([`Client::send_whole`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Whole {
+    /// The text of the client's copy (`SelectionText`).
+    Copy = 0,
+    /// A program's OSC 52 request (`Clipboard`).
+    Clipboard = 1,
 }
 
 impl Client {
@@ -119,6 +140,8 @@ impl Client {
             sent: 0,
             encode: Vec::new(),
             total,
+            whole_end: 0,
+            held: [None, None],
         }
     }
 
@@ -184,7 +207,7 @@ impl Client {
             return;
         }
         let len = self.encode.len();
-        let pending = self.pending();
+        let pending = self.counted();
         let total = self.total.load(Ordering::Relaxed);
         if pending > 0 && (pending + len > MAX_OUTBOX_BYTES || total + len > TOTAL_OUTBOX_BYTES) {
             tracing::warn!("a client stopped reading; it is disconnected");
@@ -195,9 +218,60 @@ impl Client {
         self.total.fetch_add(len, Ordering::Relaxed);
     }
 
+    /// Queues `message` whole, outside the slow-client limits (A-03: a copy or an OSC 52
+    /// request up to its cap never disconnects the client). It waits until the outbox is empty,
+    /// then goes out alone at its head, so its bytes are known and not counted; a newer message of the same
+    /// `kind` replaces one still waiting (at most one of each per client).
+    pub(crate) fn send_whole(&mut self, message: &DaemonMessage, kind: Whole) {
+        if self.phase == Phase::Closing {
+            return;
+        }
+        let mut frame = Vec::new();
+        if let Err(error) = encode_frame(message, &mut frame) {
+            tracing::error!(%error, "a message could not be encoded");
+            return;
+        }
+        if let Some(slot) = self.held.get_mut(kind as usize) {
+            *slot = Some(frame);
+        }
+        if self.pending() == 0 {
+            self.release_whole();
+        }
+    }
+
+    /// Moves a waiting whole message into the empty outbox.
+    fn release_whole(&mut self) -> bool {
+        let Some(frame) = self.held.iter_mut().find_map(Option::take) else { return false };
+        self.whole_end = frame.len();
+        self.outbox = frame;
+        self.sent = 0;
+        true
+    }
+
     /// Writes queued output until the socket is full.
     pub(crate) fn flush(&mut self) -> Received {
-        let before = self.sent;
+        loop {
+            let result = self.write_some();
+            if result == Received::Gone || self.sent < self.outbox.len() {
+                return result;
+            }
+            self.outbox.clear();
+            self.sent = 0;
+            self.whole_end = 0;
+            if self.outbox.capacity() > KEEP_OUTBOX_BYTES {
+                // docs/03 §3 rule 7: a snapshot burst does not keep its buffer.
+                self.outbox.shrink_to(KEEP_OUTBOX_BYTES);
+                self.encode.shrink_to(KEEP_OUTBOX_BYTES);
+            }
+            if !self.release_whole() {
+                return result;
+            }
+        }
+    }
+
+    /// Writes until the outbox is written or the socket is full.
+    fn write_some(&mut self) -> Received {
+        let before = self.counted();
         let mut result = Received::Open;
         while self.sent < self.outbox.len() {
             match self.conn.write(self.outbox.get(self.sent..).unwrap_or_default()) {
@@ -211,17 +285,13 @@ impl Client {
                 break;
             }
         }
-        self.total.fetch_sub(self.sent - before, Ordering::Relaxed);
-        if self.sent == self.outbox.len() {
-            self.outbox.clear();
-            self.sent = 0;
-            if self.outbox.capacity() > KEEP_OUTBOX_BYTES {
-                // docs/03 §3 rule 7: a snapshot burst does not keep its buffer.
-                self.outbox.shrink_to(KEEP_OUTBOX_BYTES);
-                self.encode.shrink_to(KEEP_OUTBOX_BYTES);
-            }
-        }
+        self.total.fetch_sub(before - self.counted(), Ordering::Relaxed);
         result
+    }
+
+    /// Bytes queued, not yet written and counted against the limits (all but a whole message).
+    fn counted(&self) -> usize {
+        self.outbox.len() - self.sent.max(self.whole_end)
     }
 
     /// Bytes queued and not yet written.
@@ -245,6 +315,9 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.total.fetch_sub(self.pending(), Ordering::Relaxed);
+        self.total.fetch_sub(self.counted(), Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests;

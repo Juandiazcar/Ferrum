@@ -249,11 +249,25 @@ impl Mirror {
     }
 }
 
-/// Reads frames from the daemon and hands the messages to the test, until either side ends.
-fn read_messages(reader: &mut dyn Read, tx: &std::sync::mpsc::SyncSender<DaemonMessage>) {
+/// Whether the reader thread may read the socket ([`Client::hold_reading`]).
+type Gate = std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>;
+
+/// Reads frames from the daemon and hands the messages to the test, until either side ends;
+/// waits while `gate` is closed.
+fn read_messages(
+    reader: &mut dyn Read,
+    tx: &std::sync::mpsc::SyncSender<DaemonMessage>,
+    gate: &Gate,
+) {
     let mut buf = Vec::new();
     let mut chunk = vec![0; 65_536];
-    while let Ok(read) = reader.read(&mut chunk) {
+    loop {
+        let mut open = gate.0.lock().unwrap();
+        while !*open {
+            open = gate.1.wait(open).unwrap();
+        }
+        drop(open);
+        let Ok(read) = reader.read(&mut chunk) else { return };
         if read == 0 {
             return;
         }
@@ -273,6 +287,7 @@ fn read_messages(reader: &mut dyn Read, tx: &std::sync::mpsc::SyncSender<DaemonM
 pub struct Client {
     writer: Box<dyn Write + Send>,
     messages: Receiver<DaemonMessage>,
+    gate: Gate,
     _reader: JoinHandle<()>,
     /// Every title event with its arrival time (`SessionEvent::Title`).
     pub titles: Vec<(SessionId, String, Instant)>,
@@ -295,12 +310,15 @@ impl Client {
     ) -> Self {
         let (tx, messages) = sync_channel(MESSAGE_QUEUE);
         let mut reader = stream.reader;
+        let gate = Gate::new((std::sync::Mutex::new(true), std::sync::Condvar::new()));
+        let shared = std::sync::Arc::clone(&gate);
         let thread = std::thread::Builder::new()
             .name("test-client-reader".into())
-            .spawn(move || read_messages(&mut *reader, &tx));
+            .spawn(move || read_messages(&mut *reader, &tx, &shared));
         let mut client = Self {
             writer: stream.writer,
             messages,
+            gate,
             _reader: thread.unwrap(),
             titles: Vec::new(),
             frames: HashMap::new(),
@@ -319,6 +337,18 @@ impl Client {
         });
         client.state = state;
         client
+    }
+
+    /// Stops reading the socket (after the read in progress), as a client that stopped
+    /// reading: the daemon's output for it waits.
+    pub fn hold_reading(&self) {
+        *self.gate.0.lock().unwrap() = false;
+    }
+
+    /// Reads the socket again.
+    pub fn release_reading(&self) {
+        *self.gate.0.lock().unwrap() = true;
+        self.gate.1.notify_all();
     }
 
     pub fn send(&mut self, message: &ClientMessage) {

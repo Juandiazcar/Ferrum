@@ -157,9 +157,10 @@ pub enum DaemonMessage {
     },
 }
 
-/// The most text a [`DaemonMessage::SelectionText`] carries: 3 MiB, so the message fits one
-/// frame ([`crate::MAX_PAYLOAD_LEN`], 4 MiB) with room to spare for its header.
-pub const MAX_SELECTION_TEXT_BYTES: usize = 3 * 1_024 * 1_024;
+/// The most text a [`DaemonMessage::SelectionText`] carries: 1 MB, so the whole message stays
+/// below the daemon's output limit for one client (1 MiB, `ferrum-daemon` `client.rs`) with room
+/// for its header, and a copy never costs the client its connection (`docs/02` §4).
+pub const MAX_SELECTION_TEXT_BYTES: usize = 1_000_000;
 
 /// One match of a search: from `start` to `end` (exclusive column), in the line coordinates of
 /// [`Point`] at the time of the search.

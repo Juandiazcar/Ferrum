@@ -1,7 +1,9 @@
 //! Shell quoting of dropped and pasted paths (`FR-UI-010`, `FR-UI-011`, `docs/09` §5,
 //! `docs/10` §3 item 5): control characters are percent-escaped first, then each path is quoted
 //! for the session's shell so no character of it is interpreted: POSIX single quotes, PowerShell
-//! single quotes with escaping, cmd double quotes. fish reads backslashes inside single quotes
+//! single quotes with escaping, cmd double quotes. cmd expands `%VAR%` (and `!VAR!` with delayed
+//! expansion) even inside double quotes, so its `%` and `!` are written outside them,
+//! caret-escaped (`"a"^%"PATH"^%".txt"`). fish reads backslashes inside single quotes
 //! (`\\` and `\'`), so its paths are single-quoted with those two escaped; POSIX quoting would let
 //! a crafted name close the quote there.
 
@@ -75,7 +77,15 @@ pub fn quote(shell: ShellKind, path: &str, out: &mut String) {
         }
         ShellKind::Cmd => {
             out.push('"');
-            out.push_str(&path);
+            for ch in path.chars() {
+                if matches!(ch, '%' | '!') {
+                    out.push_str("\"^"); // leave the quotes: `^` escapes it out there
+                    out.push(ch);
+                    out.push('"');
+                } else {
+                    out.push(ch);
+                }
+            }
             out.push('"');
         }
     }
@@ -121,7 +131,15 @@ mod tests {
     fn a_crafted_name_cannot_leave_the_quotes() {
         // fish: under POSIX quoting `\'` would close nothing and the rest would run.
         assert_eq!(quoted(ShellKind::Fish, r"x\'; rm -rf ~ #"), r"'x\\\'; rm -rf ~ #'");
-        assert_eq!(quoted(ShellKind::Cmd, "a\"&calc"), r#""a%22&calc""#);
+        assert_eq!(quoted(ShellKind::Cmd, "a\"&calc"), r#""a"^%"22&calc""#);
+    }
+
+    /// cmd expands `%VAR%` and `!VAR!` inside double quotes: they go outside, caret-escaped.
+    #[test]
+    fn cmd_variables_in_a_crafted_name_are_not_expanded() {
+        assert_eq!(quoted(ShellKind::Cmd, "%PATH%.txt"), r#"""^%"PATH"^%".txt""#);
+        assert_eq!(quoted(ShellKind::Cmd, r"C:\a !x! b"), r#""C:\a "^!"x"^!" b""#);
+        assert_eq!(quoted(ShellKind::Cmd, "%USERPROFILE%"), r#"""^%"USERPROFILE"^%"""#);
     }
 
     #[test]

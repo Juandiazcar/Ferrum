@@ -7,18 +7,14 @@
 //!   early nor carry escape sequences.
 //! - Any other program gets the text with its line breaks as `\r` (what the Enter key sends);
 //!   a text of more than one line first asks the user when `terminal.paste_confirmation` is on.
-//! - A text over [`LARGE_PASTE_BYTES`] asks with its size (`docs/09` §12); one over
-//!   [`MAX_PASTE_BYTES`] is refused.
+//! - A text over [`LARGE_PASTE_BYTES`] asks with its size (`docs/09` §12); one over the
+//!   `terminal.paste_limit_mb` setting is refused (the window shows its size and the limit).
 
 use ferrum_proto::{Modes, TerminalModes};
 
 /// A paste larger than this asks first, with its size (`docs/09` §12: "Very large paste
 /// (> 1 MB) → confirmation with size").
 pub const LARGE_PASTE_BYTES: usize = 1_000_000;
-/// The largest paste sent. Reason: a paste goes to the daemon as one `Input` frame (at most
-/// 4 MiB, `ferrum_proto::MAX_FRAME_LEN`) into a session input queue of 4 MiB; 3 MiB leaves room
-/// for the frame header and for keys typed meanwhile.
-pub const MAX_PASTE_BYTES: usize = 3 * 1_024 * 1_024;
 
 /// `ESC [ 200 ~`: start of a bracketed paste.
 const PASTE_START: &[u8] = b"\x1b[200~";
@@ -72,13 +68,18 @@ pub enum Check {
     Lines(usize),
     /// Ask first: it has this many bytes.
     Large(usize),
-    /// Refuse it: it has this many bytes, over [`MAX_PASTE_BYTES`].
+    /// Refuse it: it has this many bytes, over the limit.
     TooLarge(usize),
 }
 
-/// What a paste of `text` must do first.
-pub fn check(text: &str, bracketing: Bracketing, confirmation: Confirmation) -> Check {
-    if text.len() > MAX_PASTE_BYTES {
+/// What a paste of `text` must do first; `limit` is the largest paste sent, in bytes.
+pub fn check(
+    text: &str,
+    bracketing: Bracketing,
+    confirmation: Confirmation,
+    limit: usize,
+) -> Check {
+    if text.len() > limit {
         return Check::TooLarge(text.len());
     }
     if text.len() > LARGE_PASTE_BYTES {
@@ -127,6 +128,13 @@ fn is_allowed(ch: char) -> bool {
 mod tests {
     use super::*;
 
+    /// The default limit, `terminal.paste_limit_mb` 3.
+    const LIMIT: usize = 3 * LARGE_PASTE_BYTES;
+
+    fn checked(text: &str, bracketing: Bracketing, confirmation: Confirmation) -> Check {
+        check(text, bracketing, confirmation, LIMIT)
+    }
+
     fn bracketed(text: &str) -> Vec<u8> {
         let mut out = Vec::new();
         encode(text, Bracketing::Bracketed, &mut out);
@@ -157,25 +165,34 @@ mod tests {
     #[test]
     fn multi_line_plain_pastes_ask_and_bracketed_ones_do_not() {
         let plain = Bracketing::Plain;
-        assert_eq!(check("ls -la", plain, Confirmation::On), Check::Send);
-        assert_eq!(check("one\ntwo", plain, Confirmation::On), Check::Lines(2));
-        assert_eq!(check("one\r\ntwo\r\n", plain, Confirmation::On), Check::Lines(3));
-        assert_eq!(check("rm -rf ~\n", plain, Confirmation::On), Check::Lines(2), "runs at once");
-        assert_eq!(check("one\ntwo", plain, Confirmation::Off), Check::Send);
-        assert_eq!(check("one\ntwo", Bracketing::Bracketed, Confirmation::On), Check::Send);
+        assert_eq!(checked("ls -la", plain, Confirmation::On), Check::Send);
+        assert_eq!(checked("one\ntwo", plain, Confirmation::On), Check::Lines(2));
+        assert_eq!(checked("one\r\ntwo\r\n", plain, Confirmation::On), Check::Lines(3));
+        assert_eq!(checked("rm -rf ~\n", plain, Confirmation::On), Check::Lines(2), "runs at once");
+        assert_eq!(checked("one\ntwo", plain, Confirmation::Off), Check::Send);
+        assert_eq!(checked("one\ntwo", Bracketing::Bracketed, Confirmation::On), Check::Send);
     }
 
     #[test]
     fn large_pastes_ask_with_their_size_and_huge_ones_are_refused() {
         let large = "x".repeat(LARGE_PASTE_BYTES + 1);
         assert_eq!(
-            check(&large, Bracketing::Bracketed, Confirmation::Off),
+            checked(&large, Bracketing::Bracketed, Confirmation::Off),
             Check::Large(large.len())
         );
         let exact = "x".repeat(LARGE_PASTE_BYTES);
-        assert_eq!(check(&exact, Bracketing::Plain, Confirmation::On), Check::Send);
-        let huge = "x".repeat(MAX_PASTE_BYTES + 1);
-        assert_eq!(check(&huge, Bracketing::Plain, Confirmation::On), Check::TooLarge(huge.len()));
+        assert_eq!(checked(&exact, Bracketing::Plain, Confirmation::On), Check::Send);
+        let limit = "x".repeat(LIMIT);
+        assert_eq!(checked(&limit, Bracketing::Plain, Confirmation::On), Check::Large(LIMIT));
+        let huge = "x".repeat(LIMIT + 1);
+        assert_eq!(
+            checked(&huge, Bracketing::Plain, Confirmation::On),
+            Check::TooLarge(huge.len())
+        );
+        assert_eq!(
+            check(&exact, Bracketing::Plain, Confirmation::On, 10),
+            Check::TooLarge(exact.len())
+        );
     }
 
     #[test]

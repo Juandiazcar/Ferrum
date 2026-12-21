@@ -25,10 +25,12 @@ impl App {
     /// Opens `link`, clicked in `session`, when the settings allow it.
     pub(in super::super) fn open_link(&mut self, session: SessionId, link: &Link) {
         match link {
-            Link::Url(url) => match allowed(url, &self.settings.terminal.url_schemes, &self.host) {
-                Ok(()) => self.ipc.desk(DeskChore::Open(url.clone())),
-                Err(scheme) => self.notify(&Notice::LinkRefused(scheme)),
-            },
+            Link::Url(url) => {
+                match allowed(url, self.settings.terminal.url_schemes.get(), &self.host) {
+                    Ok(()) => self.ipc.desk(DeskChore::Open(url.clone())),
+                    Err(scheme) => self.notify(&Notice::LinkRefused(scheme)),
+                }
+            }
             Link::File { path, line, col } => {
                 let path = Path::new(path);
                 let full = if path.is_absolute() {

@@ -151,7 +151,10 @@ impl App {
                 let session = match purpose {
                     ReadFor::Paste(session) | ReadFor::Answer(session) => session,
                 };
-                quote_paths(self.shell_of(session), [path.to_string_lossy().as_ref()])
+                let Some(text) = quoted(self.shell_of(session), &[path]) else {
+                    return self.notify(&ferrum_ui::Notice::PathNotText);
+                };
+                text
             }
             Pasted::Nothing => return,
             Pasted::Failed => return self.notify(&ferrum_ui::Notice::ClipboardFailed),
@@ -173,9 +176,9 @@ impl App {
 
     /// Dropped paths, quoted for `session`'s shell and separated by spaces, pasted into it.
     fn drop_on(&mut self, session: SessionId, paths: &[PathBuf]) {
-        let shell = self.shell_of(session);
-        let lossy: Vec<_> = paths.iter().map(|path| path.to_string_lossy()).collect();
-        let text = quote_paths(shell, lossy.iter().map(AsRef::as_ref));
+        let Some(text) = quoted(self.shell_of(session), paths) else {
+            return self.notify(&ferrum_ui::Notice::PathNotText);
+        };
         if let Some(window) = &mut self.window {
             window.view.paste(session, &text, &mut self.actions);
         }
@@ -227,6 +230,13 @@ impl App {
     }
 }
 
+/// `paths` quoted for `shell` and separated by spaces; `None` when one is not valid text, which
+/// is refused rather than changed (`docs/11` §4: never a lossy string).
+fn quoted(shell: ShellKind, paths: &[PathBuf]) -> Option<String> {
+    let texts: Option<Vec<&str>> = paths.iter().map(|path| path.to_str()).collect();
+    Some(quote_paths(shell, texts?))
+}
+
 fn board_of(target: ClipboardTarget) -> Board {
     match target {
         ClipboardTarget::Primary => Board::Primary,
@@ -235,3 +245,26 @@ fn board_of(target: ClipboardTarget) -> Board {
 }
 
 mod links;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// B-2, `docs/11` §4: a path that is not valid text is refused, never pasted changed.
+    #[test]
+    fn a_path_that_is_not_text_is_refused_not_changed() {
+        let good = [PathBuf::from("/tmp/a b"), PathBuf::from("/tmp/c")];
+        assert_eq!(quoted(ShellKind::Posix, &good).as_deref(), Some("'/tmp/a b' '/tmp/c'"));
+        #[cfg(unix)]
+        let bad = {
+            use std::os::unix::ffi::OsStrExt as _;
+            PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/\xff.txt"))
+        };
+        #[cfg(windows)]
+        let bad = {
+            use std::os::windows::ffi::OsStringExt as _;
+            PathBuf::from(std::ffi::OsString::from_wide(&[0x43, 0x3a, 0x5c, 0xd800]))
+        };
+        assert_eq!(quoted(ShellKind::Posix, &[good[0].clone(), bad]), None);
+    }
+}

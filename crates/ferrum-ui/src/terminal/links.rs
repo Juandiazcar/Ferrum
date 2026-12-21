@@ -3,8 +3,9 @@
 //! pointer is shown in the status bar (`docs/10` §3 item 6), underlined while Ctrl (Cmd on
 //! macOS) is held (`docs/09` §5), and opened on Ctrl/Cmd+click; which schemes may open and how a
 //! path opens is `ferrum-app`'s (the `terminal.url_schemes` and `terminal.editor_command`
-//! settings).
+//! settings). The characters that cut a link out of the text are `terminal.link_characters`.
 
+use ferrum_config::{LinkCharacters, LinkChars};
 use ferrum_render::{Cell, CellText, CellWidth, Row, Rows, Underline};
 
 /// What a link points at.
@@ -45,29 +46,48 @@ pub struct Found {
     pub end: u16,
 }
 
-/// Characters that end a word a link is looked for in.
-const DELIMITERS: [char; 7] = ['"', '\'', '<', '>', '`', '|', '\u{a0}'];
-/// Characters trimmed from the end of a found word (sentence punctuation, closing brackets).
-const TRAILING: [char; 9] = ['.', ',', ';', ':', '!', '?', ')', ']', '}'];
-/// Characters trimmed from the start of a found word.
-const LEADING: [char; 3] = ['(', '[', '{'];
-
 /// Buffers [`detect`] reuses, so looking under the pointer allocates nothing once they have
-/// grown to a row (only a link found is allocated).
+/// grown to a row (only a link found is allocated), and the characters that cut a link out of
+/// the text (`terminal.link_characters`).
 #[derive(Debug, Default)]
 pub(crate) struct Scratch {
     text: Vec<char>,
     cols: Vec<u16>,
     word: String,
+    pub(crate) chars: LinkCharacters,
 }
 
 /// The URL or `path:line[:col]` written at column `col` of `row`.
 pub(crate) fn detect(row: &Row<'_>, col: u16, scratch: &mut Scratch) -> Option<Found> {
+    let (start, end) = word_at(row, col, scratch)?;
+    let link = url(&scratch.word).or_else(|| file(&scratch.word))?;
+    Some(Found { link, start, end })
+}
+
+/// Whether [`detect`] would find `found` again at column `col` of `row`, compared in place
+/// (no allocation): output that leaves the link alone keeps it hovered.
+pub(crate) fn still(found: &Found, row: &Row<'_>, col: u16, scratch: &mut Scratch) -> bool {
+    if word_at(row, col, scratch) != Some((found.start, found.end)) {
+        return false;
+    }
+    let word = scratch.word.as_str();
+    match &found.link {
+        Link::Url(url) => is_url(word) && url == word,
+        Link::File { path, line, col } => {
+            !is_url(word) && file_parts(word) == Some((path.as_str(), *line, *col))
+        }
+    }
+}
+
+/// The word around column `col` of `row` that a link is looked for in, into `scratch.word`,
+/// with its first and last columns.
+fn word_at(row: &Row<'_>, col: u16, scratch: &mut Scratch) -> Option<(u16, u16)> {
     row_text(row, scratch);
-    let Scratch { text, cols, word } = scratch;
+    let Scratch { text, cols, word, chars } = scratch;
     let at = cols.iter().rposition(|&c| c <= col)?;
+    let in_set = |set: &LinkChars, i: usize| text.get(i).is_some_and(|&ch| set.get().contains(ch));
     let is_delimiter =
-        |i: usize| text.get(i).is_none_or(|&ch| ch.is_whitespace() || DELIMITERS.contains(&ch));
+        |i: usize| text.get(i).is_none_or(|&ch| ch.is_whitespace()) || in_set(&chars.delimiters, i);
     if is_delimiter(at) {
         return None;
     }
@@ -79,10 +99,10 @@ pub(crate) fn detect(row: &Row<'_>, col: u16, scratch: &mut Scratch) -> Option<F
     while !is_delimiter(last + 1) {
         last += 1;
     }
-    while first < last && text.get(first).is_some_and(|ch| LEADING.contains(ch)) {
+    while first < last && in_set(&chars.leading, first) {
         first += 1;
     }
-    while last > first && text.get(last).is_some_and(|ch| TRAILING.contains(ch)) {
+    while last > first && in_set(&chars.trailing, last) {
         last -= 1;
     }
     if at < first || at > last {
@@ -90,8 +110,7 @@ pub(crate) fn detect(row: &Row<'_>, col: u16, scratch: &mut Scratch) -> Option<F
     }
     word.clear();
     word.extend(text.get(first..=last)?);
-    let link = url(word).or_else(|| file(word))?;
-    Some(Found { link, start: *cols.get(first)?, end: *cols.get(last)? })
+    Some((*cols.get(first)?, *cols.get(last)?))
 }
 
 /// The characters of `row` and the column each starts at (wide cells take two columns), into
@@ -118,21 +137,26 @@ fn row_text(row: &Row<'_>, scratch: &mut Scratch) {
     }
 }
 
-/// `word` as a URL: a scheme (a letter, then letters, digits, `+`, `-` or `.`) and `://`, or
-/// `mailto:`.
-fn url(word: &str) -> Option<Link> {
+/// Whether `word` is a URL: a scheme (a letter, then letters, digits, `+`, `-` or `.`) and
+/// `://`, or `mailto:`, each with something after it.
+fn is_url(word: &str) -> bool {
     if let Some(rest) = word.strip_prefix("mailto:") {
-        return (!rest.is_empty()).then(|| Link::Url(word.to_owned()));
+        return !rest.is_empty();
     }
-    let (scheme, rest) = word.split_once("://")?;
+    let Some((scheme, rest)) = word.split_once("://") else { return false };
     let mut chars = scheme.chars();
-    let valid = chars.next().is_some_and(|ch| ch.is_ascii_alphabetic())
-        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'));
-    (valid && !rest.is_empty()).then(|| Link::Url(word.to_owned()))
+    chars.next().is_some_and(|ch| ch.is_ascii_alphabetic())
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+        && !rest.is_empty()
+}
+
+/// `word` as a URL link.
+fn url(word: &str) -> Option<Link> {
+    is_url(word).then(|| Link::Url(word.to_owned()))
 }
 
 /// `word` as `path:line` or `path:line:col` (`FR-TERM-016`), a trailing `:` allowed.
-fn file(word: &str) -> Option<Link> {
+fn file_parts(word: &str) -> Option<(&str, u32, Option<u32>)> {
     let word = word.strip_suffix(':').unwrap_or(word);
     let number = |s: &str| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<u32>().ok())?;
     let (head, last) = word.rsplit_once(':')?;
@@ -141,7 +165,13 @@ fn file(word: &str) -> Option<Link> {
         Some((path, line)) => (path, line, Some(last)),
         None => (head, last, None),
     };
-    (!path.is_empty()).then(|| Link::File { path: path.to_owned(), line, col })
+    (!path.is_empty()).then_some((path, line, col))
+}
+
+/// `word` as a file link.
+fn file(word: &str) -> Option<Link> {
+    let (path, line, col) = file_parts(word)?;
+    Some(Link::File { path: path.to_owned(), line, col })
 }
 
 /// Rows with the link under the pointer underlined on one row (Ctrl/Cmd held, `docs/09` §5),
@@ -229,6 +259,33 @@ mod tests {
         assert_eq!(found("at src/main.rs now", 5), None, "no line, no link");
         assert_eq!(found(":12", 1), None, "no path");
         assert_eq!(Link::File { path: "a".into(), line: 1, col: Some(2) }.target(), "a:1:2");
+    }
+
+    #[test]
+    fn the_link_characters_are_the_setting() {
+        let line = "<https://x.test/a>";
+        assert_eq!(found(line, 3).unwrap().link, Link::Url("https://x.test/a".into()));
+        let mut chars = LinkCharacters::default();
+        chars.delimiters = "|".to_owned().try_into().unwrap();
+        let cells = row("a|https://x.test/a>b");
+        let mut scratch = Scratch { chars, ..Scratch::default() };
+        let hit = detect(&Row { cells: &cells, clusters: "" }, 5, &mut scratch).unwrap();
+        assert_eq!(hit.link, Link::Url("https://x.test/a>b".into()), "`>` is no delimiter now");
+    }
+
+    #[test]
+    fn a_link_is_still_there_until_its_text_changes() {
+        let mut scratch = Scratch::default();
+        let before = row("go https://x.test/a now");
+        let hit = detect(&Row { cells: &before, clusters: "" }, 6, &mut scratch).unwrap();
+        assert!(still(&hit, &Row { cells: &before, clusters: "" }, 10, &mut scratch));
+        let changed = row("go https://x.test/b now");
+        assert!(!still(&hit, &Row { cells: &changed, clusters: "" }, 10, &mut scratch));
+        let file = row("at src/a.rs:3 x");
+        let hit = detect(&Row { cells: &file, clusters: "" }, 4, &mut scratch).unwrap();
+        assert!(still(&hit, &Row { cells: &file, clusters: "" }, 4, &mut scratch));
+        let moved = row("at  src/a.rs:3 x");
+        assert!(!still(&hit, &Row { cells: &moved, clusters: "" }, 5, &mut scratch), "moved");
     }
 
     #[test]

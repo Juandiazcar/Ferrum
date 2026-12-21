@@ -158,6 +158,7 @@ impl TerminalView {
 
     /// Detaches from the session shown.
     pub fn clear(&mut self) {
+        (self.hovered, self.hover_cell) = (None, None);
         self.cache = None;
         self.painter = Painter::new();
         self.select = select::Selecting::default();
@@ -168,10 +169,19 @@ impl TerminalView {
     /// # Errors
     /// [`ProtoError`] for a malformed row.
     pub fn apply(&mut self, message: &DaemonMessage) -> Result<Update, ProtoError> {
-        if self.cache.is_some() && !matches!(message, DaemonMessage::Selection { .. }) {
-            // The rows may move under it: the next motion looks again.
-            (self.hovered, self.hover_cell) = (None, None);
+        let update = self.apply_message(message)?;
+        // The rows may have changed under the pointer: its link is looked for again, and kept
+        // while it is the same (`docs/10` §3 item 6: shown on hover).
+        if !matches!(message, DaemonMessage::Selection { .. })
+            && self.look_again()
+            && matches!(update, Update::None)
+        {
+            return Ok(Update::Redraw);
         }
+        Ok(update)
+    }
+
+    fn apply_message(&mut self, message: &DaemonMessage) -> Result<Update, ProtoError> {
         let state = match message {
             DaemonMessage::Snapshot(snapshot) => match &mut self.cache {
                 Some(cache) if cache.session() == snapshot.session_id => {

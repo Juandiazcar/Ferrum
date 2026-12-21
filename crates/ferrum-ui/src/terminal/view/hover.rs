@@ -28,7 +28,25 @@ impl TerminalView {
             return false; // the same cell: the same link
         }
         self.hover_cell = cell;
-        let found = self.link_at(point);
+        let found = cell.and_then(|cell| self.link_at_cell(cell));
+        self.set_hovered(found)
+    }
+
+    /// After output (B-4): the link at the hovered cell again. While it is the same link it is
+    /// kept as it is, compared in place (no allocation), so its status-bar target and underline
+    /// stay; `true` when it changed.
+    pub(super) fn look_again(&mut self) -> bool {
+        let Some(cell) = self.hover_cell else { return false };
+        if self.hovered.as_ref().is_some_and(|(row, _)| *row == cell.1) && self.hover_is_still(cell)
+        {
+            return false;
+        }
+        let found = self.link_at_cell(cell);
+        self.set_hovered(found)
+    }
+
+    /// Sets the hovered link; `true` when it changed.
+    fn set_hovered(&mut self, found: Option<(u16, Found)>) -> bool {
         let changed = found != self.hovered;
         if changed {
             self.hover_target.clear();
@@ -38,6 +56,22 @@ impl TerminalView {
         }
         self.hovered = found;
         changed
+    }
+
+    /// Whether the hovered link is still the one at `(col, row)`.
+    fn hover_is_still(&mut self, (col, row): (u16, u16)) -> bool {
+        let (Some(cache), Some((_, found))) = (self.cache.as_ref(), self.hovered.as_ref()) else {
+            return false;
+        };
+        match cache.link(row, col) {
+            Some((uri, start, end)) => {
+                matches!(&found.link, Link::Url(url) if url == uri)
+                    && (start, end) == (found.start, found.end)
+            }
+            None => cache
+                .row(row)
+                .is_some_and(|cells| links::still(found, &cells, col, &mut self.link_scratch)),
+        }
     }
 
     /// The pointer left the pane; `true` when a link was hovered.
@@ -61,6 +95,11 @@ impl TerminalView {
         self.hovered.as_ref().map(|_| self.hover_target.as_str())
     }
 
+    /// The characters that cut a link out of the text (`terminal.link_characters`).
+    pub fn set_link_characters(&mut self, chars: ferrum_config::LinkCharacters) {
+        self.link_scratch.chars = chars;
+    }
+
     /// The link modifier went down or up; `true` when the underline changed.
     pub fn set_link_modifier(&mut self, key: LinkModifier) -> bool {
         let changed = key != self.link_modifier && self.hovered.is_some();
@@ -70,7 +109,12 @@ impl TerminalView {
 
     /// The link at `point`, with its view row.
     fn link_at(&mut self, point: Point) -> Option<(u16, Found)> {
-        let (col, row) = self.cell_at(point)?;
+        let cell = self.cell_at(point)?;
+        self.link_at_cell(cell)
+    }
+
+    /// The link at `(col, row)`, with its view row.
+    fn link_at_cell(&mut self, (col, row): (u16, u16)) -> Option<(u16, Found)> {
         let cache = self.cache.as_ref()?;
         if let Some((uri, start, end)) = cache.link(row, col) {
             return Some((row, Found { link: Link::Url(uri.to_owned()), start, end }));

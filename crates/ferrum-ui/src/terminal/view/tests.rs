@@ -256,5 +256,30 @@ fn the_link_under_the_pointer_is_found_and_underlined_with_the_key_held() {
     assert!(view.set_link_modifier(LinkModifier::Held));
     assert_eq!(view.underlined(), Some((2, 4, 19)));
     assert_eq!(view.link_under(at(0, 2)), None, "`see` is no link");
-    assert!(view.hover(at(0, 3)) && view.hovered_link().is_none());
+    // B-4: output elsewhere keeps the hovered link, its target and its underline.
+    let damage = |rows: RowBlock| {
+        DaemonMessage::Damage(ferrum_proto::Damage {
+            session_id: SESSION,
+            rows,
+            cursor: ProtoCursor {
+                col: 2,
+                row: 0,
+                shape: ProtoShape::Bar,
+                is_blinking: false,
+                is_visible: true,
+            },
+            scroll_delta: 0,
+            modes: None,
+            has_more: false,
+        })
+    };
+    let mut clock = RowBlock::new();
+    clock.push_row(0, cols, [cell("1", Style::default())]).unwrap();
+    view.apply(&damage(clock)).unwrap();
+    assert_eq!(view.hovered_target(), Some("https://x.test/a"), "still shown");
+    assert_eq!(view.underlined(), Some((2, 4, 19)), "still underlined");
+    let mut gone = RowBlock::new();
+    gone.push_row(2, cols, [cell("x", Style::default())]).unwrap();
+    assert_eq!(view.apply(&damage(gone)).unwrap(), Update::Redraw);
+    assert_eq!((view.hovered_target(), view.underlined()), (None, None), "its text changed");
 }

@@ -5,7 +5,7 @@
 use ferrum_proto::{CellWidth as ProtoWidth, ProtoError, RowCells};
 use ferrum_render::{Cell, CellText, CellWidth, Row};
 
-use super::colors::Resolver;
+use super::colors::{Look, Resolver};
 
 /// Decoded rows of a fixed size.
 #[derive(Debug, Default)]
@@ -98,9 +98,8 @@ impl RowGrid {
         if y >= self.rows {
             return Ok(());
         }
-        let cols = usize::from(self.cols);
+        let (cols, blank) = (usize::from(self.cols), blank(resolver));
         let start = usize::from(y) * cols;
-        let blank = blank(resolver);
         let y = usize::from(y);
         let (Some(row), Some(clusters), Some(links)) = (
             self.cells.get_mut(start..start + cols),
@@ -116,29 +115,14 @@ impl RowGrid {
         }
         for cell in cells {
             let cell = cell?;
-            let look = resolver.look(&cell.style);
             let wide = cell.width == ProtoWidth::Double;
-            let col = usize::from(cell.col);
-            let text = cell_text(cell.text, clusters);
             if let Some(uri) = cell.style.link {
                 let last = cell.col.saturating_add(u16::from(wide));
                 links.get_or_insert_with(Box::default).add(cell.col, last, uri);
             }
-            if let Some(slot) = row.get_mut(col) {
-                *slot = Cell {
-                    text,
-                    fg: look.fg,
-                    bg: look.bg,
-                    underline_color: look.underline_color,
-                    style: look.style,
-                    underline: look.underline,
-                    strokes: look.strokes,
-                    width: if wide { CellWidth::Wide } else { CellWidth::Single },
-                };
-            }
-            if wide && let Some(spacer) = row.get_mut(col + 1) {
-                *spacer = Cell { width: CellWidth::Spacer, bg: look.bg, ..blank };
-            }
+            let look = resolver.look(&cell.style);
+            let text = cell_text(cell.text, clusters);
+            put(row, usize::from(cell.col), decoded(text, &look, wide), blank);
         }
         Ok(())
     }
@@ -192,6 +176,32 @@ impl RowGrid {
         let cells = self.cells.get(start..start.checked_add(cols)?)?;
         let clusters = self.clusters.get(usize::from(y))?;
         Some(Row { cells, clusters })
+    }
+}
+
+/// A decoded cell with `look` (a wide one takes two columns).
+fn decoded(text: CellText, look: &Look, wide: bool) -> Cell {
+    Cell {
+        text,
+        fg: look.fg,
+        bg: look.bg,
+        underline_color: look.underline_color,
+        style: look.style,
+        underline: look.underline,
+        strokes: look.strokes,
+        width: if wide { CellWidth::Wide } else { CellWidth::Single },
+    }
+}
+
+/// Writes `cell` at column `col` of `row`, and the spacer after it when it is wide.
+fn put(row: &mut [Cell], col: usize, cell: Cell, blank: Cell) {
+    let wide = cell.width == CellWidth::Wide;
+    let bg = cell.bg;
+    if let Some(slot) = row.get_mut(col) {
+        *slot = cell;
+    }
+    if wide && let Some(spacer) = row.get_mut(col + 1) {
+        *spacer = Cell { width: CellWidth::Spacer, bg, ..blank };
     }
 }
 

@@ -126,3 +126,91 @@ fn a_selection_naming_nonexistent_lines_is_clamped_and_returns() {
     let word = term.select_word(Point { line: u64::MAX, col: 0 }, WORD_CHARS);
     assert_eq!(term.selection_text(&word), "");
 }
+
+/// A spill store that counts the records written and read through its readers.
+#[derive(Debug)]
+struct CountingStore {
+    inner: ferrum_scrollback::MemorySpill,
+    appended: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[derive(Debug)]
+struct CountingReader {
+    inner: Box<dyn ferrum_scrollback::SpillReader>,
+    reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl ferrum_scrollback::SpillReader for CountingReader {
+    fn read(
+        &self,
+        handle: ferrum_scrollback::SpillHandle,
+        out: &mut Vec<u8>,
+    ) -> Result<(), ferrum_scrollback::SpillError> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.read(handle, out)
+    }
+}
+
+impl ferrum_scrollback::SpillStore for CountingStore {
+    fn append(
+        &mut self,
+        record: &[u8],
+    ) -> Result<ferrum_scrollback::SpillHandle, ferrum_scrollback::SpillError> {
+        self.appended.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.inner.append(record)
+    }
+
+    fn read(
+        &self,
+        handle: ferrum_scrollback::SpillHandle,
+        out: &mut Vec<u8>,
+    ) -> Result<(), ferrum_scrollback::SpillError> {
+        self.inner.read(handle, out)
+    }
+
+    fn discard_oldest(&mut self) -> Result<(), ferrum_scrollback::SpillError> {
+        self.inner.discard_oldest()
+    }
+
+    fn live_bytes(&self) -> u64 {
+        self.inner.live_bytes()
+    }
+
+    fn capacity_bytes(&self) -> u64 {
+        self.inner.capacity_bytes()
+    }
+
+    fn reader(&self) -> Option<Box<dyn ferrum_scrollback::SpillReader>> {
+        let inner = self.inner.reader()?;
+        Some(Box::new(CountingReader { inner, reads: std::sync::Arc::clone(&self.reads) }))
+    }
+}
+
+/// A-04: a copy over a long spilled history reads each spilled chunk once (one cursor for the
+/// whole copy), from a source taken off the terminal, as the daemon's worker does.
+#[test]
+fn a_copy_of_a_spilled_history_reads_each_chunk_once() {
+    let (reads, appended) = (std::sync::Arc::default(), std::sync::Arc::default());
+    let store = CountingStore {
+        inner: ferrum_scrollback::MemorySpill::new(64 << 20),
+        appended: std::sync::Arc::clone(&appended),
+        reads: std::sync::Arc::clone(&reads),
+    };
+    let config = ScrollbackConfig::new(10_000, 1_024).unwrap();
+    let scrollback = Scrollback::with_spill(config, Box::new(store));
+    let mut term = Terminal::new(Size::new(20, 4), scrollback, NullSink);
+    for n in 0..6_000 {
+        term.parse(format!("row {n:05}\r\n").as_bytes());
+    }
+    let source = term.copy_source();
+    let first = Point { line: 0, col: 0 };
+    let all = Selection::between(SelectionKind::Simple, first, point(&term, 3, 19));
+    let copied = source.text_within(&all, usize::MAX);
+    let rows: Vec<&str> = copied.text.lines().filter(|line| line.starts_with("row ")).collect();
+    assert_eq!(rows.len(), 6_000, "every row is copied");
+    let reads = reads.load(std::sync::atomic::Ordering::Relaxed);
+    let spilled = appended.load(std::sync::atomic::Ordering::Relaxed);
+    assert!(spilled > 1, "the history was spilled in {spilled} chunks");
+    assert_eq!(reads, spilled, "each spilled chunk is read once for {} lines", rows.len());
+}

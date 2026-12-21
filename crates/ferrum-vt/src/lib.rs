@@ -90,7 +90,7 @@ pub use reflow::Reflowed;
 pub use row::Row;
 pub use screen::{Region, Screen};
 pub use selection::{Point, Selection, SelectionKind};
-pub use selection_text::Copied;
+pub use selection_text::{Copied, CopySource};
 pub use size::Size;
 pub use style::CellStyle;
 pub use tabs::TabStops;

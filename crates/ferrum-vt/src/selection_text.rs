@@ -163,24 +163,66 @@ impl<S: EventSink> Terminal<S> {
     /// boundary): rows past the cap are not read, so a selection over the whole history costs
     /// at most the cap.
     pub fn selection_text_within(&self, selection: &Selection, max_bytes: usize) -> Copied {
+        self.copy_source().text_within(selection, max_bytes)
+    }
+
+    /// What a copy reads, taken now so the copy itself can run on another thread while the
+    /// terminal goes on (`docs/02` §5: the daemon's worker): the history's chunk handles and a
+    /// copy of the screen rows.
+    pub fn copy_source(&self) -> CopySource {
+        let rows = self.size().rows();
+        CopySource {
+            history: self.core.scrollback.snapshot(),
+            first_line: self.core.scrollback.dropped_lines(),
+            screen_top: self.core.scrollback.pushed_lines(),
+            screen: (0..rows).filter_map(|y| self.screen_row_view(y)).collect(),
+            cols: self.size().cols(),
+        }
+    }
+}
+
+/// The rows a copy reads ([`Terminal::copy_source`]).
+pub struct CopySource {
+    history: ferrum_scrollback::HistorySnapshot,
+    /// The stable line of history line 0.
+    first_line: u64,
+    /// The stable line of screen row 0.
+    screen_top: u64,
+    screen: Vec<RowView>,
+    cols: usize,
+}
+
+impl std::fmt::Debug for CopySource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CopySource").field("lines", &self.history.len()).finish_non_exhaustive()
+    }
+}
+
+impl CopySource {
+    /// The text of `selection`, as [`Terminal::selection_text_within`]. The rows are read in
+    /// order through one cursor, so each history chunk is decompressed (or read from the spill
+    /// file) once for the whole copy, not once per line.
+    pub fn text_within(&self, selection: &Selection, max_bytes: usize) -> Copied {
         let (start, end) = selection.range();
-        let cols = self.size().cols();
+        let mut cursor = LineCursor::new();
         let mut out = String::new();
         let mut joined = false;
         // Only lines that exist: a selection may name any `u64`.
-        let first = start.line.max(self.core.scrollback.dropped_lines());
-        let last = end.line.min(self.screen_line(self.size().rows().saturating_sub(1)));
+        let first = start.line.max(self.first_line);
+        let screen_rows = u64::try_from(self.screen.len()).unwrap_or(u64::MAX);
+        let last = end.line.min(self.screen_top.saturating_add(screen_rows).saturating_sub(1));
         for line in first..=last {
-            let (Some(view), Some((from, to))) =
-                (self.row_view(line), selection.row_span(line, cols))
+            let Some((from, to)) = selection.row_span(line, self.cols) else { continue };
+            let Some((text, wrapped)) =
+                self.with_row(line, &mut cursor, |view| (view.slice(from, to), view.wrapped))
             else {
                 continue;
             };
             if line != first && !joined {
                 out.push('\n');
             }
-            out.push_str(&view.slice(from, to));
-            joined = view.wrapped && selection.kind() != SelectionKind::Block;
+            out.push_str(&text);
+            joined = wrapped && selection.kind() != SelectionKind::Block;
             if out.len() > max_bytes {
                 let mut cut = max_bytes;
                 while !out.is_char_boundary(cut) {
@@ -191,6 +233,25 @@ impl<S: EventSink> Terminal<S> {
             }
         }
         Copied { text: out, is_truncated: false }
+    }
+
+    /// Runs `read` on row `line`, a screen row or a history line read through `cursor`.
+    fn with_row<R>(
+        &self,
+        line: u64,
+        cursor: &mut LineCursor,
+        read: impl FnOnce(&RowView) -> R,
+    ) -> Option<R> {
+        if line >= self.screen_top {
+            let y = usize::try_from(line - self.screen_top).ok()?;
+            return self.screen.get(y).map(read);
+        }
+        let index = usize::try_from(line.checked_sub(self.first_line)?).ok()?;
+        // A line that cannot be read back (spill I/O failure) counts as missing: copying never
+        // fails, the text is just shorter.
+        let decoded = self.history.read_line(index, cursor).ok().flatten()?;
+        let view = RowView::from_text(&decoded.text, decoded.flags.contains(LineFlags::WRAPPED));
+        Some(read(&view))
     }
 }
 

@@ -76,12 +76,34 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: nextest
-      - name: X server (Linux; the X11 pointer and clipboard tests need one)
+      # The X11 pointer and clipboard tests need an X server; bash and PowerShell come with every
+      # runner, zsh with macOS.
+      - name: X server and the shells of the integration tests (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 zsh fish
+      # What the scripts must live with, at fixed commits.
+      - name: bash-preexec (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: rcaloras/bash-preexec
+          ref: 5ae4758c36e8391fb3932e6ae68c283489fc813d
+          path: .shells/bash-preexec
+      - name: powerlevel10k (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: romkatv/powerlevel10k
+          ref: 00919c410b0b831044202028b0d77caa1a3a2f5a
+          path: .shells/powerlevel10k
       - run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1920x1080x24"' || '' }} cargo nextest run --workspace --locked
+        env:
+          # A shell named here may not be missing: its tests fail instead of being skipped.
+          FERRUM_TEST_BASH_PREEXEC: ${{ runner.os == 'Linux' && format('{0}/.shells/bash-preexec/bash-preexec.sh', github.workspace) || '' }}
+          FERRUM_TEST_P10K: ${{ runner.os == 'Linux' && format('{0}/.shells/powerlevel10k', github.workspace) || '' }}
+          FERRUM_TEST_SHELLS: ${{ runner.os == 'Linux' && 'zsh fish pwsh' || runner.os == 'macOS' && 'zsh pwsh' || 'pwsh' }}
       - run: cargo test --workspace --doc --locked
 
   pty-stress:

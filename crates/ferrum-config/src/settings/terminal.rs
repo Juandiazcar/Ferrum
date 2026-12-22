@@ -177,6 +177,17 @@ impl From<EditorCommand> for Vec<String> {
     }
 }
 
+bounded!(
+    /// How often an open search looks again while the program prints, in milliseconds (`docs/09`
+    /// §5). Default 250: the count follows the output, and a search (at most 15 ms, `docs/03` §4)
+    /// takes a few percent of the time. Bounds: 50 ms leaves two thirds of it free; past 5 s the
+    /// highlights no longer follow.
+    SearchRefreshMs(u16),
+    min = 50,
+    max = 5_000,
+    default = 250
+);
+
 /// Terminal section.
 #[allow(
     clippy::struct_excessive_bools,
@@ -239,6 +250,8 @@ pub struct Terminal {
     pub clips_dir: Option<PathBuf>,
     /// Auto-scroll pace while dragging a selection.
     pub auto_scroll_ms: AutoScrollMs,
+    /// How often an open search follows new output.
+    pub search_refresh_ms: SearchRefreshMs,
     /// Right-click on Windows.
     pub right_click: RightClick,
 }
@@ -268,6 +281,7 @@ impl Default for Terminal {
             paste_images: true,
             clips_dir: None,
             auto_scroll_ms: AutoScrollMs::default(),
+            search_refresh_ms: SearchRefreshMs::default(),
             right_click: RightClick::default(),
         }
     }
@@ -293,6 +307,9 @@ mod tests {
         assert_eq!(Terminal::default().auto_scroll_ms.get(), 50);
         assert!(toml::from_str::<Terminal>("auto_scroll_ms = 9").is_err());
         assert!(toml::from_str::<Terminal>("auto_scroll_ms = 501").is_err());
+        assert_eq!(Terminal::default().search_refresh_ms.get(), 250);
+        assert!(toml::from_str::<Terminal>("search_refresh_ms = 49").is_err());
+        assert!(toml::from_str::<Terminal>("search_refresh_ms = 5001").is_err());
         assert_eq!(Terminal::default().paste_limit_mb.get(), 3);
         assert!(toml::from_str::<Terminal>("paste_limit_mb = 0").is_err());
         assert!(toml::from_str::<Terminal>("paste_limit_mb = 4").is_err());

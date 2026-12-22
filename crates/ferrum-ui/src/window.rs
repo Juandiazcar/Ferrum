@@ -10,6 +10,7 @@
 mod clipboard;
 mod events;
 mod focus;
+mod incoming;
 mod keys;
 mod overlays;
 mod paint;
@@ -19,6 +20,7 @@ mod pane_events;
 mod pane_input;
 mod pane_paint;
 mod pane_state;
+mod scrollbars;
 mod search;
 mod settings;
 mod sidebar_events;
@@ -28,11 +30,11 @@ mod typing;
 use std::time::Duration;
 
 use ferrum_config::{Settings, SidebarState};
-use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
+use ferrum_proto::SessionId;
 use ferrum_render::font::{CellMetrics, FontSpec};
 use ferrum_render::{Glyphs, Rect};
 
-use crate::action::{Action, Wake};
+use crate::action::Action;
 use crate::draw::{Tiles, UiText};
 use crate::error::UiError;
 use crate::geometry::{Point, Scale};
@@ -75,6 +77,10 @@ enum Capture {
     Sidebar,
     /// Dragging the sidebar's edge.
     SidebarGrip,
+    /// Dragging the scrollbar of this session's pane, held that far under the thumb's top.
+    Scrollbar(SessionId, u32),
+    /// The *Scroll to bottom* chip.
+    Chip,
 }
 
 /// One window's widgets and state.
@@ -124,6 +130,8 @@ pub struct WindowView {
     search: search::Search,
     /// The protocol minor of the daemon.
     minor: u16,
+    /// The timer of the scrollbars' marks runs.
+    marks_armed: bool,
 }
 
 /// What the window draws over its regions, and its state.
@@ -211,6 +219,7 @@ impl WindowView {
             settings: window_settings,
             search: search::Search::default(),
             minor: 0,
+            marks_armed: false,
         }
     }
 
@@ -318,33 +327,6 @@ impl WindowView {
         };
     }
 
-    /// Applies a daemon message to the pane of its session; `true` when a frame is needed.
-    /// A pane that must be attached again, or a history to ask for again, pushes its action.
-    ///
-    /// # Errors
-    /// [`ProtoError`] for a malformed row.
-    pub fn apply(
-        &mut self,
-        message: &DaemonMessage,
-        out: &mut Vec<Action>,
-    ) -> Result<bool, ProtoError> {
-        if self.matches_found(message, out) {
-            return Ok(true);
-        }
-        let changed = self.panes.apply(message, out)?;
-        if let Some(session) = crate::panes::session_with_new_text(message) {
-            self.text_changed(session, out);
-        }
-        Ok(changed)
-    }
-
-    /// A timer of [`Action::Wake`] fired.
-    pub fn wake(&mut self, wake: Wake, out: &mut Vec<Action>) {
-        match wake {
-            Wake::Search => self.refresh_search(out),
-        }
-    }
-
     /// Recomputes the metrics and the panes' layout for the glyphs' fonts; pushes the session
     /// resizes the new grids need, the attachments of new panes, the detachments of panes that
     /// went and the focus reports. Call after a resize, a scale change, a font change or a new
@@ -377,6 +359,7 @@ impl WindowView {
         }
         self.panes.sync_focus(self.model.focused, self.window_focus, out);
         self.sync_search(out);
+        self.sync_scrollbars(out);
         Ok(())
     }
 
@@ -401,6 +384,8 @@ mod pane_flow_tests;
 mod pane_tests;
 #[cfg(test)]
 mod pane_zoom_tests;
+#[cfg(test)]
+mod scrollbar_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

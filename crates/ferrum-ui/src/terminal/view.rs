@@ -84,6 +84,9 @@ pub struct TerminalView {
     link_rows: Vec<Cell>,
     /// The search matches shown.
     find: find::Finder,
+    /// Prompt navigation.
+    asking: prompts::Asking,
+    scrollbar: scrollbar::Scrollbar,
     /// View rows the search bar covers.
     covered_rows: u16,
     /// The chrome's sizes and tints.
@@ -119,6 +122,8 @@ impl TerminalView {
             link_modifier: LinkModifier::Up,
             link_rows: Vec::new(),
             find: find::Finder::default(),
+            asking: prompts::Asking::default(),
+            scrollbar: scrollbar::Scrollbar::default(),
             covered_rows: 0,
             chrome: Chrome::default(),
         }
@@ -189,6 +194,7 @@ impl TerminalView {
         self.painter = Painter::new();
         self.select = select::Selecting::default();
         self.find = find::Finder::default();
+        self.forget_prompts();
     }
 
     /// Applies a daemon message for this view's session (or a snapshot that attaches it).
@@ -245,6 +251,7 @@ impl TerminalView {
         if changes_rows(message) {
             self.picked = None;
         }
+        self.note_history(message);
         Ok(Some(state))
     }
 
@@ -253,6 +260,7 @@ impl TerminalView {
     /// for a selection it had sent).
     fn apply_snapshot(&mut self, snapshot: &Snapshot) -> Result<FrameState, ProtoError> {
         (self.select.span, self.picked) = (None, None);
+        self.forget_prompts();
         if let Some(cache) = self.cache.as_mut().filter(|c| c.session() == snapshot.session_id) {
             return cache.apply_snapshot(snapshot, &mut self.resolver);
         }
@@ -346,7 +354,9 @@ pub(crate) mod find;
 mod hover;
 mod paint;
 mod pick;
+pub(crate) mod prompts;
 mod scroll;
+pub(crate) mod scrollbar;
 mod select;
 
 pub use hover::LinkModifier;

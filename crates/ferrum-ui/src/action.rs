@@ -112,6 +112,8 @@ pub enum Command {
     ScrollPageUp,
     /// Scroll the history down one page.
     ScrollPageDown,
+    /// Back to the live screen (`docs/09` §5, the "scroll to bottom" chip).
+    ScrollToBottom,
     /// Open the window menu (`docs/09` §1.1: `Alt+Space` on Windows/Linux).
     WindowMenu,
     /// Minimize the window.
@@ -176,6 +178,10 @@ pub enum CursorIcon {
 pub enum Wake {
     /// Search again: the text changed.
     Search,
+    /// List the prompts again for the scrollbars shown: the text changed.
+    Marks,
+    /// Hide the scrollbars: the last scroll was a while ago.
+    Scrollbar,
 }
 
 /// What a widget asks `ferrum-app` to do.
@@ -365,6 +371,16 @@ pub enum Action {
         query: String,
         /// The toggles.
         options: SearchOptions,
+    },
+    /// List the prompts of `session` and the ones around `line` (`docs/09` §5,
+    /// `ClientMessage::ListPrompts`).
+    ListPrompts {
+        /// The session.
+        session: SessionId,
+        /// The number the answer carries.
+        request: u64,
+        /// The stable line.
+        line: u64,
     },
     /// Wake the window after `Duration`: call [`WindowView::wake`](crate::WindowView::wake) then.
     /// A newer request of the same kind replaces it.

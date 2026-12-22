@@ -65,6 +65,10 @@ pub enum Notice {
     NoLink,
     /// *Find* with a daemon that cannot search for this window (before protocol 1.5).
     SearchUnsupported,
+    /// *Previous / next prompt* in a session with no prompt marks (OSC 133).
+    NoPrompts,
+    /// *Previous / next prompt* with a daemon older than protocol 1.5.
+    PromptsUnsupported,
     /// A dropped or pasted path is not valid text, so it is not pasted (`docs/11` §4).
     PathNotText,
 }
@@ -87,6 +91,8 @@ impl WindowView {
             Notice::EditorUnset => strings::EDITOR_UNSET.to_owned(),
             Notice::OpenFailed => strings::OPEN_FAILED.to_owned(),
             Notice::SearchUnsupported => strings::SEARCH_UNSUPPORTED.to_owned(),
+            Notice::NoPrompts => strings::NO_PROMPTS.to_owned(),
+            Notice::PromptsUnsupported => strings::PROMPTS_UNSUPPORTED.to_owned(),
             Notice::NoLink => strings::NO_LINK.to_owned(),
             Notice::PathNotText => strings::PATH_NOT_TEXT.to_owned(),
         });

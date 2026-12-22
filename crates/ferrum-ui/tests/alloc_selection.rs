@@ -3,8 +3,10 @@
 //! the `Select` actions, the daemon's `Selection` answer applied and the selected cells painted),
 //! frames of the pointer moving over text with no link (the link lookup under it), frames of
 //! output on another row while the pointer rests on a link (the link looked for again and kept),
-//! frames of the pointer
-//! moving along a link, on one row and over its two rows, and frames with a link picked by keyboard (*Open link*); the link goes over two rows
+//! frames of the pointer moving along a link, on one row and over its two rows, frames with a link
+//! picked by keyboard (*Open link*; the link goes over two rows), and frames of output, scrolling and the
+//! pointer on the scrollbar while a search is open (the bar, the matches on view and on the
+//! scrollbar, the prompt marks and the *Scroll to bottom* chip, `docs/09` §5)
 //! lay out and paint without one allocation. One test per binary: `dhat` profiles the process
 //! (`harness = false`, main thread).
 
@@ -18,8 +20,9 @@ use std::time::Instant;
 
 use ferrum_config::{Keybindings, Settings};
 use ferrum_proto::{
-    CellRef, CellWidth, Cursor, CursorShape, DaemonMessage, Damage, Point as Cell, ProjectId,
-    RowBlock, SelectionShape, SelectionSpan, SessionId, Snapshot, Style, TerminalModes, Text, Uuid,
+    CellRef, CellWidth, Cursor, CursorShape, DaemonMessage, Damage, FindOutcome, List,
+    Point as Cell, ProjectId, RowBlock, SEARCH_MINOR, SelectionShape, SelectionSpan, SessionId,
+    Snapshot, StableMatch, Style, TerminalModes, Text, Uuid,
 };
 use ferrum_render::font::{Family, Fonts};
 use ferrum_render::{Glyphs, Rgb, Target};
@@ -28,8 +31,11 @@ use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::model::{
     Model, ProjectEntry, SessionChips, SessionDetails, SessionEntry, SessionState,
 };
+use ferrum_ui::terminal::WindowFocus;
 use ferrum_ui::widgets::{Click, PointerButton};
-use ferrum_ui::{Action, ButtonState, Keymap, Point, Theme, UiEvent, WindowStyle, WindowView};
+use ferrum_ui::{
+    Action, ButtonState, Keymap, Point, Theme, UiEvent, WheelDelta, WindowStyle, WindowView,
+};
 
 #[cfg(not(miri))] // dhat is not supported under Miri
 #[global_allocator]
@@ -49,6 +55,8 @@ const LINK_ROWS: (&str, &str) = ("see https://example.test/a", "/b for more");
 /// The first of them.
 const LINK_Y: u16 = 10;
 const SESSION: SessionId = SessionId(1);
+/// Lines above the screen in the search frames.
+const HISTORY: u64 = 10_000;
 
 fn blocks() -> u64 {
     dhat::HeapStats::get().total_blocks
@@ -59,6 +67,7 @@ fn view(glyphs: &Glyphs, actions: &mut Vec<Action>) -> WindowView {
     let style = WindowStyle { platform: Platform::Other, titlebar: TitlebarStyle::Custom };
     let mut view =
         WindowView::new(style, &Settings::default(), Theme::ferrum_dark().unwrap(), keymap);
+    view.set_protocol_minor(SEARCH_MINOR);
     view.handle(&UiEvent::Resized { size: SIZE, scale_factor: 1.0 }, actions);
     let session = SessionEntry {
         id: SESSION,
@@ -205,6 +214,58 @@ fn along_a_link(
     assert_eq!(across, 0, "{across} allocations in {FRAMES} frames over the rows of a link");
 }
 
+/// Opens the search with matches and prompts all over the history.
+fn open_search(view: &mut WindowView, paint: &mut Paint<'_, '_>) {
+    let chord = Modifiers::CTRL.with(Modifiers::SHIFT);
+    frame(view, &UiEvent::Key(KeyEvent::typed("F", chord)), None, paint);
+    frame(view, &UiEvent::Key(KeyEvent::typed("n", Modifiers::NONE)), None, paint);
+    let found = |line| StableMatch { line, col: 3, end_line: line, end_col: 7 };
+    let matches = DaemonMessage::Matches {
+        session_id: SESSION,
+        request: 1,
+        numbering: 0,
+        outcome: FindOutcome::Truncated,
+        matches: List::new((HISTORY - 1000..HISTORY + 24).map(found).collect()).unwrap(),
+    };
+    view.apply(&screen_top(HISTORY), paint.actions).unwrap();
+    let cols = view.terminal().unwrap().grid_size().unwrap().cols;
+    view.apply(&output(cols, "output"), paint.actions).unwrap();
+    frame(view, &UiEvent::Focus(WindowFocus::Focused), Some(&matches), paint);
+    let request = paint.actions.iter().find_map(|action| match action {
+        Action::ListPrompts { request, .. } => Some(*request),
+        _ => None,
+    });
+    let prompts = DaemonMessage::Prompts {
+        session_id: SESSION,
+        request: request.unwrap(),
+        numbering: 0,
+        first_line: 0,
+        previous: None,
+        next: None,
+        lines: List::new((0..HISTORY).step_by(20).collect()).unwrap(),
+    };
+    frame(view, &UiEvent::Focus(WindowFocus::Focused), Some(&prompts), paint);
+}
+
+/// Frames with everything a search draws over the pane: output, the wheel, the scrollbar.
+fn measure_search(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> u64 {
+    open_search(view, paint);
+    let cols = view.terminal().unwrap().grid_size().unwrap().cols;
+    let ticks = [output(cols, "12:00:01"), output(cols, "12:00:02")];
+    let pane = view.terminal().unwrap().pane();
+    let on_bar = Point::new(pane.right() - 2, pane.y + pane.height / 2);
+    let on_text = Point::new(pane.x + pane.width / 2, pane.y + pane.height / 2);
+    measure(|index| {
+        let is_even = index % 2 == 0;
+        let tick = &ticks[usize::from(is_even)];
+        let up = if is_even { 1.0 } else { -0.4 };
+        frame(view, &UiEvent::PointerMoved(on_text), Some(tick), paint);
+        frame(view, &UiEvent::Wheel(WheelDelta::Lines(up)), None, paint);
+        assert!(paint.actions.iter().any(|a| matches!(a, Action::Wake(..))), "it scrolled");
+        frame(view, &UiEvent::PointerMoved(on_bar), None, paint);
+    })
+}
+
 fn selecting_allocates_nothing() {
     let _profiler = dhat::Profiler::builder().testing().build();
     let mut glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 3 << 20);
@@ -255,6 +316,8 @@ fn selecting_allocates_nothing() {
         frame(&mut view, &UiEvent::PointerMoved(at(col, 6)), None, &mut paint);
     });
     assert_eq!(view.terminal().unwrap().picked_target(), target, "still picked");
+    let search = measure_search(&mut view, &mut paint);
+    assert_eq!(search, 0, "{search} allocations in {FRAMES} rounds with a search open");
     assert_eq!(picked, 0, "{picked} allocations in {FRAMES} frames with a link picked");
     assert_eq!(resting, 0, "{resting} allocations in {FRAMES} frames of output under a link");
     assert_eq!(drag, 0, "{drag} allocations in {FRAMES} selection-drag frames");

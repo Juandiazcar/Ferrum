@@ -30,9 +30,11 @@ const fn info(
 /// `Ctrl+Cmd+Shift+E`), `swap_pane_previous`/`_next` (`Ctrl+Shift+PageUp/PageDown`,
 /// `Ctrl+Cmd+Left/Right`) and `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`: left,
 /// down, up, right). So are those of the search bar's buttons, which act only while it is open
-/// (otherwise the key is the program's): `find_next`/`find_previous` (`F3`/`Shift+F3`,
-/// `Cmd+G`/`Cmd+Shift+G`, the platforms' own), `find_case` and `find_regex` (`Alt+C`/`Alt+R`,
-/// `Cmd+Opt+C`/`Cmd+Opt+R`, as in the common editors).
+/// (otherwise the key is the program's): `find_next`/`find_previous` (`Ctrl+Shift+F3`/`F2`, on the
+/// key other programs find with; `Cmd+G`/`Cmd+Shift+G`), `find_case` and `find_regex`
+/// (`Ctrl+Shift+A`/`R`, `Cmd+Opt+C`/`R`), and that of the *Scroll to bottom* chip,
+/// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled
+/// back. `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
@@ -214,6 +216,12 @@ pub const COMMANDS: &[CommandInfo] = &[
         "scroll_page_down",
         strings::SCROLL_PAGE_DOWN,
         ("Shift+PageDown", "Shift+PageDown"),
+    ),
+    info(
+        Command::ScrollToBottom,
+        "scroll_to_bottom",
+        strings::SCROLL_TO_BOTTOM,
+        ("Ctrl+Shift+M", "Cmd+End"),
     ),
     info(Command::WindowMenu, "window_menu", strings::WINDOW_MENU, ("Alt+Space", "")),
     info(Command::MinimizeWindow, "minimize_window", strings::MINIMIZE_WINDOW, ("", "")),

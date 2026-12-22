@@ -23,7 +23,7 @@ impl WindowView {
         {
             return;
         }
-        let command = self.keymap.lookup(event).filter(|command| !self.is_search_only(*command));
+        let command = self.keymap.lookup(event).filter(|command| !self.is_idle(*command));
         if self.pick_key(event, command, out) {
             return;
         }
@@ -52,12 +52,22 @@ impl WindowView {
         event.state != KeyState::Pressed
     }
 
+    /// Whether `command` has nothing to act on, so its key is the program's: a search bar's with no
+    /// bar open, *Scroll to bottom* on the live screen.
+    fn is_idle(&self, command: Command) -> bool {
+        match command {
+            Command::ScrollToBottom => self.terminal().is_none_or(|view| view.offset() == 0),
+            command => self.is_search_only(command),
+        }
+    }
+
     /// Runs the command of a shortcut.
     pub(super) fn command(&mut self, command: Command, out: &mut Vec<Action>) {
         match command {
             command if self.sidebar_command(command, out) => {}
             command if self.pane_command(command, out) => {}
             command if self.search_command(command, out) => {}
+            command if self.scroll_command(command, out) => {}
             Command::PassThrough => {
                 self.pass_through = match self.pass_through {
                     PassThrough::On => PassThrough::Off,

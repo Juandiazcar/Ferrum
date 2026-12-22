@@ -107,6 +107,11 @@ pub const INDEX: &str = "{i}";
 pub const SEARCH_NOTHING: &str = "No results";
 /// Search bar: the regular expression does not compile.
 pub const SEARCH_INVALID: &str = "Invalid expression";
+/// Status bar: *Previous / next prompt* in a session whose shell marks no prompts.
+pub const NO_PROMPTS: &str = "No prompt marks: shell integration is off in this session.";
+/// Status bar: *Previous / next prompt* with a daemon older than this window.
+pub const PROMPTS_UNSUPPORTED: &str =
+    "Prompt navigation needs a newer daemon: restart it when its sessions can end.";
 /// Status bar: *Find* with a daemon older than this window.
 pub const SEARCH_UNSUPPORTED: &str =
     "Find needs a newer daemon: restart it when its sessions can end.";
@@ -197,6 +202,8 @@ pub const FIND_PREVIOUS: &str = "Find previous";
 pub const FIND_CASE: &str = "Find: match case";
 /// Command title.
 pub const FIND_REGEX: &str = "Find: regular expression";
+/// Command title, and the chip over a pane scrolled back while output comes (`docs/09` §5).
+pub const SCROLL_TO_BOTTOM: &str = "Scroll to bottom";
 /// Command title.
 pub const COPY: &str = "Copy";
 /// Command title.

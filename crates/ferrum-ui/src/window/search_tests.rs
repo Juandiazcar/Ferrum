@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use ferrum_config::{Keybindings, Settings};
 use ferrum_proto::{
-    CellRef, CellWidth, Cursor, CursorShape, Damage, FindOutcome, Modes, RowBlock, SearchOptions,
-    Snapshot, StableMatch, Style, TerminalModes, Text,
+    CellRef, CellWidth, Cursor, CursorShape, DaemonMessage, Damage, FindOutcome, Modes, RowBlock,
+    SearchOptions, Snapshot, StableMatch, Style, TerminalModes, Text,
 };
 use ferrum_render::font::{Family, Fonts};
 use ferrum_render::{Glyphs, Target};
@@ -18,20 +18,20 @@ use crate::widgets::search_bar::Part;
 use crate::widgets::{Click, PointerButton};
 use crate::{Command, Keymap, Theme, Wake};
 
-const SESSION: SessionId = SessionId(1);
+pub(super) const SESSION: SessionId = SessionId(1);
 /// The stable line of the live screen's first row.
-const TOP: u64 = 500;
-const CTRL_SHIFT: Modifiers = Modifiers::CTRL.with(Modifiers::SHIFT);
+pub(super) const TOP: u64 = 500;
+pub(super) const CTRL_SHIFT: Modifiers = Modifiers::CTRL.with(Modifiers::SHIFT);
 
-struct Window {
-    view: WindowView,
-    glyphs: Glyphs,
+pub(super) struct Window {
+    pub(super) view: WindowView,
+    pub(super) glyphs: Glyphs,
     /// The last `Find`: number, text and toggles.
     asked: Option<(u64, String, SearchOptions)>,
 }
 
 impl Window {
-    fn new(minor: u16) -> Self {
+    pub(super) fn new(minor: u16) -> Self {
         let keymap = Keymap::new(Platform::Other, &Keybindings::default());
         let style = WindowStyle { platform: Platform::Other, titlebar: TitlebarStyle::Custom };
         let theme = Theme::ferrum_dark().unwrap();
@@ -77,14 +77,14 @@ impl Window {
     }
 
     /// A window with the bar open and `text` typed.
-    fn searching(text: &'static str) -> Self {
+    pub(super) fn searching(text: &'static str) -> Self {
         let mut window = Self::new(ferrum_proto::SEARCH_MINOR);
         let _opened = window.key("f", CTRL_SHIFT);
         let _typed = window.key(text, Modifiers::NONE);
         window
     }
 
-    fn note(&mut self, out: Vec<Action>) -> Vec<Action> {
+    pub(super) fn note(&mut self, out: Vec<Action>) -> Vec<Action> {
         for action in &out {
             if let Action::Find { session: SESSION, request, query, options } = action {
                 self.asked = Some((*request, query.clone(), *options));
@@ -93,29 +93,29 @@ impl Window {
         out
     }
 
-    fn event(&mut self, event: &UiEvent<'_>) -> Vec<Action> {
+    pub(super) fn event(&mut self, event: &UiEvent<'_>) -> Vec<Action> {
         let mut out = Vec::new();
         self.view.handle(event, &mut out);
         self.view.prepare(&self.glyphs, &mut out).unwrap();
         self.note(out)
     }
 
-    fn daemon(&mut self, message: &DaemonMessage) -> Vec<Action> {
+    pub(super) fn daemon(&mut self, message: &DaemonMessage) -> Vec<Action> {
         let mut out = Vec::new();
         self.view.apply(message, &mut out).unwrap();
         self.view.prepare(&self.glyphs, &mut out).unwrap();
         self.note(out)
     }
 
-    fn key(&mut self, text: &'static str, modifiers: Modifiers) -> Vec<Action> {
+    pub(super) fn key(&mut self, text: &'static str, modifiers: Modifiers) -> Vec<Action> {
         self.event(&UiEvent::Key(KeyEvent::typed(text, modifiers)))
     }
 
-    fn named(&mut self, key: NamedKey, modifiers: Modifiers) -> Vec<Action> {
+    pub(super) fn named(&mut self, key: NamedKey, modifiers: Modifiers) -> Vec<Action> {
         self.event(&UiEvent::Key(KeyEvent::press(Key::Named(key), modifiers)))
     }
 
-    fn command(&mut self, command: Command) -> Vec<Action> {
+    pub(super) fn command(&mut self, command: Command) -> Vec<Action> {
         let mut out = Vec::new();
         self.view.command(command, &mut out);
         self.view.prepare(&self.glyphs, &mut out).unwrap();
@@ -123,12 +123,12 @@ impl Window {
     }
 
     /// The daemon answers the last `Find` with a three-column match on each of `lines`.
-    fn answer(&mut self, outcome: FindOutcome, lines: &[u64]) -> Vec<Action> {
+    pub(super) fn answer(&mut self, outcome: FindOutcome, lines: &[u64]) -> Vec<Action> {
         let request = self.asked.as_ref().unwrap().0;
         self.daemon(&matches(request, outcome, lines))
     }
 
-    fn output(&mut self) -> Vec<Action> {
+    pub(super) fn output(&mut self) -> Vec<Action> {
         let mut rows = RowBlock::new();
         let cell = CellRef { text: "x", width: CellWidth::Single, style: Style::default() };
         let cols = self.view.terminal().unwrap().grid_size().unwrap().cols;
@@ -136,7 +136,7 @@ impl Window {
         self.daemon(&damage(rows))
     }
 
-    fn click(&mut self, part: Part) -> Vec<Action> {
+    pub(super) fn click(&mut self, part: Part) -> Vec<Action> {
         let panel = self.view.search.bar.as_ref().unwrap();
         let area = panel.rect();
         let point = (area.x..area.right())
@@ -150,15 +150,15 @@ impl Window {
         out
     }
 
-    fn label(&self) -> &str {
+    pub(super) fn label(&self) -> &str {
         self.view.search_label().unwrap()
     }
 
-    fn offset(&self) -> u32 {
+    pub(super) fn offset(&self) -> u32 {
         self.view.terminal().unwrap().offset()
     }
 
-    fn paint(&mut self, age: u8) -> (Vec<u32>, Vec<Rect>) {
+    pub(super) fn paint(&mut self, age: u8) -> (Vec<u32>, Vec<Rect>) {
         let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
         let mut target = Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
         let damage = self.view.paint(&mut self.glyphs, &mut target, age).to_vec();
@@ -177,7 +177,7 @@ fn matches(request: u64, outcome: FindOutcome, lines: &[u64]) -> DaemonMessage {
     }
 }
 
-fn damage(rows: RowBlock) -> DaemonMessage {
+pub(super) fn damage(rows: RowBlock) -> DaemonMessage {
     DaemonMessage::Damage(Damage {
         session_id: SESSION,
         rows,

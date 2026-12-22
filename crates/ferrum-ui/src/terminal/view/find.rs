@@ -140,6 +140,17 @@ impl TerminalView {
         self.covered_rows = u16::try_from(rows).unwrap_or(u16::MAX);
     }
 
+    /// Whether a search shows its matches.
+    pub(super) fn has_answer(&self) -> bool {
+        self.find.outcome.is_some()
+    }
+
+    /// The lines of the matches; none while they are numbered in another way.
+    pub(super) fn match_lines(&self) -> impl Iterator<Item = u64> + '_ {
+        let is_shown = self.select.top.is_some_and(|(now, _)| now == self.find.numbering);
+        self.find.matches.iter().filter(move |_| is_shown).map(|found| found.line)
+    }
+
     /// What the search bar says.
     pub(crate) fn find_summary(&self) -> Summary {
         let total = self.find.matches.len();

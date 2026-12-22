@@ -389,6 +389,11 @@ impl WindowView {
         }
     }
 
+    /// Where the bar is, while it is open.
+    pub(super) fn search_area(&self) -> Option<Rect> {
+        self.search.bar.as_ref().map(SearchBar::rect)
+    }
+
     /// What the bar says it found (`None`: no search open).
     pub fn search_label(&self) -> Option<&str> {
         self.search.bar.as_ref().map(SearchBar::label)

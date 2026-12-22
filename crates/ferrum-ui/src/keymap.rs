@@ -194,6 +194,7 @@ fn bound_key(name: &str) -> Option<BoundKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::action::CommandInfo;
     use ferrum_config::{ActionName, Binding as UserBinding};
 
     fn press(key: Key, mods: Modifiers) -> KeyEvent<'static> {
@@ -209,6 +210,33 @@ mod tests {
             }
             assert!(ActionName::try_from(info.name.to_owned()).is_ok(), "{}", info.name);
             assert_eq!(COMMANDS.iter().filter(|other| other.name == info.name).count(), 1);
+        }
+    }
+
+    /// `docs/09` §7: every shortcut reaches its own command, and on Linux and Windows a letter is
+    /// never taken from the program with less than `Ctrl+Shift`.
+    #[test]
+    fn no_two_default_chords_of_a_platform_collide() {
+        for (platform, chord_of) in [
+            (Platform::Other, (|info| info.chord) as fn(&CommandInfo) -> &'static str),
+            (Platform::Mac, |info| info.chord_mac),
+        ] {
+            let keymap = Keymap::new(platform, &Keybindings::default());
+            for info in COMMANDS.iter().filter(|info| !chord_of(info).is_empty()) {
+                let event = press_of(&Chord::parse(chord_of(info)).unwrap()).unwrap();
+                let found = keymap.lookup(&press(event.key, event.modifiers));
+                assert_eq!(found, Some(info.command), "{platform:?} {}", chord_of(info));
+            }
+        }
+        for command in [
+            Command::FindNext,
+            Command::FindPrevious,
+            Command::FindCase,
+            Command::FindRegex,
+            Command::ScrollToBottom,
+        ] {
+            let info = COMMANDS.iter().find(|info| info.command == command).unwrap();
+            assert!(info.chord.starts_with("Ctrl+Shift+"), "{}", info.chord);
         }
     }
 

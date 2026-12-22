@@ -25,6 +25,9 @@ pub const PROJECT_SCHEMA: Schema = Schema { name: "project", current: 1, migrati
 /// Directory below Ferrum's data directory (`<data_dir>/ferrum/`) with one file per project.
 pub const PROJECTS_DIR: &str = "projects";
 
+/// File of the sidebar order inside the per-user data directory (`docs/02` §8).
+pub const ORDER_FILE: &str = "project-order.toml";
+
 /// Longest icon in bytes. Anti-hostile cap: one grapheme cluster could otherwise carry thousands
 /// of combining marks. The longest recommended emoji sequences (a kiss or couple with two skin
 /// tones) are 35 bytes in UTF-8, so 64 accepts every real glyph with room to spare.

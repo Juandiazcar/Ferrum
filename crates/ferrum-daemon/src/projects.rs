@@ -18,8 +18,8 @@ use ferrum_config::{ConfigError, Schema};
 use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
-/// File of the sidebar order.
-pub(crate) const ORDER_FILE: &str = "project-order.toml";
+pub(crate) use ferrum_project::ORDER_FILE;
+
 /// Extension of project files.
 const PROJECT_EXTENSION: &str = "toml";
 /// Schema of the order file.

@@ -4,7 +4,9 @@
 
 use std::sync::atomic::Ordering;
 
-use ferrum_proto::{CLIPBOARD_MINOR, ClientMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport};
+use ferrum_proto::{
+    CLIPBOARD_MINOR, ClientMessage, DaemonMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport,
+};
 use ferrum_vt::Size;
 
 use super::Daemon;
@@ -50,19 +52,24 @@ impl Daemon {
                     c.phase = Phase::Closing;
                 }
             }
+            ClientMessage::StageProjects { .. } | ClientMessage::ImportProjects { .. } => {
+                self.handle_transfer(client, &message);
+            }
             other => self.limited_mutation(client, other),
         }
     }
 
-    /// A mutation, unless the client exceeded its rate or the worker's backlog is full.
+    /// A mutation, unless the client exceeded its rate, the worker's backlog is full or an import
+    /// replaces the projects.
     fn limited_mutation(&mut self, client: u64, message: ClientMessage) {
         let now = self.ports.clock.now();
         let Some(c) = self.clients.get_mut(&client) else { return };
-        if !c.allow_mutation(now) || self.is_backlog_full() {
-            tracing::warn!("a client sent requests too fast; one was dropped");
-            // A dropped request is still answered, so the client stops waiting for it.
+        if !c.allow_mutation(now) || self.is_backlog_full() || self.transfer.is_importing() {
+            tracing::warn!("a request sent too fast or during an import was dropped");
+            // A dropped request is still answered, so the client stops waiting for it. It caused
+            // nothing the answer has to follow, so that takes no job: the queue stays bounded.
             if let Some(request) = request_of(&message) {
-                self.answer(client, request, None);
+                self.replies.push((client, DaemonMessage::Answered { request, session: None }));
             }
             // So is a dropped layout: the window goes back to the stored one.
             if let ClientMessage::SaveLayout { project_id, .. } = message {

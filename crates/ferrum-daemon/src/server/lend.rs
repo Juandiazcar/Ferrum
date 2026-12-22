@@ -112,6 +112,7 @@ impl Daemon {
             match done {
                 Done::Sealed { session, blob } => self.sealed(session, blob),
                 Done::Returned { session, term, reflowed } => {
+                    self.transfer.replayed(session);
                     self.returned(session, term, reflowed);
                 }
                 Done::Searched { session, asker, found, cancel } => {
@@ -127,6 +128,11 @@ impl Daemon {
                     self.walked((client, session), line, &cancel);
                 }
                 Done::Swept(next) => self.swept(next),
+                Done::Staged(staged) => self.staged(staged),
+                Done::Dumped(dumped) => self.dumped(dumped),
+                Done::Importing(import) => self.importing(import),
+                Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
+                Done::Replaying(replay) => self.replaying(replay),
                 Done::Announced(message) => self.announced(*message),
                 Done::Replied { client, message } => self.replies.push((client, *message)),
             }

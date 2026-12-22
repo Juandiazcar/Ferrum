@@ -67,8 +67,9 @@ fn run() -> anyhow::Result<()> {
         nonce,
         default_shell: ferrum_platform::default_shell(),
         settings: load_settings(&dirs),
+        settings_file: dirs.config.join(SETTINGS_FILE),
     };
-    let spill = RunDirSpill { dir: dirs.runtime.clone(), cap: config.spill_cap_bytes() };
+    let spill = RunDirSpill { dir: dirs.runtime.clone() };
     spill.remove_leftovers();
     let clips = Arc::new(OldClips::new(&dirs, &config.settings));
     let ports = Ports {
@@ -99,7 +100,6 @@ fn pty_backend() -> Box<dyn PtyBackend> {
 /// Spill files in the owner-only run directory (`docs/03` §3 rule 11, `docs/10` §3 item 11).
 struct RunDirSpill {
     dir: PathBuf,
-    cap: u64,
 }
 
 impl RunDirSpill {
@@ -123,8 +123,8 @@ impl RunDirSpill {
 }
 
 impl SpillFactory for RunDirSpill {
-    fn create(&self, session: u64) -> Option<Box<dyn SpillStore>> {
-        Some(Box::new(FileSpill::new(self.path(session), self.cap)))
+    fn create(&self, session: u64, cap: u64) -> Option<Box<dyn SpillStore>> {
+        Some(Box::new(FileSpill::new(self.path(session), cap)))
     }
 }
 

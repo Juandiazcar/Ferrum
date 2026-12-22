@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use ferrum_project::ProjectId as ProjectKey;
+use ferrum_project::{Project, ProjectId as ProjectKey, SessionEntry};
 use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
 use ferrum_pty::{PtySize, shell_integration};
 use ferrum_scrollback::Scrollback;
@@ -29,6 +29,26 @@ pub(super) struct Start {
     pub(super) kind: SessionKind,
     pub(super) profile: Option<String>,
     pub(super) cwd: PathBuf,
+}
+
+impl Start {
+    /// The start of every session `project` lists, each in its remembered directory or, when
+    /// that is gone, its root (FR-SESS-008).
+    pub(super) fn listed(project: &Project) -> Vec<Self> {
+        let start = |entry: &SessionEntry| {
+            let root = project.roots().get(usize::from(entry.root));
+            let root = root.map_or_else(|| project.default_root(), PathBuf::as_path);
+            let cwd = entry.cwd.clone().filter(|cwd| cwd.is_dir());
+            Self {
+                id: SessionId(entry.key.0),
+                project: ProjectId(project.id().0),
+                kind: SessionKind::Terminal,
+                profile: entry.profile.clone(),
+                cwd: cwd.unwrap_or_else(|| root.to_path_buf()),
+            }
+        };
+        project.sessions().iter().map(start).collect()
+    }
 }
 
 impl Daemon {
@@ -68,34 +88,16 @@ impl Daemon {
     /// Respawns every session of every project (FR-SESS-008: the processes are new, the layout
     /// and the working directories are the remembered ones).
     pub(super) fn restore_sessions(&mut self) {
-        let mut starts = Vec::new();
-        for project in self.projects.ordered() {
-            for entry in project.sessions() {
-                if usize::try_from(entry.key.0).is_ok_and(|key| key < SESSION_BIT) {
-                    let roots = project.roots();
-                    let root = roots
-                        .get(usize::from(entry.root))
-                        .map_or_else(|| project.default_root(), PathBuf::as_path);
-                    starts.push(Start {
-                        id: SessionId(entry.key.0),
-                        project: ProjectId(project.id().0),
-                        kind: SessionKind::Terminal,
-                        profile: entry.profile.clone(),
-                        cwd: entry
-                            .cwd
-                            .clone()
-                            .filter(|cwd| cwd.is_dir())
-                            .unwrap_or_else(|| root.to_path_buf()),
-                    });
-                }
-            }
-        }
+        let mut starts: Vec<Start> = self.projects.ordered().flat_map(Start::listed).collect();
+        starts.retain(|start| usize::try_from(start.id.0).is_ok_and(|id| id < SESSION_BIT));
         for start in starts {
             self.next_session = self.next_session.max(start.id.0.saturating_add(1));
             let mut session = self.start_session(&start);
             session.announced = true; // no client is connected yet: the state lists it
             self.sessions.insert(start.id, session);
+            self.replay_history(start.id);
         }
+        self.drop_histories();
     }
 
     /// A session with a running child, or, when the spawn fails, an exited one.
@@ -116,7 +118,7 @@ impl Daemon {
 
     fn new_term(&self, id: SessionId, size: Size) -> Box<Term> {
         let config = self.config.scrollback();
-        let scrollback = match self.ports.spill.create(id.0) {
+        let scrollback = match self.ports.spill.create(id.0, self.config.spill_cap_bytes()) {
             Some(spill) => Scrollback::with_spill(config, spill),
             None => Scrollback::new(config),
         };

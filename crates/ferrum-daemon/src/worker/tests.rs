@@ -139,7 +139,7 @@ fn search_among_reflows(sessions: std::ops::Range<usize>) -> Vec<Vec<Duration>> 
 /// The longest of `waits` but for one in a hundred: a shared machine stalls now and then (once
 /// 553 ms on a CI runner, where 1 450 waits have a p99 of 45 ms), while a search that holds
 /// reflows up does so to all of them.
-fn all_but_one_in_a_hundred(waits: &[Duration]) -> Duration {
+pub(crate) fn all_but_one_in_a_hundred(waits: &[Duration]) -> Duration {
     let mut sorted = waits.to_vec();
     sorted.sort();
     sorted.get(sorted.len() * 99 / 100).copied().unwrap_or_default()

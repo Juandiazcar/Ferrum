@@ -329,7 +329,7 @@ impl Daemon {
     pub(super) fn layout_reply(&mut self, client: u64, project_id: ProjectId) {
         let Some(project) = self.projects.get(key(project_id)) else { return };
         let layout = layout::to_proto(project.layout());
-        let message = Box::new(DaemonMessage::LayoutEvent { project_id, layout });
-        self.submit(Job::Reply { client, message });
+        // It repeats what was announced or will be, so it needs no place in the job queue.
+        self.replies.push((client, DaemonMessage::LayoutEvent { project_id, layout }));
     }
 }

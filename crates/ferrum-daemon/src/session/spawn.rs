@@ -85,6 +85,7 @@ mod tests {
             nonce: [0; _],
             default_shell: "sh".into(),
             settings,
+            settings_file: PathBuf::new(),
         };
         let one = NonZeroU16::MIN;
         let size = PtySize { cols: one, rows: one };

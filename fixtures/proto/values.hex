@@ -36,3 +36,6 @@ clipboard_target_clipboard 00
 clipboard_target_primary 01
 clipboard_request_store 00010170
 clipboard_request_load 010300
+find_outcome_complete 00
+find_outcome_truncated 01
+find_outcome_invalid_pattern 02

@@ -38,8 +38,8 @@ pub use client::{
     ScreenSelectAction, SelectAction,
 };
 pub use daemon::{
-    DaemonMessage, Damage, MAX_SELECTION_TEXT_BYTES, ProjectEvent, ProjectInfo, SearchMatch,
-    SessionEvent, SessionInfo, Snapshot,
+    DaemonMessage, Damage, FindOutcome, MAX_SELECTION_TEXT_BYTES, ProjectEvent, ProjectInfo,
+    SearchMatch, SessionEvent, SessionInfo, Snapshot, StableMatch,
 };
 pub use error::ProtoError;
 pub use frame::{
@@ -62,4 +62,5 @@ pub use types::{
 pub use uuid::Uuid;
 pub use version::{
     CLIPBOARD_MINOR, HISTORY_WINDOW_MINOR, PROJECTS_MINOR, PROTOCOL_VERSION, ProtocolVersion,
+    SEARCH_MINOR,
 };

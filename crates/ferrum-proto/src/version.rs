@@ -25,8 +25,9 @@ pub struct ProtocolVersion {
 /// `SessionEvent::Started`, and `Answered` (the end of a client's request); 1.4 adds the
 /// selection and the clipboard (`ScreenTop`, `SelectStable`, `Selection`, `CopySelection` and
 /// `SelectionText`, the soft-wrapped mark of a row (`RowBlock`), OSC 52's `Clipboard` and
-/// `ClipboardReply`).
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 4 };
+/// `ClipboardReply`); 1.5 adds the search by stable lines and the prompt marks (`Find` and
+/// `Matches`, `ListPrompts` and `Prompts`) and `RefreshCwd`.
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 5 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
@@ -40,6 +41,10 @@ pub const PROJECTS_MINOR: u16 = 3;
 /// never sends a selection before it, so the UI selects nothing (it has no `ScreenTop` to number
 /// its rows by); OSC 52 requests are dropped as before.
 pub const CLIPBOARD_MINOR: u16 = 4;
+
+/// The first minor version with the messages 1.5 adds (see [`PROTOCOL_VERSION`]). Before it the UI
+/// neither searches nor jumps to prompts, and the daemon ignores the requests.
+pub const SEARCH_MINOR: u16 = 5;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

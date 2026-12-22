@@ -167,6 +167,65 @@ pub enum DaemonMessage {
         /// The line number.
         line: u64,
     },
+    /// The matches of a `Find` (protocol 1.5, `FR-TERM-015`), in order from the oldest line, by
+    /// stable lines ([`StablePoint`](crate::StablePoint)): they name the same text however much
+    /// is written since.
+    Matches {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number of the `Find`.
+        request: u64,
+        /// The numbering of the lines (`ScreenTop`).
+        numbering: u32,
+        /// How the search ended.
+        outcome: FindOutcome,
+        /// The matches: the newest ones, at most [`MAX_LIST_ITEMS`](crate::MAX_LIST_ITEMS).
+        matches: List<StableMatch>,
+    },
+    /// The prompts of a session, answering `ListPrompts` (protocol 1.5), by stable lines.
+    Prompts {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number of the `ListPrompts`.
+        request: u64,
+        /// The numbering of the lines (`ScreenTop`).
+        numbering: u32,
+        /// The oldest line the session holds.
+        first_line: u64,
+        /// The last prompt above the line asked for.
+        previous: Option<u64>,
+        /// The first prompt below the line asked for.
+        next: Option<u64>,
+        /// The prompts, oldest first; when there are more than
+        /// [`MAX_LIST_ITEMS`](crate::MAX_LIST_ITEMS), an even sample of them.
+        lines: List<u64>,
+    },
+}
+
+/// How a search ended (protocol 1.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum FindOutcome {
+    /// Every match is listed.
+    Complete,
+    /// There are older matches than the ones listed.
+    Truncated,
+    /// The regular expression is invalid or needs too much memory.
+    InvalidPattern,
+}
+
+/// One match of a [`DaemonMessage::Matches`]: from its first cell to the cell after its last one
+/// (on the last one's line), by stable line numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StableMatch {
+    /// Line of the first cell.
+    pub line: u64,
+    /// Column of the first cell.
+    pub col: u16,
+    /// Line of the last cell.
+    pub end_line: u64,
+    /// The column after the last cell.
+    pub end_col: u16,
 }
 
 /// The most text a [`DaemonMessage::SelectionText`] carries: 1 MB, so the whole message stays

@@ -5,11 +5,11 @@
 
 use ferrum_proto::{
     Attrs, Axis, Bytes, CellRef, CellWidth, ClientKind, ClientMessage, Color, Cursor, CursorShape,
-    DaemonMessage, Damage, Hello, Layout, LayoutNode, List, Modes, NONCE_LEN, Nonce, PerMille,
-    Percent, Point, ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
+    DaemonMessage, Damage, FindOutcome, Hello, Layout, LayoutNode, List, Modes, NONCE_LEN, Nonce,
+    PerMille, Percent, Point, ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
     ProtocolVersion, Refusal, RefusalReason, Rgb, RowBlock, RowRegion, ScreenSelectAction,
     SearchOptions, SelectAction, SelectionKind, SessionEvent, SessionId, SessionInfo, SessionKind,
-    SessionStatus, Snapshot, StablePoint, Style, TerminalModes, Text, Uuid, Viewport,
+    SessionStatus, Snapshot, StableMatch, StablePoint, Style, TerminalModes, Text, Uuid, Viewport,
     decode_message, encode_frame, split_frame,
 };
 use proptest::prelude::*;
@@ -206,8 +206,62 @@ fn project_requests() -> impl Strategy<Value = ClientMessage> {
     ]
 }
 
+/// The requests protocol 1.5 adds.
+fn search_requests() -> impl Strategy<Value = ClientMessage> {
+    use ClientMessage as M;
+    prop_oneof![
+        (session(), any::<u64>(), text(), any::<bool>(), any::<bool>()).prop_map(
+            |(session_id, request, query, is_case_sensitive, is_regex)| M::Find {
+                session_id,
+                request,
+                query,
+                options: SearchOptions { is_case_sensitive, is_regex }
+            }
+        ),
+        (session(), any::<u64>(), any::<u64>())
+            .prop_map(|(session_id, request, line)| M::ListPrompts { session_id, request, line }),
+        session().prop_map(|session_id| M::RefreshCwd { session_id }),
+    ]
+}
+
+/// The answers protocol 1.5 adds.
+fn search_answers() -> impl Strategy<Value = DaemonMessage> {
+    use DaemonMessage as M;
+    let outcome = prop_oneof![
+        Just(FindOutcome::Complete),
+        Just(FindOutcome::Truncated),
+        Just(FindOutcome::InvalidPattern),
+    ];
+    let found = any::<(u64, u16, u64, u16)>()
+        .prop_map(|(line, col, end_line, end_col)| StableMatch { line, col, end_line, end_col });
+    let head = || (session(), any::<u64>(), any::<u32>());
+    let around = (any::<u64>(), any::<Option<u64>>(), any::<Option<u64>>());
+    prop_oneof![
+        (head(), outcome, prop::collection::vec(found, 0..5)).prop_map(
+            |((session_id, request, numbering), outcome, matches)| M::Matches {
+                session_id,
+                request,
+                numbering,
+                outcome,
+                matches: List::new(matches).unwrap()
+            }
+        ),
+        (head(), around, prop::collection::vec(any::<u64>(), 0..5)).prop_map(
+            |((session_id, request, numbering), (first_line, previous, next), lines)| M::Prompts {
+                session_id,
+                request,
+                numbering,
+                first_line,
+                previous,
+                next,
+                lines: List::new(lines).unwrap()
+            }
+        ),
+    ]
+}
+
 fn client_message() -> impl Strategy<Value = ClientMessage> {
-    prop_oneof![hello(), session_requests(), project_requests()]
+    prop_oneof![hello(), session_requests(), project_requests(), search_requests()]
 }
 
 fn session_event() -> impl Strategy<Value = SessionEvent> {
@@ -322,6 +376,7 @@ fn daemon_message() -> impl Strategy<Value = DaemonMessage> {
         screen_messages(),
         (session(), session_event())
             .prop_map(|(session_id, event)| M::SessionEvent { session_id, event }),
+        search_answers(),
         project_event().prop_map(M::ProjectEvent),
         (project(), layout())
             .prop_map(|(project_id, layout)| M::LayoutEvent { project_id, layout }),

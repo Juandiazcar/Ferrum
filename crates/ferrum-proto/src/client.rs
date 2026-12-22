@@ -209,6 +209,36 @@ pub enum ClientMessage {
         /// What to do.
         action: SelectAction,
     },
+    /// Search the session's history and screen (protocol 1.5, `FR-TERM-015`); a newer search of
+    /// the session ends an older one, which is then not answered. Answered with `Matches`. An empty
+    /// query only ends the client's search and has no answer.
+    Find {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number for this request, echoed in `Matches`.
+        request: u64,
+        /// The text or regular expression.
+        query: Text,
+        /// Options.
+        options: SearchOptions,
+    },
+    /// List the prompts (`OSC 133;A`) in the session's history and screen, and the ones around
+    /// `line` (protocol 1.5, `docs/09` §5). Answered with `Prompts`.
+    ListPrompts {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number for this request, echoed in `Prompts`.
+        request: u64,
+        /// The stable line whose previous and next prompt are wanted.
+        line: u64,
+    },
+    /// The session got the keyboard focus: the daemon reads the working directory of its
+    /// foreground process where the system tells it and the shell never reported one (protocol
+    /// 1.5, `docs/11` §2). A new directory comes as `SessionEvent::CwdChanged`.
+    RefreshCwd {
+        /// The session.
+        session_id: SessionId,
+    },
 }
 
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.

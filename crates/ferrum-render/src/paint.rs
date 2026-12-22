@@ -1,6 +1,7 @@
 //! The cell painter: paints a terminal grid into the target and reports what changed.
 //!
-//! Every row carries a content hash (cells, cluster text, the cursor and selection on it). A row
+//! Every row carries a content hash (cells, cluster text, the highlights,
+//! cursor and selection on it). A row
 //! is repainted when its hash differs from the frame whose pixels the buffer holds, which is the
 //! buffer's age (`softbuffer`'s `Buffer::age`, ADR 0025): age 0 (contents undefined, as macOS
 //! always reports), an age older than the history, or a new layout repaints everything,
@@ -15,7 +16,7 @@ mod row;
 
 use std::hash::{Hash, Hasher};
 
-pub use cell::{Cell, CellText, CellWidth, Row, Rows, Strokes};
+pub use cell::{Cell, CellText, CellWidth, Highlight, Row, Rows, Strokes};
 pub use overlay::{Cursor, CursorShape, Overlay, Selection, SelectionKind};
 use rustc_hash::FxHasher;
 
@@ -97,6 +98,8 @@ pub struct Painter {
     layout: Option<Layout>,
     damage: Vec<Rect>,
     colors: Vec<(Rgb, Rgb)>,
+    /// The highlights of the row being painted.
+    highlights: Vec<Highlight>,
 }
 
 impl Painter {
@@ -121,10 +124,13 @@ impl Painter {
             self.damage.push(grid.pane.intersect(&target.bounds()));
         }
         let age = (!full).then_some(frame.buffer_age);
-        let mut cx = row::Context { glyphs, target, grid: &grid, clip, colors: &mut self.colors };
+        let (colors, highlights) = (&mut self.colors, &mut self.highlights);
+        let mut cx = row::Context { glyphs, target, grid: &grid, clip, colors, highlights };
         for y in 0..grid.rows {
             let row = frame.rows.row(y);
-            let hash = row_hash(row, y, &frame.overlay, grid.cols);
+            cx.highlights.clear();
+            frame.rows.highlights(y, cx.highlights);
+            let hash = row_hash((row, cx.highlights), y, &frame.overlay, grid.cols);
             if !self.history.record(age, usize::from(y), hash) {
                 continue;
             }
@@ -155,13 +161,19 @@ impl Painter {
 }
 
 /// The content hash of row `y`: what it shows and what is drawn over it.
-fn row_hash(row: Option<Row<'_>>, y: u16, overlay: &Overlay, cols: u16) -> u64 {
+fn row_hash(
+    (row, highlights): (Option<Row<'_>>, &[Highlight]),
+    y: u16,
+    overlay: &Overlay,
+    cols: u16,
+) -> u64 {
     let mut hasher = FxHasher::default();
     if let Some(row) = row {
         let cells = row.cells.get(..usize::from(cols)).unwrap_or(row.cells);
         Hash::hash_slice(cells, &mut hasher);
         row.clusters.hash(&mut hasher);
     }
+    highlights.hash(&mut hasher);
     overlay.cursor.filter(|cursor| cursor.row == y).hash(&mut hasher);
     if let Some(selection) = overlay.selection
         && let Some(columns) = selection.columns(y, cols)

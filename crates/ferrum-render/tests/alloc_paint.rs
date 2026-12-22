@@ -1,13 +1,13 @@
 //! Painting is a hot path (`docs/05` §6, `docs/08` §2): once the glyphs on screen are
-//! cached, painting frames (full and incremental, cursor and selection moving, clusters, box
+//! cached, painting frames (full and incremental, highlights, cursor and selection moving, clusters, box
 //! drawing, decorations) allocates nothing. One test per binary: `dhat` profiles the process.
 
 #![allow(clippy::unwrap_used, reason = "test code: a failed expectation is a failed test")]
 
 use ferrum_render::font::{CellMetrics, Family, FontSpec, Fonts};
 use ferrum_render::{
-    Cell, CellText, CellWidth, Cursor, CursorShape, Frame, Glyphs, Grid, Overlay, Painter, Rect,
-    Row, Selection, SelectionKind, Strokes, Target, Underline,
+    Cell, CellText, CellWidth, Cursor, CursorShape, Frame, Glyphs, Grid, Highlight, Overlay,
+    Painter, Rect, Row, Rows, Selection, SelectionKind, Strokes, Target, Underline,
 };
 
 #[path = "support/screens.rs"]
@@ -77,6 +77,27 @@ fn rows(screen: &[Vec<Cell>]) -> Vec<Row<'_>> {
     screen.iter().map(|cells| Row { cells, clusters: "e\u{301}" }).collect()
 }
 
+/// A screen with search matches on every row, moving with the pass.
+struct Matches<'a> {
+    rows: &'a [Row<'a>],
+    pass: u16,
+}
+
+impl Rows for Matches<'_> {
+    fn row(&self, y: u16) -> Option<Row<'_>> {
+        self.rows.row(y)
+    }
+
+    fn highlights(&self, y: u16, out: &mut Vec<Highlight>) {
+        let from = (self.pass + y) % 8;
+        let fg = Some(screens::BACKGROUND);
+        out.extend((0..4).map(|index| {
+            let from = from + index * 16;
+            Highlight { from, to: from + 5, bg: screens::FOREGROUND, fg }
+        }));
+    }
+}
+
 fn overlay(pass: u16) -> Overlay {
     let cursor = Cursor {
         col: pass % screens::COLS,
@@ -120,14 +141,15 @@ fn painting_allocates_nothing_in_steady_state() {
     let mut pixels = vec![0; usize::try_from(width * height).unwrap()];
     let mut glyphs = Glyphs::new(fonts, 3 << 20);
     let mut painter = Painter::new();
-    let mut paint = |rows: &[Row<'_>], overlay: Overlay, buffer_age: u8| {
+    let mut paint = |rows: &[Row<'_>], pass: u16, buffer_age: u8| {
+        let (rows, overlay) = (&Matches { rows, pass }, overlay(pass));
         let mut target = Target::new(&mut pixels, width, height).unwrap();
         let frame = Frame { grid, rows, overlay, buffer_age };
         painter.paint(&mut glyphs, &mut target, &frame).len()
     };
     // Warm-up: every glyph is rasterized and every buffer grows to its working size once.
     for pass in 0..WARM_UP {
-        let _ = (paint(&rows_a, overlay(pass), 0), paint(&rows_b, overlay(pass), 1));
+        let _ = (paint(&rows_a, pass, 0), paint(&rows_b, pass, 1));
     }
 
     let _profiler = dhat::Profiler::builder().testing().build();
@@ -135,7 +157,7 @@ fn painting_allocates_nothing_in_steady_state() {
     let mut damaged = 0;
     for pass in 0..PASSES {
         let rows = if pass.is_multiple_of(2) { &rows_a } else { &rows_b };
-        damaged += paint(rows, overlay(pass), u8::try_from(pass % 3).unwrap());
+        damaged += paint(rows, pass, u8::try_from(pass % 3).unwrap());
     }
     assert!(damaged > 0, "frames were painted");
     assert_eq!(blocks() - before, 0, "steady-state painting allocates");

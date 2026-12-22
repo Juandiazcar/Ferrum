@@ -29,8 +29,8 @@ pub use color::Rgb;
 pub use error::RenderError;
 pub use glyph::{Antialias, Backdrop, Glyphs, TextRun};
 pub use paint::{
-    Cell, CellText, CellWidth, Cursor, CursorShape, Frame, Grid, Overlay, Painter, Row, Rows,
-    Selection, SelectionKind, Strokes,
+    Cell, CellText, CellWidth, Cursor, CursorShape, Frame, Grid, Highlight, Overlay, Painter, Row,
+    Rows, Selection, SelectionKind, Strokes,
 };
 pub use synth::Underline;
 pub use target::{Rect, Target};

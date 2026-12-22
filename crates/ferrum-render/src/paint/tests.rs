@@ -48,8 +48,12 @@ impl Screen {
     }
 
     fn paint(&mut self, rows: &[Row<'_>], overlay: Overlay, buffer_age: u8) -> Vec<Rect> {
+        self.paint_rows(rows, overlay, buffer_age)
+    }
+
+    fn paint_rows<R: Rows + ?Sized>(&mut self, rows: &R, overlay: Overlay, age: u8) -> Vec<Rect> {
         let mut target = Target::new(&mut self.pixels, self.width, self.height).unwrap();
-        let frame = Frame { grid: self.grid, rows, overlay, buffer_age };
+        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age };
         self.painter.paint(&mut self.glyphs, &mut target, &frame).to_vec()
     }
 
@@ -187,6 +191,44 @@ fn selected_cells_take_the_selection_colors() {
     assert_eq!(screen.pixel(cell.x, cell.y), blue);
     assert_eq!(screen.pixel(screen.grid.cell_rect(2, 0).x, cell.y), blue);
     assert_eq!(screen.pixel(screen.grid.cell_rect(3, 0).x, cell.y), BG);
+}
+
+/// One row with highlights.
+struct Highlighted<'a>(Row<'a>, &'a [Highlight]);
+
+impl Rows for Highlighted<'_> {
+    fn row(&self, y: u16) -> Option<Row<'_>> {
+        (y == 0).then_some(self.0)
+    }
+
+    fn highlights(&self, y: u16, out: &mut Vec<Highlight>) {
+        out.extend(self.1.iter().filter(|_| y == 0));
+    }
+}
+
+#[test]
+fn highlights_are_under_the_selection_and_repaint_their_row() {
+    let (one, two, three) = (Rgb::new(90, 0, 0), Rgb::new(0, 90, 0), Rgb::new(0, 0, 90));
+    let mut screen = Screen::new(6, 2);
+    let line = text("      ");
+    let row = Row { cells: &line, clusters: "" };
+    let _first = screen.paint(&[row], Overlay::default(), 0);
+    let marks = [
+        Highlight { from: 0, to: 4, bg: one, fg: None },
+        Highlight { from: 1, to: 2, bg: two, fg: Some(BG) },
+    ];
+    let selection =
+        Selection { start: (3, 0), end: (3, 0), kind: SelectionKind::Linear, bg: three, fg: None };
+    let overlay = Overlay { cursor: None, selection: Some(selection) };
+    let damage = screen.paint_rows(&Highlighted(row, &marks), overlay, 1);
+    assert_eq!(damage, [screen.grid.row_rect(0)], "only the row that has them");
+    let colors: Vec<Rgb> = (0..5).map(|col| screen.cell_pixels(col, 0)[0]).collect();
+    assert_eq!(colors, [one, two, one, three, BG]);
+    let past = [Highlight { from: 5, to: u16::MAX, bg: one, fg: None }];
+    let _clipped = screen.paint_rows(&Highlighted(row, &past), Overlay::default(), 1);
+    assert_eq!(screen.cell_pixels(5, 0)[0], one);
+    let _gone = screen.paint(&[row], Overlay::default(), 1);
+    assert_eq!(screen.cell_pixels(5, 0)[0], BG);
 }
 
 #[test]

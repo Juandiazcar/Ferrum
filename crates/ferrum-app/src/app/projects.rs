@@ -13,6 +13,7 @@ use ferrum_proto::{
     ClientMessage, DaemonMessage, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId, Rgb,
     SessionEvent, SessionId, SessionKind, Text,
 };
+use ferrum_ui::Wake;
 use ferrum_ui::edit::PickPurpose;
 
 use super::App;
@@ -60,6 +61,12 @@ pub(crate) struct Pending {
     /// When a selection drag's next auto-scroll step is due (`Action::AutoScroll`; only while
     /// the drag is past a pane's edge).
     pub(crate) auto_scroll_at: Option<Instant>,
+    /// When an open search looks again (`Action::Wake`; only after new output).
+    pub(crate) search_at: Option<Instant>,
+    /// When the scrollbars shown for a scroll go (`Action::Wake`).
+    pub(crate) scrollbar_at: Option<Instant>,
+    /// When the scrollbars ask for their marks again.
+    pub(crate) marks_at: Option<Instant>,
 }
 
 impl Pending {
@@ -75,8 +82,22 @@ impl Pending {
             animation_at: self.animation_at,
             // So is the selection drag: the view waits for the step it asked for.
             auto_scroll_at: self.auto_scroll_at,
+            // And the search's refresh and the scrollbar.
+            search_at: self.search_at,
+            scrollbar_at: self.scrollbar_at,
+            marks_at: self.marks_at,
             ..Self::default()
         };
+    }
+
+    /// The deadline of `wake`; `None` for a kind this app does not know.
+    pub(crate) fn wake_at(&mut self, wake: Wake) -> Option<&mut Option<Instant>> {
+        match wake {
+            Wake::Search => Some(&mut self.search_at),
+            Wake::Scrollbar => Some(&mut self.scrollbar_at),
+            Wake::Marks => Some(&mut self.marks_at),
+            _ => None,
+        }
     }
 }
 

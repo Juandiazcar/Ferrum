@@ -398,3 +398,4 @@ mod animate;
 mod branches;
 mod clipboard;
 mod panes;
+mod search;

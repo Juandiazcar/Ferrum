@@ -29,6 +29,7 @@ mod handler;
 mod panes;
 mod projects;
 mod scripted;
+mod search;
 mod startup;
 
 use crate::Options;
@@ -300,6 +301,7 @@ impl App {
         self.shown = self.state.project_of(session).or(self.shown);
         self.show_in_pane(session, previous);
         self.state.mark_seen(session);
+        self.refresh_cwd();
         self.request_branch();
     }
 

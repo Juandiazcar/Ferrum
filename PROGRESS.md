@@ -105,7 +105,8 @@ Done: the window presenter behind `ferrum-platform`'s `WindowPresenter` trait (`
 ages (damage-limited repaint on macOS too). A surface the compositor still reads is never painted:
 up to 3 surfaces, the third only while both others are in use, the ones not shown purgeable; with
 all in use the frame waits one display interval (the event loop's deadline, only while a frame
-waits, `ferrum-app` `paint/retry.rs`). The text path's per-size state is bounded by a `dhat` test
+waits, `ferrum-app` `paint/retry.rs`). Since #170 a surface the compositor still reads is never made
+purgeable; it is released by a bounded check on the same deadline after a frame. The text path's per-size state is bounded by a `dhat` test
 (`ferrum-render` `tests/text_size_memory.rs`, Q-47). The ConPTY resize repaint is reconciled
 with the history (`ferrum-vt` `repaint.rs`, `PtyResize::output_after_resize`, Q-48), including a
 program that keeps the cursor hidden.

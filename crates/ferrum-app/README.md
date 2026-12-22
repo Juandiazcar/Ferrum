@@ -61,7 +61,8 @@ variables move the per-user directories (`docs/11` §1).
   the presenter may paint, nothing is painted and the frame is asked again one display interval
   later (`paint/retry.rs`: the event loop's deadline, only while a frame waits, at most 120 times
   per frame, then at the next event: output, input, focus, the window shown again), the view
-  keeping its changes. The buffers are released while the window is minimized or covered (`docs/03` §5).
+  keeping its changes. A spare buffer the compositor still reads after a frame is checked again
+  the same way until it can be released (`ReleaseCheck`). The buffers are released while the window is minimized or covered (`docs/03` §5).
 - **Projects** (`app/projects.rs`, `app/projects/actions.rs`, WP-09): the shown project and
   focused session, the sidebar's and the dialogs' actions as protocol messages (the 1.0 forms to
   a daemon older than protocol 1.3), the session a request's `Answered` names shown (nothing
@@ -90,7 +91,8 @@ variables move the per-user directories (`docs/11` §1).
   the fallback when the helper cannot answer.
 - **Timers** (deadlines of the event loop): the cursor blink, armed while a blinking cursor shows
   in a focused window; the sidebar tooltip's one-shot delay, armed when the pointer comes to rest
-  on a session item; a frame waiting for a free buffer (above), only while one waits.
+  on a session item; a frame waiting for a free buffer (above), only while one waits; the check
+  of a spare buffer still read, only while one is kept.
 - **State** (`state.rs`): projects and sessions from the daemon's events, the sidebar model and
   `docs/09` §2 name resolution (user name, program title when `terminal.use_program_title`,
   profile name and directory).

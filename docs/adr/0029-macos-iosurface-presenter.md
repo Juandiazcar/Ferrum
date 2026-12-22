@@ -2,7 +2,9 @@
 
 - Status: accepted
 - Date: 2026-12-15 (maintainer decisions Q-49, 2026-12-15, delegated to the lead: the presenter,
-  then option B on how many surfaces and how a frame waits)
+  then option B on how many surfaces and how a frame waits); amended 2026-12-16 (maintainer
+  decision Q-49, 2026-12-16, delegated to the lead: a surface the compositor reads is never
+  purgeable)
 
 ## Context
 
@@ -53,7 +55,9 @@ on Linux and Windows, and on macOS `present::macos::LayerPresenter`:
   repaints only what changed (`softbuffer`'s macOS backend reports age 0, a full repaint, for
   every frame);
 - the surfaces not shown are marked purgeable (`IOSurfaceSetPurgeable`, volatile), which the
-  process's `phys_footprint` does not count; a surface the system discarded reports age 0;
+  process's `phys_footprint` does not count; a surface the system discarded reports age 0; a
+  surface the compositor still reads (`IOSurfaceIsInUse`) is never marked purgeable, and is
+  released by a bounded check (below);
 - the alpha byte of the damage is set opaque at present (Core Animation reads it; the renderer
   leaves it 0, the `0RGB` layout of the other platforms); the color channels are untouched, so the
   pixels are the ones the other platforms present;
@@ -85,6 +89,28 @@ of one run) can tear (FR-TERM-007, MV-08-10). Options:
 - **W4** (option D): `softbuffer` on macOS: over the gate.
 
 `CVDisplayLink` runs a thread of its own (`docs/02` §5 allows the main thread and one IPC thread).
+
+### A surface the compositor still reads (amended 2026-12-16)
+
+The presenter first marked every surface but the shown one purgeable at each present, including
+the one the compositor still read. Under memory pressure the system discards a volatile surface's
+pixels even while it is in use: `ferrum-platform` `tests/present.rs`
+`a_surface_the_compositor_reads_is_never_painted` failed on the M2 with the read surface in use,
+its purgeable state `kIOSurfacePurgeableEmpty` and all its pixels 0 (16 `yes` plus
+`memory_pressure -l critical`: 3 of 150 and 6 of 300 runs failed; CPU load alone: 0 of 100). The
+same purge of a surface the compositor reads is a blank frame (FR-TERM-007, MV-08-10).
+
+- **Decision** (maintainer decision 2026-12-16, delegated to the lead): a surface the compositor
+  still reads is never marked purgeable. After a frame shown or unchanged, the app asks the
+  presenter to release the spare surfaces (`WindowPresenter::release_spares`); while one is still
+  read, it asks again one display interval later through the same event-loop deadline as a
+  waiting frame (`ControlFlow::WaitUntil`), a one-shot deadline that exists only while such a
+  surface is kept, at most 120 times (`MAX_RETRIES`) after a frame, then at the next frame. It
+  never wakes periodically and adds no thread (`AC-PERF-06`).
+- Rejected: keeping such a surface until the next frame only. At rest no frame comes, so the
+  window kept up to three frames of pixels (memcheck on the M2 46.3–47.2 MB, over the 45 MB
+  target). Rejected: changing only the test (reading the surface back before the system can purge
+  it), which leaves the purge of a surface on screen.
 
 ## Alternatives rejected to the presenter
 

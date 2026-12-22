@@ -56,8 +56,10 @@
   caller asks for the frame again one `refresh_interval` later (the screen's
   `maximumFramesPerSecond`). Each frame reports its buffer age (frames since that surface was
   shown; 0 when new, resized, or discarded by the system). The surfaces not shown are marked
-  purgeable (`IOSurfaceSetPurgeable` volatile), so a window at rest counts one frame of pixels; the alpha byte of the damage is set opaque at present. Main thread only
-  (`PresentError::NotMainThread`).
+  purgeable (`IOSurfaceSetPurgeable` volatile), so a window at rest counts one frame of pixels,
+  except one the compositor still reads: `release_spares` tells the caller to ask again one
+  `refresh_interval` later. The alpha byte of the damage is set opaque at present. Main thread
+  only (`PresentError::NotMainThread`).
 
 | | |
 |---|---|

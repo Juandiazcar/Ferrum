@@ -8,7 +8,7 @@
 use std::time::Duration;
 
 use ferrum_project::{Axis, Layout};
-use ferrum_proto::{ClipboardTarget, ProjectId, SelectAction, SessionId, Viewport};
+use ferrum_proto::{ClipboardTarget, ProjectId, SearchOptions, SelectAction, SessionId, Viewport};
 use ferrum_render::Rect;
 
 use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit};
@@ -75,6 +75,14 @@ pub enum Command {
     QuickSwitch,
     /// Find in scrollback.
     Find,
+    /// To the match after the current one, while the search bar is open.
+    FindNext,
+    /// To the match before the current one, while the search bar is open.
+    FindPrevious,
+    /// Match case in the open search bar, or not.
+    FindCase,
+    /// Take the open search bar's text as a regular expression, or not.
+    FindRegex,
     /// Copy the selection.
     Copy,
     /// Paste the clipboard.
@@ -160,6 +168,14 @@ pub enum CursorIcon {
     Pointer,
     /// A resize arrow for an edge or corner.
     Resize(ResizeEdge),
+}
+
+/// What a timer of [`Action::Wake`] is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Wake {
+    /// Search again: the text changed.
+    Search,
 }
 
 /// What a widget asks `ferrum-app` to do.
@@ -339,6 +355,20 @@ pub enum Action {
         /// What was clicked.
         link: crate::terminal::Link,
     },
+    /// Search the history and the screen of `session` (`FR-TERM-015`, `ClientMessage::Find`).
+    Find {
+        /// The session.
+        session: SessionId,
+        /// The number the answer carries.
+        request: u64,
+        /// The text or regular expression.
+        query: String,
+        /// The toggles.
+        options: SearchOptions,
+    },
+    /// Wake the window after `Duration`: call [`WindowView::wake`](crate::WindowView::wake) then.
+    /// A newer request of the same kind replaces it.
+    Wake(Wake, Duration),
     /// Files were dropped on `session`'s pane (`FR-UI-010`): quote them for its shell and hand
     /// them to [`WindowView::paste`](crate::WindowView::paste).
     DropOnPane {

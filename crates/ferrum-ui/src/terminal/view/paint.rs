@@ -1,0 +1,83 @@
+//! Where the grid lies in the pane, and painting it: the rows with the composition, the hovered
+//! link and the search matches over them.
+
+use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
+
+use super::TerminalView;
+use super::find::{MatchRows, match_looks};
+use crate::geometry::{Point, inset};
+use crate::terminal::ViewportCache;
+use crate::terminal::link_rows::LinkRows;
+use crate::terminal::preedit::PreeditRows;
+
+impl TerminalView {
+    pub(super) fn grid(&self) -> Option<Grid> {
+        let metrics = self.metrics?;
+        let size = self.cache.as_ref().map_or(self.grid_size()?, ViewportCache::size);
+        let area = inset(self.pane, self.padding.0, self.padding.1);
+        Some(Grid {
+            pane: self.pane,
+            x: area.x,
+            y: area.y,
+            cols: size.cols,
+            rows: size.rows,
+            metrics,
+            background: self.resolver.background(),
+        })
+    }
+
+    /// The cell under `point`, clamped to the grid.
+    pub(super) fn cell_at(&self, point: Point) -> Option<(u16, u16)> {
+        let grid = self.grid()?;
+        if !point.is_in(self.pane) {
+            return None;
+        }
+        let col = point.x.saturating_sub(grid.x) / grid.metrics.width.max(1);
+        let row = point.y.saturating_sub(grid.y) / grid.metrics.height.max(1);
+        let col = u16::try_from(col).unwrap_or(u16::MAX).min(grid.cols.saturating_sub(1));
+        let row = u16::try_from(row).unwrap_or(u16::MAX).min(grid.rows.saturating_sub(1));
+        Some((col, row))
+    }
+
+    /// Paints the pane into `target` and returns the damaged rectangles. `buffer_age` is the
+    /// window buffer's age (0: unknown contents).
+    pub fn paint<'p>(
+        &'p mut self,
+        glyphs: &mut Glyphs,
+        target: &mut Target<'_>,
+        buffer_age: u8,
+    ) -> &'p [Rect] {
+        let Some(grid) = self.grid() else { return &[] };
+        let Some(cache) = self.cache.as_ref() else {
+            target.fill(self.pane, self.resolver.background());
+            self.painter = Painter::new();
+            return std::slice::from_ref(&self.pane);
+        };
+        let overlay = Overlay { cursor: self.cursor(cache), selection: self.painted_selection() };
+        let underlined = self.underlined();
+        let looks = match_looks(&self.resolver, self.chrome.match_tint.get());
+        let marks = self.find.marks(self.select.top, cache.offset(), looks);
+        let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
+        let rows = LinkRows::new(&rows, underlined, &mut self.link_rows);
+        let rows = MatchRows { inner: &rows, marks };
+        let frame = Frame { grid, rows: &rows, overlay, buffer_age };
+        self.painter.paint(glyphs, target, &frame)
+    }
+}
+
+/// The cell rectangle of `grid` at (`col`, `row`).
+pub(super) trait CellRect {
+    fn cell(&self, col: u16, row: u16) -> Rect;
+}
+
+impl CellRect for Grid {
+    fn cell(&self, col: u16, row: u16) -> Rect {
+        let (width, height) = (self.metrics.width, self.metrics.height);
+        Rect::new(
+            self.x.saturating_add(u32::from(col).saturating_mul(width)),
+            self.y.saturating_add(u32::from(row).saturating_mul(height)),
+            width,
+            height,
+        )
+    }
+}

@@ -116,6 +116,36 @@ pub fn disclosure(target: &mut Target<'_>, around: Rect, state: Disclosure, colo
     }
 }
 
+/// A step arrow (the search bar's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Arrow {
+    /// Up: the one before.
+    Up,
+    /// Down: the one after.
+    Down,
+}
+
+/// The square of physical side `side` in the middle of `around` for an [`arrow`], no larger than
+/// it.
+pub fn arrow_in(around: Rect, side: u32) -> Rect {
+    centered(around, side.min(around.width).min(around.height).max(MIN_ARROW_SIDE))
+}
+
+/// Draws a step arrow that fills `square`: a triangle, like the disclosure arrows.
+pub fn arrow(target: &mut Target<'_>, square: Rect, arrow: Arrow, color: Rgb) {
+    let side = square.width;
+    let half = side / 2;
+    for step in 0..half {
+        let row = match arrow {
+            Arrow::Up => half.saturating_sub(1).saturating_sub(step),
+            Arrow::Down => step,
+        };
+        let y = square.y.saturating_add(half / 2).saturating_add(row);
+        let length = side.saturating_sub(step.saturating_mul(2));
+        target.fill(Rect::new(square.x.saturating_add(step), y, length, 1), color);
+    }
+}
+
 /// Draws the app mark (`docs/spec/docs/design/brand.md`): a rust "F" of three rectangles with a
 /// light block cursor after it, in a square of `side` physical pixels at `origin`.
 pub fn app_mark(target: &mut Target<'_>, origin: (u32, u32), side: u32, rust: Rgb, cursor: Rgb) {
@@ -180,6 +210,18 @@ mod tests {
             draw(|t| control(t, Rect::new(0, 0, 32, 32), glyph, white, huge));
         }
         draw(|t| app_mark(t, (0, 0), u32::MAX, white, white));
+    }
+
+    #[test]
+    fn the_up_arrow_is_the_down_arrow_mirrored() {
+        let white = Rgb::new(255, 255, 255);
+        let at = |which| draw(|t| arrow(t, arrow_in(Rect::new(0, 0, 32, 32), 8), which, white));
+        let (up, down) = (at(Arrow::Up), at(Arrow::Down));
+        let rows = |pixels: &[u32]| {
+            pixels.chunks(32).map(lit).filter(|count| *count > 0).collect::<Vec<_>>()
+        };
+        assert_eq!(rows(&down), [8, 6, 4, 2]);
+        assert_eq!(rows(&up), [2, 4, 6, 8]);
     }
 
     #[test]

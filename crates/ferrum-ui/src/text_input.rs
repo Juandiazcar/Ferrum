@@ -148,8 +148,7 @@ impl TextInput {
     fn shortcut(&mut self, ch: char) -> TextOutcome {
         match ch {
             'a' => {
-                self.anchor = Some(0);
-                self.cursor = self.text.len();
+                self.select_all();
                 TextOutcome::Changed
             }
             'c' => self.selected_text().map_or(TextOutcome::Ignored, TextOutcome::Copy),
@@ -198,6 +197,11 @@ impl TextInput {
         }
         self.cursor = target;
         TextOutcome::Changed
+    }
+
+    /// Selects the whole text.
+    pub fn select_all(&mut self) {
+        (self.anchor, self.cursor) = (Some(0), self.text.len());
     }
 
     /// Inserts pasted text in place of the selection; control characters (newlines included)

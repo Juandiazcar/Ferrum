@@ -8,7 +8,7 @@ mod link_rows;
 mod links;
 mod preedit;
 mod row_uris;
-mod view;
+pub(crate) mod view;
 mod viewport;
 
 pub use colors::{BoldIsBright, Resolver, ScreenVideo};

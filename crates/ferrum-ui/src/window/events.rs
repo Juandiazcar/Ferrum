@@ -132,7 +132,10 @@ impl WindowView {
             return;
         }
         match self.ime_input() {
-            Some(input) => input.commit(text),
+            Some(input) => {
+                input.commit(text);
+                self.input_changed(out);
+            }
             None => out.extend(self.focused_view().and_then(|view| view.commit(text))),
         }
         out.push(Action::Redraw);
@@ -181,6 +184,11 @@ impl WindowView {
         if self.captured_motion(point, out) {
             return true;
         }
+        if self.search_hover(point, out) {
+            out.push(Action::SetCursor(CursorIcon::Default));
+            self.hover_divider(None, out);
+            return true;
+        }
         let edge = layout::resize_edge(&self.spec, point)
             .or_else(|| {
                 layout::on_sidebar_grip(&self.layout, &self.spec, point).then_some(ResizeEdge::East)
@@ -213,7 +221,7 @@ impl WindowView {
         let _dropped = self.end_pick(out);
         self.pointer_took_over(out);
         let point = click.point;
-        if self.pressed_over(click, out) {
+        if self.pressed_over(click, out) || self.search_pressed(click, out) {
             return;
         }
         if click.button == PointerButton::Left && self.edge_pressed(point, out) {
@@ -261,6 +269,7 @@ impl WindowView {
             return;
         }
         self.overlay_release(out);
+        self.search_released(out);
         match self.capture.take() {
             Some(Capture::Terminal(session)) => self.terminal_release(session, click, out),
             Some(Capture::Divider(index)) => {

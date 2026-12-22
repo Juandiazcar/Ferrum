@@ -1,4 +1,4 @@
-//! Keys in the window: the overlay's or the rename's input first, then the keymap, then the
+//! Keys in the window: the overlay's, the rename's or the search's input first, then the keymap, then the
 //! chrome or the terminal; and the shortcuts' commands that are the window's own.
 
 use super::{PassThrough, WindowView};
@@ -17,10 +17,13 @@ impl WindowView {
         if self.is_held(event) {
             return;
         }
-        if self.overlay_key(event, out) || self.rename_key(event, out) {
+        if self.overlay_key(event, out)
+            || self.rename_key(event, out)
+            || self.search_key(event, out)
+        {
             return;
         }
-        let command = self.keymap.lookup(event);
+        let command = self.keymap.lookup(event).filter(|command| !self.is_search_only(*command));
         if self.pick_key(event, command, out) {
             return;
         }
@@ -50,10 +53,11 @@ impl WindowView {
     }
 
     /// Runs the command of a shortcut.
-    fn command(&mut self, command: Command, out: &mut Vec<Action>) {
+    pub(super) fn command(&mut self, command: Command, out: &mut Vec<Action>) {
         match command {
             command if self.sidebar_command(command, out) => {}
             command if self.pane_command(command, out) => {}
+            command if self.search_command(command, out) => {}
             Command::PassThrough => {
                 self.pass_through = match self.pass_through {
                     PassThrough::On => PassThrough::Off,

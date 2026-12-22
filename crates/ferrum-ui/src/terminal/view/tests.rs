@@ -6,6 +6,7 @@ use ferrum_proto::{
     Snapshot, Style, TerminalModes, Text,
 };
 use ferrum_render::font::{Family, FontSpec, Fonts};
+use ferrum_render::{Glyphs, Target};
 
 use super::*;
 use crate::Theme;

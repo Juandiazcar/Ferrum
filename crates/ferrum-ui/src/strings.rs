@@ -90,6 +90,26 @@ pub const EDITOR_UNSET: &str = "Not opened: $EDITOR is not set (Settings, Termin
 pub const OPEN_FAILED: &str = "Not opened: the program for this link did not start.";
 /// Status bar: *Open link* found none in the focused pane.
 pub const NO_LINK: &str = "No link in this pane.";
+/// Search bar input hint.
+pub const HINT_SEARCH: &str = "Find";
+/// Search bar toggle: match case.
+pub const SEARCH_CASE: &str = "Aa";
+/// Search bar toggle: the text is a regular expression.
+pub const SEARCH_REGEX: &str = ".*";
+/// Search bar: which match is the current one, counted from the newest ([`INDEX`]), of how many
+/// ([`COUNT`]).
+pub const SEARCH_COUNT: &str = "{i} of {n}";
+/// [`SEARCH_COUNT`] when there are older matches than the ones listed.
+pub const SEARCH_COUNT_MORE: &str = "{i} of {n}+";
+/// Stands for the current match in [`SEARCH_COUNT`].
+pub const INDEX: &str = "{i}";
+/// Search bar: nothing matches.
+pub const SEARCH_NOTHING: &str = "No results";
+/// Search bar: the regular expression does not compile.
+pub const SEARCH_INVALID: &str = "Invalid expression";
+/// Status bar: *Find* with a daemon older than this window.
+pub const SEARCH_UNSUPPORTED: &str =
+    "Find needs a newer daemon: restart it when its sessions can end.";
 /// Status bar: the clipboard could not be read or written.
 pub const CLIPBOARD_FAILED: &str = "The clipboard is not available.";
 
@@ -169,6 +189,14 @@ pub const COMMAND_PALETTE: &str = "Command palette";
 pub const QUICK_SWITCH: &str = "Quick switch";
 /// Command title.
 pub const FIND: &str = "Find in scrollback";
+/// Command title.
+pub const FIND_NEXT: &str = "Find next";
+/// Command title.
+pub const FIND_PREVIOUS: &str = "Find previous";
+/// Command title.
+pub const FIND_CASE: &str = "Find: match case";
+/// Command title.
+pub const FIND_REGEX: &str = "Find: regular expression";
 /// Command title.
 pub const COPY: &str = "Copy";
 /// Command title.

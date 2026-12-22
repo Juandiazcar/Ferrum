@@ -29,7 +29,10 @@ const fn info(
 /// `Ctrl+Shift+Home/End`; `Ctrl+Cmd+Shift+arrow` on macOS), `equalize_panes` (`Ctrl+Shift+G`,
 /// `Ctrl+Cmd+Shift+E`), `swap_pane_previous`/`_next` (`Ctrl+Shift+PageUp/PageDown`,
 /// `Ctrl+Cmd+Left/Right`) and `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`: left,
-/// down, up, right).
+/// down, up, right). So are those of the search bar's buttons, which act only while it is open
+/// (otherwise the key is the program's): `find_next`/`find_previous` (`F3`/`Shift+F3`,
+/// `Cmd+G`/`Cmd+Shift+G`, the platforms' own), `find_case` and `find_regex` (`Alt+C`/`Alt+R`,
+/// `Cmd+Opt+C`/`Cmd+Opt+R`, as in the common editors).
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
@@ -164,6 +167,15 @@ pub const COMMANDS: &[CommandInfo] = &[
     ),
     info(Command::QuickSwitch, "quick_switch", strings::QUICK_SWITCH, ("Ctrl+P", "Cmd+P")),
     info(Command::Find, "find", strings::FIND, ("Ctrl+Shift+F", "Cmd+F")),
+    info(Command::FindNext, "find_next", strings::FIND_NEXT, ("Ctrl+Shift+F3", "Cmd+G")),
+    info(
+        Command::FindPrevious,
+        "find_previous",
+        strings::FIND_PREVIOUS,
+        ("Ctrl+Shift+F2", "Cmd+Shift+G"),
+    ),
+    info(Command::FindCase, "find_case", strings::FIND_CASE, ("Ctrl+Shift+A", "Cmd+Opt+C")),
+    info(Command::FindRegex, "find_regex", strings::FIND_REGEX, ("Ctrl+Shift+R", "Cmd+Opt+R")),
     info(Command::Copy, "copy", strings::COPY, ("Ctrl+Shift+C", "Cmd+C")),
     info(Command::Paste, "paste", strings::PASTE, ("Ctrl+Shift+V", "Cmd+V")),
     info(Command::OpenLink, "open_link", strings::OPEN_LINK, ("Ctrl+Shift+Y", "Cmd+Shift+Y")),

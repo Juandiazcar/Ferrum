@@ -1,8 +1,9 @@
 //! What clients are told: the whole state after `Welcome` (`ProjectEvent::Created` per project,
 //! `SessionEvent::Created` per session, the files set aside at start, then `Synced`;
 //! FR-SESS-002) and every change as it happens. Session events go through the [`EventBus`]
-//! (`docs/02` §9) and reach the clients at the end of the turn; a session's events wait until
-//! its `Created` went out. A message newer than a client's negotiated minor version is replaced
+//! (`docs/02` §9) and reach the clients at the end of the turn, or before the next project event
+//! (clients see changes in the order they were made); a session's events wait until its `Created`
+//! went out. A message newer than a client's negotiated minor version is replaced
 //! by its 1.0 form, or left out when it has none (`docs/02` §4: additive changes only).
 //!
 //! [`EventBus`]: crate::EventBus
@@ -83,6 +84,8 @@ impl Daemon {
     /// session's other events.
     pub(super) fn announced(&mut self, message: DaemonMessage) {
         let DaemonMessage::SessionEvent { session_id, event } = message else {
+            // The session events announced before it wait on the bus: they go out first.
+            self.deliver_events();
             return self.broadcast(&message);
         };
         if !matches!(event, SessionEvent::Created(_)) {
@@ -223,3 +226,6 @@ fn is_projects_message(message: &DaemonMessage) -> bool {
             )
     )
 }
+
+#[cfg(test)]
+mod tests;

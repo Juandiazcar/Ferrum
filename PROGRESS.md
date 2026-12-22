@@ -2,6 +2,102 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-14 Export/import and migrations in the UI (stacked PRs: config → project → proto → daemon → ui → app → docs)
+
+Done: *Export to a file* and *Import from a file* (two commands with default chords; no settings
+panel, which is WP-13's). The archive engine and the migrations are WP-04's; this adds who owns
+what and the swap. `ferrum-config`: `swap::Swap` replaces several entries of a directory all or
+nothing by renames, keeps a backup and undoes what a failure or a crash cut short, never deleting
+what the user changed meanwhile (kept in `changed-<id>-<part>`); the merge
+of settings (a key set here stays) and keybindings (by action; a chord taken here is left out and
+counted), each archive
+file migrated first (`FR-DATA-004`). `ferrum-project`: `transfer`, the jobs and outcomes, and the
+remapping of a project's folders, Windows or Unix, to this computer. Protocol 1.5: `StageProjects`,
+`ImportProjects` and `Transferred` (1.0–1.4 bytes unchanged).
+`ferrum-daemon`: copies its projects, and the history as text with colors when asked, to a staging
+directory; checks an import whole, swaps it in under a lock, adopts the settings that came along,
+closes the replaced sessions and starts the new ones under their history, in slices of 16 ms, a
+file or a move at a time: a client that goes away before the commit has it undone, after it the
+import is finished. `ferrum-app`: `ferrum --transfer`, a
+helper process that packs, unpacks and swaps the settings, keybindings and themes, so neither the
+window, the IPC thread nor the daemon waits for an archive. `ferrum-ui`: the two dialogs; the review
+names what an archive brings that can run something or loosen a protection.
+
+Exit clause of `docs/12` WP-14 (`AC-DATA-01`) and the requirements behind it:
+
+| Clause | Covered by |
+|---|---|
+| `AC-DATA-01` settings, themes, projects, layouts reproduced (unit) | `ferrum-app` `transfer/tests.rs` `an_export_reproduces_everything_on_another_computer` (two temporary homes, each with a real daemon; also history, keybindings, order, and sessions started with the imported profile); `tests/transfer_helper.rs` `the_helper_does_the_job_it_is_given` (the real process) |
+| `AC-DATA-01` manual, between two OS | MV-14-1, pending |
+| `FR-DATA-002` choose contents, scrollback only when asked for | `transfer/tests.rs` `history_is_exported_only_when_asked_for`; `transfer/tests/refused.rs` `an_export_never_replaces_a_file_and_a_cancelled_one_leaves_none`; `ferrum-daemon` `history/tests.rs`; `ferrum-ui` `overlay/export.rs` tests |
+| `FR-DATA-003` merge, replace | `a_merge_adds_and_a_replace_takes_the_archives`; `ferrum-config` `incoming.rs` tests; `ferrum-daemon` `transfer/tests.rs`, `tests/transfer.rs` (live sessions) |
+| `FR-DATA-003` paths remapped, asked by the UI | `ferrum-project` `transfer.rs` `windows_paths_move_with_their_sessions_and_recipe`, `unix_paths_move_to_the_deepest_moved_directory`; `ferrum-app` `directories_that_cannot_be_used_change_nothing`; `ferrum-ui` `a_merge_asks_for_the_folders_that_are_not_here` |
+| All or nothing | `ferrum-config` `swap.rs` `a_crash_at_any_point_before_the_commit_is_undone`, `a_failure_in_the_middle_moves_everything_back`; `ferrum-daemon` `a_crash_in_the_middle_of_an_import_is_undone_at_the_next_start`; `ferrum-app` `a_failure_in_the_middle_undoes_the_settings_too`; `transfer/tests/crashes.rs`: an import stopped at each of 9 steps, then the window, the daemon and a second import (settings alone, or with projects) in every order, and a recovery while the daemon is still importing; `ferrum-daemon` `an_import_ends_the_one_a_crash_left`, `an_import_and_its_recovery_exclude_each_other`, `an_import_can_be_cancelled_between_any_two_moves`, `an_import_a_reflow_and_a_long_search_all_go_on` |
+| No history is lost to a second import | `ferrum-daemon` `a_second_import_waits_for_the_histories_of_the_first` (the daemon answers *busy* until every session has read its own), `a_restart_before_the_histories_are_read_loses_none` |
+| An import cut short loses nothing, and what is said is true | `ferrum-config` `swap/tests.rs` `a_failure_at_any_operation_is_undone_or_told_and_loses_nothing`, `an_undo_cut_short_anywhere_is_ended_by_the_next_one`, `an_undo_keeps_what_was_changed_and_nothing_else`; `ferrum-daemon` `a_project_made_before_the_undo_is_kept_and_does_not_stop_it`; `ferrum-app` `transfer/tests/edits.rs` (settings edited and a project made after each of the 9 steps, both orders of start, also after an undo that failed), `transfer/tests/ends.rs` (the daemon goes away or refuses, an undo that fails), `ipc/tests.rs` `a_running_import_outlives_the_connection` |
+| No start hangs, no file of a running import is swept | `a_lock_that_another_process_keeps_hangs_nothing`, `a_daemon_that_goes_on_importing_is_left_alone` |
+| Hostile and truncated archives | `an_archive_that_is_not_usable_changes_nothing`; `ferrum-config` `archive` tests (WP-04) |
+| What an archive can run or loosen is said first (`docs/10` §1) | `ferrum-app` `transfer/concerns/tests.rs`; `ferrum-ui` `the_review_names_what_can_run_or_loosens_a_protection`, `page_down_shows_every_line_of_the_review` |
+| Confirmation, cancel, keyboard only | `ferrum-ui` `a_replace_names_what_is_lost_and_starts_on_cancel`, `leaving_drops_what_was_unpacked_but_never_a_running_import`, `the_keyboard_alone_chooses_the_contents_and_exports` |
+
+PROVISIONAL (the spec does not say; `docs/14` §2 Q-30 has the constants):
+- What an import replaces is kept in `backup-<id>-config` and `backup-<id>-data`, beside the files,
+  and never deleted by Ferrum. What was changed before an import is undone goes to
+  `changed-<id>-config` and `changed-<id>-data`; a directory (`projects`, `themes`) goes whole.
+- The chords `Ctrl+Shift+X` / `Cmd+Shift+E` and `Ctrl+Shift+I` / `Cmd+Shift+I`.
+- A merge keeps what is here on a conflict and asks for no confirmation; a replace takes only what
+  the archive holds and asks, *Cancel* focused.
+- Settings imported with projects apply to new sessions at once; the window applies them at its next
+  start, as it has no live apply yet (WP-13). Settings imported alone reach the daemon when it starts
+  again. The dialog and `docs/user` say so.
+- Imported sessions start as new shells under their old text; programs are not restarted. A
+  full-screen program's screen is not exported, its history is.
+- A folder that does not exist yet is allowed, with a hint.
+
+Evidence (Apple M2, macOS, debug builds, 2026-12-22, on the final WP-12 stack, with other builds and
+a soak test on this Mac): commit by commit, fmt and clippy (`-D warnings`) passed on all eight and
+nextest on the first seven (1246 to 1333 tests); on the last one, which changes documents only,
+`final_output_survives_fast_exit` of the PTY contract failed (1332 of 1333) and passed alone. At
+the tip every other check passed, and nextest but for `ferrum-daemon`
+`a_flooding_session_does_not_delay_the_other_nineteen` (1332 of 1333): p99 30.4 ms while flooding,
+gate 10 ms, with 7.5 ms before the flood and the flood at 12.6 MiB/s, a sixth of its usual speed,
+so the whole machine was slow (1-minute load up to 27). A later
+run of every check at the tip passed whole (1333 tests).
+
+That test alone at the tip, 1-minute load under 8 but falling from 20 (5-minute load 14 to 20): p99
+while flooding 32.9, 30.7, 0.58, 0.49 and 1.01 ms, so **2 of 5 over the gate**, both with a quiet
+p99 of 17 to 18 ms before the flood. In 21 alternating pairs right after, WP-12 without this work
+against the tip: median 0.52 and 0.44 ms, highest 70.0 and 12.6 ms, over the gate 2 and 1 times. So
+the misses are there without this work too; what stalls the machine was not found.
+
+Longest slice of an import of 1,024 projects and 512 histories, measured before the rebase on WP-12
+at load about 7: merge 24 to 35 ms, replace 19 to 26 ms, cancelled 20 to 24 ms (131 to 138 ms
+before the moves were steps). One run beside other tests had a slice of 66 ms.
+
+Linux (Docker, `rust:1-bookworm`, aarch64, as a normal user): all tests of `ferrum-config` and
+`ferrum-proto`, all unit tests of `ferrum-daemon` and `ferrum-ui`, and the transfer and `ipc` tests
+of `ferrum-app`, `ferrum-project` and `ferrum-daemon` passed.
+
+Open items / not verified:
+- Memory, latency and binary size are not measured on this stack: `cargo xtask memcheck` and
+  `latency` were not run. The code adds nothing to an idle window or daemon but the two commands.
+- Windows: built and run by CI only. The native pickers and the cross-OS import are MV-14-1 to
+  MV-14-7, on Linux too. A full disk is tested as a write that fails, not on a full volume.
+- The crash tests of the repository write the files each step leaves, they do not kill processes; a
+  power cut is not tested.
+- A daemon still at an import after 5 s keeps the settings of that import pending: the start goes on
+  with them, leaves the staged files, and the next start or import ends it. The daemon cancels
+  within a slice, so this needs a disk that hangs.
+- An import undone at a start is noted in the log only: no dialog says that something was kept.
+- A daemon that the window starts again while the helper is still undoing the settings may have
+  read the imported ones: it keeps them for new sessions until it starts again.
+- The swaps a crash left are undone by the next import in one slice, not in steps.
+- A search gives way to the other jobs of the worker for 16 ms at a time (`worker/searching.rs`); it
+  was one full queue of them, and an import and a reflow, each queued again while the other ran,
+  kept a search from going on.
+
+Next: WP-13 settings.
+
 ## WP-12 Search, prompt navigation, shell integration (stacked PRs: proto → daemon search → daemon cwd → render → config → ui search → ui scrollbar and prompts → app → pty → daemon test → ci → docs)
 
 Done: protocol 1.5 (`Find`/`Matches`, `ListPrompts`/`Prompts`, `RefreshCwd`; the 1.0–1.4 bytes

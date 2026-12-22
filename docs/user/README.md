@@ -45,3 +45,45 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
   set `shell_integration = false` in the shell's profile in `settings.toml`. A profile with
   arguments of its own (other than login) starts without it, and so do shells inside `ssh` or
   `tmux`: there, prompt jumps have nothing to go to.
+
+## Moving to another computer: export and import
+
+- **Export** (`Ctrl+Shift+X` / `Cmd+Shift+E`) writes one `.ferrum` file with your settings and
+  keybindings, themes, and projects with their layouts. Terminal history is left out unless you
+  choose it: it can include passwords and other secrets shown in a terminal. An export never
+  replaces a file.
+- **Import** (`Ctrl+Shift+I` / `Cmd+Shift+I`) opens such a file and shows what it holds before
+  anything changes. *Merge* adds what is missing and keeps yours where both have something;
+  *Replace* takes the archive's version. If a project's folder is not on this computer, the dialog
+  asks where it is. A shortcut whose keys already do something else here is left out of a merge,
+  and the dialog says how many were.
+- **Look before you import a file someone gave you.** The dialog lists what it would bring that can
+  run a program or loosen a protection, where it differs from what you have: the programs of
+  profiles, their variables and start folders, the default profile, the editor command, the
+  commands projects type when they open, the protections of pastes (asking before several lines,
+  bracketed paste) when it turns them off, the clipboard policy, the links that open, where pasted
+  images go and the check for updates. `Page Up` and `Page Down` scroll the list. A long value is
+  cut, and the line says how many characters are not shown: do not import what you cannot read
+  whole, unless you trust who sent it.
+- **When the imported settings apply:**
+  - imported *with projects*: new sessions, the imported ones too, use them at once (shells and
+    profiles, scrollback, limits); the window (colors, font, shortcuts, clipboard) uses them when
+    Ferrum starts again;
+  - imported *without projects*: the window uses them when Ferrum starts again. Sessions keep
+    the old ones for as long as Ferrum keeps sessions alive: close every session and the window,
+    and wait ten seconds (`daemon_exit_grace_secs`) before starting Ferrum again;
+  - themes are stored, but this version of Ferrum shows only its own.
+- **Replacing closes the open sessions** with their programs. The dialog says how many first.
+- **Backups**: what an import replaced is kept in `backup-...` directories in Ferrum's own
+  configuration and data directories; the dialog shows where. Ferrum never deletes them: remove
+  them yourself when you no longer need them.
+- An import that fails changes nothing. When the background process (the daemon) goes away in the
+  middle, the import is finished or undone as a whole at once. If that is not possible yet (Ferrum
+  itself was stopped, or the disk stays full), the dialog says so and the next start or the next
+  import does it.
+- **What you change in between is never deleted.** If an import has to be undone and you edited a
+  file or made a project meanwhile, your version is moved to a `changed-...` directory in Ferrum's
+  configuration or data directory, and what you had before the import comes back. Copy what you
+  want from there and remove the directory. The dialog tells you when it knows; an import undone at
+  the next start is only noted in the log, so look for the directory after one.
+- The archive is not encrypted.

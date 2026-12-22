@@ -2,6 +2,91 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-12 Search, prompt navigation, shell integration (stacked PRs: proto → daemon search → daemon cwd → render → config → ui search → ui scrollbar and prompts → app → pty → daemon test → ci → docs)
+
+Done: protocol 1.5 (`Find`/`Matches`, `ListPrompts`/`Prompts`, `RefreshCwd`; the 1.0–1.4 bytes
+unchanged, a 1.5 daemon answers them only to 1.5 clients). `ferrum-daemon`: matches by stable
+lines, the newest 1 024 kept, an invalid expression told from no match, the alternate screen
+searched alone; the prompts listed on the worker from the line flags `ferrum-vt` already sets (no
+memory of their own); the cwd asked of the system on attach, focus and title change when the shell
+sends no OSC 7 (Linux, `docs/11` §2). `ferrum-ui`: the search bar, match tints, the overlay
+scrollbar with match and prompt marks, prompt jumps, the *scroll to bottom* chip. `ferrum-app`:
+the wiring and one wake-up each for the search refresh, the scrollbars' marks and their end. The
+shell scripts keep the user's hooks, prompt, key bindings and exit status (bash and PowerShell hid the status,
+PowerShell replaced the user's Enter binding, bash dropped a list `PROMPT_COMMAND`, an empty line
+marked the end of a command). In bash the marks are expansions of `PS1`, so a `DEBUG` or `ERR` trap,
+`set -e`, `PIPESTATUS`, an exported `PROMPT_COMMAND` and bash-preexec behave as without Ferrum; zsh
+never changes `PS1`, so powerlevel10k has its marks. Ctrl+L keeps the prompt's mark in every shell.
+A search gives way to the worker's other jobs every 4 ms, for about 16 ms at a time, and goes on
+where it was, so it ends also while two sessions are resized all the time; it matches an
+expression that is large for its text byte by byte, so nothing waits for it.
+
+Exit clauses of `docs/12` WP-12:
+
+| Clause | Covered by |
+|---|---|
+| Search bench at most 15 ms (`docs/03` §4) | `ferrum-daemon` `benches/search.rs`, measured below |
+| Scripts tested in CI per shell | `ferrum-testkit` `tests/shell_integration/`; the `test` job installs zsh and fish on Linux, checks bash-preexec and powerlevel10k out at fixed commits, and `FERRUM_TEST_SHELLS` makes a missing shell a failure |
+| Search (`FR-TERM-015`) | `ferrum-daemon` `search/tests.rs`, `server/tests/finding.rs`; `ferrum-ui` `terminal/view/find/tests.rs`, `window/search_tests.rs`; manual MV-12-1, MV-12-2 |
+| Scrollbar (`docs/09` §5) | `ferrum-ui` `terminal/view/scrollbar/tests.rs`, `window/scrollbar_tests.rs`; manual MV-12-3 |
+| Prompts (`FR-TERM-009`) | `ferrum-daemon` `prompts/tests.rs` (scroll, eviction, seal, reflow, alternate screen, a flood); `ferrum-ui` `terminal/view/prompts/tests.rs`; manual MV-12-4 |
+| Shell integration opt-out (`FR-SESS-005`) | `ferrum-daemon` `session/spawn.rs` `a_profile_can_turn_shell_integration_off`; manual MV-12-5 |
+| cwd (`FR-SESS-008`, `docs/11` §2) | `ferrum-daemon` `server/tests/cwd.rs`, `ferrum-testkit` `tests/foreground_cwd.rs` (Linux), `ferrum-app` `app/projects/tests/search.rs`; manual MV-12-6 |
+
+Measured on the maintainer's Mac (Apple M2) on 2026-12-22:
+
+| Measurement | Result |
+|---|---|
+| Search of 10 000 lines, literal (`cargo bench`, 3 runs; 1-minute load at start 4.79, 5.01, 4.59) | 7.25 / 7.23 / 7.23 ms |
+| Search of 10 000 lines, regular expression (same runs) | 6.26 / 6.33 / 6.26 ms |
+| From a cancel to the end of the search, one line of 240 KB, release build, 21 cancels per query of `search/tests.rs` `slow_queries` (load 4.7 to 5.4) | at most 1.9 ms (`\w{8}z\|a`); `(a?a?b?){2000}c` at most 0.05 ms, it was 436 ms |
+| Longest look of `regex`, which nothing interrupts (7 expression shapes over random text, at the limit `REGEX_LOOK`; load 7.7) | 11 ms |
+| A reflow's wait for its result while another session searches `.*z\|a` in a line of 240 KB, 4 runs (load 5.9 to 6.3 at the start) | reflows in one session: at most 12 / 8 / 9 / 10 ms with its own work (about 1 400 in a row, and the search ends after 7.1 to 8.1 s); in two sessions at once: at most 30 / 20 / 12 / 17 ms (about 6 600 in each, 27 to 30 s); before, the whole search: 5.6 / 5.9 / 5.4 s |
+| `cargo xtask memcheck` (`AC-MEM-01`), M2, release, `phys_footprint`, 3 runs (load 7.95 / 7.09 / 6.55), before the last review fixes (`wp12-squashed`) | UI 28.10 / 28.38 / 28.84 MB, daemon 12.71 / 12.09 / 12.47 MB, combined 40.81 / 40.47 / 41.31 MB; gate 50 MB |
+| Release binaries (`NFR-SIZE-01`) on the final tip (on `wp12-squashed`: 4 092 864 and 2 777 184 bytes) | `ferrum` 4 092 864 bytes, `ferrumd` 2 793 728 bytes |
+| Latency (`cargo xtask latency --against`) | the CI job compares it with the base on the three systems |
+| An open search (`ferrum-ui` `tests/alloc_selection.rs`, `dhat`) | 0 allocations over 100 rounds of 3 frames |
+
+PROVISIONAL:
+- Shortcuts with no chord in `docs/09` §7 (`FR-UI-014` asks for one), by its rule `Ctrl+Shift+…` on
+  Linux and Windows: `find_next`/`find_previous` `Ctrl+Shift+F3`/`F2` (`Cmd+G`/`Cmd+Shift+G`),
+  `find_case` `Ctrl+Shift+A` (`Cmd+Opt+C`), `find_regex` `Ctrl+Shift+R` (`Cmd+Opt+R`),
+  `scroll_to_bottom` `Ctrl+Shift+M` (`Cmd+End`). With nothing to act on, the key goes to the
+  program. A test checks that no two defaults collide on any platform.
+- `Enter` and *Find next* go to older matches, `Shift+Enter` and *Find previous* to newer ones,
+  wrapping; the count starts at the newest. The bar keeps the keyboard until `Esc`, its close button or the focus of
+  another pane; the toggles are kept between searches.
+- A prompt jump puts the prompt on the first row; past the newest it returns to the live screen.
+- The scrollbar shows on hover over the padding right of the text; while it is shown its prompt marks
+  are read again after output or a new screen, at most every `terminal.search_refresh_ms`.
+- `OSC 7` on Windows gives a session only a directory of a drive (`C:/…`): shares, devices and
+  percent-encoded forms of them are refused and the session keeps the directory it had
+  (`ferrum-daemon` `cwd.rs`), so `OSC 7` never names another computer (`docs/10` §3 item 6);
+  a drive letter the user mapped to a share still works. This answers the question of WP-11 below.
+
+Open items / not verified:
+- Shells that ran here: bash 3.2.57 and zsh 5.9 on macOS; in a Debian 12 container (Linux arm64) bash
+  4.4.18, 5.0 and 5.2.15, zsh 5.9, fish 3.6.0 and PowerShell 7.5.4; in an Ubuntu 26.04 container
+  (the system of `ubuntu-latest`, here arm64) bash 5.3.9, zsh 5.9, fish 4.2.1 and PowerShell 7.5.4;
+  both with bash-preexec `5ae4758` and the real powerlevel10k `00919c4`. Not run: Windows PowerShell
+  5.1 and `pwsh` on Windows (CI runs both).
+- bash 5.3 draws a prompt with non-ASCII text twice when it ends in an invisible sequence, so the end
+  mark goes before the prompt's last space; the limits left are in `assets/shell-integration/README.md`.
+- The Linux cwd fallback ran in that container. macOS and Windows have none
+  (`docs/11` lists it for Linux only): there, a shell without OSC 7 keeps its first directory.
+- Before bash 4.4 an empty line marks an exit status; without `promptvars` bash reports none. With a
+  `DEBUG` trap of the user and a theme that sets `PS1` at every prompt, bash reports only the prompt
+  and the directory (and Ctrl+L takes that mark away); with `functrace` on top, nothing.
+- A widget of the user on Ctrl+L in zsh that clears the screen without the word `clear` in its code
+  takes the mark away.
+- In a logical line of more than 64 KiB a match longer than 4 KiB that crosses a window's edge can be
+  missed or cut, and one longer than 64 KiB always is. The user is not told (`docs/user` says it).
+- While a search runs, a search in another session waits for its end; every other job does not.
+- `assets/terminfo` is still empty; its README named WP-12, `docs/12` does not.
+- The squashed commits each pass fmt and clippy (`-D warnings`), and the last one nextest (1 228 tests).
+
+Next: WP-13 settings UI, themes, keybindings.
+
 ## WP-11 Selection, clipboard, drag and drop, images (stacked PRs: vt → proto → daemon → platform → config → ui paste and quoting → ui links → ui selection → ui window → app → docs)
 
 Done: protocol 1.4 (`ScreenTop`, `SelectStable`, `Selection`, `CopySelection`/`SelectionText`, OSC 52's
@@ -100,7 +185,8 @@ Open items / not verified:
   double-width character that did not fit the end of a row ends the link.
 - Question for the maintainer: on Windows `OSC 7` can give a session a directory on another computer
   (`//host/share`), and a clicked relative `x.rs:3` would then open there (network access and the
-  user's credentials). `docs/10` §3 item 6 refuses other computers for `file:` URLs only.
+  user's credentials). `docs/10` §3 item 6 refuses other computers for `file:` URLs only. Answered by
+  WP-12: `OSC 7` there gives only a directory of a drive.
 - A folder picker that answers after its new-project dialog was closed and another opened fills the
   new one (from WP-09; not changed here).
 - The macOS and Windows clipboards, file managers, X11 and Wayland behavior are MV-11-1 to MV-11-10.

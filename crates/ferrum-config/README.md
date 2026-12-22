@@ -26,8 +26,10 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   `UiScale` 75–200 %, …); an out-of-range value makes the file invalid instead of reaching the
   program. `appearance.chrome` holds the window chrome's sizes and tints `docs/09` leaves open
   (status bar and row heights, indents, dots, the focus border within 1–2 px, glyph sizes, the
-  ruler tick, the sidebar's resize grip, the keyboard focus ring, hover and selection tints); `appearance` also has `cursor_blink_ms` and
-  `dim_text`, and `terminal` has `use_program_title` (`docs/09` §2).
+  ruler tick, the sidebar's resize grip, the keyboard focus ring, hover and selection tints, the scrollbar's width and
+  how long it stays, the search bar's width and the match tint); `appearance` also has `cursor_blink_ms` and
+  `dim_text`, and `terminal` has `use_program_title` (`docs/09` §2) and
+  `search_refresh_ms` (how often an open search follows new output).
 - **`Keybindings`** (`keybindings.toml`, `KEYBINDINGS_SCHEMA`) holds the user's changes to the
   default shortcuts of `docs/09` §7: `[[bindings]] action = "…" keys = "Ctrl+Shift+T"` (no `keys`
   unbinds). Chords and action names are validated while parsing; `Chord::modifiers` gives the

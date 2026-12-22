@@ -29,3 +29,19 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
 - **Linux: the clipboard may empty when Ferrum closes.** On Linux the program that copied keeps the
   text; once the Ferrum window exits, what was copied from it may be gone unless a clipboard
   manager runs on your desktop.
+
+## Search, prompts and shell integration
+
+- **Find** (`Ctrl+Shift+F` / `Cmd+F`): the search starts at the newest match. `Enter` and *Find
+  next* (`Ctrl+Shift+F3` / `Cmd+G`) go to older matches; `Shift+Enter` and *Find previous*
+  (`Ctrl+Shift+F2` / `Cmd+Shift+G`) to newer ones. `Ctrl+Shift+A` (`Cmd+Opt+C`) matches case and
+  `Ctrl+Shift+R` (`Cmd+Opt+R`) reads the text as a regular expression. `Esc` closes it. The count is of
+  the newest 1 024 matches; `+` says there are more. In a line of more than 64 KiB a match longer
+  than 4 KiB can be missed or cut in two, and the bar does not say so.
+- **Jump between prompts**: `Ctrl+Shift+Up` / `Down` (`Cmd+Up` / `Down`). `Ctrl+Shift+M`
+  (`Cmd+End`) goes back to the bottom.
+- **Shell integration** reports the directory and marks prompts in bash, zsh, fish and PowerShell.
+  Ferrum loads it when it starts the shell and never edits your startup files. To turn it off,
+  set `shell_integration = false` in the shell's profile in `settings.toml`. A profile with
+  arguments of its own (other than login) starts without it, and so do shells inside `ssh` or
+  `tmux`: there, prompt jumps have nothing to go to.

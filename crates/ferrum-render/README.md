@@ -34,8 +34,9 @@
   `Row`s of `Cell`s (text or grapheme cluster, resolved colors, weight and slant, underline
   style and color, strikeout, overline, wide cells) with the `Overlay` (cursor: block,
   underline, bar, hollow, spanning both columns of a wide cell; linear or block selection).
-  Each row has a content hash (cells, cluster text, the cursor and the selection with its
-  colors); only rows whose hash differs from the frame the buffer holds (`Frame::buffer_age`,
+  `Rows::highlights` colors runs of cells under the selection (search matches).
+  Each row has a content hash (cells, cluster text, highlights, the cursor and the selection with
+  its colors); only rows whose hash differs from the frame the buffer holds (`Frame::buffer_age`,
   `softbuffer`'s `Buffer::age`) are repainted, and the dirty rectangles are returned for
   `present_with_damage`. Age 0, an age past the remembered frames, a new layout or a new
   `Glyphs::generation` repaint everything, padding included. Steady-state painting allocates

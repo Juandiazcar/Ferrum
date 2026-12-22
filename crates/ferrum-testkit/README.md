@@ -11,6 +11,9 @@ shared contract suites.
 - `pty_contract`: PT-01 to PT-25 of ADR 0026, one public function per case, run on the native
   backend by `tests/pty_contract_native.rs` and on the fake by `tests/pty_contract_fake.rs` (WP-05).
 - `fake_pty`: an in-memory `PtyBackend` without threads or timing, for daemon tests (WP-05).
+- `tests/shell_integration/`: the integration scripts in the real bash, zsh, fish and PowerShell
+  (a missing shell is skipped with a message, unless `FERRUM_TEST_SHELLS` names it);
+  `tests/foreground_cwd.rs`: the Linux working-directory fallback (WP-12).
 - `ferrum-pty-helper` (binary): the child the PTY suite runs instead of shell tricks (`docs/08` §2).
 
 | | |

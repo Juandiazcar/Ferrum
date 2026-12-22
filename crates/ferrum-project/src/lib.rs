@@ -13,6 +13,9 @@
 //! (directory, or a `gitdir:` file for linked worktrees and submodules) and parses `HEAD`, on demand
 //! only (`FR-PROJ-004`).
 //!
+//! [`transfer`] has the vocabulary of exports and imports and the remapping of a project's
+//! directories to another computer.
+//!
 //! Allowed internal dependencies: ferrum-config (types only: `Rgb`, `Schema`, `ProjectLimits`
 //! and its bounded limit types).
 //! Must never depend on: ferrum-daemon, ferrum-ui, OS-specific code.
@@ -24,6 +27,7 @@ mod git;
 mod layout;
 mod project;
 mod recipe;
+pub mod transfer;
 
 pub use error::{GitError, ProjectError};
 pub use git::{GitHead, Head, MAX_GIT_FILE_BYTES, read_head};

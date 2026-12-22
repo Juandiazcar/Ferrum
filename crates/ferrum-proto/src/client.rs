@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::handshake::Hello;
 use crate::list::List;
 use crate::redact::{Bytes, Text};
+use crate::transfer::{ImportMode, StageScope};
 use crate::types::{
     Layout, Point, ProjectId, Rgb, SearchOptions, SelectionKind, SessionId, SessionKind,
     StablePoint, Viewport,
@@ -238,6 +239,27 @@ pub enum ClientMessage {
     RefreshCwd {
         /// The session.
         session_id: SessionId,
+    },
+    /// Copy the projects into the staging directory of `transfer`, for an export (protocol 1.5,
+    /// `FR-DATA-002`). Answered with `Transferred`.
+    StageProjects {
+        /// The client's number for this request, echoed in `Transferred`.
+        request: u64,
+        /// The transfer, which names its staging directory.
+        transfer: u64,
+        /// What to copy.
+        scope: StageScope,
+    },
+    /// Import the projects of the staging directory of `transfer`, all or nothing (protocol 1.5,
+    /// `FR-DATA-003`). Answered with `Transferred` once the files are in place and the projects
+    /// announced; their sessions start after that.
+    ImportProjects {
+        /// The client's number for this request, echoed in `Transferred`.
+        request: u64,
+        /// The transfer, which names its staging directory and its backup.
+        transfer: u64,
+        /// Merge or replace.
+        mode: ImportMode,
     },
 }
 

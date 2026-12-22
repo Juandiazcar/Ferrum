@@ -32,6 +32,8 @@ mod projects_1_3;
 mod sample;
 #[path = "support/search_1_5.rs"]
 mod search_1_5;
+#[path = "support/transfer_1_5.rs"]
+mod transfer_1_5;
 
 const SESSION: SessionId = SessionId(7);
 const PROJECT: ProjectId = ProjectId(Uuid::from_u128(0x0123_4567_89AB_CDEF_0123_4567_89AB_CDEF));
@@ -81,6 +83,7 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
         projects_1_3::client(),
         clipboard_1_4::client(),
         search_1_5::client(),
+        transfer_1_5::client(),
     ]
     .concat()
 }
@@ -150,6 +153,7 @@ fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
         projects_1_3::daemon(),
         clipboard_1_4::daemon(),
         search_1_5::daemon(),
+        transfer_1_5::daemon(),
     ]
     .concat()
 }
@@ -331,10 +335,17 @@ where
 }
 
 fn values() -> Vec<Golden> {
-    [view_values(), lifecycle_values(), kind_values(), underline_values(), clipboard_values()]
-        .into_iter()
-        .flatten()
-        .collect()
+    [
+        view_values(),
+        lifecycle_values(),
+        kind_values(),
+        underline_values(),
+        clipboard_values(),
+        transfer_values(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Enums of the cursor, selections and layouts.
@@ -402,6 +413,18 @@ fn clipboard_values() -> Vec<Golden> {
         bare("clipboard_target", clipboard_1_4::targets()),
         bare("clipboard_request", clipboard_1_4::requests()),
         bare("find_outcome", search_1_5::outcomes()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The enums protocol 1.5 adds.
+fn transfer_values() -> Vec<Golden> {
+    [
+        bare("stage_scope", transfer_1_5::scopes()),
+        bare("import_mode", transfer_1_5::modes()),
+        bare("transfer_result", transfer_1_5::results()),
     ]
     .into_iter()
     .flatten()

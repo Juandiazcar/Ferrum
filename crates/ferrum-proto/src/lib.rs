@@ -29,6 +29,7 @@ mod redact;
 mod row;
 mod row_decode;
 mod style;
+mod transfer;
 mod types;
 mod version;
 
@@ -53,6 +54,7 @@ pub use redact::{Bytes, Text};
 pub use row::{CellRef, CellWidth, encode_row};
 pub use row_decode::{CellView, RowCells, decode_row};
 pub use style::{Attrs, Color, ColorKind, Style, Underline};
+pub use transfer::{ImportMode, StageScope, TransferResult};
 pub use types::{
     Axis, ClipboardRequest, ClipboardTarget, Cursor, CursorShape, Layout, LayoutNode, Modes,
     PerMille, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion, SearchOptions,
@@ -62,5 +64,5 @@ pub use types::{
 pub use uuid::Uuid;
 pub use version::{
     CLIPBOARD_MINOR, HISTORY_WINDOW_MINOR, PROJECTS_MINOR, PROTOCOL_VERSION, ProtocolVersion,
-    SEARCH_MINOR,
+    SEARCH_MINOR, TRANSFER_MINOR,
 };

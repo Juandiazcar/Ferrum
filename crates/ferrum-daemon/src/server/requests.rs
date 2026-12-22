@@ -80,6 +80,7 @@ impl Daemon {
         c.views.insert(id, View::attached(history));
         self.resize(id, viewport);
         self.schedule_frame(id);
+        self.refresh_cwd(id);
     }
 
     fn detach(&mut self, client: u64, id: SessionId) {

@@ -174,6 +174,8 @@ pub(crate) struct Session {
     pub(crate) pending_search: Option<(u64, Query)>,
     /// The search running on the worker and the client that asked: dropping it stops the search.
     pub(crate) searching: Option<(u64, CancelOnDrop)>,
+    /// Where the session works, as the clients know it.
+    pub(crate) cwd: crate::cwd::Known,
     /// Chunks sealed while the terminal was lent, installed when it comes back.
     pub(crate) sealed_waiting: Vec<ferrum_scrollback::SealedBlob>,
     /// The program's OSC 52 reads waiting for the user's answer (`ClipboardReply`), one per
@@ -242,6 +244,7 @@ impl Session {
             frame_due: None,
             last_frame: None,
             searching: None,
+            cwd: crate::cwd::Known::default(),
             sealed_waiting: Vec::new(),
             pending_reads: PerClipboard::default(),
             pending_answers: PerClipboard::default(),

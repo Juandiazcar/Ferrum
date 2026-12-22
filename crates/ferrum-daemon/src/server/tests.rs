@@ -17,10 +17,10 @@ use ferrum_proto::{
 use ferrum_testkit::temp::TempDir;
 
 use super::*;
-use crate::echo_pty::EchoBackend;
 use crate::test_wire::Wire;
 
 mod clips;
+mod cwd;
 mod finding;
 mod osc52;
 mod selecting;
@@ -126,6 +126,8 @@ struct Rig {
     listener: TestListener,
     sweep: Arc<TestSweep>,
     timer_sets: Arc<Mutex<Vec<SystemTime>>>,
+    /// Where the system says the program of every session works.
+    cwd: cwd::SystemCwd,
     /// The directories of the daemon, removed with the rig.
     dir: TempDir,
 }
@@ -145,8 +147,9 @@ impl Rig {
         let sweep = Arc::<TestSweep>::default();
         let timer_sets = Arc::default();
         let timer = TestTimer(wake_timer().unwrap(), Arc::clone(&timer_sets));
+        let cwd = cwd::SystemCwd::default();
         let ports = Ports {
-            pty: Box::new(EchoBackend),
+            pty: Box::new(cwd.clone()),
             exits: ferrum_pty::native_exit_watch().unwrap(),
             listener: Box::new(listener.clone()),
             spill: Box::new(NoSpill),
@@ -156,7 +159,7 @@ impl Rig {
             timer: Box::new(timer),
         };
         let daemon = Daemon::new(config, ports).unwrap();
-        Self { daemon, clock, listener, sweep, timer_sets, dir }
+        Self { daemon, clock, listener, sweep, timer_sets, cwd, dir }
     }
 
     fn pass(&self, time: Duration) {

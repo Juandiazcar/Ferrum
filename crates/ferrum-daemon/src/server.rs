@@ -11,6 +11,7 @@ mod clients;
 mod clipboard;
 mod clips;
 pub(crate) mod copy;
+mod cwd;
 mod find;
 mod frames;
 mod lend;

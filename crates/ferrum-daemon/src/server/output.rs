@@ -2,12 +2,10 @@
 //! reported (replies to the PTY, session events, history chunks to seal, a damage frame or an
 //! `Activity`); write waiting input when the PTY has room again.
 
-use ferrum_project::SessionEntry;
 use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, Text};
 use ferrum_vt::ProgressState as VtProgress;
 
 use super::Daemon;
-use crate::cwd;
 use crate::session::sink::{Changes, Osc52};
 use crate::session::writer::InputRefused;
 use crate::session::{Pump, guarded};
@@ -108,12 +106,16 @@ impl Daemon {
     fn report_changes(&mut self, id: SessionId, produced: Produced) {
         let Produced { changes, title, uri, clipboard } = produced;
         self.report_clipboard(id, clipboard);
+        let has_title = title.is_some();
         if let Some(title) = title {
             self.publish(id, SessionEvent::Title(title));
         }
         if let Some(uri) = uri {
-            self.remember_cwd(id, &uri);
-            self.publish(id, SessionEvent::CwdChanged(Text::new(uri)));
+            self.shell_cwd(id, &uri);
+        } else if has_title {
+            // A new title usually means another program or directory (`docs/11` §2: on change
+            // events only).
+            self.refresh_cwd(id);
         }
         if changes.bell {
             self.publish(id, SessionEvent::Bell);
@@ -163,29 +165,6 @@ impl Daemon {
         }
         let next = session.last_frame.map_or(now, |last| last + interval);
         session.frame_due = Some(next.max(now));
-    }
-
-    /// Remembers a session's working directory in its project (FR-SESS-008).
-    fn remember_cwd(&mut self, id: SessionId, uri: &str) {
-        // A project file stores UTF-8 paths only: another cwd is not remembered (as before).
-        let Some(path) = cwd::from_uri(uri).filter(|path| path.to_str().is_some()) else { return };
-        let Some(project) = self.projects.owner_of(id.0) else { return };
-        if self.projects.session_cwd(project, id.0) == Some(path.as_path()) {
-            return; // shells report it at every prompt: write only changes
-        }
-        let changed = self.projects.update::<ferrum_project::ProjectError>(project, |parts| {
-            if let Some(entry) =
-                parts.sessions.iter_mut().find(|entry: &&mut SessionEntry| entry.key.0 == id.0)
-            {
-                entry.cwd = Some(path);
-            }
-            Ok(())
-        });
-        match changed {
-            Ok(Some(write)) => self.submit(Job::Write(write)),
-            Ok(None) => {}
-            Err(_) => tracing::warn!(session = id.0, "a working directory was not remembered"),
-        }
     }
 }
 

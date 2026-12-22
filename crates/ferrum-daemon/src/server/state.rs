@@ -146,7 +146,8 @@ impl Daemon {
             {
                 let event = SessionEvent::Created(info);
                 messages.push(DaemonMessage::SessionEvent { session_id: id, event });
-                if let Some(event) = self.started_event(id) {
+                let cwd = session.cwd.uri.clone().map(SessionEvent::CwdChanged);
+                for event in self.started_event(id).into_iter().chain(cwd) {
                     messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 }
             }

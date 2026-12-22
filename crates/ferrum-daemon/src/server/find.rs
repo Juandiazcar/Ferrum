@@ -44,6 +44,7 @@ impl Daemon {
             ClientMessage::ListPrompts { session_id, request, line } => {
                 self.list_prompts(client, session_id, PromptAsk { request, line });
             }
+            ClientMessage::RefreshCwd { session_id } => self.refresh_cwd(session_id),
             _ => {}
         }
     }

@@ -31,6 +31,13 @@ struct Session {
     exit_code: Option<i32>,
 }
 
+impl Session {
+    /// OSC 7 reports `file://host/path`: the path is shown and read.
+    fn moved_to(&mut self, uri: &str) {
+        self.cwd = ferrum_daemon::cwd::from_uri(uri).or_else(|| self.cwd.take());
+    }
+}
+
 /// A project as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Project {
@@ -195,10 +202,7 @@ impl ClientState {
         match event {
             SessionEvent::Renamed(name) => session.name = Some(name.as_str().to_owned()),
             SessionEvent::Title(title) => title.as_str().clone_into(&mut session.title),
-            SessionEvent::CwdChanged(uri) => {
-                // OSC 7 reports `file://host/path`: the path is shown and read.
-                session.cwd = ferrum_daemon::cwd::from_uri(uri.as_str());
-            }
+            SessionEvent::CwdChanged(uri) => session.moved_to(uri.as_str()),
             SessionEvent::Exited { code } => {
                 session.state = SessionState::Exited;
                 session.exit_code = *code;

@@ -3,7 +3,7 @@
 **Responsibility:** project model, .git/HEAD reader, cwd tracking logic and startup recipes.
 
 **Status:** project model, layouts, startup recipes and the `.git/HEAD` reader implemented
-(WP-04). The cwd tracking logic arrives with shell integration (WP-12).
+(WP-04). A session's last directory is kept in its `SessionEntry`; the daemon follows it (WP-12).
 
 | | |
 |---|---|

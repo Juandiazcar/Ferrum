@@ -65,3 +65,36 @@ fn profile_cwd(profile: Option<&Profile>, session_cwd: &Path) -> PathBuf {
     }
     profile.and_then(|profile| profile.cwd.clone()).unwrap_or_else(|| session_cwd.to_path_buf())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrum_config::Settings;
+    use ferrum_pty::PtySize;
+    use std::num::NonZeroU16;
+
+    /// The spawn of a profile that runs `bash`, changed by `edit`.
+    fn bash(edit: impl FnOnce(&mut Profile)) -> SpawnSpec {
+        let mut profile = Profile::new("bash", "bash");
+        edit(&mut profile);
+        let mut settings = Settings::default();
+        settings.shells.profiles = vec![profile];
+        let config = DaemonConfig {
+            data_dir: PathBuf::new(),
+            runtime_dir: PathBuf::from("/run"),
+            nonce: [0; _],
+            default_shell: "sh".into(),
+            settings,
+        };
+        let one = NonZeroU16::MIN;
+        let size = PtySize { cols: one, rows: one };
+        let cwd = PathBuf::new();
+        spawn_spec(&config, &Launch { session: 1, project: "p".into(), profile: None, cwd, size })
+    }
+
+    #[test]
+    fn a_profile_can_turn_shell_integration_off() {
+        assert_eq!(bash(|_| ()).args.first().unwrap(), "--rcfile");
+        assert_eq!(bash(|profile| profile.shell_integration = false).args.len(), 0);
+    }
+}

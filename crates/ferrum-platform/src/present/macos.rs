@@ -9,9 +9,10 @@
 //! it again one display interval later ([`WindowPresenter::refresh_interval`]). Each frame
 //! reports its buffer age (frames since that surface was shown), so a frame repaints only what
 //! changed. The surfaces not shown are purgeable while they wait, so a window at rest counts one
-//! frame of pixels. The surfaces are made as needed and dropped by
-//! [`LayerPresenter::release`] (a hidden window) or a new size. Everything runs on the main
-//! thread, where `AppKit` lives.
+//! frame of pixels; one the compositor still reads is kept until it lets go
+//! ([`WindowPresenter::release_spares`], asked again one display interval later). The surfaces
+//! are made as needed and dropped by [`LayerPresenter::release`] (a hidden window) or a new
+//! size. Everything runs on the main thread, where `AppKit` lives.
 
 use std::time::Duration;
 
@@ -178,16 +179,24 @@ impl LayerPresenter {
     }
 
     /// Lets the system discard every surface but the shown one while it waits: a window at
-    /// rest holds one frame.
-    fn spare_others(&mut self) {
+    /// rest holds one frame. A surface the compositor still reads is kept (the system would
+    /// discard its pixels under memory pressure while they are on screen); `true` while one is.
+    fn spare_others(&mut self) -> bool {
         let front = self.front;
+        let mut kept = false;
         for (index, buffer) in self.buffers.iter_mut().enumerate() {
             let Some(buffer) = buffer else { continue };
-            if Some(index) != front && !buffer.spared {
+            if Some(index) == front || buffer.spared {
+                continue;
+            }
+            if buffer.surface.in_use() {
+                kept = true;
+            } else {
                 buffer.surface.spare();
                 buffer.spared = true;
             }
         }
+        kept
     }
 }
 
@@ -203,6 +212,10 @@ impl WindowPresenter for LayerPresenter {
 
     fn surface_bytes(&self) -> u64 {
         LayerPresenter::surface_bytes(self)
+    }
+
+    fn release_spares(&mut self) -> bool {
+        self.spare_others()
     }
 
     fn refresh_interval(&self) -> Option<Duration> {
@@ -269,7 +282,7 @@ impl Frame<'_> {
             presenter.layer.show(Some(buffer.surface.object()));
         }
         presenter.front = Some(back);
-        presenter.spare_others();
+        let _kept = presenter.spare_others(); // the caller asks `release_spares` again
         self.locked = false;
     }
 }
@@ -282,7 +295,7 @@ impl Drop for Frame<'_> {
         if let Some(buffer) = self.presenter.back_buffer() {
             buffer.surface.unlock();
         }
-        self.presenter.spare_others();
+        let _kept = self.presenter.spare_others(); // the caller asks `release_spares` again
     }
 }
 

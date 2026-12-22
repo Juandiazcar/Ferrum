@@ -45,6 +45,11 @@ impl ApplicationHandler<UserEvent> for App {
         if self.window.as_mut().is_some_and(|window| window.retry.due(now)) {
             self.paint(); // the frame that waited for a free buffer
         }
+        if let Some(window) = &mut self.window
+            && window.release.due(now)
+        {
+            window.check_release(); // a spare buffer the compositor still read
+        }
         self.run_script(event_loop);
     }
 
@@ -118,17 +123,19 @@ impl ApplicationHandler<UserEvent> for App {
         let script = self.script.as_ref().and_then(|script| script.resume_at);
         // A frame waiting for a free buffer (only while one waits).
         let retry = self.window.as_ref().and_then(|window| window.retry.deadline());
+        // A spare buffer still read after a frame (a bounded tail, never at rest).
+        let release = self.window.as_ref().and_then(|window| window.release.deadline());
         let animation = self.pending.animation_at;
         let timers = self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at);
-        let timers = timers.chain(retry).chain(animation);
+        let timers = timers.chain(retry).chain(release).chain(animation);
         event_loop.set_control_flow(control_flow(timers));
     }
 }
 
 /// How long the loop sleeps: until the earliest of `timers` (the cursor blink, armed only while
 /// the cursor blinks in a focused window; a test script's pacing; the sidebar tooltip's delay; a
-/// frame waiting for a free buffer), or with none, until an event arrives (`NFR-PERF-06`: an idle
-/// app has no wake-ups).
+/// frame waiting for a free buffer; a spare buffer still read after a frame), or with none,
+/// until an event arrives (`NFR-PERF-06`: an idle app has no wake-ups).
 fn control_flow(timers: impl Iterator<Item = Instant>) -> ControlFlow {
     timers.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
 }

@@ -14,7 +14,7 @@ use winit::window::Window;
 
 #[path = "paint/retry.rs"]
 mod retry;
-pub(crate) use retry::FrameRetry;
+pub(crate) use retry::{FrameRetry, ReleaseCheck};
 
 /// Most damage rectangles passed to the compositor; past it the frame presents their union
 /// (one rectangle per region and per changed terminal row is the usual count).
@@ -87,6 +87,12 @@ impl Presenter {
     /// The display interval a waiting frame is asked again after (`None`: not told).
     pub(crate) fn refresh_interval(&self) -> Option<std::time::Duration> {
         self.buffer.refresh_interval()
+    }
+
+    /// Lets the system discard the spare buffers the compositor let go; `true` while one is
+    /// still read (checked again one display interval later).
+    pub(crate) fn release_spares(&mut self) -> bool {
+        self.buffer.release_spares()
     }
 
     /// Paints `view` into the next buffer and presents the damage; nothing changed, nothing is

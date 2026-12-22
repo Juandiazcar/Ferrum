@@ -40,7 +40,7 @@ enum Item {
 impl Item {
     /// Whether a daemon speaking `protocol` can do it (the 1.3 messages: `docs/02` §4).
     fn is_available(self, protocol: Protocol) -> bool {
-        protocol == Protocol::Projects
+        protocol != Protocol::Older
             || !matches!(self, Self::AddDirectory | Self::Duplicate | Self::Remove)
     }
 }

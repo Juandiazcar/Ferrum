@@ -28,13 +28,14 @@ const fn info(
 /// `Ctrl+Shift+Up/Down` are prompt navigation `resize_pane_up`/`_down` are
 /// `Ctrl+Shift+Home/End`; `Ctrl+Cmd+Shift+arrow` on macOS), `equalize_panes` (`Ctrl+Shift+G`,
 /// `Ctrl+Cmd+Shift+E`), `swap_pane_previous`/`_next` (`Ctrl+Shift+PageUp/PageDown`,
-/// `Ctrl+Cmd+Left/Right`) and `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`: left,
-/// down, up, right). So are those of the search bar's buttons, which act only while it is open
-/// (otherwise the key is the program's): `find_next`/`find_previous` (`Ctrl+Shift+F3`/`F2`, on the
-/// key other programs find with; `Cmd+G`/`Cmd+Shift+G`), `find_case` and `find_regex`
-/// (`Ctrl+Shift+A`/`R`, `Cmd+Opt+C`/`R`), and that of the *Scroll to bottom* chip,
-/// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled
-/// back. `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
+/// `Ctrl+Cmd+Left/Right`), `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`: left,
+/// down, up, right), `export_data` (`Ctrl+Shift+X`, `Cmd+Shift+E`) and `import_data`
+/// (`Ctrl+Shift+I`, `Cmd+Shift+I`). So are those of the search bar's buttons, which act only while
+/// it is open (otherwise the key is the program's): `find_next`/`find_previous`
+/// (`Ctrl+Shift+F3`/`F2`, on the key other programs find with; `Cmd+G`/`Cmd+Shift+G`), `find_case`
+/// and `find_regex` (`Ctrl+Shift+A`/`R`, `Cmd+Opt+C`/`R`), and that of the *Scroll to bottom* chip,
+/// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled back.
+/// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
@@ -252,6 +253,18 @@ pub const COMMANDS: &[CommandInfo] = &[
         "move_to_next_project",
         strings::MOVE_TO_NEXT_PROJECT,
         ("Alt+Shift+Right", "Cmd+Opt+Shift+Right"),
+    ),
+    info(
+        Command::ExportData,
+        "export_data",
+        strings::transfer::EXPORT_DATA,
+        ("Ctrl+Shift+X", "Cmd+Shift+E"),
+    ),
+    info(
+        Command::ImportData,
+        "import_data",
+        strings::transfer::IMPORT_DATA,
+        ("Ctrl+Shift+I", "Cmd+Shift+I"),
     ),
     info(Command::RestartDaemon, "restart_daemon", strings::RESTART_DAEMON, ("", "")),
 ];

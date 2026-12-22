@@ -25,6 +25,7 @@ mod search;
 mod settings;
 mod sidebar_events;
 mod terminal_mouse;
+mod transfer;
 mod typing;
 
 use std::time::Duration;
@@ -132,6 +133,8 @@ pub struct WindowView {
     minor: u16,
     /// The timer of the scrollbars' marks runs.
     marks_armed: bool,
+    /// The user's home directory (`transfer.rs`).
+    home: std::path::PathBuf,
 }
 
 /// What the window draws over its regions, and its state.
@@ -220,6 +223,7 @@ impl WindowView {
             search: search::Search::default(),
             minor: 0,
             marks_armed: false,
+            home: std::path::PathBuf::new(),
         }
     }
 
@@ -320,11 +324,7 @@ impl WindowView {
     pub fn set_protocol_minor(&mut self, minor: u16) {
         self.panes.set_protocol_minor(minor);
         self.minor = minor;
-        self.protocol = if minor >= ferrum_proto::PROJECTS_MINOR {
-            crate::overlay::Protocol::Projects
-        } else {
-            crate::overlay::Protocol::Older
-        };
+        self.protocol = crate::overlay::Protocol::of(minor);
     }
 
     /// Recomputes the metrics and the panes' layout for the glyphs' fonts; pushes the session

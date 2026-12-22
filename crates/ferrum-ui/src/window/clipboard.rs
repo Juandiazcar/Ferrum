@@ -5,6 +5,7 @@
 //! the status bar shows until the next key or click.
 
 use ferrum_config::{Osc52Policy, RightClick};
+use ferrum_project::transfer::{Part, TransferFailure};
 use ferrum_proto::{ClipboardRequest, ClipboardTarget, Modes, SessionId};
 
 use super::WindowView;
@@ -71,6 +72,12 @@ pub enum Notice {
     PromptsUnsupported,
     /// A dropped or pasted path is not valid text, so it is not pasted (`docs/11` §4).
     PathNotText,
+    /// The export is done; the files in the archive.
+    Exported(u32),
+    /// The import is done; what was imported.
+    Imported(Vec<Part>),
+    /// An export or import did not happen.
+    TransferFailed(TransferFailure),
 }
 
 impl WindowView {
@@ -95,6 +102,9 @@ impl WindowView {
             Notice::PromptsUnsupported => strings::PROMPTS_UNSUPPORTED.to_owned(),
             Notice::NoLink => strings::NO_LINK.to_owned(),
             Notice::PathNotText => strings::PATH_NOT_TEXT.to_owned(),
+            Notice::Exported(files) => filled(strings::transfer::EXPORTED, files),
+            Notice::Imported(parts) => strings::transfer::imported(parts),
+            Notice::TransferFailed(why) => strings::transfer::failure(*why).to_owned(),
         });
     }
 

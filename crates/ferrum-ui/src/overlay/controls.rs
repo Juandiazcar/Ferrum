@@ -136,6 +136,8 @@ pub(super) struct Scroll {
     body: Rect,
     /// The height of everything in the body, unscrolled.
     content: u32,
+    /// The height of its tallest row.
+    row: u32,
     /// The keyboard's control (unscrolled) last brought into view: the wheel can move away
     /// from it until the keyboard moves again.
     revealed: Option<Rect>,
@@ -152,6 +154,7 @@ impl Scroll {
     ) {
         self.body = body;
         self.content = content;
+        self.row = elements.iter().map(|element| element.rect().height).max().unwrap_or_default();
         let focused = focused.filter(|rect| rect.y >= body.y);
         if focused != self.revealed {
             self.revealed = focused;
@@ -171,9 +174,19 @@ impl Scroll {
 
     /// The wheel turned by `pixels` (up when negative) over the body; `true` when it moved.
     pub(super) fn wheel(&mut self, pixels: i32, point: Point) -> bool {
-        if !point.is_in(self.body) {
-            return false;
-        }
+        point.is_in(self.body) && self.by(pixels)
+    }
+
+    /// Page Up (-1) and Page Down (1): text away from every control is within the keyboard's reach.
+    /// Two pages share the height of a row: one that does not fit whole is not drawn, and is on
+    /// the next page then.
+    pub(super) fn page(&mut self, pages: i32) {
+        let page = self.body.height.saturating_sub(self.row).max(1);
+        let page = i32::try_from(page).unwrap_or(i32::MAX);
+        let _moved = self.by(page.saturating_mul(pages));
+    }
+
+    fn by(&mut self, pixels: i32) -> bool {
         let max = self.content.saturating_sub(self.body.height);
         let offset = self.offset.saturating_add_signed(pixels).min(max);
         let moved = offset != self.offset;

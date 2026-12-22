@@ -11,7 +11,7 @@ use ferrum_project::{Axis, Layout};
 use ferrum_proto::{ClipboardTarget, ProjectId, SearchOptions, SelectAction, SessionId, Viewport};
 use ferrum_render::Rect;
 
-use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit};
+use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit, TransferRequest};
 use crate::geometry::Point;
 use crate::layout::ResizeEdge;
 use crate::panes::Placement;
@@ -131,6 +131,10 @@ pub enum Command {
     MoveItem(Direction),
     /// Move the focused session to the end of the previous (`Left`) or next (`Right`) project.
     MoveToProject(Direction),
+    /// Export to a `.ferrum` archive (`FR-DATA-002`).
+    ExportData,
+    /// Import a `.ferrum` archive (`FR-DATA-003`).
+    ImportData,
     /// Stop a daemon that refused this UI's protocol version and start a new one (`docs/02` §4).
     RestartDaemon,
 }
@@ -270,8 +274,11 @@ pub enum Action {
     CreateProject(ProjectDraft),
     /// A quick terminal in the synthetic *Scratch* project (`docs/09` §2 empty states).
     QuickTerminal,
-    /// Open the native folder picker (ADR 0025: a helper process).
+    /// Open the native folder picker, or the file picker for an archive (ADR 0025: a helper
+    /// process).
     PickFolders(PickPurpose),
+    /// Export or import (`FR-DATA-002`, `FR-DATA-003`: a helper process).
+    Transfer(TransferRequest),
     /// Check what these paths name and read their branches; the answers come back through
     /// [`WindowView::paths_inspected`](crate::WindowView::paths_inspected).
     InspectPaths(Vec<std::path::PathBuf>),

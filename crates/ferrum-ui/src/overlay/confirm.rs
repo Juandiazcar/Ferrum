@@ -19,7 +19,7 @@ use ferrum_proto::{ClipboardTarget, SessionId};
 use ferrum_render::Rect;
 
 use crate::action::Action;
-use crate::draw::{Canvas, TextSize, TextStyleSpec, UiText};
+use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::geometry::Point;
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use crate::strings;
@@ -27,6 +27,7 @@ use crate::tokens;
 use crate::widgets::form::{self, ButtonLook, Element};
 
 use super::controls::{Controls, KeyUse};
+use super::page::wrapped;
 use super::sheet::Sheet;
 use super::{Ctx, Frame, Reply};
 
@@ -269,36 +270,10 @@ fn types_text(event: &KeyEvent<'_>) -> bool {
         && !mods.contains(Modifiers::SUPER)
 }
 
-/// `text` in lines of at most `width` pixels, cut between words (inside one only when it is
-/// longer than a line, as a session's name can be).
-fn wrapped(text: &str, ui: &UiText, width: u32) -> Vec<String> {
-    let columns = width.checked_div(ui.width("0", TextSize::Body)).unwrap_or(u32::MAX).max(1);
-    let (mut lines, mut line, mut used) = (Vec::new(), String::new(), 0);
-    for word in text.split(' ') {
-        let length = u32::try_from(word.chars().count()).unwrap_or(u32::MAX);
-        if used > 0 && length >= columns.saturating_sub(used) {
-            lines.push(std::mem::take(&mut line));
-            used = 0;
-        } else if used > 0 {
-            line.push(' ');
-            used += 1;
-        }
-        for ch in word.chars() {
-            if used == columns {
-                lines.push(std::mem::take(&mut line));
-                used = 0;
-            }
-            line.push(ch);
-            used += 1;
-        }
-    }
-    lines.push(line);
-    lines
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::UiText;
     use crate::layout::Platform;
     use crate::overlay::tests::frame;
 

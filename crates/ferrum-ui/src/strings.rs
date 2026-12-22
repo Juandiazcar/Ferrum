@@ -1,6 +1,8 @@
 //! Every user-facing string of the UI (`docs/09` §11: one `strings` module, English, ready for
 //! localization; no sentence is built by concatenation).
 
+pub mod transfer;
+
 /// The brand wordmark (`docs/spec/docs/design/brand.md`: lowercase).
 pub const WORDMARK: &str = "ferrum";
 /// Separator between the wordmark and the project name in the titlebar.

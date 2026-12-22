@@ -157,6 +157,22 @@ pub enum ArchiveError {
 pub const MAX_SHOWN_PATH_CHARS: usize = 256;
 
 impl ArchiveError {
+    /// A short name of the error kind, safe to log: it never contains a path.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Io { .. } => "io",
+            Self::BadPath(_) => "bad_path",
+            Self::NotRegularFile(_) => "not_regular_file",
+            Self::Duplicate(_) => "duplicate",
+            Self::TooLarge(_) => "too_large",
+            Self::BadManifest(_) => "bad_manifest",
+            Self::StagingExists(_) => "staging_exists",
+            Self::Read(_) => "read",
+            Self::Write(_) => "write",
+            Self::NameCollision(_) => "name_collision",
+        }
+    }
+
     /// `path` cut to [`MAX_SHOWN_PATH_CHARS`] characters, with `…` when it was longer.
     pub(crate) fn shown(path: &str) -> String {
         let mut chars = path.chars();

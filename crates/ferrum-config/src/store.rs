@@ -153,7 +153,11 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
 }
 
 /// Reads `path` as UTF-8, `None` when it does not exist.
-pub(crate) fn read_capped(path: &Path) -> Result<Option<String>, ConfigError> {
+///
+/// # Errors
+/// [`ConfigError::Io`], [`ConfigError::TooLarge`] beyond [`MAX_FILE_BYTES`], or
+/// [`ConfigError::Invalid`] when it is not UTF-8.
+pub fn read_capped(path: &Path) -> Result<Option<String>, ConfigError> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -213,7 +217,10 @@ fn set_aside(path: &Path, now: SystemTime) -> Result<PathBuf, ConfigError> {
 /// (`rename` would silently replace it on Unix, and an `exists()` check before it races). A hard
 /// link needs no space and no copy, so it works on a full disk and for any file size; only where
 /// the file system has no hard links is the file copied (into a `create_new` target).
-fn move_without_overwrite(from: &Path, to: &Path) -> io::Result<()> {
+///
+/// # Errors
+/// The I/O error; `from` stays then.
+pub fn move_without_overwrite(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),

@@ -29,6 +29,7 @@ ferrum-scrollback = { workspace = true }
 ferrum-vt = { workspace = true }
 mio = { workspace = true }
 regex = { workspace = true }
+regex-automata = { workspace = true }
 serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }

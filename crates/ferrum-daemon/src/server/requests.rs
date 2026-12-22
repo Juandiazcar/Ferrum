@@ -1,27 +1,17 @@
-//! Requests about what a client shows and types: attach, detach, input, resize, scroll and
-//! search (`docs/02` §4). Mutations of sessions and projects are in `mutations`, held to the
-//! client's rate limit (`docs/10` §2).
+//! Requests about what a client shows and types: attach, detach, input, resize and scroll
+//! (`docs/02` §4); searches and prompts are in `find` and `listing`. Mutations of
+//! sessions and projects are in `mutations`, held to the client's rate limit (`docs/10` §2).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 
-use ferrum_proto::{
-    CLIPBOARD_MINOR, ClientMessage, DaemonMessage, HISTORY_WINDOW_MINOR, List, SearchOptions,
-    SessionId, Text, Viewport,
-};
+use ferrum_proto::{CLIPBOARD_MINOR, ClientMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport};
 use ferrum_vt::Size;
 
 use super::Daemon;
-use super::state::MINOR_WITH_FAILED;
 use crate::client::Phase;
 use crate::frame::HistoryReply;
-use crate::search::{Found, SearchInput};
 use crate::session::writer::InputRefused;
 use crate::view::View;
-use crate::worker::{Job, Query, SearchJob};
-
-/// What a session failed while its screen was copied for a search reports.
-const FAILED_IN_SEARCH: &str = "internal error while preparing a search";
 
 impl Daemon {
     /// Handles one request of an accepted client.
@@ -30,17 +20,14 @@ impl Daemon {
             ClientMessage::Attach { session_id, viewport, want_scrollback_rows } => {
                 self.attach(client, session_id, viewport, want_scrollback_rows);
             }
-            ClientMessage::Detach { session_id } => {
-                if let Some(c) = self.clients.get_mut(&client) {
-                    c.views.remove(&session_id);
-                }
-            }
+            ClientMessage::Detach { session_id } => self.detach(client, session_id),
             ClientMessage::Input { session_id, bytes } => self.input(session_id, bytes.as_slice()),
             ClientMessage::Resize { session_id, viewport } => self.resize(session_id, viewport),
             ClientMessage::Scroll { session_id, offset } => self.scroll(client, session_id, offset),
-            ClientMessage::Search { session_id, query, options } => {
-                self.search(client, session_id, &query, options);
-            }
+            ClientMessage::Search { .. }
+            | ClientMessage::Find { .. }
+            | ClientMessage::ListPrompts { .. }
+            | ClientMessage::RefreshCwd { .. } => self.handle_search(client, message),
             // Its rows may have scrolled since the client saw them: 1.4 selects by stable line.
             ClientMessage::Select { .. } => {}
             // A client that negotiated less than 1.4 does not know their answers.
@@ -95,6 +82,14 @@ impl Daemon {
         self.schedule_frame(id);
     }
 
+    fn detach(&mut self, client: u64, id: SessionId) {
+        if let Some(c) = self.clients.get_mut(&client) {
+            c.views.remove(&id);
+            c.listings.forget(id);
+        }
+        self.end_search(client, id);
+    }
+
     /// Writes input to the session's child; its echo is paced like any output.
     pub(super) fn input(&mut self, id: SessionId, bytes: &[u8]) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
@@ -132,44 +127,6 @@ impl Daemon {
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
         view.history = Some(offset.saturating_sub(rows)..offset);
         self.schedule_frame(id);
-    }
-
-    /// Starts a search on the worker over the session's history as it is now; the session keeps
-    /// running (`docs/02` §5). A newer search cancels the one running.
-    fn search(&mut self, client: u64, id: SessionId, query: &Text, options: SearchOptions) {
-        let Some(session) = self.sessions.get_mut(&id) else { return };
-        session.search_cancel.store(true, Ordering::Release);
-        let query = Query { text: query.as_str().to_owned(), options };
-        session.pending_search = Some((client, query));
-        self.start_search(id);
-    }
-
-    /// Starts the pending search of session `id` once its terminal is here (not lent to a
-    /// reflow).
-    pub(super) fn start_search(&mut self, id: SessionId) {
-        let Some(session) = self.sessions.get_mut(&id) else { return };
-        let Some(term) = session.term.as_deref() else { return };
-        let Some((client, query)) = session.pending_search.take() else { return };
-        let cancel = Arc::new(AtomicBool::new(false));
-        session.search_cancel = Arc::clone(&cancel);
-        let Some(input) = crate::session::guarded(|| SearchInput::of(term)) else {
-            return self.fail_session(id, FAILED_IN_SEARCH);
-        };
-        self.submit(Job::Search(Box::new(SearchJob { session: id, client, input, query, cancel })));
-    }
-
-    /// Sends a search result to the client that asked (protocol 1.1 and later).
-    pub(super) fn send_search_results(&mut self, client: u64, id: SessionId, found: Found) {
-        let Some(c) = self.clients.get_mut(&client) else { return };
-        if c.version().is_none_or(|version| version.minor < MINOR_WITH_FAILED) {
-            return;
-        }
-        let matches = List::new(found.matches).unwrap_or_default();
-        c.send(&DaemonMessage::SearchResults {
-            session_id: id,
-            matches,
-            is_truncated: found.is_truncated,
-        });
     }
 }
 

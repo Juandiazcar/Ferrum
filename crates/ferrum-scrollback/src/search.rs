@@ -41,6 +41,54 @@ impl LiteralMatcher {
     pub fn new(needle: &str, case: CaseMode) -> Self {
         Self { needle: needle.to_owned(), folded: needle.chars().map(fold).collect(), case }
     }
+
+    /// Scalars of the needle: the comparisons one start may take.
+    pub fn len(&self) -> usize {
+        self.folded.len()
+    }
+
+    /// Whether the needle is empty: it matches nothing.
+    pub fn is_empty(&self) -> bool {
+        self.needle.is_empty()
+    }
+
+    /// Adds the matches in `text` that start in `starts` to `out`, without overlaps; returns where
+    /// the search goes on, at `starts.end` or after the last match.
+    pub fn find_starting(
+        &self,
+        text: &str,
+        starts: Range<usize>,
+        out: &mut Vec<Range<usize>>,
+    ) -> usize {
+        let mut next = starts.end;
+        if self.is_empty() {
+            return next;
+        }
+        if self.case == CaseMode::Sensitive {
+            let end = starts.end.saturating_add(self.needle.len()).saturating_sub(1);
+            let part = text.get(starts.start..text.ceil_char_boundary(end)).unwrap_or_default();
+            for (at, found) in part.match_indices(self.needle.as_str()) {
+                let start = starts.start + at;
+                if start < starts.end {
+                    out.push(start..start + found.len());
+                    next = next.max(start + found.len());
+                }
+            }
+            return next;
+        }
+        let mut resume = starts.start;
+        for (offset, _) in text.get(starts.clone()).unwrap_or_default().char_indices() {
+            let start = starts.start + offset;
+            if start < resume {
+                continue;
+            }
+            if let Some(end) = self.matches_at(text, start) {
+                out.push(start..end);
+                resume = end;
+            }
+        }
+        next.max(resume)
+    }
 }
 
 fn fold(c: char) -> char {
@@ -53,35 +101,11 @@ fn fold(c: char) -> char {
 
 impl LineMatcher for LiteralMatcher {
     fn find_matches(&self, text: &str, out: &mut Vec<Range<usize>>) {
-        if self.needle.is_empty() {
-            return;
-        }
-        match self.case {
-            CaseMode::Sensitive => {
-                out.extend(
-                    text.match_indices(self.needle.as_str())
-                        .map(|(at, found)| at..at + found.len()),
-                );
-            }
-            CaseMode::Insensitive => self.find_folded(text, out),
-        }
+        self.find_starting(text, 0..text.len(), out);
     }
 }
 
 impl LiteralMatcher {
-    fn find_folded(&self, text: &str, out: &mut Vec<Range<usize>>) {
-        let mut resume = 0;
-        for (start, _) in text.char_indices() {
-            if start < resume {
-                continue;
-            }
-            if let Some(end) = self.matches_at(text, start) {
-                out.push(start..end);
-                resume = end;
-            }
-        }
-    }
-
     /// End offset of a folded match starting at `start`, if any.
     fn matches_at(&self, text: &str, start: usize) -> Option<usize> {
         let rest = text.get(start..)?;
@@ -212,5 +236,20 @@ mod tests {
         let matcher = LiteralMatcher::new("ÉCOLE", CaseMode::Insensitive);
         assert_eq!(find(&matcher, "la école"), vec![3..9]);
         assert_eq!(find(&LiteralMatcher::new("", CaseMode::Sensitive), "x"), vec![]);
+    }
+
+    #[test]
+    fn a_search_in_parts_finds_the_same() {
+        let text = "aaa é aAaa Éaé éA";
+        for (needle, case) in [("aa", CaseMode::Sensitive), ("éa", CaseMode::Insensitive)] {
+            let matcher = LiteralMatcher::new(needle, case);
+            let (mut out, mut at) = (Vec::new(), 0);
+            while at < text.len() {
+                let end = text.ceil_char_boundary(at + 1);
+                at = matcher.find_starting(text, at..end, &mut out);
+            }
+            assert_eq!(out, find(&matcher, text), "{needle}");
+            assert_eq!(out.len(), 2, "{needle}");
+        }
     }
 }

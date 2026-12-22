@@ -6,8 +6,9 @@
 //! - **Reflow**: the session's terminal is lent (moved) to the worker and given back; the reflow
 //!   stops at a chunk boundary when a newer size cancels it (`docs/05` §5) or when its time budget
 //!   is spent, so the session's output is read before it resumes (`docs/02` §3.2).
-//! - **Search**: compiles the query and searches a history snapshot and a screen copy, while the
-//!   session runs on.
+//! - **Search** ([`searching`]): compiles the query and searches a history snapshot and a screen
+//!   copy, while the session runs on. It gives way to every other job.
+//! - **Prompts**: lists the prompt marks of a history snapshot and a screen copy (`crate::prompts`).
 //! - **Copy**: the text of a client's selection, read from a copy source taken off the terminal
 //!   (history handles and the screen rows), so a copy over a long or spilled history never holds
 //!   the I/O thread (A-04). It stops at the next row once its client is gone.
@@ -30,7 +31,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use ferrum_proto::{DaemonMessage, SearchOptions, SessionId};
+use ferrum_proto::{DaemonMessage, SessionId};
 use ferrum_pty::PtyChild;
 use ferrum_scrollback::{ChunkSealer, PendingChunk, ScrollbackError, SealedBlob};
 use ferrum_vt::{Reflowed, Size};
@@ -38,7 +39,12 @@ use ferrum_vt::{Reflowed, Size};
 use crate::clip_sweep::ClipSweep;
 use crate::encode::Term;
 use crate::projects::Write;
-use crate::search::{Found, Matcher, SearchInput, search};
+use crate::prompts::{PromptAsk, PromptJob, PromptList};
+use crate::search::Found;
+
+mod searching;
+
+pub(crate) use searching::{Asker, InvalidPattern, Query, SearchJob, Stamp};
 
 /// Jobs waiting in the channel. The worker drains it continuously; what does not fit waits in the
 /// I/O thread's backlog, whose size is bounded by the sessions and the mutation cap
@@ -46,23 +52,11 @@ use crate::search::{Found, Matcher, SearchInput, search};
 const JOB_QUEUE: usize = 64;
 /// Results waiting for the I/O thread; the worker waits when it is full.
 const RESULT_QUEUE: usize = 64;
+/// Time a reflow runs on the worker before it gives the terminal back: one frame at 60 Hz, so a
+/// session's output waits at most about a frame (`docs/02` §3.2).
+pub(crate) const REFLOW_BUDGET: Duration = Duration::from_millis(16);
 /// Stack of the worker: LZ4 and reflow keep their buffers on the heap (`docs/03` §3 rule 9).
 const STACK_BYTES: usize = 512 * 1_024;
-
-/// A query as a client sent it; the worker compiles it (`Matcher::new`), never the I/O thread.
-pub(crate) struct Query {
-    pub(crate) text: String,
-    pub(crate) options: SearchOptions,
-}
-
-/// A search for the worker.
-pub(crate) struct SearchJob {
-    pub(crate) session: SessionId,
-    pub(crate) client: u64,
-    pub(crate) input: SearchInput,
-    pub(crate) query: Query,
-    pub(crate) cancel: Arc<AtomicBool>,
-}
 
 /// The asker's end of a job's cancel flag: dropping it cancels the job, so work whose client or
 /// view is gone stops.
@@ -75,6 +69,11 @@ impl CancelOnDrop {
         Arc::clone(&self.0)
     }
 
+    /// Cancels the job without forgetting it: it still reports its end.
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
     /// Whether `flag` is this job's.
     pub(crate) fn is(&self, flag: &Arc<AtomicBool>) -> bool {
         Arc::ptr_eq(&self.0, flag)
@@ -83,7 +82,7 @@ impl CancelOnDrop {
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.cancel();
     }
 }
 
@@ -133,6 +132,7 @@ pub(crate) enum Job {
     },
     Reflow(Box<ReflowJob>),
     Search(Box<SearchJob>),
+    Prompts(Box<PromptJob>),
     Copy(Box<CopyJob>),
     Walk(Box<WalkJob>),
     /// Remove the pasted images that are a day old.
@@ -163,12 +163,21 @@ pub(crate) enum Done {
         term: Option<Box<Term>>,
         reflowed: Reflowed,
     },
-    /// A search result; `None` when the search panicked.
+    /// A search result; `Err` when the expression is invalid or needs too much memory, and
+    /// nothing found when the search panicked.
     Searched {
         session: SessionId,
-        client: u64,
-        found: Option<Found>,
+        asker: Asker,
+        found: Result<Found, InvalidPattern>,
         cancel: Arc<AtomicBool>,
+    },
+    /// The prompts of a session; none when the listing panicked or was cancelled.
+    Prompts {
+        client: u64,
+        session: SessionId,
+        ask: PromptAsk,
+        stamp: Stamp,
+        list: PromptList,
     },
     /// A copy's text; `None` when the copy panicked or was cancelled.
     Copied {
@@ -230,14 +239,37 @@ impl Worker {
     }
 }
 
+/// What the worker works with.
+struct Desk<'a> {
+    inbox: &'a Receiver<Job>,
+    outbox: &'a SyncSender<Done>,
+    wake: &'a dyn Fn(),
+    sealer: ChunkSealer,
+    waiting: searching::Waiting,
+    /// The I/O thread stopped.
+    is_closed: bool,
+}
+
 fn run(inbox: &Receiver<Job>, outbox: &SyncSender<Done>, wake: &dyn Fn()) {
-    let mut sealer = ChunkSealer::new();
-    for job in inbox {
-        if let Some(done) = perform(job, &mut sealer) {
-            if outbox.send(done).is_err() {
-                return; // the I/O thread stopped
-            }
-            wake();
+    let (sealer, waiting) = (ChunkSealer::new(), searching::Waiting::default());
+    let mut desk = Desk { inbox, outbox, wake, sealer, waiting, is_closed: false };
+    while let Some(job) = desk.waiting.pop().map(Job::Search).or_else(|| inbox.recv().ok()) {
+        desk.perform(job);
+    }
+}
+
+impl Desk<'_> {
+    /// Does `job` and hands its result to the I/O thread.
+    fn perform(&mut self, job: Job) {
+        let done = match job {
+            Job::Search(job) => Some(self.search(*job)),
+            other => perform(other, &mut self.sealer),
+        };
+        let Some(done) = done else { return };
+        if self.outbox.send(done).is_err() {
+            self.is_closed = true;
+        } else {
+            (self.wake)();
         }
     }
 }
@@ -246,7 +278,7 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
     match job {
         Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: sealer.seal(chunk) }),
         Job::Reflow(job) => Some(reflow(*job)),
-        Job::Search(job) => Some(search_history(*job)),
+        Job::Prompts(job) => Some(crate::prompts::list(*job)),
         Job::Copy(job) => Some(copy(*job)),
         Job::Walk(job) => Some(walk(*job)),
         Job::Sweep(sweep, now) => Some(run_sweep(&*sweep, now)),
@@ -264,22 +296,8 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
             remove(&path);
             None
         }
+        Job::Search(_) => None, // `Desk::search`
     }
-}
-
-fn search_history(job: SearchJob) -> Done {
-    let SearchJob { session, client, input, query, cancel } = job;
-    let _span = tracing::debug_span!("search", session = session.0).entered();
-    // An invalid or too large expression matches nothing.
-    let found = catch_unwind(AssertUnwindSafe(|| {
-        Matcher::new(&query.text, query.options)
-            .map(|matcher| search(&input, &matcher, &cancel))
-            .unwrap_or_default()
-    }));
-    if found.is_err() {
-        tracing::error!(session = session.0, "a search panicked");
-    }
-    Done::Searched { session, client, found: found.ok(), cancel }
 }
 
 fn copy(job: CopyJob) -> Done {

@@ -25,6 +25,7 @@ use ferrum_proto::{
 };
 
 use crate::server::copy::Copies;
+use crate::server::listing::Listings;
 use crate::view::View;
 pub(crate) use outputs::{Outputs, Whole, refused_copy};
 
@@ -101,6 +102,8 @@ pub(crate) struct Client {
     pub(crate) skipped_frames: bool,
     /// The copies this client asked for and has no answer to yet.
     pub(crate) copies: Copies,
+    /// The same for its listings of prompts.
+    pub(crate) listings: Listings,
     mutations: Bucket,
     inbox: Vec<u8>,
     encode: Vec<u8>,
@@ -121,6 +124,7 @@ impl Client {
             peer: Peer::default(),
             skipped_frames: false,
             copies: Copies::default(),
+            listings: Listings::default(),
             mutations: Bucket { tokens: MUTATION_BURST, since: now },
             inbox: Vec::new(),
             encode: Vec::new(),

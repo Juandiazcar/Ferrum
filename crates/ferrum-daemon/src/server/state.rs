@@ -11,7 +11,8 @@
 use ferrum_project::Project;
 use ferrum_proto::{
     CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
-    ProjectInfo, ProtocolVersion, Rgb, SessionEvent, SessionId, SessionInfo, SessionStatus, Text,
+    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SessionEvent, SessionId, SessionInfo,
+    SessionStatus, Text,
 };
 
 use super::Daemon;
@@ -215,6 +216,11 @@ fn downgrade(message: &DaemonMessage, version: ProtocolVersion) -> Option<Daemon
         | DaemonMessage::Clipboard { .. }
         | DaemonMessage::ScreenTop { .. }
             if version.minor < CLIPBOARD_MINOR =>
+        {
+            None
+        }
+        DaemonMessage::Matches { .. } | DaemonMessage::Prompts { .. }
+            if version.minor < SEARCH_MINOR =>
         {
             None
         }

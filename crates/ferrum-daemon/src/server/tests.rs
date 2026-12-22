@@ -21,6 +21,7 @@ use crate::echo_pty::EchoBackend;
 use crate::test_wire::Wire;
 
 mod clips;
+mod finding;
 mod osc52;
 mod selecting;
 mod wrapping;

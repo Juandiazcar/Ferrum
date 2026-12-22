@@ -38,6 +38,7 @@ pub mod layout;
 pub mod logging;
 mod os_source;
 mod projects;
+pub mod prompts;
 pub mod search;
 mod selection;
 mod server;

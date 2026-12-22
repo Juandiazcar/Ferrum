@@ -22,6 +22,7 @@ use ferrum_pty::{ExitStatus, PtyChild, PtyReader, PtyResize, PtySession};
 use ferrum_vt::Size;
 
 use crate::encode::Term;
+use crate::worker::{CancelOnDrop, Query};
 use sink::PerClipboard;
 use writer::Input;
 
@@ -169,10 +170,10 @@ pub(crate) struct Session {
     pub(crate) last_frame: Option<Instant>,
     /// Since when synchronized output (mode 2026) holds the damage back.
     pub(crate) sync_since: Option<Instant>,
-    /// A search waiting for the terminal (lent to a reflow): the client that asked, the matcher.
-    pub(crate) pending_search: Option<(u64, crate::worker::Query)>,
-    /// Cancels the search running on the worker when a newer one is asked for.
-    pub(crate) search_cancel: Arc<AtomicBool>,
+    /// A search waiting for the terminal (lent to a reflow): the client that asked, the query.
+    pub(crate) pending_search: Option<(u64, Query)>,
+    /// The search running on the worker and the client that asked: dropping it stops the search.
+    pub(crate) searching: Option<(u64, CancelOnDrop)>,
     /// Chunks sealed while the terminal was lent, installed when it comes back.
     pub(crate) sealed_waiting: Vec<ferrum_scrollback::SealedBlob>,
     /// The program's OSC 52 reads waiting for the user's answer (`ClipboardReply`), one per
@@ -240,7 +241,7 @@ impl Session {
             sync_since: None,
             frame_due: None,
             last_frame: None,
-            search_cancel: Arc::new(AtomicBool::new(false)),
+            searching: None,
             sealed_waiting: Vec::new(),
             pending_reads: PerClipboard::default(),
             pending_answers: PerClipboard::default(),

@@ -10,12 +10,13 @@ use std::time::Duration;
 
 use ferrum_platform::clipboard::{Board, Content, Images};
 use ferrum_platform::ipc::{Readout, Until, Waker, Watch, wait};
+use ferrum_project::transfer::TransferJob;
 use ferrum_proto::{DaemonMessage, encode_frame};
 
 use super::wire::Greeting;
 use super::{Connector, Events, Ipc, MeterSetting, Picker, Wire};
 use crate::app::UserEvent;
-use crate::pick::Picked;
+use crate::pick::{Picked, Task};
 
 /// How long a test waits for something that must happen: a failure deadline, never a pause.
 pub(crate) const DEADLINE: Duration = Duration::from_secs(30);
@@ -128,19 +129,21 @@ impl Connector for FakeConnector {
 /// running when there is none (then a second start is refused, and an abort fails it).
 #[derive(Default)]
 pub(crate) struct FakePicker {
-    pub(crate) started: Arc<Mutex<Vec<u64>>>,
-    pub(crate) answer: Option<Picked>,
+    pub(crate) started: Arc<Mutex<Vec<(u64, Task)>>>,
+    pub(crate) answer: Arc<Mutex<Option<Picked>>>,
     pub(crate) running: Option<u64>,
+    pub(crate) is_import: bool,
 }
 
 impl Picker for FakePicker {
-    fn start(&mut self, token: u64) -> Option<(u64, Picked)> {
+    fn start(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)> {
         if self.running.is_some() {
-            return Some((token, Picked::Failed));
+            return vec![(token, Picked::Failed)];
         }
-        self.started.lock().unwrap().push(token);
+        self.started.lock().unwrap().push((token, task.clone()));
         self.running = Some(token);
-        None
+        self.is_import = matches!(task, Task::Transfer(TransferJob::Import { .. }));
+        Vec::new()
     }
 
     fn watch(&self) -> Option<Watch<'_>> {
@@ -148,8 +151,12 @@ impl Picker for FakePicker {
     }
 
     fn collect(&mut self) -> Option<(u64, Picked)> {
-        let answer = self.answer.clone()?;
+        let answer = self.answer.lock().unwrap().clone()?;
         self.running.take().map(|token| (token, answer))
+    }
+
+    fn is_importing(&self) -> bool {
+        self.running.is_some() && self.is_import
     }
 
     fn abort(&mut self) -> Option<(u64, Picked)> {

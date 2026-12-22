@@ -31,6 +31,7 @@ mod projects;
 mod scripted;
 mod search;
 mod startup;
+mod transfer;
 
 use crate::Options;
 use crate::ipc::{DaemonConnector, HelperPicker, Ipc, Link, MeterSetting};
@@ -75,7 +76,7 @@ pub(crate) enum UserEvent {
     Inspected(Vec<(PathBuf, ferrum_ui::edit::DirInfo)>),
     /// The branches of directories (the sidebar's session chips).
     Branches(Vec<(PathBuf, Option<String>)>),
-    /// A folder picker answered (ADR 0025).
+    /// A helper process answered: a picker (ADR 0025), an export or an import.
     Picked {
         /// The token of the request.
         token: u64,
@@ -102,6 +103,8 @@ pub(crate) enum UserEvent {
 pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     let dirs = Dirs::resolve().context("the per-user directories are unknown")?;
     crate::logging::init(&dirs.state);
+    // Kept until the end: another window must not take this one's staged files for leftovers.
+    let _present: Option<crate::transfer::Presence> = crate::transfer::recover(&dirs);
     let startup = Startup::load(&dirs, options);
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("no event loop")?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -150,6 +153,8 @@ struct App {
     extras: Extras,
     /// What the window waits for from the daemon (`projects.rs`).
     pending: projects::Pending,
+    /// The export or import under way (`transfer.rs`).
+    transfer: transfer::Transfer,
     /// Whether stored layouts show in this launch (`panes.rs`).
     restore: panes::Restore,
     has_system_fonts: bool,
@@ -204,6 +209,7 @@ impl App {
             focused: None,
             extras: Extras::default(),
             pending: projects::Pending::default(),
+            transfer: transfer::Transfer::default(),
             restore,
             has_system_fonts: false,
             actions: Vec::new(),

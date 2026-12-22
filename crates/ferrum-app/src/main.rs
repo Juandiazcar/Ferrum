@@ -9,8 +9,9 @@
 //! writing the frames, `.git/HEAD`, the system font scan, a test script's files; the live memory
 //! when it is awake anyway.
 //!
-//! Options: `--native-titlebar` (`docs/09` §1.1: the platform's titlebar); `--pick-folder
-//! <token>` runs the folder-picker helper instead of the UI (ADR 0025, the UI starts it). The
+//! Options: `--native-titlebar` (`docs/09` §1.1: the platform's titlebar); `--pick-folder`,
+//! `--pick-archive` and `--transfer`, each with a token that names the request, run a helper
+//! instead of the UI (ADR 0025; the UI starts them, `ipc::HelperPicker`). The
 //! `FERRUM_*_DIR` variables move the per-user directories (`docs/11` §1).
 
 #![forbid(unsafe_code)]
@@ -23,6 +24,7 @@ mod paint;
 mod pick;
 mod script;
 mod state;
+mod transfer;
 mod window;
 
 use std::process::ExitCode;
@@ -43,20 +45,39 @@ static GLOBAL: dhat::Alloc = dhat::Alloc;
 pub(crate) struct Options {
     /// `--native-titlebar`.
     pub(crate) native_titlebar: bool,
-    /// `--pick-folder <token>`: run as the folder-picker helper.
-    pub(crate) pick_folder: Option<u64>,
+    /// Run as a helper of the UI instead.
+    pub(crate) helper: Option<Helper>,
+}
+
+/// A helper process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Helper {
+    /// `--pick-folder <token>`, `--pick-archive <token>`.
+    Pick(pick::Dialog),
+    /// `--transfer <token>`.
+    Transfer,
+}
+
+/// The helper that the option `--<name>` runs.
+fn helper(name: &str) -> Option<Helper> {
+    match format!("--{name}").as_str() {
+        ipc::PICK_FOLDER_OPTION => Some(Helper::Pick(pick::Dialog::Folders)),
+        ipc::PICK_ARCHIVE_OPTION => Some(Helper::Pick(pick::Dialog::Archive)),
+        ipc::TRANSFER_OPTION => Some(Helper::Transfer),
+        _ => None,
+    }
 }
 
 fn parse_options() -> anyhow::Result<Options> {
     use lexopt::ValueExt as _;
     let mut options = Options::default();
     let mut parser = lexopt::Parser::from_env();
-    let pick = ipc::PICK_FOLDER_OPTION.trim_start_matches('-');
     while let Some(arg) = parser.next()? {
         match arg {
             lexopt::Arg::Long("native-titlebar") => options.native_titlebar = true,
-            lexopt::Arg::Long(name) if name == pick => {
-                options.pick_folder = Some(parser.value()?.parse()?);
+            lexopt::Arg::Long(name) if helper(name).is_some() => {
+                options.helper = helper(name);
+                let _token: u64 = parser.value()?.parse()?;
             }
             other => return Err(other.unexpected().into()),
         }
@@ -65,8 +86,9 @@ fn parse_options() -> anyhow::Result<Options> {
 }
 
 fn main() -> ExitCode {
-    let result = parse_options().and_then(|options| match options.pick_folder {
-        Some(token) => pick::run(token),
+    let result = parse_options().and_then(|options| match options.helper {
+        Some(Helper::Pick(dialog)) => pick::run(dialog),
+        Some(Helper::Transfer) => transfer::run(),
         None => app::run(options),
     });
     match result {

@@ -36,4 +36,6 @@ mimalloc = { workspace = true }
 
 [dev-dependencies]
 dhat = { workspace = true }
+ferrum-pty = { workspace = true }
+ferrum-scrollback = { workspace = true }
 ferrum-testkit = { workspace = true }

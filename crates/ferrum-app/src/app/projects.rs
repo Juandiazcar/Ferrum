@@ -49,7 +49,7 @@ pub(crate) struct Pending {
     last_request: u64,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
     pick: Option<(u64, PickPurpose)>,
-    /// The last picker token: unique in this process.
+    /// The last helper token: unique in this process.
     last_token: u64,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
     opened_at_startup: bool,
@@ -70,6 +70,12 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    /// A token no other helper process of this window has.
+    pub(super) fn next_token(&mut self) -> u64 {
+        self.last_token = self.last_token.wrapping_add(1);
+        self.last_token
+    }
+
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
     /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation and
     /// auto-scroll keep their next step.

@@ -17,7 +17,7 @@ use ferrum_ui::{Action, strings};
 
 use super::Awaiting;
 use crate::app::App;
-use crate::pick::Picked;
+use crate::pick::{Picked, Task};
 
 /// The protocol form of a color.
 pub(super) fn rgb(color: ferrum_render::Rgb) -> Rgb {
@@ -85,6 +85,7 @@ impl App {
             Action::CreateProject(draft) => self.create_project(&draft),
             Action::QuickTerminal => self.quick_terminal(),
             Action::PickFolders(purpose) => self.pick(purpose),
+            Action::Transfer(request) => self.transfer(request),
             Action::InspectPaths(paths) => self.ipc.inspect(paths),
             Action::StartTimer(delay) => self.pending.tooltip_at = Some(Instant::now() + delay),
             other => return Some(other),
@@ -171,33 +172,36 @@ impl App {
         self.send(&ClientMessage::CreateProject { name, roots });
     }
 
-    /// Starts the folder-picker helper for `purpose` (ADR 0025); while one runs, the dialog is
+    /// Starts the picker helper for `purpose` (ADR 0025); while one runs, the dialog is
     /// told to use its path field.
     fn pick(&mut self, purpose: PickPurpose) {
         if self.pending.pick.is_some() {
             return self.picker_failed(purpose);
         }
-        self.pending.last_token = self.pending.last_token.wrapping_add(1);
-        let token = self.pending.last_token;
+        let token = self.pending.next_token();
         self.pending.pick = Some((token, purpose));
-        self.ipc.pick_folders(token);
+        let is_archive = matches!(purpose, PickPurpose::ImportArchive(_));
+        self.ipc.start_helper(token, if is_archive { Task::Archive } else { Task::Folders });
     }
 
     /// The helper answered (or could not).
     pub(in crate::app) fn picked(&mut self, token: u64, picked: Picked) {
+        if self.transfer_answered(token, &picked) {
+            return;
+        }
         let Some((known, purpose)) = self.pending.pick else { return };
         if known != token {
             return;
         }
         self.pending.pick = None;
         match picked {
-            Picked::Folders(paths) => {
+            Picked::Paths(paths) => {
                 if let Some(window) = &mut self.window {
                     window.view.folders_picked(purpose, &paths, &mut self.actions);
                     window.window.request_redraw();
                 }
             }
-            Picked::Failed => self.picker_failed(purpose),
+            Picked::Failed | Picked::Transferred(_) => self.picker_failed(purpose),
         }
     }
 

@@ -27,6 +27,8 @@ use crate::state::Naming;
 use ferrum_ui::Action;
 use ferrum_ui::edit::{DraftArrangement, ProjectDraft, ProjectEdit};
 
+mod transfer;
+
 const MARK: SessionId = SessionId(u64::MAX);
 
 /// An app connected to a fake daemon that welcomed it with protocol 1.`minor`; the folder
@@ -38,7 +40,7 @@ struct Harness {
     seen: usize,
     /// Marker frames sent so far.
     marks: u64,
-    started: Arc<Mutex<Vec<u64>>>,
+    started: Arc<Mutex<Vec<(u64, crate::pick::Task)>>>,
     /// The clipboard the IPC thread reads and writes.
     clipboard: crate::ipc::fakes::FakeClipboard,
 }
@@ -229,7 +231,7 @@ fn one_folder_picker_at_a_time_with_unique_tokens() {
         "kept until its helper is ended"
     );
     let started = h.started.lock().unwrap().clone();
-    assert!(started.windows(2).all(|w| w[0] < w[1]), "tokens grow: {started:?}");
+    assert!(started.windows(2).all(|w| w[0].0 < w[1].0), "tokens grow: {started:?}");
 }
 
 /// The menu of a 1.2 daemon's project, chosen item by item from the keyboard: the actions it

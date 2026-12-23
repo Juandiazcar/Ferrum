@@ -39,6 +39,7 @@ mod graphemes;
 mod grid;
 mod history_extras;
 mod image;
+mod images;
 mod input;
 mod keyboard;
 mod limits;
@@ -85,8 +86,8 @@ pub use extras::{ExtraId, Extras, LinkId};
 pub use graphemes::GraphemeTable;
 pub use grid::Grid;
 pub use image::{
-    Album, ImageBytes, ImageError, ImageJob, ImageRoom, ImageSource, PIXEL_BYTES, Packing, Picture,
-    RawFormat, SixelShape,
+    Album, Hold, ImageBytes, ImageError, ImageJob, ImageRoom, ImageSource, PIXEL_BYTES, Packing,
+    Picture, Placement, RawFormat, SixelShape,
 };
 pub use keyboard::{KeyboardFlags, KeyboardStack};
 pub use limits::*;

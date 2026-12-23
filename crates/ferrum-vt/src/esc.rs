@@ -86,6 +86,7 @@ impl<S: EventSink> Core<S> {
         self.clear_scrollback();
         let size = self.primary.grid.size();
         self.alt = None;
+        self.drop_images();
         self.extras.clear();
         self.alt_keyboard = crate::keyboard::KeyboardStack::default();
         self.alt_saved = None;

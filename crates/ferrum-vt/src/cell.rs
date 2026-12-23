@@ -26,6 +26,8 @@ bitflags! {
         const STRIKE = 1 << 9;
         /// Overline (SGR 53).
         const OVERLINE = 1 << 10;
+        /// An image that hangs on cells shows here ([`Hold::Cells`](crate::Hold)).
+        const IMAGE = 1 << 11;
     }
 }
 
@@ -248,6 +250,11 @@ impl Cell {
     /// Attribute bits as the scrollback `Style` stores them (underline style included).
     pub const fn attr_word(&self) -> u16 {
         field16(self.lo, ATTRS_SHIFT)
+    }
+
+    /// Marks the cell as covered by an image.
+    pub(crate) fn mark_image(&mut self) {
+        self.lo |= u64::from(Attrs::IMAGE.bits()) << ATTRS_SHIFT;
     }
 
     /// Text attributes without the underline style.

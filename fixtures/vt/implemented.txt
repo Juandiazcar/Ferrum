@@ -59,6 +59,8 @@ edit/su
 erase/ech
 erase/ed
 erase/el
+images/sixel
+images/sixel_display
 keyboard/kitty_screens
 keyboard/kitty_set
 keyboard/kitty_stack

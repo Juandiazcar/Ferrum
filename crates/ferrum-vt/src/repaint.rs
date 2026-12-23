@@ -129,6 +129,12 @@ impl<S: EventSink> Core<S> {
         true
     }
 
+    /// Rows that left the top of the primary screen and are not in the history yet.
+    pub(crate) fn held_rows(&self) -> u64 {
+        let held = self.repaint.as_deref().map_or(0, |repaint| repaint.held);
+        u64::try_from(held).unwrap_or(u64::MAX)
+    }
+
     fn encode_kept(&self, y: usize, kept: &mut KeptRow) {
         let grid = &self.primary.grid;
         let Some(row) = grid.row(y) else { return };
@@ -165,8 +171,10 @@ impl<S: EventSink> Core<S> {
 
     /// Ends the repaint in progress and reconciles it with the history.
     fn end_repaint(&mut self) {
+        let before = self.scrollback.pushed_lines();
         if let Some(repaint) = self.repaint.take() {
             self.finish_repaint(&repaint);
+            self.move_alt_images(before);
         }
     }
 
@@ -178,9 +186,11 @@ impl<S: EventSink> Core<S> {
 
     /// Sends the held rows to the history as a plain resize would have, and stops waiting.
     pub(crate) fn settle_repaint(&mut self) {
+        let before = self.scrollback.pushed_lines();
         if let Some(repaint) = self.repaint.take() {
             let above = repaint.rows_above(None);
             self.store_kept(&repaint.rows, above);
+            self.move_alt_images(before);
         }
     }
 
@@ -194,6 +204,8 @@ impl<S: EventSink> Core<S> {
         (!text.is_empty()).then(|| text.to_owned())
     }
 
+    /// Sends the first `count` of `rows` to the history. The images on them, and on the rows of the
+    /// screen after them, have these numbers already ([`Core::first_line`]).
     fn store_kept(&mut self, rows: &[KeptRow], count: usize) {
         for kept in rows.iter().take(count) {
             let line = LineRef { flags: kept.flags, text: kept.line.text(), runs: &kept.line.runs };

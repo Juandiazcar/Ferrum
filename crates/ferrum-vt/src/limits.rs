@@ -88,11 +88,17 @@ pub const MAX_PLACEMENTS: usize = 1_024;
 /// Bytes all images take by default ([`crate::ImageRoom`]): half of the 3 MiB of the image cache
 /// (`docs/03` §2), the other half being the UI's.
 pub const DEFAULT_IMAGE_BYTES: usize = 3 * 512 * 1_024;
+/// Most areas without an image that a transparent one leaves uncovered in the images below it.
+/// Where the cells under it are more fragmented, erased parts of those images show again.
+pub const MAX_HOLES: usize = 256;
 /// Largest side of an image in pixels, as in kitty (`docs/10` §3 item 8: dimension caps).
 pub const MAX_IMAGE_SIDE: u32 = 10_000;
 /// Most pixels of an image: 64 megapixels (`docs/10` §3 item 8). They are decoded row by row and
 /// scaled down, never held.
 pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+/// Work that commands for images may ask of one step of the parser, a unit being about that of a
+/// line feed: half a millisecond.
+pub const MAX_IMAGE_WORK: usize = 16 * 1_024;
 /// Most bytes the PNG decoder may allocate for the chunks of a file: a row of the widest image and
 /// its palette.
 pub const MAX_PNG_CHUNK_BYTES: usize = 64 * 1_024;

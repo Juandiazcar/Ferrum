@@ -28,6 +28,11 @@ impl<T> Records<T> {
         Ok(Self { list: Vec::with_capacity(count), held })
     }
 
+    /// The room it takes from.
+    pub(crate) fn room(&self) -> &ImageRoom {
+        self.held.room()
+    }
+
     /// Makes space for one more item, so that the next [`insert`](Self::insert) cannot fail.
     pub(crate) fn make_room(&mut self) -> Result<(), NoRoom> {
         if self.list.len() < self.list.capacity() {
@@ -52,6 +57,17 @@ impl<T> Records<T> {
         self.make_room()?;
         self.list.insert(at.min(self.list.len()), item);
         Ok(())
+    }
+
+    /// Keeps the items `keep` accepts. A list that is mostly empty then gives space back, but for
+    /// one more item.
+    pub(crate) fn retain_mut(&mut self, keep: impl FnMut(&mut T) -> bool) {
+        self.list.retain_mut(keep);
+        let few = LEAST.max(2 * self.list.len());
+        if 2 * few <= self.list.capacity() {
+            // Without room for the copy it stays as large as it is, which is counted.
+            let _larger = self.move_to(few);
+        }
     }
 }
 
@@ -83,6 +99,9 @@ mod tests {
             list.push(item).unwrap();
             assert_eq!(room.used(), counted(&list));
         }
+        list.retain_mut(|item| *item % 100 == 0);
+        assert_eq!((list.len(), room.used()), (10, counted(&list)));
+        assert!(room.used() < 400, "{}", room.used());
         drop(list);
         assert_eq!(room.used(), 0);
     }

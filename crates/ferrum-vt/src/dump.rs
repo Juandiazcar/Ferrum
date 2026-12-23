@@ -15,6 +15,7 @@ use crate::cursor::Pen;
 use crate::events::EventSink;
 use crate::extras::Extras;
 use crate::grid::Grid;
+use crate::image::Placement;
 use crate::limits::MAX_UTF8_BYTES;
 use crate::screen::Region;
 use crate::terminal::Terminal;
@@ -61,6 +62,7 @@ fn style_text(cell: &Cell, extras: &Extras) -> String {
         (Attrs::HIDDEN, "hidden"),
         (Attrs::STRIKE, "strike"),
         (Attrs::OVERLINE, "overline"),
+        (Attrs::IMAGE, "image"),
     ] {
         if cell.attrs().contains(attr) {
             parts.push(name.to_owned());
@@ -191,7 +193,23 @@ impl<S: EventSink> Terminal<S> {
                 let _ = writeln!(out, "{line}");
             }
         }
+        out.push_str(&self.image_dump());
         out.push_str(&self.history_dump());
+        out
+    }
+
+    fn image_dump(&self) -> String {
+        let mut out = String::new();
+        for image in self.image_placements() {
+            let Placement { line, col, cols, rows, skip, size, offset, source, z, .. } = image;
+            let hold = format!("{:?}", image.hold).to_lowercase();
+            let _ = writeln!(
+                out,
+                "image {} line {line} col {col} {cols}x{rows} skip {skip:?} px {}x{} at \
+                 {offset:?} of {source:?} z {z} on {hold}",
+                image.image, size.0, size.1
+            );
+        }
         out
     }
 

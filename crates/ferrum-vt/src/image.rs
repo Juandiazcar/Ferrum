@@ -8,20 +8,27 @@
 
 mod bytes;
 mod job;
+mod placement;
 mod png;
 mod raw;
 mod records;
 mod room;
 mod scale;
 mod sixel;
+mod store;
 
 pub use bytes::ImageBytes;
 pub use job::{ImageJob, ImageSource, Packing};
+pub use placement::{Hold, Placement};
 pub use raw::RawFormat;
 pub use room::{Album, ImageRoom};
 pub use sixel::SixelShape;
 
+pub(crate) use bytes::NoRoom;
+pub(crate) use placement::{Area, DEFAULT_CELL, Scrolled};
+pub(crate) use records::Records;
 pub(crate) use room::Reserved;
+pub(crate) use store::{Image, Images, Page, Pending, Request};
 
 /// Bytes of one pixel of a [`Picture`].
 pub const PIXEL_BYTES: usize = 4;
@@ -79,6 +86,15 @@ pub enum ImageError {
     /// Its owner gave up on it (too slow, or the session ended).
     #[error("the image was abandoned")]
     Abandoned,
+}
+
+/// What is under the parts of an image that nothing was drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Ground {
+    /// The background color: the image replaces the text in its cells.
+    Background,
+    /// The text that was there.
+    Text,
 }
 
 /// `(width, height)` if an image may have that size.

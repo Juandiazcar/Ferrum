@@ -41,6 +41,7 @@ mod number {
     pub(super) const ALT_SCREEN_SAVE_CURSOR: u16 = 1049;
     pub(super) const BRACKETED_PASTE: u16 = 2004;
     pub(super) const SYNC_UPDATE: u16 = 2026;
+    pub(super) const SIXEL_DISPLAY: u16 = 80;
 }
 
 /// The flag behind an ANSI mode number.
@@ -75,6 +76,7 @@ fn private_flag(code: u16) -> Option<Mode> {
         number::ALTERNATE_SCROLL => Mode::ALTERNATE_SCROLL,
         number::BRACKETED_PASTE => Mode::BRACKETED_PASTE,
         number::SYNC_UPDATE => Mode::SYNC_UPDATE,
+        number::SIXEL_DISPLAY => Mode::SIXEL_DISPLAY,
         _ => return None,
     })
 }
@@ -171,6 +173,7 @@ impl<S: EventSink> Core<S> {
                 self.alt_saved = alt.saved;
                 self.alt_keyboard = alt.keyboard;
             }
+            self.leave_alt_images();
             self.modes.remove(Mode::ALT_SCREEN);
             self.primary.grid.damage_mut().mark_all();
             if cursor == CursorHandling::SaveAndRestore {

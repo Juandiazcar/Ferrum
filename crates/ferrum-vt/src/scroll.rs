@@ -7,6 +7,7 @@ use crate::codec::encode_row_prefix;
 use crate::core::Core;
 use crate::events::{Event, EventSink};
 use crate::extras::Extras;
+use crate::images::Rows;
 
 impl<S: EventSink> Core<S> {
     /// Encodes row `y` of the primary grid into the scrollback.
@@ -61,15 +62,20 @@ impl<S: EventSink> Core<S> {
         let alt = self.alt_active();
         let region = self.screen().region;
         let count = n.min(region.height());
+        let mut before = self.first_line();
         if !alt && region.top() == 0 {
             for y in 0..count {
                 if !self.repaint_takes_row(y) {
                     self.push_history_row(y);
                 }
             }
+            // These rows are in the history, or will be: what a repaint takes is not new there
+            // (`repaint.rs`).
+            before = self.first_line().saturating_sub(u64::try_from(count).unwrap_or(0));
         }
         let blank = self.screen().cursor.pen.blank();
         self.screen_mut().grid.scroll_up(region.top(), region.bottom(), count, blank);
+        self.images_scrolled((region.top(), region.bottom()), Rows::Up(count), before);
     }
 
     /// Scrolls the scroll region down by `n` rows.
@@ -77,6 +83,8 @@ impl<S: EventSink> Core<S> {
         let region = self.screen().region;
         let blank = self.screen().cursor.pen.blank();
         self.screen_mut().grid.scroll_down(region.top(), region.bottom(), n, blank);
+        let before = self.first_line();
+        self.images_scrolled((region.top(), region.bottom()), Rows::Down(n), before);
     }
 
     /// IL: inserts `n` blank rows at the cursor, inside the scroll region only.
@@ -87,9 +95,12 @@ impl<S: EventSink> Core<S> {
             return;
         }
         let blank = screen.cursor.pen.blank();
-        screen.grid.scroll_down(screen.cursor.y, region.bottom(), n, blank);
+        let y = screen.cursor.y;
+        screen.grid.scroll_down(y, region.bottom(), n, blank);
         screen.cursor.x = 0;
         screen.cursor.wrap_pending = false;
+        let before = self.first_line();
+        self.images_scrolled((y, region.bottom()), Rows::Down(n), before);
     }
 
     /// DL: deletes `n` rows at the cursor, inside the scroll region only.
@@ -100,8 +111,11 @@ impl<S: EventSink> Core<S> {
             return;
         }
         let blank = screen.cursor.pen.blank();
-        screen.grid.scroll_up(screen.cursor.y, region.bottom(), n, blank);
+        let y = screen.cursor.y;
+        screen.grid.scroll_up(y, region.bottom(), n, blank);
         screen.cursor.x = 0;
         screen.cursor.wrap_pending = false;
+        let before = self.first_line();
+        self.images_scrolled((y, region.bottom()), Rows::Up(n), before);
     }
 }

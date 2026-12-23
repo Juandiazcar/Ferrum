@@ -25,6 +25,7 @@ use crate::client::ProjectChange;
 use crate::handshake::Refusal;
 use crate::image::ImagePlacement;
 use crate::list::List;
+use crate::recipe::StoredRecipe;
 use crate::redact::{Bytes, Text};
 use crate::search::{FindOutcome, SearchMatch, StableMatch};
 use crate::transfer::TransferResult;
@@ -236,6 +237,14 @@ pub enum DaemonMessage {
         offset: u32,
         /// At most [`MAX_IMAGE_PIECE_BYTES`](crate::MAX_IMAGE_PIECE_BYTES).
         bytes: Bytes,
+    },
+    /// The startup recipe stored for a project, answering `GetRecipe` and `SetRecipe` (protocol
+    /// 1.7). Sent to that client only, one for each request.
+    Recipe {
+        /// The project.
+        project_id: ProjectId,
+        /// Its recipe; none when it has none, or is gone.
+        recipe: Option<StoredRecipe>,
     },
 }
 

@@ -22,6 +22,7 @@ pub(crate) mod listing;
 mod mutations;
 mod opening;
 mod output;
+mod recipe;
 mod requests;
 mod select;
 mod settings;

@@ -26,6 +26,7 @@ mod handshake;
 mod image;
 mod links;
 mod list;
+mod recipe;
 mod redact;
 mod row;
 mod row_decode;
@@ -53,6 +54,7 @@ pub use handshake::{ClientKind, Hello, NONCE_LEN, Nonce, Refusal, RefusalReason,
 pub use image::{ImageHold, ImagePlacement, MAX_IMAGE_PIECE_BYTES};
 pub use links::LinkTable;
 pub use list::{List, MAX_LIST_ITEMS};
+pub use recipe::{StoredRecipe, StoredStart};
 pub use redact::{Bytes, Text};
 pub use row::{CellRef, CellWidth, encode_row};
 pub use row_decode::{CellView, RowCells, decode_row};

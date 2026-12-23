@@ -45,6 +45,7 @@ impl Daemon {
                 }
             }
             ClientMessage::ReloadSettings => self.reload_settings(client),
+            ClientMessage::GetRecipe { project_id } => self.recipe_reply(client, project_id),
             ClientMessage::StageProjects { .. } | ClientMessage::ImportProjects { .. } => {
                 self.handle_transfer(client, &message);
             }
@@ -87,6 +88,8 @@ impl Daemon {
             // So is a dropped layout: the window goes back to the stored one.
             if let ClientMessage::SaveLayout { project_id, .. } = message {
                 self.layout_reply(client, project_id);
+            } else if let ClientMessage::SetRecipe { project_id, .. } = message {
+                self.recipe_reply(client, project_id);
             }
             return;
         }

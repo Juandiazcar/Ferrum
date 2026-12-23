@@ -4,13 +4,14 @@
 #![allow(clippy::unwrap_used, reason = "test code: a failed expectation is a failed test")]
 
 use ferrum_proto::{
-    Attrs, Axis, Bytes, CellRef, CellWidth, ClientKind, ClientMessage, Color, Cursor, CursorShape,
-    DaemonMessage, Damage, FindOutcome, Hello, ImageHold, ImagePlacement, Layout, LayoutNode, List,
-    Modes, NONCE_LEN, Nonce, PerMille, Percent, Point, ProgressState, ProjectChange, ProjectEvent,
-    ProjectId, ProjectInfo, ProtocolVersion, Refusal, RefusalReason, Rgb, RowBlock, RowRegion,
-    ScreenSelectAction, SearchOptions, SelectAction, SelectionKind, SessionEvent, SessionId,
-    SessionInfo, SessionKind, SessionStatus, Snapshot, StableMatch, StablePoint, Style,
-    TerminalModes, Text, Uuid, Viewport, decode_message, encode_frame, split_frame,
+    Arrangement, Attrs, Axis, Bytes, CellRef, CellWidth, ClientKind, ClientMessage, Color, Cursor,
+    CursorShape, DaemonMessage, Damage, FindOutcome, Hello, ImageHold, ImagePlacement, Layout,
+    LayoutNode, List, Modes, NONCE_LEN, Nonce, PerMille, Percent, Point, ProgressState,
+    ProjectChange, ProjectEvent, ProjectId, ProjectInfo, ProtocolVersion, Refusal, RefusalReason,
+    Rgb, RowBlock, RowRegion, ScreenSelectAction, SearchOptions, SelectAction, SelectionKind,
+    SessionEvent, SessionId, SessionInfo, SessionKind, SessionStatus, Snapshot, StableMatch,
+    StablePoint, StoredRecipe, StoredStart, Style, TerminalModes, Text, Uuid, Viewport,
+    decode_message, encode_frame, split_frame,
 };
 use proptest::prelude::*;
 use serde::Serialize;
@@ -224,11 +225,36 @@ fn search_requests() -> impl Strategy<Value = ClientMessage> {
     ]
 }
 
+fn recipe() -> impl Strategy<Value = Option<StoredRecipe>> {
+    let optional = || prop::option::of(text());
+    let start = (text(), optional(), any::<u16>(), optional(), optional()).prop_map(
+        |(name, profile, root, subdir, command)| StoredStart {
+            name,
+            profile,
+            root,
+            subdir,
+            command,
+        },
+    );
+    let arrangement = prop_oneof![Just(Arrangement::Single), Just(Arrangement::SideBySide)];
+    let recipe =
+        (prop::collection::vec(start, 0..4), arrangement).prop_map(|(sessions, arrangement)| {
+            StoredRecipe { sessions: List::new(sessions).unwrap(), arrangement }
+        });
+    prop::option::of(recipe)
+}
+
 /// The requests protocols 1.6 and 1.7 add.
 fn image_requests() -> impl Strategy<Value = ClientMessage> {
     use ClientMessage as M;
     prop_oneof![
         Just(M::ReloadSettings),
+        project().prop_map(|project_id| M::GetRecipe { project_id }),
+        (project(), recipe(), recipe()).prop_map(|(project_id, was, recipe)| M::SetRecipe {
+            project_id,
+            was,
+            recipe
+        }),
         any::<(u16, u16)>().prop_map(|(width, height)| M::CellSize { width, height }),
         (session(), any::<u32>(), any::<u32>())
             .prop_map(|(session_id, image, offset)| M::GetImage { session_id, image, offset }),
@@ -439,6 +465,7 @@ fn daemon_message() -> impl Strategy<Value = DaemonMessage> {
         search_answers(),
         image_answers(),
         project_event().prop_map(M::ProjectEvent),
+        (project(), recipe()).prop_map(|(project_id, recipe)| M::Recipe { project_id, recipe }),
         (project(), layout())
             .prop_map(|(project_id, layout)| M::LayoutEvent { project_id, layout }),
         bytes().prop_map(M::ReservedAgent),

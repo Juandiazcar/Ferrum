@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::handshake::Hello;
 use crate::list::List;
+use crate::recipe::StoredRecipe;
 use crate::redact::{Bytes, Text};
 use crate::transfer::{ImportMode, StageScope};
 use crate::types::{
@@ -281,6 +282,21 @@ pub enum ClientMessage {
     /// The user's settings file changed: read it again (protocol 1.7). The file is the daemon's
     /// own; nothing of it is in the message, and nothing answers it.
     ReloadSettings,
+    /// Send the startup recipe of a project (protocol 1.7). Answered with `Recipe`.
+    GetRecipe {
+        /// The project.
+        project_id: ProjectId,
+    },
+    /// Replace the startup recipe of a project if it still is `was` (protocol 1.7). Answered with
+    /// `Recipe`: the new one, or the one there when it was another one or this one is not valid.
+    SetRecipe {
+        /// The project.
+        project_id: ProjectId,
+        /// The recipe the change was made to.
+        was: Option<StoredRecipe>,
+        /// The recipe now; none: the project opens with one session.
+        recipe: Option<StoredRecipe>,
+    },
 }
 
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.

@@ -11,8 +11,8 @@
 use ferrum_project::Project;
 use ferrum_proto::{
     CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
-    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SessionEvent, SessionId, SessionInfo,
-    SessionStatus, TRANSFER_MINOR, Text,
+    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SETTINGS_MINOR, SessionEvent, SessionId,
+    SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
 };
 
 use super::Daemon;
@@ -227,6 +227,7 @@ fn downgrade(message: &DaemonMessage, version: ProtocolVersion) -> Option<Daemon
             None
         }
         DaemonMessage::Transferred { .. } if version.minor < TRANSFER_MINOR => None,
+        DaemonMessage::Recipe { .. } if version.minor < SETTINGS_MINOR => None,
         other => Some(other.clone()),
     }
 }

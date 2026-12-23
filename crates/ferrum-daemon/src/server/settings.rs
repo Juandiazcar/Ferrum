@@ -4,7 +4,7 @@
 //! the next sessions.
 
 use ferrum_config::Settings;
-use ferrum_proto::SETTINGS_MINOR;
+use ferrum_proto::{SETTINGS_MINOR, SessionId};
 
 use super::Daemon;
 use crate::frame::FrameEncoder;
@@ -54,5 +54,9 @@ impl Daemon {
         self.config.settings = settings;
         self.encoder = FrameEncoder::new(self.config.default_cursor());
         self.resize_image_room();
+        let ids: Vec<SessionId> = self.sessions.keys().copied().collect();
+        for id in ids {
+            self.schedule_frame(id); // the cursor of a quiet session follows too
+        }
     }
 }

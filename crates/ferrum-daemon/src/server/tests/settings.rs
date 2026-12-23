@@ -36,6 +36,21 @@ fn changed_settings_are_adopted_without_a_restart() {
     assert!(rig.daemon.sessions.contains_key(&session), "what runs goes on");
 }
 
+/// A program that prints nothing still shows the cursor the user chose.
+#[test]
+fn a_quiet_session_shows_the_new_cursor() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let _session = rig.session(&mut client);
+    rig.write_settings("schema_version = 1\n[appearance]\ncursor_style = \"bar\"\n");
+    rig.reload(&client);
+    rig.wait(
+        &mut client,
+        "a bar",
+        |m| matches!(m, DaemonMessage::Damage(d) if d.cursor.shape == ferrum_proto::CursorShape::Bar),
+    );
+}
+
 #[test]
 fn an_unusable_or_missing_file_leaves_the_settings_in_force() {
     let mut rig = Rig::new();

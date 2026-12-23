@@ -8,7 +8,7 @@ use ferrum_vt::ProgressState as VtProgress;
 use super::Daemon;
 use crate::session::sink::{Changes, Osc52};
 use crate::session::writer::InputRefused;
-use crate::session::{Pump, guarded};
+use crate::session::{Pump, UpdateEnds, guarded};
 use crate::worker::Job;
 
 /// What a session failed in parsing reports (`SessionEvent::Failed`).
@@ -34,8 +34,9 @@ impl Daemon {
             }
         }
         for &id in &ready {
+            let ends = self.update_ends(id);
             let Some(session) = self.sessions.get_mut(&id) else { continue };
-            match session.pump(&mut self.read_buf) {
+            match session.pump(&mut self.read_buf, ends) {
                 Pump::Drained | Pump::More => self.after_output(id),
                 Pump::Ended => {
                     self.after_output(id);
@@ -48,6 +49,20 @@ impl Daemon {
             }
         }
         self.scratch_ids = ready;
+    }
+
+    /// Whether the end of a synchronized update of session `id` can be shown at once.
+    fn update_ends(&self, id: SessionId) -> UpdateEnds {
+        let last = self.sessions.get(&id).and_then(|session| session.last_frame);
+        let due = last.is_none_or(|last| {
+            self.ports.clock.now().duration_since(last) >= self.config.frame_interval()
+        });
+        if due && self.is_visible(id) { UpdateEnds::Show } else { UpdateEnds::Pass }
+    }
+
+    /// Whether a client shows session `id`.
+    fn is_visible(&self, id: SessionId) -> bool {
+        self.clients.values().any(|client| client.views.contains_key(&id))
     }
 
     /// Writes waiting input of every session whose PTY has room again.
@@ -136,8 +151,7 @@ impl Daemon {
     /// Schedules a frame for a visible session, or reports activity of a hidden one.
     pub(super) fn after_damage(&mut self, id: SessionId) {
         self.end_sync_hold(id);
-        let is_visible = self.clients.values().any(|client| client.views.contains_key(&id));
-        if is_visible {
+        if self.is_visible(id) {
             // Even without row damage the cursor or the modes may have changed.
             self.schedule_frame(id);
             return;

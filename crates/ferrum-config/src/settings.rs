@@ -37,7 +37,7 @@ pub use import_export::{ArchiveMaxEntries, ArchiveMaxTotalMib, ImportExport};
 pub use links::{DEFAULT_URL_SCHEMES, LinkCharacters, LinkChars, MAX_LINK_ITEMS, UrlSchemes};
 pub use performance::{
     Channel, DaemonExitGraceSecs, GlyphCacheMib, ImageCacheMib, MaxFps, Performance,
-    SpillDiskCapMib, SpillThresholdLines, Updates,
+    SpillDiskCapMib, SpillThresholdLines, SyncHoldMs, Updates,
 };
 pub use project_limits::{MaxNameChars, MaxRecipeSessions, MaxRoots, MaxSessions, ProjectLimits};
 pub use shells::{Profile, Shells};

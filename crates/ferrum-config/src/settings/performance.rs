@@ -52,6 +52,18 @@ bounded!(
     default = 10
 );
 
+bounded!(
+    /// Longest time in milliseconds a synchronized update (mode 2026, `FR-TERM-007`) holds a
+    /// session's frames back. Default 150: far above the time a program takes to redraw, far
+    /// below what looks like a hang when one never ends its update. Bounds: 10 ms is under one
+    /// frame at 60 Hz, i.e. hardly any hold; 1 000 ms is the longest a stuck program may freeze
+    /// its pane.
+    SyncHoldMs(u16),
+    min = 10,
+    max = 1_000,
+    default = 150
+);
+
 /// Frame rate cap (`docs/02` §6: default 60 Hz).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -86,6 +98,8 @@ pub struct Performance {
     pub glyph_cache_mib: GlyphCacheMib,
     /// Image cache cap.
     pub image_cache_mib: ImageCacheMib,
+    /// Longest hold of a synchronized update.
+    pub sync_hold_ms: SyncHoldMs,
     /// Idle exit grace period of the daemon.
     pub daemon_exit_grace_secs: DaemonExitGraceSecs,
 }

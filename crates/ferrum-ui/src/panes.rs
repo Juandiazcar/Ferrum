@@ -179,6 +179,8 @@ impl Panes {
             self.geometry.frames.clear();
             self.geometry.dividers.clear();
         }
+        // Before the attachments: a session left and shown again since the last layout is in both.
+        out.extend(self.detached.drain(..).map(Action::DetachSession));
         self.list.iter_mut().for_each(|pane| pane.shown = false);
         for frame in &self.geometry.frames {
             let Some(pane) = self.list.iter_mut().find(|p| p.session == frame.session) else {
@@ -195,7 +197,6 @@ impl Panes {
             }
         }
         self.detach_hidden(out);
-        out.extend(self.detached.drain(..).map(Action::DetachSession));
         let look = hash_of((&self.geometry.frames, &self.geometry.dividers));
         std::mem::replace(&mut self.look, look) != look
     }

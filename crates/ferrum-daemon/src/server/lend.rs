@@ -132,6 +132,7 @@ impl Daemon {
                     self.decoded(session, result, &cancel);
                 }
                 Done::Swept(next) => self.swept(next),
+                Done::Settings(settings) => self.settings_read(settings),
                 Done::Staged(staged) => self.staged(staged),
                 Done::Dumped(dumped) => self.dumped(dumped),
                 Done::Importing(import) => self.importing(import),

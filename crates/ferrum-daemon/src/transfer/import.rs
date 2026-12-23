@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ferrum_config::swap::{self, Swap};
-use ferrum_config::{SETTINGS_SCHEMA, Settings, Source, store};
+use ferrum_config::{Settings, store};
 use ferrum_platform::private_fs::create_private_dir;
 use ferrum_project::transfer::{
     DATA_PART, HISTORY_DIR, MAX_IMPORT_PROJECTS, MAX_IMPORT_SESSIONS, READY_DIR, history_file,
@@ -227,11 +227,8 @@ impl Import {
         }
         // shortcut: at once, not in slices; upgrade when leftovers of a crash are common.
         Swap::pending(data_dir, DATA_PART)?.iter().try_for_each(Swap::roll_back)?;
-        let loaded = store::load::<Settings>(&self.job.settings_file, &SETTINGS_SCHEMA);
-        if let Ok(loaded) = loaded
-            && !matches!(loaded.source, Source::Defaults)
-        {
-            self.job.settings = loaded.value;
+        if let Some(settings) = crate::worker::read_settings(&self.job.settings_file) {
+            self.job.settings = settings;
         }
         let dir = self.staging().join(READY_DIR).join(PROJECTS_DIR);
         let files = project_files(&dir).map_err(|_| ImportError::Refused)?;

@@ -278,6 +278,9 @@ pub enum ClientMessage {
         /// Bytes the client already has.
         offset: u32,
     },
+    /// The user's settings file changed: read it again (protocol 1.7). The file is the daemon's
+    /// own; nothing of it is in the message, and nothing answers it.
+    ReloadSettings,
 }
 
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.

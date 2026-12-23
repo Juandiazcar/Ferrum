@@ -37,6 +37,7 @@ pub struct RowCells<'a> {
     style: Style<'a>,
     links: &'a LinkTable,
     is_done: bool,
+    is_wrapped: bool,
 }
 
 /// Reads the header of an encoded row and returns an iterator over its cells; hyperlink indices
@@ -58,6 +59,7 @@ pub fn decode_row<'a>(bytes: &'a [u8], links: &'a LinkTable) -> Result<RowCells<
         style: Style::default(),
         links,
         is_done: false,
+        is_wrapped: false,
     })
 }
 
@@ -65,6 +67,19 @@ impl<'a> RowCells<'a> {
     /// The width of the row in columns.
     pub const fn cols(&self) -> u16 {
         self.cols
+    }
+
+    /// Whether the row is soft-wrapped into the next one
+    /// ([`RowBlock::push_wrapped_row`](crate::RowBlock::push_wrapped_row)).
+    pub const fn is_wrapped(&self) -> bool {
+        self.is_wrapped
+    }
+
+    /// These cells as a soft-wrapped row: the mark is beside the row, not in its bytes.
+    #[must_use]
+    pub const fn wrapped(mut self) -> Self {
+        self.is_wrapped = true;
+        self
     }
 
     fn next_cell(&mut self) -> Result<Option<CellView<'a>>, ProtoError> {

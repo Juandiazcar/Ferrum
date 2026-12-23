@@ -34,11 +34,12 @@ mod version;
 
 pub use block::{MAX_ROW_BLOCK_BYTES, ROW_BLOCK_HEADROOM, RowBlock};
 pub use client::{
-    Arrangement, ClientMessage, NewProject, ProjectChange, RecipeEntry, RecipeSpec, SelectAction,
+    Arrangement, ClientMessage, NewProject, ProjectChange, RecipeEntry, RecipeSpec,
+    ScreenSelectAction, SelectAction,
 };
 pub use daemon::{
-    DaemonMessage, Damage, ProjectEvent, ProjectInfo, SearchMatch, SessionEvent, SessionInfo,
-    Snapshot,
+    DaemonMessage, Damage, MAX_SELECTION_TEXT_BYTES, ProjectEvent, ProjectInfo, SearchMatch,
+    SessionEvent, SessionInfo, Snapshot,
 };
 pub use error::ProtoError;
 pub use frame::{
@@ -53,9 +54,12 @@ pub use row::{CellRef, CellWidth, encode_row};
 pub use row_decode::{CellView, RowCells, decode_row};
 pub use style::{Attrs, Color, ColorKind, Style, Underline};
 pub use types::{
-    Axis, Cursor, CursorShape, Layout, LayoutNode, Modes, PerMille, Percent, Point, ProgressState,
-    ProjectId, Rgb, RowRegion, SearchOptions, SelectionKind, SessionId, SessionKind, SessionStatus,
-    TerminalModes, Viewport,
+    Axis, ClipboardRequest, ClipboardTarget, Cursor, CursorShape, Layout, LayoutNode, Modes,
+    PerMille, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion, SearchOptions,
+    SelectionKind, SelectionShape, SelectionSpan, SessionId, SessionKind, SessionStatus,
+    StablePoint, TerminalModes, Viewport,
 };
 pub use uuid::Uuid;
-pub use version::{HISTORY_WINDOW_MINOR, PROJECTS_MINOR, PROTOCOL_VERSION, ProtocolVersion};
+pub use version::{
+    CLIPBOARD_MINOR, HISTORY_WINDOW_MINOR, PROJECTS_MINOR, PROTOCOL_VERSION, ProtocolVersion,
+};

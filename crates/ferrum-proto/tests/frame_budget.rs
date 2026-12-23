@@ -110,3 +110,26 @@ fn a_worst_case_snapshot_with_the_longest_title_fits_a_frame() {
     encode_frame(&DaemonMessage::Snapshot(snapshot), &mut frame).unwrap();
     assert!(frame.len() <= MAX_FRAME_LEN, "frame of {} bytes", frame.len());
 }
+
+#[test]
+fn the_longest_selection_text_and_osc_52_store_fit_one_frame() {
+    use ferrum_proto::{ClipboardRequest, ClipboardTarget, MAX_SELECTION_TEXT_BYTES};
+    // Four-byte scalars: the most characters a cut text can hold.
+    let text = "\u{1F600}".repeat(MAX_SELECTION_TEXT_BYTES / 4);
+    let copied = DaemonMessage::SelectionText {
+        request: u64::MAX,
+        text: Text::new(text),
+        is_truncated: true,
+    };
+    let mut frame = Vec::new();
+    encode_frame(&copied, &mut frame).unwrap();
+    assert!(frame.len() <= MAX_FRAME_LEN);
+    // OSC 52 carries at most 1 MB of base64, 750 000 decoded bytes (`docs/10` §3 item 4).
+    let stored = "x".repeat(750_000);
+    let request =
+        ClipboardRequest::Store { target: ClipboardTarget::Clipboard, text: Text::new(stored) };
+    let store = DaemonMessage::Clipboard { session_id: SessionId(u64::MAX), request };
+    frame.clear();
+    encode_frame(&store, &mut frame).unwrap();
+    assert!(frame.len() <= MAX_FRAME_LEN);
+}

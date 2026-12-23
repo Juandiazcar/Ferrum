@@ -41,7 +41,9 @@ fn payload(bytes: &[u8]) {
     let _client = round_trip!(ClientMessage, bytes);
     match round_trip!(DaemonMessage, bytes) {
         Some(DaemonMessage::Snapshot(snapshot)) => read_rows(&snapshot.rows),
-        Some(DaemonMessage::Rows { rows, .. }) => read_rows(&rows),
+        Some(DaemonMessage::Rows { rows, .. } | DaemonMessage::HistoryWindow { rows, .. }) => {
+            read_rows(&rows);
+        }
         Some(DaemonMessage::Damage(damage)) => read_rows(&damage.rows),
         _ => {}
     }

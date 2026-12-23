@@ -238,6 +238,19 @@ pub struct Point {
     pub col: u16,
 }
 
+/// A cell by the line it is on, whatever scrolled since (protocol 1.4): line `line` of numbering
+/// `numbering` is the row `line - top` of the frame whose `ScreenTop` was `top`. The daemon
+/// ignores a point of another numbering than the session's and clamps the line to those it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct StablePoint {
+    /// The numbering (`ScreenTop`).
+    pub numbering: u32,
+    /// The line number.
+    pub line: u64,
+    /// Column.
+    pub col: u16,
+}
+
 /// How a selection grows (`FR-TERM-014`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -250,6 +263,59 @@ pub enum SelectionKind {
     Line,
     /// A rectangle (Alt+drag).
     Block,
+}
+
+/// The shape of a [`SelectionSpan`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SelectionShape {
+    /// Along the text, from `start` to `end`.
+    Linear,
+    /// The rectangle with `start` and `end` as its top-left and bottom-right cells.
+    Block,
+}
+
+/// The cells of a selection, both ends included (protocol 1.4): `start` is before `end` in
+/// reading order; words and lines are already expanded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SelectionSpan {
+    /// The first cell.
+    pub start: Point,
+    /// The last cell.
+    pub end: Point,
+    /// Its shape.
+    pub shape: SelectionShape,
+}
+
+/// Which clipboard an OSC 52 request names (`docs/11` §5: the primary selection is Linux's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ClipboardTarget {
+    /// The clipboard.
+    Clipboard,
+    /// The primary selection (`p` in OSC 52).
+    Primary,
+}
+
+/// What a program asked of the clipboard with OSC 52 (protocol 1.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum ClipboardRequest {
+    /// Write `text` (decoded from the program's base64, at most 1 MB of it, `docs/10` §3
+    /// item 4).
+    Store {
+        /// The clipboard named.
+        target: ClipboardTarget,
+        /// The text.
+        text: Text,
+    },
+    /// Read the clipboard.
+    Load {
+        /// The daemon's number for this read, echoed in `ClipboardReply`.
+        request: u64,
+        /// The clipboard named.
+        target: ClipboardTarget,
+    },
 }
 
 /// Search options (`FR-TERM-015`).

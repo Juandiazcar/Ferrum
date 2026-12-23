@@ -7,6 +7,7 @@
 //! terminal pane repaints only changed rows; [`WindowView::paint`] returns the union of
 //! rectangles for `present_with_damage`.
 
+mod bell;
 mod clipboard;
 mod empty_state;
 mod events;
@@ -57,6 +58,7 @@ use crate::widgets::status_bar::StatusBar;
 use crate::widgets::titlebar::Titlebar;
 use crate::widgets::tooltip::Tooltip;
 
+pub use bell::BELL_PULSE;
 pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;

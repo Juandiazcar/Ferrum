@@ -26,4 +26,6 @@ pub enum Wake {
     Marks,
     /// Hide the scrollbars: the last scroll was a while ago.
     Scrollbar,
+    /// End the visual bell.
+    Bell,
 }

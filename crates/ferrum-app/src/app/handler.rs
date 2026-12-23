@@ -160,7 +160,7 @@ impl App {
     /// The wake-ups armed: the cursor blink (only while the cursor blinks in a focused window), a
     /// test script's pacing, the sidebar tooltip's delay, a frame waiting for a free buffer, the
     /// window's animation step, a selection drag's auto-scroll step, an open search's refresh and
-    /// the scrollbars' marks and end.
+    /// the scrollbars' marks and end, and the visual bell's end.
     fn timers(&self) -> impl Iterator<Item = Instant> {
         let script = self.script.as_ref().and_then(|script| script.resume_at);
         let retry = self.window.as_ref().and_then(|window| window.retry.deadline());
@@ -176,6 +176,7 @@ impl App {
             pending.search_at,
             pending.marks_at,
             pending.scrollbar_at,
+            pending.bell_at,
         ];
         window.into_iter().chain([release, script]).flatten()
     }

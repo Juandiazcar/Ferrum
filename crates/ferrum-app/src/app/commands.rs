@@ -35,6 +35,7 @@ impl App {
         let action = self.search_action(action)?;
         match self.pane_action(action)? {
             Action::Input { session, bytes } => {
+                self.state.mark_seen(session); // whoever types there saw what it had to tell
                 self.send(&ClientMessage::Input {
                     session_id: session,
                     bytes: ferrum_proto::Bytes::new(bytes),

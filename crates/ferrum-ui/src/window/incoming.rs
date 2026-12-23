@@ -37,6 +37,7 @@ impl WindowView {
             Wake::Search => self.refresh_search(out),
             Wake::Marks => self.refresh_marks(out),
             Wake::Scrollbar => self.hide_scrollbars(out),
+            Wake::Bell => self.end_ring(out),
         }
     }
 }

@@ -51,7 +51,7 @@ pub(super) fn wake_window(
     actions: &mut Vec<Action>,
 ) -> bool {
     let mut fired = false;
-    for wake in [Wake::Search, Wake::Marks, Wake::Scrollbar] {
+    for wake in [Wake::Search, Wake::Marks, Wake::Scrollbar, Wake::Bell] {
         let Some(at) = pending.wake_at(wake) else { continue };
         if at.take_if(|at| *at <= now).is_none() {
             continue;

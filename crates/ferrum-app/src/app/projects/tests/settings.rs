@@ -4,6 +4,7 @@
 use ferrum_config::{ActionName, Change, Chord, Rebind, SettingValue};
 use ferrum_proto::{IMAGES_MINOR, SETTINGS_MINOR};
 use ferrum_ui::edit::settings::{Act, SettingsNews, SettingsRequest};
+use ferrum_ui::model::SessionState;
 
 use super::*;
 use crate::ipc::{DeskChore, SettingsAnswer};
@@ -201,5 +202,30 @@ fn the_picker_shows_the_files_of_its_field() {
         h.app.ipc.inspect(vec!["relative".into()]); // served after the helpers started
         while !matches!(h.events.recv_timeout(DEADLINE).unwrap(), UserEvent::Inspected(_)) {}
         assert_eq!(*h.started.lock().unwrap(), [(1, task)]);
+    }
+}
+
+/// `terminal.bell`: a bell leaves its mark until somebody types in the session, `off` leaves none.
+#[test]
+fn a_bell_marks_its_session_until_the_next_input_unless_it_is_off() {
+    let bell = DaemonMessage::SessionEvent { session_id: SessionId(1), event: SessionEvent::Bell };
+    for (setting, mark) in [
+        (ferrum_config::Bell::Visual, SessionState::Bell),
+        (ferrum_config::Bell::Off, SessionState::Running),
+    ] {
+        let mut settings = Settings::default();
+        settings.terminal.bell = setting;
+        let mut h = harness_with(SETTINGS_MINOR, settings);
+        h.daemon(&[project(1, "api"), session(1, 1)]);
+        let state = |h: &Harness| {
+            h.app.state.model((h.app.shown, None), crate::state::Extras::default()).projects[0]
+                .sessions[0]
+                .state
+        };
+        h.daemon(std::slice::from_ref(&bell));
+        assert_eq!(state(&h), mark, "{setting:?}");
+        let typed = Action::Input { session: SessionId(1), bytes: vec![b'a'] };
+        assert_eq!(h.app.dispatch(typed), None);
+        assert_eq!(state(&h), SessionState::Running);
     }
 }

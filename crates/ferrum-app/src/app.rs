@@ -23,6 +23,7 @@ use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::{Action, Theme, WindowStyle};
 use winit::event_loop::{ControlFlow, EventLoop};
 
+mod bell;
 mod clipboard;
 mod commands;
 mod handler;
@@ -266,7 +267,11 @@ impl App {
     }
 
     fn daemon_message(&mut self, message: &DaemonMessage) {
+        if self.is_muted(message) {
+            return;
+        }
         self.state.apply(message);
+        self.bell(message);
         self.project_message(message);
         self.pane_message(message);
         if let Some(version) = refused_version(message) {

@@ -56,6 +56,7 @@ fn name(event: &UserEvent) -> &'static str {
         UserEvent::Branches(_) => "branches",
         UserEvent::Picked { .. } => "picked",
         UserEvent::Pasted { .. } => "pasted",
+        UserEvent::Settings(_) => "settings",
         UserEvent::ClipboardFailed | UserEvent::LaunchFailed => "clipboard failed",
     }
 }

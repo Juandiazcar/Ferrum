@@ -107,6 +107,11 @@ impl ClientState {
         *self = Self::new(std::mem::take(&mut self.naming));
     }
 
+    /// Sessions are named with `naming` from now on.
+    pub(crate) fn set_naming(&mut self, naming: Naming) {
+        self.naming = naming;
+    }
+
     /// Applies a daemon message.
     pub(crate) fn apply(&mut self, message: &DaemonMessage) {
         match message {

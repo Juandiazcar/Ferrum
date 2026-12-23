@@ -7,10 +7,12 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
 use ferrum_config::{Keybindings, Settings, WindowState};
+use ferrum_platform::Dirs;
 use ferrum_proto::{
     DaemonMessage, Layout, List, PROTOCOL_VERSION, ProjectInfo, ProtocolVersion, SessionInfo,
     SessionKind, SessionStatus, Uuid, split_frame,
 };
+use ferrum_testkit::temp::TempDir;
 use ferrum_ui::edit::{DraftSession, PickPurpose};
 use ferrum_ui::input::{Key, KeyEvent, Modifiers, NamedKey};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
@@ -19,6 +21,7 @@ use ferrum_ui::{Keymap, Theme, UiEvent, WindowStyle, WindowView};
 
 use super::actions::new_project;
 use super::*;
+use crate::app::settings::Places;
 use crate::app::startup::Startup;
 use crate::app::{App, UserEvent};
 use crate::ipc::fakes::{Channel, DEADLINE, FakeConnector, FakePicker, FakeWire};
@@ -27,6 +30,7 @@ use crate::state::Naming;
 use ferrum_ui::Action;
 use ferrum_ui::edit::{DraftArrangement, ProjectDraft, ProjectEdit};
 
+mod settings;
 mod transfer;
 
 const MARK: SessionId = SessionId(u64::MAX);
@@ -43,6 +47,8 @@ struct Harness {
     started: Arc<Mutex<Vec<(u64, crate::pick::Task)>>>,
     /// The clipboard the IPC thread reads and writes.
     clipboard: crate::ipc::fakes::FakeClipboard,
+    /// The per-user directories.
+    dir: TempDir,
 }
 
 fn harness(minor: u16) -> Harness {
@@ -62,6 +68,10 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
     let boxes: crate::ipc::Services =
         (Box::new(connector), Box::new(picker), Box::new(clipboard.clone()));
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
+    let dir = TempDir::new("app").unwrap();
+    let part = |name: &str| dir.join(name);
+    let (config, data) = (part("config"), part("data"));
+    let dirs = Dirs { config, data, state: part("state"), runtime: part("runtime") };
     let startup = Startup {
         options: crate::Options::default(),
         settings,
@@ -70,10 +80,11 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
         naming: Naming::default(),
         script: None,
         desk: super::super::startup::Desk {
-            clips_dir: std::env::temp_dir().join("ferrum-app-test-clips"),
+            places: Places::of(&dirs),
             default_shell: "/bin/sh".into(),
             host: "test".into(),
         },
+        theme: ferrum_ui::builtin_theme(ferrum_config::DEFAULT_THEME),
     };
     let mut app = App::new(startup, ipc).unwrap();
     for _ in 0..2 {
@@ -87,7 +98,7 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
     }
     assert_eq!(app.protocol_minor, Some(minor));
     let seen = wire.written_until(&[]).len();
-    Harness { app, wire, events, seen, marks: 0, started, clipboard }
+    Harness { app, wire, events, seen, marks: 0, started, clipboard, dir }
 }
 
 impl Harness {

@@ -21,7 +21,7 @@ use crate::app::UserEvent;
 pub(crate) const MAX_DESK_CHORES: usize = 64;
 
 /// A chore for the IPC thread.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) enum DeskChore {
     /// Read `board` for request `token`; an image is saved in `clips` when given.
     Read {
@@ -41,6 +41,8 @@ pub(crate) enum DeskChore {
     },
     /// Open a URL with the platform's opener.
     Open(String),
+    /// Store or read settings, in the config directory.
+    Settings(PathBuf, super::settings::SettingsChore),
     /// Run a program (the editor command template, filled).
     Run(Vec<OsString>),
 }
@@ -95,9 +97,17 @@ impl Desk {
         finished.into_iter().filter_map(answer).collect()
     }
 
-    /// Does `chore`; the event for the main thread, if it waits for one.
-    pub(crate) fn run(&mut self, chore: DeskChore) -> Option<UserEvent> {
+    /// Does `chore`; the events for the main thread.
+    pub(crate) fn run(&mut self, chore: DeskChore) -> Vec<UserEvent> {
         self.launcher.reap();
+        if let DeskChore::Settings(config, chore) = chore {
+            let answers = super::settings::run(&config, chore);
+            return answers.into_iter().map(UserEvent::Settings).collect();
+        }
+        self.run_one(chore).into_iter().collect()
+    }
+
+    fn run_one(&mut self, chore: DeskChore) -> Option<UserEvent> {
         match chore {
             DeskChore::Read { token, board, clips } => self.read(token, board, clips),
             DeskChore::Write { board, text } => {
@@ -110,6 +120,7 @@ impl Desk {
                 }
                 None
             }
+            DeskChore::Settings(..) => None, // `run`
             DeskChore::Run(command) => {
                 let (program, rest) = command.split_first()?;
                 let rest: Vec<&std::ffi::OsStr> = rest.iter().map(OsString::as_os_str).collect();
@@ -199,24 +210,27 @@ mod tests {
         let image = Image { width: 1, height: 1, rgba: vec![9, 9, 9, 255] };
         let (mut images, _) = desk(Content::Image(image));
         let read = DeskChore::Read { token: 3, board: Board::Clipboard, clips: Some(dir.clone()) };
-        let Some(UserEvent::Pasted { token: 3, pasted: Pasted::Image(path) }) = images.run(read)
+        let Some(UserEvent::Pasted { token: 3, pasted: Pasted::Image(path) }) =
+            images.run_one(read)
         else {
             panic!("an image path");
         };
         assert!(path.starts_with(&dir) && path.exists());
         let refused = DeskChore::Read { token: 4, board: Board::Clipboard, clips: None };
-        let event = images.run(refused);
+        let event = images.run_one(refused);
         assert!(matches!(event, Some(UserEvent::Pasted { pasted: Pasted::Nothing, .. })));
         let (mut failing, _) = desk(Content::Failed);
         let read = DeskChore::Read { token: 6, board: Board::Clipboard, clips: None };
-        let event = failing.run(read);
+        let event = failing.run_one(read);
         assert!(matches!(event, Some(UserEvent::Pasted { pasted: Pasted::Failed, .. })));
         let (mut text, written) = desk(Content::Text("ls".into()));
         let read = DeskChore::Read { token: 5, board: Board::Primary, clips: None };
         assert!(
-            matches!(text.run(read), Some(UserEvent::Pasted { pasted: Pasted::Text(t), .. }) if t == "ls")
+            matches!(text.run_one(read), Some(UserEvent::Pasted { pasted: Pasted::Text(t), .. }) if t == "ls")
         );
-        assert!(text.run(DeskChore::Write { board: Board::Primary, text: "x".into() }).is_none());
+        assert!(
+            text.run_one(DeskChore::Write { board: Board::Primary, text: "x".into() }).is_none()
+        );
         assert_eq!(*written.lock().unwrap(), [(Board::Primary, "x".to_owned())]);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -230,12 +244,12 @@ mod tests {
         let png = std::fs::read(png).unwrap();
         let (mut good, _) = desk(Content::Png(png));
         let read = DeskChore::Read { token: 1, board: Board::Clipboard, clips: Some(dir.clone()) };
-        let event = good.run(read.clone());
+        let event = good.run_one(read.clone());
         assert!(
             matches!(event, Some(UserEvent::Pasted { pasted: Pasted::Image(path), .. }) if path.exists())
         );
         let (mut broken, _) = desk(Content::Png(b"not a png".to_vec()));
-        let event = broken.run(read);
+        let event = broken.run_one(read);
         assert!(matches!(event, Some(UserEvent::Pasted { pasted: Pasted::Failed, .. })));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -245,6 +259,6 @@ mod tests {
     fn an_editor_that_does_not_start_is_reported() {
         let (mut desk, _) = desk(Content::Empty);
         let missing = DeskChore::Run(vec!["ferrum-no-such-editor".into(), "x".into()]);
-        assert!(matches!(desk.run(missing), Some(UserEvent::LaunchFailed)));
+        assert!(matches!(desk.run_one(missing), Some(UserEvent::LaunchFailed)));
     }
 }

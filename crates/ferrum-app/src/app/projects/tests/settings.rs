@@ -1,0 +1,169 @@
+//! Settings changed while the app runs: in force at once, stored by the IPC thread, and read
+//! again by the daemon.
+
+use ferrum_config::{ActionName, Change, Chord, Rebind, SettingValue};
+use ferrum_proto::{IMAGES_MINOR, SETTINGS_MINOR};
+use ferrum_ui::edit::settings::{SettingsNews, SettingsRequest};
+
+use super::*;
+use crate::ipc::{DeskChore, SettingsAnswer};
+
+impl Harness {
+    fn settings(&mut self, request: SettingsRequest) {
+        assert_eq!(self.app.dispatch(Action::Settings(request)), None);
+    }
+
+    /// Handles the answers of the chores until one matches.
+    fn settled(&mut self, is_last: impl Fn(&SettingsAnswer) -> bool) {
+        loop {
+            if let UserEvent::Settings(answer) = self.events.recv_timeout(DEADLINE).unwrap() {
+                let is_done = is_last(&answer);
+                self.app.settings_answer(answer);
+                if is_done {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn file(&self, name: &str) -> String {
+        std::fs::read_to_string(self.dir.join("config").join(name)).unwrap()
+    }
+}
+
+fn set(key: &str, value: SettingValue) -> SettingsRequest {
+    SettingsRequest::Change(vec![Change::set(key, value)])
+}
+
+fn stored(answer: &SettingsAnswer) -> bool {
+    matches!(answer, SettingsAnswer::Files(_))
+}
+
+#[test]
+fn a_change_is_in_force_stored_and_told_to_the_daemon() {
+    let mut h = harness(SETTINGS_MINOR);
+    h.settings(set("appearance.theme", SettingValue::Text("Nord".into())));
+    assert_eq!(h.app.theme.name, "Nord", "before it is on disk");
+    h.settled(stored);
+    assert!(h.file("settings.toml").contains("Nord"));
+    assert_eq!(h.sent(), [ClientMessage::ReloadSettings]);
+    h.settings(set("performance.glyph_cache_mib", SettingValue::Int(2)));
+    h.settings(set("terminal.use_program_title", SettingValue::Bool(false)));
+    h.settled(stored);
+    h.settled(stored);
+    let on_disk = ferrum_config::store::load::<Settings>(
+        &h.dir.join("config").join("settings.toml"),
+        &ferrum_config::SETTINGS_SCHEMA,
+    );
+    assert_eq!(on_disk.unwrap().value, h.app.settings, "nothing lost between two changes");
+}
+
+/// The answer to an older change does not take the newer one back, and in the end the window has
+/// what the file has, also what another program wrote there.
+#[test]
+fn the_window_ends_with_what_the_file_holds() {
+    let mut h = harness(SETTINGS_MINOR);
+    let cache = |h: &Harness| h.app.settings.performance.glyph_cache_mib.get();
+    h.app.reload_settings();
+    h.settings(set("performance.glyph_cache_mib", SettingValue::Int(2)));
+    h.settled(stored);
+    assert_eq!(cache(&h), 2, "the file as it was before the change");
+    h.settled(stored);
+    assert_eq!(cache(&h), 2);
+    let text = format!("{}\n[terminal]\nscroll_speed = 9\n", h.file("settings.toml"));
+    std::fs::write(h.dir.join("config").join("settings.toml"), text).unwrap();
+    h.settings(set("performance.glyph_cache_mib", SettingValue::Int(4)));
+    h.settled(stored);
+    assert_eq!((cache(&h), h.app.settings.terminal.scroll_speed.get()), (4, 9));
+    assert!(h.app.settling.saved.is_none(), "no copy stays");
+}
+
+/// The file is the truth: what could not be stored does not stay in force.
+#[test]
+fn a_change_that_is_not_stored_is_taken_back() {
+    let mut h = harness(SETTINGS_MINOR);
+    let file = h.dir.join("config").join("settings.toml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "schema_version = 99\n").unwrap();
+    let before = h.app.settings.clone();
+    h.settings(set("performance.glyph_cache_mib", SettingValue::Int(2)));
+    assert_ne!(h.app.settings, before, "in force at once");
+    h.settled(|answer| matches!(answer, SettingsAnswer::News(SettingsNews::NotSaved)));
+    assert_eq!(h.app.settings, before);
+}
+
+/// More changes than the IPC thread takes: those left out are not in force either.
+#[test]
+fn a_change_that_cannot_be_queued_is_not_in_force() {
+    let mut h = harness(SETTINGS_MINOR);
+    let written = Arc::clone(&h.clipboard.written);
+    let held = written.lock().unwrap();
+    let board = ferrum_platform::clipboard::Board::Clipboard;
+    let chore = DeskChore::Write { board, text: String::new() };
+    assert!(h.app.ipc.desk(chore)); // the IPC thread waits in this one
+    let changes = 1_000;
+    for size in 1..=changes {
+        h.settings(set("terminal.scrollback_lines", SettingValue::Int(1_000 + size)));
+    }
+    let lines = h.app.settings.terminal.scrollback_lines.get();
+    assert!(i64::from(lines) < 1_000 + changes, "the last ones were left out");
+    drop(held);
+    while h.app.settling.pending > 0 {
+        h.settled(stored);
+    }
+    assert_eq!(h.app.settings.terminal.scrollback_lines.get(), lines);
+    assert!(h.file("settings.toml").contains(&lines.to_string()));
+}
+
+/// The daemon of the last version keeps its settings until it starts again.
+#[test]
+fn an_older_daemon_is_not_told() {
+    let mut h = harness(IMAGES_MINOR);
+    h.settings(set("terminal.copy_on_select", SettingValue::Bool(true)));
+    h.settled(stored);
+    assert_eq!(h.sent(), []);
+}
+
+#[test]
+fn a_change_the_model_refuses_changes_nothing() {
+    let mut h = harness(SETTINGS_MINOR);
+    let before = h.app.settings.clone();
+    h.settings(set("appearance.font_size", SettingValue::Float(-1.0)));
+    assert_eq!(h.app.settings, before);
+    assert!(h.app.ipc.is_desk_queue_empty());
+}
+
+#[test]
+fn shortcuts_are_changed_and_reset() {
+    let mut h = harness(SETTINGS_MINOR);
+    let action = ActionName::try_from("new_session".to_owned()).unwrap();
+    let chord = Chord::parse("Ctrl+Alt+N").unwrap();
+    h.settings(SettingsRequest::Rebind(vec![(action, Rebind::To(chord))]));
+    assert_eq!(h.app.keybindings.bindings.len(), 1);
+    h.settled(stored);
+    assert!(h.file("keybindings.toml").contains("new_session"));
+    h.settings(SettingsRequest::ResetKeys);
+    assert_eq!(h.app.keybindings, Keybindings::default());
+    h.settled(stored);
+    assert!(!h.file("keybindings.toml").contains("new_session"));
+}
+
+/// A theme of the user is read by the IPC thread; the one in force stays until then.
+#[test]
+fn a_user_theme_is_found_and_used() {
+    let mut h = harness(SETTINGS_MINOR);
+    let mut mine = ferrum_ui::builtin_theme("Dracula").unwrap();
+    mine.meta.name = "Mine".into();
+    let dir = h.dir.join("config").join("themes");
+    ferrum_config::add_user_theme(&dir, mine, &[]).unwrap();
+    h.settings(set("appearance.theme", SettingValue::Text("Mine".into())));
+    assert_eq!(h.app.theme.name, ferrum_config::DEFAULT_THEME);
+    h.settled(|answer| matches!(answer, SettingsAnswer::Theme(_)));
+    assert_eq!(h.app.theme.name, "Mine");
+    let settings = h.app.settings.clone();
+    let found = crate::app::startup::theme_of(&settings, &dir).unwrap();
+    assert_eq!(found.meta.name, "Mine", "at the next start too");
+    std::fs::remove_dir_all(&dir).unwrap();
+    let found = crate::app::startup::theme_of(&settings, &dir).unwrap();
+    assert_eq!(found.meta.name, ferrum_config::DEFAULT_THEME);
+}

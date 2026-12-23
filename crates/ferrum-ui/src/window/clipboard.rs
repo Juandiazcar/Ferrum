@@ -64,6 +64,8 @@ pub enum Notice {
     OpenFailed,
     /// Changed settings could not be stored, so they are as before.
     SettingsNotSaved,
+    /// The settings file changed meanwhile, so a change was left out.
+    SettingsChangedElsewhere,
     /// *Open link* with no link in the pane.
     NoLink,
     /// *Find* with a daemon that cannot search for this window (before protocol 1.5).
@@ -92,6 +94,7 @@ impl WindowView {
     pub fn notify(&mut self, notice: &Notice) {
         self.notice = Some(match notice {
             Notice::SettingsNotSaved => strings::settings::NOT_SAVED.to_owned(),
+            Notice::SettingsChangedElsewhere => strings::settings::CHANGED_ELSEWHERE.to_owned(),
             Notice::CopyTruncated => strings::COPY_TRUNCATED.to_owned(),
             Notice::ClipboardFailed => strings::CLIPBOARD_FAILED.to_owned(),
             Notice::AnswerTooLarge => strings::ANSWER_TOO_LARGE.to_owned(),

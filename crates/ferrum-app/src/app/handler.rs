@@ -101,6 +101,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Pasted { token, pasted } => self.pasted(token, pasted),
             UserEvent::ClipboardFailed => self.clipboard_failed(),
             UserEvent::LaunchFailed => self.launch_failed(),
+            UserEvent::Settings(answer) => self.settings_answer(answer),
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);

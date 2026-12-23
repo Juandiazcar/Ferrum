@@ -51,6 +51,7 @@ impl App {
             Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),
             Action::Animate(delay) => self.animate_after(delay),
             Action::Command(command) => self.command(command),
+            Action::Settings(request) => self.settings_request(request),
             Action::SidebarResized(width) => {
                 let state = self.window_state;
                 let size = (f64::from(state.width.get()), f64::from(state.height.get()));

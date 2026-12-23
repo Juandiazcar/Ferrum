@@ -2,15 +2,16 @@
 //! profile name sessions are named after, the test script) and the window state it writes after
 //! the loop ends (`docs/02` §8: `state_dir/ferrum/window.toml`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::SystemTime;
 
 use ferrum_config::{
     ConfigError, KEYBINDINGS_FILE, KEYBINDINGS_SCHEMA, Keybindings, SETTINGS_FILE, Settings,
-    WINDOW_STATE_FILE, WindowState,
+    THEMES_DIR, Theme, WINDOW_STATE_FILE, WindowState,
 };
 use ferrum_platform::Dirs;
 
+use super::settings::Places;
 use crate::Options;
 use crate::script::Script;
 use crate::state::{Naming, ProgramTitle};
@@ -24,12 +25,14 @@ pub(super) struct Startup {
     pub(super) naming: Naming,
     pub(super) script: Option<Script>,
     pub(super) desk: Desk,
+    /// The theme of the settings; `None` only when the default one is unusable.
+    pub(super) theme: Option<Theme>,
 }
 
 /// What the clipboard, drops and links need from the system, read once (WP-11).
 pub(super) struct Desk {
-    /// Where pasted images are saved (`docs/09` §5).
-    pub(super) clips_dir: PathBuf,
+    /// Where the settings' files and the pasted images go.
+    pub(super) places: Places,
     /// The login shell's program.
     pub(super) default_shell: String,
     /// This machine's host name.
@@ -56,24 +59,14 @@ impl Startup {
         );
         let shell = ferrum_platform::default_shell().to_string_lossy().into_owned();
         let desk = Desk {
-            clips_dir: settings
-                .terminal
-                .clips_dir
-                .clone()
-                .unwrap_or_else(|| dirs.runtime.join(ferrum_platform::clips::CLIPS_DIR)),
+            places: Places::of(dirs),
             default_shell: shell.clone(),
             host: ferrum_platform::launch::host_name().unwrap_or_default(),
         };
-        let naming = Naming {
-            profile: profile_name(&settings, &shell),
-            program_title: if settings.terminal.use_program_title {
-                ProgramTitle::Use
-            } else {
-                ProgramTitle::Ignore
-            },
-        };
+        let naming = Naming::of(&settings, &shell);
+        let theme = theme_of(&settings, &dirs.config.join(THEMES_DIR));
         let script = Script::from_env();
-        Self { options, settings, keybindings, window_state, naming, script, desk }
+        Self { options, settings, keybindings, window_state, naming, script, desk, theme }
     }
 }
 
@@ -88,6 +81,26 @@ fn or_default<T: Default>(value: Result<T, ConfigError>, what: &'static str) -> 
         };
         tracing::warn!(kind, "{what}");
         T::default()
+    })
+}
+
+impl Naming {
+    /// What `settings` say of names; `shell` is the login shell.
+    pub(super) fn of(settings: &Settings, shell: &str) -> Self {
+        let is_titled = settings.terminal.use_program_title;
+        let program_title = if is_titled { ProgramTitle::Use } else { ProgramTitle::Ignore };
+        Self { profile: profile_name(settings, shell), program_title }
+    }
+}
+
+/// The theme the settings name: a built-in one, else one of the files in `dir`, else the
+/// default.
+pub(super) fn theme_of(settings: &Settings, dir: &Path) -> Option<Theme> {
+    let name = settings.appearance.theme.as_str();
+    let user = || ferrum_config::user_themes(dir).into_iter().find(|t| t.meta.name == name);
+    ferrum_ui::builtin_theme(name).or_else(user).or_else(|| {
+        tracing::warn!("the configured theme is not there; the default one is used");
+        ferrum_ui::builtin_theme(ferrum_config::DEFAULT_THEME)
     })
 }
 

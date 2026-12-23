@@ -81,7 +81,7 @@ pub fn wait_ui_exit(ui: &mut Guard, home: &Home, deadline: Duration) {
 
 /// Prints what the test home holds (the script's outputs so far) and the UI's and the daemon's
 /// logs, for a run that timed out on a machine the developer cannot reach (CI).
-fn print_diagnostics(home: &Home) {
+pub fn print_diagnostics(home: &Home) {
     let mut files: Vec<_> = std::fs::read_dir(home.root.path())
         .into_iter()
         .flatten()

@@ -6,6 +6,8 @@
 //!   the full scenario with the UI showing a session against the 50 MB gate (`AC-MEM-01`), on
 //!   each OS with its own metric (`docs/03` §6; Linux CI under Xvfb), and the UI's process base
 //!   with the accounting of `docs/03` §2 (the `UI-BASE` line).
+//!   The same binaries and display then run `ferrum-daemon/tests/ui_windows.rs` (`FR-UI-018`):
+//!   several windows, and the `WINDOWS` line with what a second one adds.
 //!
 //! The tests hold the gates and print the `MEMCHECK` and `UI-BASE` lines with the numbers.
 
@@ -22,6 +24,14 @@ const DAEMON_CASES: &[&str] = &["daemon_memory_in_the_reference_scenario"];
 /// The scenario with the UI.
 const UI_TEST: &str = "memcheck_ui";
 const UI_CASES: &[&str] = &["ui_and_daemon_memory_in_the_reference_scenario"];
+
+/// Several windows.
+const WINDOWS_TEST: &str = "ui_windows";
+const WINDOWS_CASES: &[&str] = &[
+    "two_windows_show_two_projects",
+    "a_project_opens_in_a_new_window_and_moves_between_them",
+    "the_memory_a_second_window_adds",
+];
 
 /// What `memcheck` measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,9 +113,12 @@ pub(crate) fn run(scope: Scope) -> Result<bool> {
     };
     let binaries = build(ui)?;
     out::info(&format!("xtask {label}: {}", binaries.ui.as_deref().unwrap_or(&binaries.daemon)));
-    let passed = run_cases(test, cases, &binaries, &[])?;
+    let mut passed = run_cases(test, cases, &binaries, &[])?;
+    if scope == Scope::Full {
+        passed &= run_cases(WINDOWS_TEST, WINDOWS_CASES, &binaries, &[])?;
+    }
     if !passed {
-        out::error(&format!("xtask {label}: FAILED (see the MEMCHECK lines above)"));
+        out::error(&format!("xtask {label}: FAILED (see the output above)"));
     }
     Ok(passed)
 }

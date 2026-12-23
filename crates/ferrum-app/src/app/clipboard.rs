@@ -41,8 +41,6 @@ pub(crate) struct Clip {
     reads: Vec<(u64, ReadFor)>,
     /// Copies waiting for the daemon's `SelectionText` (at most [`MAX_DESK_CHORES`]).
     copies: Vec<(u64, Board)>,
-    /// The last token: unique in this process.
-    last: u64,
     /// The paths dropped in this turn of the event loop, and where the first one was dropped.
     drops: Vec<PathBuf>,
     drop_at: Option<ferrum_ui::Point>,
@@ -72,11 +70,6 @@ impl Clip {
     fn disconnected(&mut self) {
         self.copies.clear();
         self.reads.retain(|(_, purpose)| matches!(purpose, ReadFor::Input(_)));
-    }
-
-    fn next(&mut self) -> u64 {
-        self.last = self.last.wrapping_add(1);
-        self.last
     }
 }
 
@@ -118,7 +111,7 @@ impl App {
         if self.clip.copies.len() >= MAX_DESK_CHORES {
             return tracing::warn!("the daemon has not answered the earlier copies");
         }
-        let request = self.clip.next();
+        let request = self.next_id();
         self.clip.copies.push((request, board_of(board)));
         self.send(&ClientMessage::CopySelection { session_id: session, request });
     }
@@ -129,7 +122,7 @@ impl App {
             && board == ClipboardTarget::Clipboard
             && self.settings.terminal.paste_images;
         let clips = images.then(|| self.clips_dir.clone());
-        let token = self.clip.next();
+        let token = self.next_id();
         let is_asked = self.clip.reads.len() < MAX_DESK_CHORES
             && self.ipc.desk(DeskChore::Read { token, board: board_of(board), clips });
         if is_asked {

@@ -46,12 +46,8 @@ pub(super) enum Awaiting {
 pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
     pub(super) awaiting: Option<Awaiting>,
-    /// The last request id: unique in this process (`Answered` names it).
-    last_request: u64,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
     pick: Option<(u64, PickPurpose)>,
-    /// The last helper token: unique in this process.
-    last_token: u64,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
     opened_at_startup: bool,
     /// When the sidebar tooltip's delay ends (`Action::StartTimer`).
@@ -75,20 +71,12 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
-    /// A token no other helper process of this window has.
-    pub(super) fn next_token(&mut self) -> u64 {
-        self.last_token = self.last_token.wrapping_add(1);
-        self.last_token
-    }
-
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
-    /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation and
-    /// auto-scroll keep their next step.
+    /// (the IPC thread ends it and reports it), and the window's animation and auto-scroll keep
+    /// their next step.
     pub(crate) fn reset(&mut self) {
         *self = Self {
             pick: self.pick,
-            last_token: self.last_token,
-            last_request: self.last_request,
             // The window's shake is the window's, not the connection's: it ends by its steps.
             animation_at: self.animation_at,
             // So is the selection drag: the view waits for the step it asked for.
@@ -120,11 +108,18 @@ impl App {
         self.protocol_minor.is_some_and(|minor| minor >= PROJECTS_MINOR)
     }
 
+    /// An id no other request, copy, clipboard read or helper of this process has: its answer
+    /// finds the window that asked.
+    pub(super) fn next_id(&mut self) -> u64 {
+        self.last_id = self.last_id.wrapping_add(1);
+        self.last_id
+    }
+
     /// A new request id; its answer is the one awaited.
     fn request(&mut self) -> u64 {
-        self.pending.last_request = self.pending.last_request.wrapping_add(1);
-        self.pending.awaiting = Some(Awaiting::Request(self.pending.last_request));
-        self.pending.last_request
+        let request = self.next_id();
+        self.pending.awaiting = Some(Awaiting::Request(request));
+        request
     }
 
     /// Follows the daemon's messages about projects: the awaited session or project, and what

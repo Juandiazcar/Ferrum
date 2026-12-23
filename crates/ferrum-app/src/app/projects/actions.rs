@@ -190,7 +190,7 @@ impl App {
         if self.pending.pick.is_some() {
             return self.picker_failed(purpose);
         }
-        let token = self.pending.next_token();
+        let token = self.next_id();
         self.pending.pick = Some((token, purpose));
         let task = match purpose {
             PickPurpose::ImportArchive(_) => Task::Archive,

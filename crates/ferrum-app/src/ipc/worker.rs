@@ -218,8 +218,8 @@ impl<E: Events> Worker<E> {
         if self.requests.scan_fonts.swap(false, Ordering::AcqRel) {
             let _gone = self.events.send(UserEvent::Fonts(Box::new(SystemFonts::scan())));
         }
-        let dir = lock(&self.requests.branch).take();
-        if let Some(dir) = dir {
+        let dirs = std::mem::take(&mut *lock(&self.requests.branch));
+        for dir in dirs {
             let branch = branch_of(&dir);
             let _gone = self.events.send(UserEvent::Branch { dir, branch });
         }

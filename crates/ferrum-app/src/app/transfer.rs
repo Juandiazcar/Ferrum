@@ -63,7 +63,7 @@ impl App {
                 (Kind::Import, TransferJob::Import { id: self.transfer.id, mode, roots })
             }
         };
-        let token = self.pending.next_token();
+        let token = self.next_id();
         self.transfer.running = Some(Running { token, kind });
         self.ipc.start_helper(token, Task::Transfer(job));
     }

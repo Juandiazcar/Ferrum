@@ -215,7 +215,7 @@ impl App {
     /// them.
     pub(super) fn find_installed(&mut self) {
         if self.window.as_ref().is_some_and(|window| window.view.is_in_settings()) {
-            let token = self.pending.next_token();
+            let token = self.next_id();
             self.ipc.start_helper(token, Task::Installed);
         }
     }

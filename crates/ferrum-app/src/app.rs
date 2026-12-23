@@ -157,6 +157,8 @@ struct App {
     shown: Option<ProjectId>,
     focused: Option<SessionId>,
     extras: Extras,
+    /// The last id given out (`App::next_id`).
+    last_id: u64,
     /// What the window waits for from the daemon (`projects.rs`).
     pending: projects::Pending,
     /// The export or import under way (`transfer.rs`).
@@ -228,6 +230,7 @@ impl App {
             shown: None,
             focused: None,
             extras: Extras::default(),
+            last_id: 0,
             pending: projects::Pending::default(),
             transfer: transfer::Transfer::default(),
             restore,

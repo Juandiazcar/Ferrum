@@ -124,7 +124,8 @@ struct Requests {
     /// Whether the memory is sampled ([`MeterSetting`]).
     meter: AtomicBool,
     scan_fonts: AtomicBool,
-    branch: Mutex<Option<PathBuf>>,
+    /// Directories whose branch to read (the focused session of each window).
+    branch: Mutex<Vec<PathBuf>>,
     script: Mutex<VecDeque<Chore>>,
     /// Paths whose kind and branch to read (`Action::InspectPaths`).
     inspect: Mutex<Vec<PathBuf>>,
@@ -212,7 +213,11 @@ impl Ipc {
 
     /// Reads the branch of `dir`.
     pub(crate) fn read_branch(&self, dir: PathBuf) {
-        *lock(&self.requests.branch) = Some(dir);
+        let mut asked = lock(&self.requests.branch);
+        if !asked.contains(&dir) {
+            asked.push(dir);
+        }
+        drop(asked);
         self.wake();
     }
 

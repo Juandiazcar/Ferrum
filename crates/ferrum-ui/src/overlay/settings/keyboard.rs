@@ -135,7 +135,7 @@ impl SettingsPanel {
                     self.show(Page::Section(section));
                 }
             }
-            Some(Id::Choice(..) | Id::Pick(..)) => self.walk(step),
+            Some(Id::Choice(..) | Id::Pick(..) | Id::Arrange(_)) => self.walk(step),
             Some(Id::Field(place)) if is_vertical && self.is_number(place) => {
                 if self.commit(ctx) {
                     let steps = if step == Step::Forward { -1 } else { 1 };
@@ -185,13 +185,13 @@ impl SettingsPanel {
 
 /// Whether `id` is one of several controls that are one stop of `Tab`.
 fn is_grouped(id: Id) -> bool {
-    matches!(id, Id::Section(_) | Id::Choice(..) | Id::Pick(..))
+    matches!(id, Id::Section(_) | Id::Choice(..) | Id::Pick(..) | Id::Arrange(_))
 }
 
 /// Whether `a` and `b` belong to the same group.
 fn is_together(a: Id, b: Id) -> bool {
     match (a, b) {
-        (Id::Section(_), Id::Section(_)) => true,
+        (Id::Section(_), Id::Section(_)) | (Id::Arrange(_), Id::Arrange(_)) => true,
         (Id::Choice(a, _), Id::Choice(b, _)) | (Id::Pick(a, _), Id::Pick(b, _)) => a == b,
         _ => false,
     }

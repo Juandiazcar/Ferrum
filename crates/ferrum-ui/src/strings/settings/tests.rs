@@ -181,7 +181,7 @@ fn every_kind_is_the_one_of_the_model() {
 /// texts follow `docs/09` §11.
 #[test]
 fn the_texts_are_plain() {
-    for setting in GROUPS.iter().flat_map(|group| group.settings).chain(PROFILE) {
+    for setting in GROUPS.iter().flat_map(|group| group.settings).chain(PROFILE).chain(START) {
         assert!(setting.label.is_ascii() && setting.help.is_ascii(), "{}", setting.label);
         assert!(setting.help.ends_with('.'), "{}", setting.help);
         assert!(!setting.help.contains('\n') && setting.help.len() <= 120, "{}", setting.help);

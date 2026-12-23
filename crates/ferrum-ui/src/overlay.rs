@@ -138,7 +138,10 @@ impl Overlay {
             Self::CloseWindow(dialog) => dialog.layout(frame),
             Self::Export(dialog) => dialog.layout(frame),
             Self::Import(dialog) => dialog.layout(frame, model),
-            Self::Settings(panel) => panel.layout(frame),
+            Self::Settings(panel) => {
+                panel.follow(model);
+                panel.layout(frame);
+            }
         }
     }
 

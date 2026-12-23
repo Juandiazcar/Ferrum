@@ -1,5 +1,7 @@
 //! What the settings page shows, and what of it can be clicked or have the keyboard.
 
+use ferrum_proto::{Arrangement, ProjectId};
+
 use crate::strings::settings::{self as text, Section};
 
 /// What the right side shows.
@@ -8,6 +10,8 @@ pub(super) enum Page {
     Section(Section),
     /// One shell profile.
     Profile(usize),
+    /// The startup recipe of a project.
+    Recipe(ProjectId),
 }
 
 /// A row of the table: a setting of [`text::GROUPS`] (group and place in it), or one of
@@ -16,6 +20,8 @@ pub(super) enum Page {
 pub(super) enum Place {
     Setting(usize, usize),
     Profile(usize),
+    /// Row of [`text::START`] for a session of the recipe shown.
+    Start(usize, usize),
 }
 
 impl Place {
@@ -52,4 +58,10 @@ pub(super) enum Id {
     ResetShortcut(usize),
     UseHere,
     KeepOther,
+    EditRecipe(ProjectId),
+    Arrange(Arrangement),
+    /// Another folder for a session of the recipe.
+    NextRoot(usize),
+    RemoveStart(usize),
+    AddStart,
 }

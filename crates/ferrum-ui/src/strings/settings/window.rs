@@ -38,7 +38,7 @@ pub(super) const LIMITS: Group = Group {
         set(
             "projects.limits.max_recipe_sessions",
             "Startup recipe sessions",
-            "Most sessions a startup recipe opens. Recipes are written in the New project dialog.",
+            "Most sessions a startup recipe opens.",
             whole!(MaxRecipeSessions, 1),
         ),
         set(

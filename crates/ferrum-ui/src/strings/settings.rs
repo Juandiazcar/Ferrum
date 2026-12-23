@@ -8,11 +8,13 @@ mod about;
 mod appearance;
 mod keys;
 mod performance;
+mod projects;
 mod shells;
 mod terminal;
 mod window;
 
 pub use keys::*;
+pub use projects::*;
 
 /// A page of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -102,6 +104,8 @@ pub enum Kind {
     DefaultProfile,
     /// The user's shell profiles.
     Profiles,
+    /// The startup recipes of the projects.
+    Recipes,
     /// A value that cannot be changed, and what it is.
     Fixed(&'static str),
     /// No setting: a button.
@@ -172,6 +176,7 @@ pub const GROUPS: &[Group] = &[
     shells::DEFAULT,
     shells::PROFILES,
     window::PROJECTS,
+    RECIPES,
     window::LIMITS,
     FILES,
     window::WINDOW,
@@ -189,6 +194,9 @@ pub const GROUPS: &[Group] = &[
 
 /// The place of the group with the list of profiles in [`GROUPS`] (a test checks it).
 pub const PROFILES_GROUP: usize = 12;
+
+/// The fields of one session of a startup recipe.
+pub const START: &[Setting] = projects::START;
 
 /// The settings of one shell profile; the keys are below `shells.profiles.N`.
 pub const PROFILE: &[Setting] = shells::PROFILE_SETTINGS;

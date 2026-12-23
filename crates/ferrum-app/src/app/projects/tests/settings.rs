@@ -3,7 +3,7 @@
 
 use ferrum_config::{ActionName, Change, Chord, Rebind, SettingValue};
 use ferrum_proto::{IMAGES_MINOR, SETTINGS_MINOR};
-use ferrum_ui::edit::settings::{Act, SettingsNews, SettingsRequest};
+use ferrum_ui::edit::settings::{Act, RecipeEdit, SettingsNews, SettingsRequest};
 use ferrum_ui::model::SessionState;
 
 use super::*;
@@ -319,4 +319,16 @@ fn a_theme_with_a_font_of_its_own_has_it_looked_for() {
     h.settled(|answer| matches!(answer, SettingsAnswer::Theme(_)));
     assert_eq!(h.app.theme.fonts.family(&h.app.settings.appearance), "Other Mono");
     while !matches!(h.events.recv_timeout(DEADLINE).unwrap(), UserEvent::Fonts(_)) {}
+}
+
+#[test]
+fn a_recipe_is_asked_of_a_daemon_that_knows_them() {
+    let project = ProjectId(Uuid::from_u128(1));
+    let edit = RecipeEdit { project, was: None, recipe: None };
+    for (minor, asked) in [(SETTINGS_MINOR, 2), (IMAGES_MINOR, 0)] {
+        let mut h = harness(minor);
+        h.settings(SettingsRequest::ReadRecipe(project));
+        h.settings(SettingsRequest::SetRecipe(Box::new(edit.clone())));
+        assert_eq!(h.sent().len(), asked, "1.{minor}");
+    }
 }

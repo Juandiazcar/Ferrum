@@ -1,7 +1,7 @@
 //! A setting's value as the text of its field, and back, with the reason when the text is no
 //! value of its kind.
 
-use std::path::Path;
+use std::path::{Component, Path};
 
 use ferrum_config::{Rgb, SettingValue};
 
@@ -88,6 +88,11 @@ pub(super) fn checked(key: &str, value: Option<&SettingValue>) -> Result<(), Ref
     match value {
         Some(SettingValue::Text(path)) if matches!(name, "clips_dir" | "cwd") => {
             if Path::new(path).is_absolute() { Ok(()) } else { Err(text::NOT_ABSOLUTE.into()) }
+        }
+        Some(SettingValue::Text(path)) if name == "subdir" => {
+            let mut parts = Path::new(path).components();
+            let is_below = parts.all(|part| matches!(part, Component::Normal(_)));
+            if is_below { Ok(()) } else { Err(text::NOT_BELOW.into()) }
         }
         Some(SettingValue::Text(value)) if matches!(name, "name" | "command") => {
             if value.is_empty() { Err(text::EMPTY.into()) } else { Ok(()) }

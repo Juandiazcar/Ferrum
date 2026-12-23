@@ -8,7 +8,7 @@ use ferrum_config::{ActionName, Change, Keybindings, Rebind, Settings, Theme as 
 use ferrum_platform::Dirs;
 use ferrum_proto::{ClientMessage, SETTINGS_MINOR};
 use ferrum_render::Antialias;
-use ferrum_ui::edit::settings::{Act, SettingsNews, SettingsRequest};
+use ferrum_ui::edit::settings::{Act, RecipeEdit, SettingsNews, SettingsRequest};
 use ferrum_ui::{Notice, SettingsChange, Theme};
 use winit::event_loop::ActiveEventLoop;
 
@@ -116,8 +116,24 @@ impl App {
                 let chore = SettingsChore::ExportKeys(folder, self.keybindings.clone());
                 let _asked = self.settings_chore(chore);
             }
+            SettingsRequest::ReadRecipe(project_id) => {
+                self.recipe_request(&ClientMessage::GetRecipe { project_id });
+            }
+            SettingsRequest::SetRecipe(edit) => {
+                let RecipeEdit { project: project_id, was, recipe } = *edit;
+                self.recipe_request(&ClientMessage::SetRecipe { project_id, was, recipe });
+            }
             SettingsRequest::Open(act) => self.open_act(act),
             _ => tracing::debug!("a settings request this version does not know"),
+        }
+    }
+
+    /// Asks the daemon, which has the recipes; without a connection the page is left.
+    fn recipe_request(&mut self, message: &ClientMessage) {
+        match self.protocol_minor {
+            Some(minor) if minor >= SETTINGS_MINOR => self.send(message),
+            Some(_) => self.settings_news(SettingsNews::DaemonTooOld),
+            None => {}
         }
     }
 

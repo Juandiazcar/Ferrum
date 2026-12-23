@@ -87,6 +87,7 @@ impl SettingsPanel {
         let section = match self.page {
             Page::Section(section) => section,
             Page::Profile(index) => return self.profile_page(index),
+            Page::Recipe(project) => return self.recipe_page(project),
         };
         let mut lines = Vec::new();
         if section == Section::Keybindings {
@@ -154,7 +155,7 @@ impl SettingsPanel {
     }
 
     /// The row of `setting`, then its list when it is open.
-    fn setting_lines(&self, place: Place, setting: &Setting, lines: &mut Vec<Line>) {
+    pub(super) fn setting_lines(&self, place: Place, setting: &Setting, lines: &mut Vec<Line>) {
         let error = self.refused.as_ref().filter(|(refused, _)| *refused == place);
         let mut help = setting.help.to_owned();
         if setting.key == "terminal.scrollback_lines" {
@@ -190,6 +191,7 @@ impl SettingsPanel {
                 lines.extend(items.into_iter().map(|cell| Line::Cells(vec![cell])));
             }
             Kind::Profiles => lines.extend(self.profile_lines()),
+            Kind::Recipes => lines.extend(self.recipe_lines()),
             _ => {}
         }
     }
@@ -215,7 +217,7 @@ impl SettingsPanel {
                 vec![field()]
             }
             Kind::Font | Kind::DefaultProfile => vec![self.list_button(place)],
-            Kind::Theme | Kind::Profiles | Kind::Fixed(_) => Vec::new(),
+            Kind::Theme | Kind::Profiles | Kind::Recipes | Kind::Fixed(_) => Vec::new(),
             Kind::Button(act) => {
                 vec![self.sure_button(Id::Button(place), text::button_of(act), text::RESET_SURE)]
             }
@@ -293,7 +295,10 @@ fn scrollback_memory(settings: &Settings) -> String {
 pub(super) fn news_text(news: &SettingsNews) -> Option<(String, bool)> {
     use ferrum_config::ThemeImportError as Error;
     let (text, is_problem) = match news {
-        SettingsNews::Themes(_) | SettingsNews::Installed(_) => return None,
+        SettingsNews::Themes(_) | SettingsNews::Installed(_) | SettingsNews::Recipe(..) => {
+            return None;
+        }
+        SettingsNews::DaemonTooOld => (text::DAEMON_TOO_OLD, true),
         SettingsNews::ThemesImported(names) => {
             let text = match names.as_slice() {
                 [name] => text::THEME_IMPORTED.replace(text::A, name),

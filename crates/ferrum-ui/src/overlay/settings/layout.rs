@@ -301,7 +301,9 @@ impl SettingsPanel {
         }
         let Page::Section(section) = self.page else { return false };
         let mut groups = text::GROUPS.iter().filter(|group| group.section == section);
-        let is_setting = |kind| !matches!(kind, Kind::Fixed(_) | Kind::Button(_) | Kind::File(..));
+        let is_setting = |kind| {
+            !matches!(kind, Kind::Fixed(_) | Kind::Button(_) | Kind::File(..) | Kind::Recipes)
+        };
         section == Section::Keybindings
             || groups.any(|group| group.settings.iter().any(|s| is_setting(s.kind)))
     }

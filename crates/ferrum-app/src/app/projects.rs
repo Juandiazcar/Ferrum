@@ -15,6 +15,7 @@ use ferrum_proto::{
 };
 use ferrum_ui::Wake;
 use ferrum_ui::edit::PickPurpose;
+use ferrum_ui::edit::settings::SettingsNews;
 
 use super::App;
 
@@ -132,6 +133,9 @@ impl App {
         match message {
             DaemonMessage::Answered { request, session } => self.answered(*request, *session),
             DaemonMessage::Synced => self.pending.awaiting = None,
+            DaemonMessage::Recipe { project_id, recipe } => {
+                self.settings_news(SettingsNews::Recipe(*project_id, recipe.clone()));
+            }
             DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(info) }
                 if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
             {

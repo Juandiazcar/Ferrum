@@ -14,6 +14,7 @@ mod layout;
 mod lines;
 mod paint;
 mod profiles;
+mod recipes;
 #[cfg(test)]
 mod tests;
 mod values;
@@ -64,6 +65,7 @@ pub(crate) struct SettingsPanel {
     themes: Vec<ThemeChoice>,
     /// The fonts and shells to choose from.
     installed: Installed,
+    projects: recipes::Projects,
     page: Page,
     search: TextInput,
     editing: Option<Editing>,
@@ -106,6 +108,7 @@ impl SettingsPanel {
             theme_fonts: ThemeFonts::default(),
             themes: Vec::new(),
             installed: Installed::default(),
+            projects: recipes::Projects::default(),
             page: Page::Section(Section::Appearance),
             search: TextInput::new("", SEARCH_CHARS),
             editing: None,
@@ -167,7 +170,11 @@ impl SettingsPanel {
         match news {
             SettingsNews::Themes(themes) => self.themes = themes,
             SettingsNews::Installed(installed) => self.installed = installed,
+            SettingsNews::Recipe(project, recipe) => self.recipe_told(project, recipe),
             news => {
+                if news == SettingsNews::DaemonTooOld {
+                    self.recipe_unknown();
+                }
                 self.news = lines::news_text(&news);
                 return;
             }
@@ -206,6 +213,7 @@ impl SettingsPanel {
         match place {
             Place::Setting(group, at) => text::GROUPS.get(group)?.settings.get(at),
             Place::Profile(at) => text::PROFILE.get(at),
+            Place::Start(_, row) => text::START.get(row),
         }
     }
 
@@ -219,6 +227,9 @@ impl SettingsPanel {
     }
 
     fn value(&self, place: Place) -> Option<SettingValue> {
+        if let Place::Start(at, row) = place {
+            return self.start_value(at, row);
+        }
         self.values.get(&self.key_of(place))
     }
 
@@ -290,10 +301,9 @@ impl SettingsPanel {
         } else if typed != editing.before {
             let value = values::parsed(setting.kind, &typed)
                 .and_then(|value| values::checked(setting.key, value.as_ref()).map(|()| value))
-                .and_then(|value| self.changes(place, value));
-            match value {
-                Ok(changes) => self.change(place, changes, ctx),
-                Err(values::Refused(why)) => self.refused = Some((place, why)),
+                .and_then(|value| self.store(place, value, ctx));
+            if let Err(values::Refused(why)) = value {
+                self.refused = Some((place, why));
             }
             if self.refused.as_ref().is_some_and(|(refused, _)| *refused == place) {
                 return false;
@@ -301,6 +311,22 @@ impl SettingsPanel {
         }
         self.editing = None;
         true
+    }
+
+    fn store(
+        &mut self,
+        place: Place,
+        value: Option<SettingValue>,
+        ctx: &mut Ctx<'_>,
+    ) -> Result<(), values::Refused> {
+        if let Place::Start(at, row) = place {
+            self.refused = None;
+            self.set_start((at, row), value, ctx);
+        } else {
+            let changes = self.changes(place, value)?;
+            self.change(place, changes, ctx);
+        }
+        Ok(())
     }
 
     /// What storing `value` at `place` changes: a profile's new name also where it is referred
@@ -331,6 +357,7 @@ impl SettingsPanel {
         match self.page {
             Page::Section(section) => section,
             Page::Profile(_) => Section::Shells,
+            Page::Recipe(_) => Section::Projects,
         }
     }
 

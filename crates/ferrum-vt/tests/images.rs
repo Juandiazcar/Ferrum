@@ -270,6 +270,46 @@ fn a_scroll_region_moves_and_cuts_the_images_inside() {
 }
 
 #[test]
+fn a_reflow_moves_images_with_their_text_and_cuts_them_at_the_new_edge() {
+    let mut term = terminal();
+    term.parse("0123456789abcdef\r\n".repeat(4).as_bytes());
+    term.parse(format!("ab{}\r\nend", sixel(6, 2)).as_bytes());
+    let pushed = term.scrollback().pushed_lines();
+    assert_eq!(term.image_placements()[0].line, 8);
+    term.resize(Size::new(5, ROWS)).unwrap();
+    // Every line above takes four rows now instead of two, and new numbers.
+    assert_eq!(term.image_placements()[0].line, pushed + 16);
+    assert_eq!(cells(&term)[2..], ["..###", "..###", "....."]);
+    assert!(term.dump().contains("02 |ab   |\n03 |     |\n04 |end"), "{}", term.dump());
+    term.resize(Size::new(COLS, ROWS)).unwrap();
+    assert_eq!(cells(&term)[2..], ["..###.....", "..###.....", ".........."]);
+}
+
+#[test]
+fn an_interrupted_reflow_keeps_images_on_their_rows() {
+    let mut term = terminal_with(5_000);
+    let marked = |term: &Terminal<Replies>| {
+        let line = term.image_placements()[0].line - term.scrollback().dropped_lines();
+        let mut cursor = ferrum_scrollback::LineCursor::new();
+        let line = usize::try_from(line).unwrap();
+        term.scrollback().read_line(line, &mut cursor).unwrap().unwrap().text.clone()
+    };
+    term.parse("0123456789abcdef\r\n".repeat(2_000).as_bytes());
+    term.parse(format!("mark{}\r\n", sixel(1, 1)).as_bytes());
+    term.parse("0123456789abcdef\r\n".repeat(10).as_bytes());
+    assert_eq!(marked(&term), "mark ");
+    let mut asked = 0;
+    let stop = &mut || {
+        asked += 1;
+        asked == 2
+    };
+    term.resize_until(Size::new(8, ROWS), stop).unwrap();
+    assert_eq!(marked(&term), "mark ");
+    term.reflow_until(&mut || false).unwrap();
+    assert_eq!(marked(&term), "mark ");
+}
+
+#[test]
 fn images_off_means_ignored() {
     let mut term = terminal();
     term.set_image_room(&ImageRoom::new(0));

@@ -14,7 +14,10 @@ use crate::image::{
 use crate::limits::MAX_IMAGE_WORK;
 use crate::terminal::Terminal;
 
+mod reflow;
 mod show;
+
+pub(crate) use reflow::{Anchors, cut_image};
 
 /// Images and placements a command looks at for the work of moving one row ([`Core::charge`]).
 const RECORDS_PER_UNIT: usize = 16;

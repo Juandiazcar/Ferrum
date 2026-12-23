@@ -4,8 +4,8 @@
 //!
 //! 1. **Runs of printable ASCII and plain C0 controls** go straight to the grid when `vte` is
 //!    known to be in its ground state, so the common case never pays a callback per character.
-//! 2. **OSC strings are captured here**, not by `vte`: its OSC buffer is unbounded in `std` mode
-//!    and 1 KiB without it. Ferrum keeps its own buffer, capped at `MAX_OSC_BYTES`, and
+//! 2. **OSC strings are captured here** (`strings.rs`), not by `vte`: its OSC buffer is unbounded in
+//!    `std` mode and 1 KiB without it. Ferrum keeps its own buffer, capped at `MAX_OSC_BYTES`, and
 //!    resynchronizes `vte` with a harmless `ESC \` first. `vte` therefore never sees an OSC.
 //! 3. Everything else (CSI, ESC, DCS, APC, PM, SOS, non-ASCII text) is fed to `vte`, which calls
 //!    the handlers in `perform.rs`.
@@ -24,14 +24,15 @@ use memchr::memmem::Finder;
 
 use crate::core::Core;
 use crate::events::EventSink;
-use crate::limits::{MAX_OSC_BYTES, MAX_SEQUENCE_BYTES, OSC_BUFFER_KEEP_BYTES};
+use crate::limits::MAX_SEQUENCE_BYTES;
 use crate::sgr_fast;
 
 mod sequence;
+mod strings;
 
 use sequence::{ESC, OSC_INTRODUCER, Seq};
+use strings::{EscSeen, Strings};
 
-const BEL: u8 = 0x07;
 const DEL: u8 = 0x7F;
 const FIRST_PRINTABLE: u8 = 0x20;
 const LAST_PRINTABLE: u8 = 0x7E;
@@ -96,30 +97,11 @@ enum VteState {
     Discard(Seq),
 }
 
-/// Whether the ESC that opens an OSC was already fed to `vte`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum EscSeen {
-    /// `vte` consumed it: it is in the escape state.
-    Consumed,
-    /// It is in the bytes being parsed and `vte` has not seen it.
-    InBytes,
-}
-
-/// Whether an OSC string is being captured.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum OscState {
-    Idle,
-    Collecting,
-    /// Over the cap: the rest is dropped up to its terminator.
-    Discarding,
-}
-
 /// The `vte` parser plus the front end's own state.
 pub(crate) struct Input {
     parser: Vte,
     osc_finder: Finder<'static>,
-    osc_buffer: Vec<u8>,
-    osc: OscState,
+    strings: Strings,
     vte_state: VteState,
     /// Bytes of the open sequence so far, its introducer included (the watchdog).
     sequence_bytes: usize,
@@ -130,8 +112,7 @@ impl Input {
         Self {
             parser: Vte::new_with_size(),
             osc_finder: Finder::new(&[ESC, OSC_INTRODUCER]).into_owned(),
-            osc_buffer: Vec::new(),
-            osc: OscState::Idle,
+            strings: Strings::default(),
             vte_state: VteState::Ground,
             sequence_bytes: 0,
         }
@@ -144,8 +125,8 @@ impl Input {
         let mut osc_at = self.next_osc(bytes, pos);
         let mut stalled = 0;
         while pos < bytes.len() && core.pause.is_none() {
-            if self.osc != OscState::Idle {
-                pos += self.collect_osc(core, bytes.get(pos..).unwrap_or_default());
+            if self.strings.is_open() {
+                pos += self.strings.collect(core, bytes.get(pos..).unwrap_or_default());
                 osc_at = self.next_osc(bytes, pos);
                 continue;
             }
@@ -285,14 +266,7 @@ impl Input {
         self.vte_state = VteState::Discard(seq);
     }
 
-    /// Drops the bytes of a cancelled sequence up to its terminator.
-    fn discard_sequence(&mut self, seq: Seq, slice: &[u8]) -> usize {
-        let (used, state) = sequence::discard(seq, slice);
-        self.vte_state = state.map_or(VteState::Ground, VteState::Discard);
-        used
-    }
-
-    /// Switches to OSC capture; `vte` is first brought back to its ground state.
+    /// Starts the capture of an OSC string; `vte` is first brought back to its ground state.
     fn begin_osc<S: EventSink>(&mut self, core: &mut Core<S>, esc: EscSeen) {
         match (esc, self.vte_state) {
             (EscSeen::Consumed, _) => {
@@ -305,51 +279,14 @@ impl Input {
         }
         self.vte_state = VteState::Ground;
         self.sequence_bytes = 0;
-        self.osc = OscState::Collecting;
-        self.osc_buffer.clear();
+        self.strings.open();
     }
 
-    /// Collects OSC bytes up to a terminator; returns the bytes consumed. An ESC terminator is
-    /// left for the caller (it starts the next sequence, usually the `\` of `ESC \`). A payload
-    /// that goes over `MAX_OSC_BYTES` is dropped at that byte with its buffer, and the rest of it
-    /// is discarded up to its terminator (`docs/10` §3 item 9).
-    fn collect_osc<S: EventSink>(&mut self, core: &mut Core<S>, bytes: &[u8]) -> usize {
-        // perf: SIMD terminator search instead of a byte loop (bench vt_parse/ascii_8mib).
-        let end = memchr::memchr3(BEL, ESC, sequence::CAN, bytes);
-        let before = bytes.get(..end.unwrap_or(bytes.len())).unwrap_or_default();
-        let end = memchr::memchr(sequence::SUB, before).or(end);
-        let payload = bytes.get(..end.unwrap_or(bytes.len())).unwrap_or_default();
-        let room = MAX_OSC_BYTES.saturating_sub(self.osc_buffer.len());
-        if self.osc == OscState::Collecting && payload.len() > room {
-            tracing::debug!("OSC payload over the cap discarded");
-            self.release_osc_buffer();
-            self.osc = OscState::Discarding;
-            return room;
-        }
-        let Some(end) = end else {
-            if self.osc == OscState::Collecting {
-                self.osc_buffer.extend_from_slice(payload);
-            }
-            return bytes.len();
-        };
-        match bytes.get(end) {
-            Some(&(BEL | ESC)) if self.osc == OscState::Collecting => {
-                self.osc_buffer.extend_from_slice(payload);
-                core.osc(&self.osc_buffer);
-            }
-            _ => {}
-        }
-        self.osc = OscState::Idle;
-        self.release_osc_buffer();
-        if bytes.get(end) == Some(&ESC) { end } else { end + 1 }
-    }
-
-    /// Empties the buffer, and frees it when a big payload made it grow.
-    fn release_osc_buffer(&mut self) {
-        self.osc_buffer.clear();
-        if self.osc_buffer.capacity() > OSC_BUFFER_KEEP_BYTES {
-            self.osc_buffer = Vec::new();
-        }
+    /// Drops the bytes of a cancelled sequence up to its terminator.
+    fn discard_sequence(&mut self, seq: Seq, slice: &[u8]) -> usize {
+        let (used, state) = sequence::discard(seq, slice);
+        self.vte_state = state.map_or(VteState::Ground, VteState::Discard);
+        used
     }
 }
 
@@ -357,7 +294,7 @@ impl std::fmt::Debug for Input {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Input")
             .field("vte_state", &self.vte_state)
-            .field("osc", &self.osc)
+            .field("strings", &self.strings)
             .finish_non_exhaustive()
     }
 }

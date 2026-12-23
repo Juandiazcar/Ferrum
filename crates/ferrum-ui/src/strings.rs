@@ -1,6 +1,7 @@
 //! Every user-facing string of the UI (`docs/09` §11: one `strings` module, English, ready for
 //! localization; no sentence is built by concatenation).
 
+pub mod settings;
 pub mod transfer;
 
 /// The brand wordmark (`docs/spec/docs/design/brand.md`: lowercase).

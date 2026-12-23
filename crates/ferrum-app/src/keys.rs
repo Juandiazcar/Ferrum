@@ -6,13 +6,17 @@
 
 use ferrum_config::OptionAsAlt;
 use ferrum_ui::Keymap;
-use ferrum_ui::input::{Key, KeyEvent, KeyLocation, KeyState, Modifiers, NamedKey};
+use ferrum_ui::input::{Key, KeyEvent, KeyLocation, KeyState, MediaKey, Modifiers, NamedKey};
 use winit::event::{ElementState, KeyEvent as WinitKey, Modifiers as WinitModifiers};
 use winit::keyboard::{
-    Key as WinitLogical, KeyCode, KeyLocation as WinitLocation, ModifiersState, NamedKey as N,
-    PhysicalKey,
+    Key as WinitLogical, KeyCode, KeyLocation as WinitLocation, ModifiersKeyState, ModifiersState,
+    NamedKey as N, PhysicalKey,
 };
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement as _;
+
+mod held;
+
+use held::{Locks, with_own};
 
 /// Which Option key is held (macOS).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,14 +38,16 @@ pub(crate) fn modifiers(state: ModifiersState) -> Modifiers {
     .fold(Modifiers::NONE, |mods, (_, modifier)| mods.with(modifier))
 }
 
-/// Text buffers a converted event borrows from.
+/// What converting keys keeps between events.
 #[derive(Debug, Default)]
 pub(crate) struct KeyText {
+    /// Text a converted event borrows.
     text: Option<String>,
+    locks: Locks,
 }
 
 /// Converts `event` with the modifiers `held` and the `terminal.option_as_alt` setting; `None`
-/// for keys Ferrum does not know (media keys, dead keys alone). `shortcuts` is the window's
+/// for keys Ferrum does not know (dead keys alone, browser keys). `shortcuts` is the window's
 /// keymap: with Option composing (macOS), a key that is a shortcut with Option keeps it.
 pub(crate) fn convert<'a>(
     event: &'a WinitKey,
@@ -54,7 +60,9 @@ pub(crate) fn convert<'a>(
     let base = base_key(event.physical_key).filter(|base| Key::Char(*base) != key);
     let (state, location) = (state_of(event), location_of(event.location));
     let modifiers = modifiers(held.state());
-    let mut out = KeyEvent { key, modifiers, state, location, text: event.text.as_deref(), base };
+    let (text, locks) = (event.text.as_deref(), Modifiers::NONE);
+    let mut out = KeyEvent { key, modifiers, locks, state, location, text, base };
+    out.locks = buffer.locks.after(&out);
     if cfg!(target_os = "macos") && modifiers.contains(Modifiers::ALT) {
         if option_is_alt(held, option_as_alt) {
             // Option acts as Alt: the key's own character, ESC-prefixed by the encoder.
@@ -77,6 +85,7 @@ pub(crate) fn convert<'a>(
         // AltGr arrives as Ctrl+Alt with the typed character (`docs/11` §4).
         out.modifiers = out.modifiers.without(Modifiers::CTRL).without(Modifiers::ALT);
     }
+    out.modifiers = with_own(&out, held);
     Some(out)
 }
 
@@ -93,7 +102,7 @@ fn composing(event: &KeyEvent<'_>, shortcuts: &Keymap) -> Modifiers {
 
 /// Whether the held Option key acts as Alt (macOS, `docs/11` §3).
 fn option_is_alt(held: WinitModifiers, setting: OptionAsAlt) -> bool {
-    let side = if held.lalt_state() == winit::keyboard::ModifiersKeyState::Pressed {
+    let side = if held.lalt_state() == ModifiersKeyState::Pressed {
         OptionSide::Left
     } else {
         OptionSide::Right
@@ -165,10 +174,33 @@ fn named_key(key: N) -> Option<Key> {
         N::Shift => NamedKey::Shift,
         N::Control => NamedKey::Control,
         N::Alt => NamedKey::Alt,
-        N::Super | N::Meta => NamedKey::Super,
-        other => NamedKey::F(function_number(other)?),
+        N::Super => NamedKey::Super,
+        N::Hyper => NamedKey::Hyper,
+        N::Meta => NamedKey::Meta,
+        N::AltGraph => NamedKey::AltGraph,
+        other => media_key(other)
+            .map(NamedKey::Media)
+            .or_else(|| function_number(other).map(NamedKey::F))?,
     };
     Some(Key::Named(named))
+}
+
+fn media_key(key: N) -> Option<MediaKey> {
+    Some(match key {
+        N::MediaPlay => MediaKey::Play,
+        N::MediaPause => MediaKey::Pause,
+        N::MediaPlayPause => MediaKey::PlayPause,
+        N::MediaStop => MediaKey::Stop,
+        N::MediaFastForward => MediaKey::FastForward,
+        N::MediaRewind => MediaKey::Rewind,
+        N::MediaTrackNext => MediaKey::TrackNext,
+        N::MediaTrackPrevious => MediaKey::TrackPrevious,
+        N::MediaRecord => MediaKey::Record,
+        N::AudioVolumeDown => MediaKey::LowerVolume,
+        N::AudioVolumeUp => MediaKey::RaiseVolume,
+        N::AudioVolumeMute => MediaKey::MuteVolume,
+        _ => return None,
+    })
 }
 
 /// The number of a function key F1–F35.

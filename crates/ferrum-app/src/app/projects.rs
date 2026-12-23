@@ -13,7 +13,9 @@ use ferrum_proto::{
     ClientMessage, DaemonMessage, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId, Rgb,
     SessionEvent, SessionId, SessionKind, Text,
 };
+use ferrum_ui::Wake;
 use ferrum_ui::edit::PickPurpose;
+use ferrum_ui::edit::settings::SettingsNews;
 
 use super::App;
 
@@ -48,7 +50,7 @@ pub(crate) struct Pending {
     last_request: u64,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
     pick: Option<(u64, PickPurpose)>,
-    /// The last picker token: unique in this process.
+    /// The last helper token: unique in this process.
     last_token: u64,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
     opened_at_startup: bool,
@@ -60,9 +62,25 @@ pub(crate) struct Pending {
     /// When a selection drag's next auto-scroll step is due (`Action::AutoScroll`; only while
     /// the drag is past a pane's edge).
     pub(crate) auto_scroll_at: Option<Instant>,
+    /// When an open search looks again (`Action::Wake`; only after new output).
+    pub(crate) search_at: Option<Instant>,
+    /// When the scrollbars shown for a scroll go (`Action::Wake`).
+    pub(crate) scrollbar_at: Option<Instant>,
+    /// When the scrollbars ask for their marks again.
+    pub(crate) marks_at: Option<Instant>,
+    /// When the visual bell ends.
+    pub(crate) bell_at: Option<Instant>,
+    /// When a bell last rang.
+    pub(crate) rang_at: Option<Instant>,
 }
 
 impl Pending {
+    /// A token no other helper process of this window has.
+    pub(super) fn next_token(&mut self) -> u64 {
+        self.last_token = self.last_token.wrapping_add(1);
+        self.last_token
+    }
+
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
     /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation and
     /// auto-scroll keep their next step.
@@ -75,8 +93,24 @@ impl Pending {
             animation_at: self.animation_at,
             // So is the selection drag: the view waits for the step it asked for.
             auto_scroll_at: self.auto_scroll_at,
+            // And the search's refresh and the scrollbar.
+            search_at: self.search_at,
+            scrollbar_at: self.scrollbar_at,
+            marks_at: self.marks_at,
+            bell_at: self.bell_at,
             ..Self::default()
         };
+    }
+
+    /// The deadline of `wake`; `None` for a kind this app does not know.
+    pub(crate) fn wake_at(&mut self, wake: Wake) -> Option<&mut Option<Instant>> {
+        match wake {
+            Wake::Search => Some(&mut self.search_at),
+            Wake::Scrollbar => Some(&mut self.scrollbar_at),
+            Wake::Marks => Some(&mut self.marks_at),
+            Wake::Bell => Some(&mut self.bell_at),
+            _ => None,
+        }
     }
 }
 
@@ -99,6 +133,9 @@ impl App {
         match message {
             DaemonMessage::Answered { request, session } => self.answered(*request, *session),
             DaemonMessage::Synced => self.pending.awaiting = None,
+            DaemonMessage::Recipe { project_id, recipe } => {
+                self.settings_news(SettingsNews::Recipe(*project_id, recipe.clone()));
+            }
             DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(info) }
                 if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
             {

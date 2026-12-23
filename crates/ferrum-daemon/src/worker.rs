@@ -6,8 +6,10 @@
 //! - **Reflow**: the session's terminal is lent (moved) to the worker and given back; the reflow
 //!   stops at a chunk boundary when a newer size cancels it (`docs/05` §5) or when its time budget
 //!   is spent, so the session's output is read before it resumes (`docs/02` §3.2).
-//! - **Search**: compiles the query and searches a history snapshot and a screen copy, while the
-//!   session runs on.
+//! - **Search** ([`searching`]): compiles the query and searches a history snapshot and a screen
+//!   copy, while the session runs on. It gives way to every other job.
+//! - **Decode** ([`decoding`]): an image, a slice at a time, in turn with those of other sessions.
+//! - **Prompts**: lists the prompt marks of a history snapshot and a screen copy (`crate::prompts`).
 //! - **Copy**: the text of a client's selection, read from a copy source taken off the terminal
 //!   (history handles and the screen rows), so a copy over a long or spilled history never holds
 //!   the I/O thread (A-04). It stops at the next row once its client is gone.
@@ -16,6 +18,8 @@
 //! - **Sweep**: removes the pasted images that are a day old (it reads a directory).
 //! - **Close**: ends a session's processes (`PtyChild::close` can take a moment on old `ConPTY`
 //!   builds).
+//! - **Stage**, **Dump**, **Import**, **Replay**: the daemon's files of an export or import
+//!   (`crate::transfer`, `crate::history`); all but the first go in slices.
 //! - **Write**: atomic writes of project files (`docs/02` §8).
 //!
 //! Reflow and search run under `catch_unwind`, so a bug fails that session only. Results come
@@ -30,15 +34,24 @@ use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use ferrum_proto::{DaemonMessage, SearchOptions, SessionId};
+use ferrum_proto::{DaemonMessage, SessionId};
 use ferrum_pty::PtyChild;
 use ferrum_scrollback::{ChunkSealer, PendingChunk, ScrollbackError, SealedBlob};
-use ferrum_vt::{Reflowed, Size};
+use ferrum_vt::{ImageError, Picture, Reflowed, Size};
 
 use crate::clip_sweep::ClipSweep;
 use crate::encode::Term;
+use crate::history::{Dump, Replay};
 use crate::projects::Write;
-use crate::search::{Found, Matcher, SearchInput, search};
+use crate::prompts::{PromptAsk, PromptJob, PromptList};
+use crate::search::Found;
+use crate::transfer::{self, Import, ImportError, Imported};
+
+mod decoding;
+mod searching;
+
+pub(crate) use decoding::DecodeJob;
+pub(crate) use searching::{Asker, InvalidPattern, Query, SearchJob, Stamp};
 
 /// Jobs waiting in the channel. The worker drains it continuously; what does not fit waits in the
 /// I/O thread's backlog, whose size is bounded by the sessions and the mutation cap
@@ -46,23 +59,11 @@ use crate::search::{Found, Matcher, SearchInput, search};
 const JOB_QUEUE: usize = 64;
 /// Results waiting for the I/O thread; the worker waits when it is full.
 const RESULT_QUEUE: usize = 64;
+/// Time a reflow runs on the worker before it gives the terminal back: one frame at 60 Hz, so a
+/// session's output waits at most about a frame (`docs/02` §3.2).
+pub(crate) const REFLOW_BUDGET: Duration = Duration::from_millis(16);
 /// Stack of the worker: LZ4 and reflow keep their buffers on the heap (`docs/03` §3 rule 9).
 const STACK_BYTES: usize = 512 * 1_024;
-
-/// A query as a client sent it; the worker compiles it (`Matcher::new`), never the I/O thread.
-pub(crate) struct Query {
-    pub(crate) text: String,
-    pub(crate) options: SearchOptions,
-}
-
-/// A search for the worker.
-pub(crate) struct SearchJob {
-    pub(crate) session: SessionId,
-    pub(crate) client: u64,
-    pub(crate) input: SearchInput,
-    pub(crate) query: Query,
-    pub(crate) cancel: Arc<AtomicBool>,
-}
 
 /// The asker's end of a job's cancel flag: dropping it cancels the job, so work whose client or
 /// view is gone stops.
@@ -75,6 +76,11 @@ impl CancelOnDrop {
         Arc::clone(&self.0)
     }
 
+    /// Cancels the job without forgetting it: it still reports its end.
+    pub(crate) fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
     /// Whether `flag` is this job's.
     pub(crate) fn is(&self, flag: &Arc<AtomicBool>) -> bool {
         Arc::ptr_eq(&self.0, flag)
@@ -83,7 +89,7 @@ impl CancelOnDrop {
 
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
+        self.cancel();
     }
 }
 
@@ -133,11 +139,26 @@ pub(crate) enum Job {
     },
     Reflow(Box<ReflowJob>),
     Search(Box<SearchJob>),
+    Decode(Box<DecodeJob>),
+    Prompts(Box<PromptJob>),
     Copy(Box<CopyJob>),
     Walk(Box<WalkJob>),
+    /// Read the settings file.
+    Settings(std::path::PathBuf),
     /// Remove the pasted images that are a day old.
     Sweep(Arc<dyn ClipSweep>, SystemTime),
     Close(Box<dyn PtyChild>),
+    /// Copy the projects for an export into a staging directory.
+    Stage {
+        files: Vec<Write>,
+        dir: std::path::PathBuf,
+    },
+    /// Write a slice of a history for an export.
+    Dump(Box<Dump>),
+    /// Do a slice of putting the projects of an import in place.
+    Import(Box<Import>),
+    /// Read a slice of an imported history into a lent terminal.
+    Replay(Box<Replay>),
     Write(Write),
     /// Delete a project file (the project was removed).
     Remove(std::path::PathBuf),
@@ -163,12 +184,21 @@ pub(crate) enum Done {
         term: Option<Box<Term>>,
         reflowed: Reflowed,
     },
-    /// A search result; `None` when the search panicked.
+    /// A search result; `Err` when the expression is invalid or needs too much memory, and
+    /// nothing found when the search panicked.
     Searched {
         session: SessionId,
-        client: u64,
-        found: Option<Found>,
+        asker: Asker,
+        found: Result<Found, InvalidPattern>,
         cancel: Arc<AtomicBool>,
+    },
+    /// The prompts of a session; none when the listing panicked or was cancelled.
+    Prompts {
+        client: u64,
+        session: SessionId,
+        ask: PromptAsk,
+        stamp: Stamp,
+        list: PromptList,
     },
     /// A copy's text; `None` when the copy panicked or was cancelled.
     Copied {
@@ -183,8 +213,26 @@ pub(crate) enum Done {
         line: Option<ferrum_vt::Selection>,
         cancel: Arc<AtomicBool>,
     },
+    /// An image was decoded, or could not be.
+    Decoded {
+        session: SessionId,
+        result: Result<Picture, ImageError>,
+        cancel: Arc<AtomicBool>,
+    },
     /// The sweep ran: how long until the oldest clip left is due, if any is.
     Swept(Option<SystemTime>),
+    /// The settings of the file; `None` when it is missing or cannot be used.
+    Settings(Option<Box<ferrum_config::Settings>>),
+    /// The projects are copied, or could not be.
+    Staged(std::io::Result<()>),
+    /// A history was written up to here; `Ok(None)`: to its end.
+    Dumped(std::io::Result<Option<Box<Dump>>>),
+    /// An import goes on after this slice; its end is `Imported`.
+    Importing(Box<Import>),
+    /// An import ended.
+    Imported(Result<Box<Imported>, ImportError>),
+    /// An imported history goes on after this slice; its end is `Returned`.
+    Replaying(Box<Replay>),
     Announced(Box<DaemonMessage>),
     Replied {
         client: u64,
@@ -230,26 +278,77 @@ impl Worker {
     }
 }
 
+/// What the worker works with.
+struct Desk<'a> {
+    inbox: &'a Receiver<Job>,
+    outbox: &'a SyncSender<Done>,
+    wake: &'a dyn Fn(),
+    sealer: ChunkSealer,
+    waiting: searching::Waiting,
+    images: decoding::Images,
+    /// The I/O thread stopped.
+    is_closed: bool,
+}
+
 fn run(inbox: &Receiver<Job>, outbox: &SyncSender<Done>, wake: &dyn Fn()) {
-    let mut sealer = ChunkSealer::new();
-    for job in inbox {
-        if let Some(done) = perform(job, &mut sealer) {
-            if outbox.send(done).is_err() {
-                return; // the I/O thread stopped
-            }
-            wake();
+    let (sealer, waiting) = (ChunkSealer::new(), searching::Waiting::default());
+    let images = decoding::Images::default();
+    let mut desk = Desk { inbox, outbox, wake, sealer, waiting, images, is_closed: false };
+    loop {
+        if let Some(search) = desk.waiting.pop() {
+            desk.perform(Job::Search(search));
+        } else if !desk.images.is_empty() {
+            desk.give_way();
+        } else if let Ok(job) = inbox.recv() {
+            desk.perform(job);
+        } else {
+            return;
         }
     }
+}
+
+impl Desk<'_> {
+    /// Does `job` and hands its result to the I/O thread; an image is decoded in turns.
+    fn perform(&mut self, job: Job) {
+        let done = match job {
+            Job::Search(job) => Some(self.search(*job)),
+            Job::Decode(job) => return self.images.push(*job),
+            other => perform(other, &mut self.sealer),
+        };
+        if let Some(done) = done {
+            self.report(done);
+        }
+    }
+
+    /// Hands a result to the I/O thread.
+    fn report(&mut self, done: Done) {
+        if self.outbox.send(done).is_err() {
+            self.is_closed = true;
+        } else {
+            (self.wake)();
+        }
+    }
+}
+
+/// The settings in `file`; `None` when it is missing or cannot be used (`docs/02` §10).
+pub(crate) fn read_settings(file: &std::path::Path) -> Option<ferrum_config::Settings> {
+    let loaded = ferrum_config::store::load(file, &ferrum_config::SETTINGS_SCHEMA).ok()?;
+    (!matches!(loaded.source, ferrum_config::Source::Defaults)).then_some(loaded.value)
 }
 
 fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
     match job {
         Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: sealer.seal(chunk) }),
         Job::Reflow(job) => Some(reflow(*job)),
-        Job::Search(job) => Some(search_history(*job)),
+        Job::Prompts(job) => Some(crate::prompts::list(*job)),
         Job::Copy(job) => Some(copy(*job)),
         Job::Walk(job) => Some(walk(*job)),
         Job::Sweep(sweep, now) => Some(run_sweep(&*sweep, now)),
+        Job::Settings(file) => Some(Done::Settings(read_settings(&file).map(Box::new))),
+        Job::Stage { files, dir } => Some(Done::Staged(transfer::stage(&files, &dir))),
+        Job::Dump(dump) => Some(Done::Dumped(advance_dump(dump))),
+        Job::Import(import) => Some(advance_import(import)),
+        Job::Replay(replay) => Some(advance_replay(replay, sealer)),
         Job::Announce(message) => Some(Done::Announced(message)),
         Job::Reply { client, message } => Some(Done::Replied { client, message }),
         Job::Close(child) => {
@@ -264,22 +363,8 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
             remove(&path);
             None
         }
+        Job::Search(_) | Job::Decode(_) => None, // `Desk::perform`
     }
-}
-
-fn search_history(job: SearchJob) -> Done {
-    let SearchJob { session, client, input, query, cancel } = job;
-    let _span = tracing::debug_span!("search", session = session.0).entered();
-    // An invalid or too large expression matches nothing.
-    let found = catch_unwind(AssertUnwindSafe(|| {
-        Matcher::new(&query.text, query.options)
-            .map(|matcher| search(&input, &matcher, &cancel))
-            .unwrap_or_default()
-    }));
-    if found.is_err() {
-        tracing::error!(session = session.0, "a search panicked");
-    }
-    Done::Searched { session, client, found: found.ok(), cancel }
 }
 
 fn copy(job: CopyJob) -> Done {
@@ -311,6 +396,46 @@ fn run_sweep(sweep: &dyn ClipSweep, now: SystemTime) -> Done {
         tracing::error!("removing old clips panicked");
     }
     Done::Swept(next.unwrap_or_default())
+}
+
+fn advance_dump(mut dump: Box<Dump>) -> std::io::Result<Option<Box<Dump>>> {
+    let ended = catch_unwind(AssertUnwindSafe(|| dump.advance())).unwrap_or_else(|_| {
+        tracing::error!("writing a history panicked");
+        Err(std::io::ErrorKind::Other.into())
+    })?;
+    Ok((!ended).then_some(dump))
+}
+
+fn advance_import(mut import: Box<Import>) -> Done {
+    let _span = tracing::info_span!("import").entered();
+    // A panic in the middle leaves the plan of the moves: the next start undoes them.
+    let advanced = catch_unwind(AssertUnwindSafe(|| import.advance())).unwrap_or_else(|_| {
+        tracing::error!("an import panicked");
+        Err(ImportError::Io(std::io::ErrorKind::Other.into()))
+    });
+    match advanced {
+        Ok(None) => Done::Importing(import),
+        Ok(Some(imported)) => Done::Imported(Ok(Box::new(imported))),
+        Err(error) => Done::Imported(Err(error)),
+    }
+}
+
+fn advance_replay(mut replay: Box<Replay>, sealer: &mut ChunkSealer) -> Done {
+    let ended = catch_unwind(AssertUnwindSafe(|| replay.advance(sealer)));
+    if matches!(ended, Ok(Ok(false))) {
+        return Done::Replaying(replay);
+    }
+    let Replay { session, term, path, .. } = *replay;
+    transfer::remove_history(&path);
+    match ended {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::error!(kind = ?error.kind(), "an imported history was cut"),
+        Err(_) => {
+            tracing::error!(session = session.0, "an imported history panicked");
+            return Done::Returned { session, term: None, reflowed: Reflowed::Complete };
+        }
+    }
+    Done::Returned { session, term: Some(term), reflowed: Reflowed::Complete }
 }
 
 fn save(write: &Write) {

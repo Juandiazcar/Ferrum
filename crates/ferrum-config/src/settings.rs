@@ -25,25 +25,27 @@ use serde::{Deserialize, Serialize};
 
 pub use appearance::{
     Appearance, CursorBlinkMs, CursorStyle, DEFAULT_FONT_FAMILY, DEFAULT_THEME, Density, DimText,
-    FontSize, LetterSpacing, LineHeight, PaddingX, PaddingY, SidebarWidth, UiScale,
+    FontSize, LetterSpacing, LineHeight, MinimumContrast, PaddingX, PaddingY, SidebarWidth,
+    UiScale,
 };
 pub use chrome::{
     ButtonHeight, Chrome, ControlGlyph, DialogWidth, DisclosureArrow, DotSize, FocusBorder,
-    FocusRing, HoverTint, ItemIndent, RowHeight, RowHeightCompact, RowHoverTint, RulerTick,
-    SelectedTint, ShakeMs, ShakeOffset, SidebarGrip, StatusBarHeight,
+    FocusRing, HoverTint, ItemIndent, MatchTint, ProjectTint, RowHeight, RowHeightCompact,
+    RowHoverTint, RulerTick, ScrollbarLingerMs, ScrollbarWidth, SearchWidth, SelectedTint, ShakeMs,
+    ShakeOffset, SidebarGrip, StatusBarHeight,
 };
 pub use import_export::{ArchiveMaxEntries, ArchiveMaxTotalMib, ImportExport};
 pub use links::{DEFAULT_URL_SCHEMES, LinkCharacters, LinkChars, MAX_LINK_ITEMS, UrlSchemes};
 pub use performance::{
     Channel, DaemonExitGraceSecs, GlyphCacheMib, ImageCacheMib, MaxFps, Performance,
-    SpillDiskCapMib, SpillThresholdLines, Updates,
+    SpillDiskCapMib, SpillThresholdLines, SyncHoldMs, Updates,
 };
 pub use project_limits::{MaxNameChars, MaxRecipeSessions, MaxRoots, MaxSessions, ProjectLimits};
 pub use shells::{Profile, Shells};
 pub use terminal::{
     AutoScrollMs, Bell, COLUMN_PLACEHOLDER, DEFAULT_WORD_CHARACTERS, EDITOR_PLACEHOLDER,
     EditorCommand, FILE_PLACEHOLDER, LINE_PLACEHOLDER, OptionAsAlt, Osc52Policy, PasteLimitMb,
-    RightClick, ScrollSpeed, ScrollbackLines, Terminal, TitleReporting,
+    RightClick, ScrollSpeed, ScrollbackLines, SearchRefreshMs, Terminal, TitleReporting,
 };
 pub use window::{
     DoubleClickMs, DragThreshold, DropEdgePercent, KeepSessions, NewSessionRoot, OpenProjectIn,

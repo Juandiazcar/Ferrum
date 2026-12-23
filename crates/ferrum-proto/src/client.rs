@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::handshake::Hello;
 use crate::list::List;
+use crate::recipe::StoredRecipe;
 use crate::redact::{Bytes, Text};
+use crate::transfer::{ImportMode, StageScope};
 use crate::types::{
     Layout, Point, ProjectId, Rgb, SearchOptions, SelectionKind, SessionId, SessionKind,
     StablePoint, Viewport,
@@ -208,6 +210,92 @@ pub enum ClientMessage {
         session_id: SessionId,
         /// What to do.
         action: SelectAction,
+    },
+    /// Search the session's history and screen (protocol 1.5, `FR-TERM-015`); a newer search of
+    /// the session ends an older one, which is then not answered. Answered with `Matches`. An empty
+    /// query only ends the client's search and has no answer.
+    Find {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number for this request, echoed in `Matches`.
+        request: u64,
+        /// The text or regular expression.
+        query: Text,
+        /// Options.
+        options: SearchOptions,
+    },
+    /// List the prompts (`OSC 133;A`) in the session's history and screen, and the ones around
+    /// `line` (protocol 1.5, `docs/09` §5). Answered with `Prompts`.
+    ListPrompts {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number for this request, echoed in `Prompts`.
+        request: u64,
+        /// The stable line whose previous and next prompt are wanted.
+        line: u64,
+    },
+    /// The session got the keyboard focus: the daemon reads the working directory of its
+    /// foreground process where the system tells it and the shell never reported one (protocol
+    /// 1.5, `docs/11` §2). A new directory comes as `SessionEvent::CwdChanged`.
+    RefreshCwd {
+        /// The session.
+        session_id: SessionId,
+    },
+    /// Copy the projects into the staging directory of `transfer`, for an export (protocol 1.5,
+    /// `FR-DATA-002`). Answered with `Transferred`.
+    StageProjects {
+        /// The client's number for this request, echoed in `Transferred`.
+        request: u64,
+        /// The transfer, which names its staging directory.
+        transfer: u64,
+        /// What to copy.
+        scope: StageScope,
+    },
+    /// Import the projects of the staging directory of `transfer`, all or nothing (protocol 1.5,
+    /// `FR-DATA-003`). Answered with `Transferred` once the files are in place and the projects
+    /// announced; their sessions start after that.
+    ImportProjects {
+        /// The client's number for this request, echoed in `Transferred`.
+        request: u64,
+        /// The transfer, which names its staging directory and its backup.
+        transfer: u64,
+        /// Merge or replace.
+        mode: ImportMode,
+    },
+    /// This client shows images, and its cells measure this many pixels (protocol 1.6): programs
+    /// ask for it to size their images.
+    CellSize {
+        /// Width.
+        width: u16,
+        /// Height.
+        height: u16,
+    },
+    /// Send pixels of an image from byte `offset` on (protocol 1.6). Answered with `ImageData`.
+    GetImage {
+        /// The session.
+        session_id: SessionId,
+        /// The image (`ImagePlacement::image`).
+        image: u32,
+        /// Bytes the client already has.
+        offset: u32,
+    },
+    /// The user's settings file changed: read it again (protocol 1.7). The file is the daemon's
+    /// own; nothing of it is in the message, and nothing answers it.
+    ReloadSettings,
+    /// Send the startup recipe of a project (protocol 1.7). Answered with `Recipe`.
+    GetRecipe {
+        /// The project.
+        project_id: ProjectId,
+    },
+    /// Replace the startup recipe of a project if it still is `was` (protocol 1.7). Answered with
+    /// `Recipe`: the new one, or the one there when it was another one or this one is not valid.
+    SetRecipe {
+        /// The project.
+        project_id: ProjectId,
+        /// The recipe the change was made to.
+        was: Option<StoredRecipe>,
+        /// The recipe now; none: the project opens with one session.
+        recipe: Option<StoredRecipe>,
     },
 }
 

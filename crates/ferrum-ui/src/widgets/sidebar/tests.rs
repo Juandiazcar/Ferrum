@@ -208,3 +208,21 @@ fn row_heights_follow_the_density() {
     assert_eq!(row_height(RowDensity::Comfortable, &metrics, Scale::ONE), 28);
     assert_eq!(row_height(RowDensity::Compact, &metrics, Scale::new(2.0).unwrap()), 48);
 }
+
+/// `FR-UI-007`: the settings are one click away with any titlebar, no shortcut and any number of
+/// projects, in the rail too.
+#[test]
+fn the_settings_are_always_at_the_bottom() {
+    let sidebar = Sidebar::default();
+    let mut long = model();
+    let session = long.projects[0].sessions[0].clone();
+    long.projects[0].sessions = vec![session; 200];
+    for (model, height) in [(&Model::default(), 300), (&long, 300), (&long, 20)] {
+        let area = Rect::new(0, 36, 48, height);
+        let bottom = Point { x: 20, y: area.bottom() - 1 };
+        assert_eq!(sidebar.hit(model, area, 28, bottom), Some(SidebarRow::Settings));
+    }
+    let mut out = Vec::new();
+    Sidebar::default().click(&long, SidebarRow::Settings, &mut out);
+    assert_eq!(out, [Action::Command(Command::Settings)]);
+}

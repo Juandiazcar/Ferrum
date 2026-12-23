@@ -38,6 +38,8 @@ mod fill;
 mod graphemes;
 mod grid;
 mod history_extras;
+mod image;
+mod images;
 mod input;
 mod keyboard;
 mod limits;
@@ -75,6 +77,7 @@ mod width;
 pub use cell::{Attrs, BLANK_CHAR, Cell, CellFlags, Underline};
 pub use charset::{Charset, Charsets};
 pub use color::{Color, ColorKind};
+pub use core::Pause;
 pub use cursor::{Cursor, CursorShape, CursorStyle, Pen, SavedCursor};
 pub use damage::Damage;
 pub use error::VtError;
@@ -82,6 +85,10 @@ pub use events::{Event, EventSink, NullSink, ProgressState, ShellMark};
 pub use extras::{ExtraId, Extras, LinkId};
 pub use graphemes::GraphemeTable;
 pub use grid::Grid;
+pub use image::{
+    Hold, ImageError, ImageJob, ImageSource, PIXEL_BYTES, Packing, Picture, Placement, RawFormat,
+    SixelShape,
+};
 pub use keyboard::{KeyboardFlags, KeyboardStack};
 pub use limits::*;
 pub use modes::{Mode, MouseTracking};

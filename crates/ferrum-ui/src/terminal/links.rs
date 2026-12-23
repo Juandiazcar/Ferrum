@@ -243,7 +243,7 @@ fn row_text(row: &Row<'_>, y: u16, scratch: &mut Scratch) {
         let col = u16::try_from(col).unwrap_or(u16::MAX);
         match cell.text {
             _ if cell.width == CellWidth::Spacer => continue,
-            CellText::Empty => text.push(' '),
+            CellText::Empty | CellText::Image => text.push(' '),
             CellText::Char(ch) => text.push(ch),
             CellText::Cluster { start, len } => {
                 let start = usize::try_from(start).unwrap_or(usize::MAX);

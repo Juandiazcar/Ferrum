@@ -9,23 +9,23 @@ use super::*;
 use crate::terminal::BoldIsBright;
 use crate::theme::Theme;
 
-const AREA: Rect = Rect::new(100, 50, 1001, 601);
-const SIZES: Sizes = Sizes { line: 1, least: (100, 60) };
+pub(super) const AREA: Rect = Rect::new(100, 50, 1001, 601);
+pub(super) const SIZES: Sizes = Sizes { line: 1, least: (100, 60) };
 
 /// 1 | (2 over 3), each split in half.
-fn three() -> Layout {
+pub(super) fn three() -> Layout {
     let mut layout = Layout::Pane { session: SessionKey(1) };
     assert!(layout.split(SessionKey(1), SessionKey(2), Axis::Horizontal, Side::After));
     assert!(layout.split(SessionKey(2), SessionKey(3), Axis::Vertical, Side::After));
     layout
 }
 
-fn panes() -> Panes {
+pub(super) fn panes() -> Panes {
     let theme = Theme::ferrum_dark().unwrap();
     Panes::new(Resolver::new(theme.terminal, BoldIsBright::Off), KittyKeyboard::Disabled)
 }
 
-fn cell() -> CellLayout {
+pub(super) fn cell() -> CellLayout {
     let fonts = Fonts::new(Family::Embedded, None).unwrap();
     let spec =
         FontSpec { size_px: 13.0, scale_factor: 1.0, line_height: 1.0, letter_spacing_px: 0.0 };
@@ -83,6 +83,22 @@ fn panes_attach_once_sized_route_messages_and_detach_when_they_go() {
     assert!(panes.lay_out(AREA, SIZES, cell(), &mut out));
     assert!(out.contains(&Action::DetachSession(SessionId(3))));
     assert!(panes.view(SessionId(3)).is_none());
+}
+
+#[test]
+fn a_session_left_and_shown_again_before_the_next_layout_ends_attached() {
+    let mut panes = panes();
+    let mut out = Vec::new();
+    panes.show(None, Some(SessionId(1)));
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    out.clear();
+    panes.show(None, Some(SessionId(2)));
+    panes.show(None, Some(SessionId(1)));
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    let viewport = panes.view(SessionId(1)).unwrap().grid_size().unwrap();
+    let session = SessionId(1);
+    let expected = [Action::DetachSession(session), Action::AttachSession { session, viewport }];
+    assert_eq!(out, expected, "attached last, or the daemon sends the pane nothing more");
 }
 
 #[test]

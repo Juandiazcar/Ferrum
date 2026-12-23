@@ -9,12 +9,14 @@ mod ascii;
 mod cache;
 mod cell;
 mod draw;
+mod ligature;
 mod raster;
 mod shape;
 mod text;
 
 use ascii::AsciiSlots;
 use cache::{GlyphCache, GlyphImage, GlyphKey};
+pub(crate) use ligature::{ITSELF, MAX_RUN, NOTHING};
 use raster::{At, Fit, Rasterizer};
 use shape::Shaper;
 pub(crate) use text::{cells_for, is_ignorable, presentation};
@@ -116,6 +118,12 @@ pub struct Glyphs {
     raster: Rasterizer,
     shaper: Shaper,
     ascii: AsciiSlots,
+    /// The font families with ligatures.
+    ligature_fonts: Vec<String>,
+    /// What runs of text became, while the font in use has ligatures.
+    runs: Option<ligature::Runs>,
+    /// The bytes the cache and `runs` share.
+    cache_cap: usize,
     kernel: Kernel,
     antialias: Antialias,
     /// The last image too large for the cache, drawn without being kept.
@@ -134,6 +142,9 @@ impl Glyphs {
             raster: Rasterizer::new(),
             shaper: Shaper::new(),
             ascii: AsciiSlots::new(),
+            ligature_fonts: Vec::new(),
+            runs: None,
+            cache_cap: cache_bytes,
             kernel: Kernel::detect(),
             antialias: Antialias::Grayscale,
             uncached: None,
@@ -147,7 +158,17 @@ impl Glyphs {
         self.fonts = fonts;
         self.cache.evict_where(|_| true);
         self.shaper = Shaper::new();
+        self.runs = None; // what is there is of the old font
         self.generation = next_generation();
+        self.follow_ligatures();
+    }
+
+    /// Bounds the cache at `cache_bytes` from now on: it starts empty.
+    pub fn set_cache_bytes(&mut self, cache_bytes: usize) {
+        self.cache_cap = cache_bytes;
+        let runs = self.runs.as_ref().map_or(0, |_| ligature::Runs::BYTES);
+        self.cache = GlyphCache::new(cache_bytes.saturating_sub(runs));
+        self.ascii = AsciiSlots::new();
     }
 
     /// Identifies what the glyphs look like: it changes with the fonts and the antialiasing, so
@@ -175,9 +196,10 @@ impl Glyphs {
         }
     }
 
-    /// Bytes the glyph cache holds now (pixels and containers), never above its cap.
+    /// Bytes the glyph cache holds now (pixels, containers and shaped runs), never above its cap.
     pub fn cache_bytes(&self) -> usize {
-        self.cache.used_bytes()
+        let runs = self.runs.as_ref().map_or(0, |_| ligature::Runs::BYTES);
+        self.cache.used_bytes().saturating_add(runs)
     }
 
     /// Number of cached glyphs.

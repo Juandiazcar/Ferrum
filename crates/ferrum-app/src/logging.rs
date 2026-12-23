@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use ferrum_daemon::logging::RotatingFile;
 
 /// File name of the UI's log.
-const LOG_FILE: &str = "ferrum.log";
+pub(crate) const LOG_FILE: &str = "ferrum.log";
 
 /// Sends `tracing` events at `warn` and above to the rotating log in `state_dir`.
 pub(crate) fn init(state_dir: &Path) {

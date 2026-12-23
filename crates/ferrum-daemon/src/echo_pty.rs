@@ -197,7 +197,11 @@ mod tests {
     use super::*;
 
     fn size(cols: u16, rows: u16) -> PtySize {
-        PtySize { cols: NonZeroU16::new(cols).unwrap(), rows: NonZeroU16::new(rows).unwrap() }
+        PtySize {
+            cols: NonZeroU16::new(cols).unwrap(),
+            rows: NonZeroU16::new(rows).unwrap(),
+            cell: (0, 0),
+        }
     }
 
     fn spec() -> SpawnSpec {

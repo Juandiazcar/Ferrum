@@ -4,6 +4,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use super::image::{ImageStrip, Picture};
 use crate::color::Rgb;
 use crate::font::TextStyle;
 use crate::synth::Underline;
@@ -24,6 +25,9 @@ pub enum CellText {
         /// Byte length.
         len: u32,
     },
+    /// A cell an image shows on ([`ImageLayer::ImageCells`](super::ImageLayer)); without the
+    /// image, its background.
+    Image,
 }
 
 /// How many columns a cell's text takes.
@@ -106,6 +110,7 @@ impl Hash for Cell {
         let text = match self.text {
             CellText::Empty => 0,
             CellText::Char(ch) => 1 << 32 | u64::from(ch),
+            CellText::Image => 1 << 33,
             CellText::Cluster { start, len } => 2 << 62 | u64::from(len) << 32 | u64::from(start),
         };
         let colors = u64::from(self.fg.pixel()) << 32 | u64::from(self.bg.pixel());
@@ -143,10 +148,36 @@ impl<'a> Row<'a> {
     }
 }
 
+/// Columns of a row drawn with other colors, such as a search match: over the cells, under the
+/// selection and the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Highlight {
+    /// First column.
+    pub from: u16,
+    /// The column after the last one.
+    pub to: u16,
+    /// Background color.
+    pub bg: Rgb,
+    /// Text color; `None` keeps the cell's own.
+    pub fg: Option<Rgb>,
+}
+
 /// Where the painter reads rows from: the UI's viewport cache.
 pub trait Rows {
     /// Row `y` of the viewport, or `None` past its end (drawn empty).
     fn row(&self, y: u16) -> Option<Row<'_>>;
+
+    /// Adds the highlights of row `y` to `out`, which comes empty; a later one is drawn over the
+    /// ones before it. None by default.
+    fn highlights(&self, y: u16, out: &mut Vec<Highlight>) {
+        let (_, _) = (y, out);
+    }
+
+    /// Calls `draw` for each image on row `y`, from the bottom up. Called several times for a row
+    /// that is painted. None by default.
+    fn images(&self, y: u16, draw: &mut dyn FnMut(&ImageStrip, Picture<'_>)) {
+        let (_, _) = (y, draw);
+    }
 }
 
 impl Rows for [Row<'_>] {
@@ -176,6 +207,7 @@ mod tests {
         let variants = [
             Cell { text: CellText::Char('b'), ..base },
             Cell { text: CellText::Cluster { start: 0, len: 97 }, ..base },
+            Cell { text: CellText::Image, ..base },
             Cell { fg: Rgb::new(1, 2, 4), ..base },
             Cell { bg: Rgb::new(0, 0, 1), ..base },
             Cell { underline_color: Rgb::BLACK, ..base },

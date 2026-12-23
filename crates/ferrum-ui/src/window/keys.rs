@@ -1,4 +1,4 @@
-//! Keys in the window: the overlay's or the rename's input first, then the keymap, then the
+//! Keys in the window: the overlay's, the rename's or the search's input first, then the keymap, then the
 //! chrome or the terminal; and the shortcuts' commands that are the window's own.
 
 use super::{PassThrough, WindowView};
@@ -17,10 +17,13 @@ impl WindowView {
         if self.is_held(event) {
             return;
         }
-        if self.overlay_key(event, out) || self.rename_key(event, out) {
+        if self.overlay_key(event, out)
+            || self.rename_key(event, out)
+            || self.search_key(event, out)
+        {
             return;
         }
-        let command = self.keymap.lookup(event);
+        let command = self.keymap.lookup(event).filter(|command| !self.is_idle(*command));
         if self.pick_key(event, command, out) {
             return;
         }
@@ -49,11 +52,22 @@ impl WindowView {
         event.state != KeyState::Pressed
     }
 
+    /// Whether `command` has nothing to act on, so its key is the program's: a search bar's with no
+    /// bar open, *Scroll to bottom* on the live screen.
+    fn is_idle(&self, command: Command) -> bool {
+        match command {
+            Command::ScrollToBottom => self.terminal().is_none_or(|view| view.offset() == 0),
+            command => self.is_search_only(command),
+        }
+    }
+
     /// Runs the command of a shortcut.
-    fn command(&mut self, command: Command, out: &mut Vec<Action>) {
+    pub(super) fn command(&mut self, command: Command, out: &mut Vec<Action>) {
         match command {
             command if self.sidebar_command(command, out) => {}
             command if self.pane_command(command, out) => {}
+            command if self.search_command(command, out) => {}
+            command if self.scroll_command(command, out) => {}
             Command::PassThrough => {
                 self.pass_through = match self.pass_through {
                     PassThrough::On => PassThrough::Off,
@@ -119,10 +133,7 @@ impl WindowView {
         command: Option<Command>,
         out: &mut Vec<Action>,
     ) -> bool {
-        let is_modifier = matches!(
-            event.key,
-            Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
-        );
+        let is_modifier = matches!(event.key, Key::Named(key) if key.is_modifier());
         if event.state == KeyState::Released || is_modifier || command == Some(Command::OpenLink) {
             return false;
         }

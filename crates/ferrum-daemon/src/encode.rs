@@ -41,12 +41,23 @@ pub enum WrapMarks {
     Sent,
 }
 
+/// Whether the rows say which cells show an image, which only a client at protocol 1.6 decodes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ImageMarks {
+    /// Left out: the bytes of 1.0 to 1.5.
+    #[default]
+    Omitted,
+    /// Sent (protocol 1.6).
+    Sent,
+}
+
 /// Reusable buffers for encoding rows, and what the client they are for understands.
 #[derive(Debug, Default)]
 pub(crate) struct RowScratch {
     text: String,
     slots: Vec<Slot>,
     pub(crate) marks: WrapMarks,
+    pub(crate) images: ImageMarks,
 }
 
 impl RowScratch {
@@ -76,11 +87,26 @@ impl RowScratch {
         }
     }
 
+    /// The protocol style of a cell's style words. The attribute words of `ferrum-vt` and
+    /// `ferrum-proto` share their layout (the underline style in bits 3 to 5 included).
+    fn style<'a>(&self, words: &Words, extras: &'a Extras) -> Style<'a> {
+        let cell = CellStyle::from_style(words);
+        let attrs = Attrs::from_bits(words.attrs).unwrap_or(Attrs::NONE);
+        let is_marked = self.images == ImageMarks::Sent;
+        Style {
+            attrs: if is_marked { attrs } else { attrs.without(Attrs::IMAGE) },
+            fg: color(cell.fg),
+            bg: color(cell.bg),
+            underline_color: color(extras.underline_color(cell.extra)),
+            link: link(cell.extra, extras),
+        }
+    }
+
     fn cells<'a>(&'a self, extras: &'a Extras) -> impl Iterator<Item = CellRef<'a>> + 'a {
         self.slots.iter().map(move |slot| CellRef {
             text: self.text.get(slot.start..slot.end).unwrap_or(" "),
             width: slot.width,
-            style: style(&slot.style, extras),
+            style: self.style(&slot.style, extras),
         })
     }
 }
@@ -90,19 +116,6 @@ fn color(color: ferrum_vt::Color) -> Color {
         ColorKind::Indexed(index) => Color::indexed(index),
         ColorKind::Rgb(red, green, blue) => Color::rgb(red, green, blue),
         _ => Color::DEFAULT,
-    }
-}
-
-/// The protocol style of a cell's style words. The attribute words of `ferrum-vt` and
-/// `ferrum-proto` share their layout (the underline style in bits 3 to 5 included).
-fn style<'a>(words: &Words, extras: &'a Extras) -> Style<'a> {
-    let cell = CellStyle::from_style(words);
-    Style {
-        attrs: Attrs::from_bits(words.attrs).unwrap_or(Attrs::NONE),
-        fg: color(cell.fg),
-        bg: color(cell.bg),
-        underline_color: color(extras.underline_color(cell.extra)),
-        link: link(cell.extra, extras),
     }
 }
 

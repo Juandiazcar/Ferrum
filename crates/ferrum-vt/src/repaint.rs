@@ -22,6 +22,7 @@ use ferrum_scrollback::{LineFlags, LineRef};
 use crate::codec::{Encoded, encode_row_prefix};
 use crate::core::Core;
 use crate::events::EventSink;
+use crate::images::Rows;
 use crate::modes::Mode;
 
 /// A primary row kept as the history line it would become.
@@ -195,9 +196,12 @@ impl<S: EventSink> Core<S> {
     }
 
     fn store_kept(&mut self, rows: &[KeptRow], count: usize) {
+        let before = self.scrollback.pushed_lines();
         for kept in rows.iter().take(count) {
             let line = LineRef { flags: kept.flags, text: kept.line.text(), runs: &kept.line.runs };
             self.store_history(&line);
         }
+        // The rows on the screen have new numbers.
+        self.images_scrolled((0, 0), Rows::Up(0), before);
     }
 }

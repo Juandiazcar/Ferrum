@@ -11,7 +11,8 @@
 use ferrum_project::Project;
 use ferrum_proto::{
     CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
-    ProjectInfo, ProtocolVersion, Rgb, SessionEvent, SessionId, SessionInfo, SessionStatus, Text,
+    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SETTINGS_MINOR, SessionEvent, SessionId,
+    SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
 };
 
 use super::Daemon;
@@ -145,7 +146,8 @@ impl Daemon {
             {
                 let event = SessionEvent::Created(info);
                 messages.push(DaemonMessage::SessionEvent { session_id: id, event });
-                if let Some(event) = self.started_event(id) {
+                let cwd = session.cwd.uri.clone().map(SessionEvent::CwdChanged);
+                for event in self.started_event(id).into_iter().chain(cwd) {
                     messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 }
             }
@@ -218,6 +220,13 @@ fn downgrade(message: &DaemonMessage, version: ProtocolVersion) -> Option<Daemon
         {
             None
         }
+        DaemonMessage::Matches { .. } | DaemonMessage::Prompts { .. }
+            if version.minor < SEARCH_MINOR =>
+        {
+            None
+        }
+        DaemonMessage::Transferred { .. } if version.minor < TRANSFER_MINOR => None,
+        DaemonMessage::Recipe { .. } if version.minor < SETTINGS_MINOR => None,
         other => Some(other.clone()),
     }
 }

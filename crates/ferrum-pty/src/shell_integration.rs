@@ -241,7 +241,7 @@ mod tests {
             args: args.iter().map(OsString::from).collect(),
             cwd: PathBuf::from("."),
             env: Vec::new(),
-            size: PtySize { cols: NonZeroU16::MIN, rows: NonZeroU16::MIN },
+            size: PtySize { cols: NonZeroU16::MIN, rows: NonZeroU16::MIN, cell: (0, 0) },
         }
     }
 

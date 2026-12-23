@@ -31,6 +31,13 @@ struct Session {
     exit_code: Option<i32>,
 }
 
+impl Session {
+    /// OSC 7 reports `file://host/path`: the path is shown and read.
+    fn moved_to(&mut self, uri: &str) {
+        self.cwd = ferrum_daemon::cwd::from_uri(uri).or_else(|| self.cwd.take());
+    }
+}
+
 /// A project as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Project {
@@ -98,6 +105,28 @@ impl ClientState {
     /// Forgets everything (the daemon went away).
     pub(crate) fn clear(&mut self) {
         *self = Self::new(std::mem::take(&mut self.naming));
+    }
+
+    /// Sessions are named with `naming` from now on.
+    pub(crate) fn set_naming(&mut self, naming: Naming) {
+        self.naming = naming;
+    }
+
+    /// How many sessions there are.
+    pub(crate) fn session_count(&self) -> usize {
+        self.sessions.len()
+    }
+
+    /// Every session.
+    pub(crate) fn session_ids(&self) -> Vec<SessionId> {
+        self.sessions.keys().copied().collect()
+    }
+
+    /// How many sessions have a program running.
+    pub(crate) fn running_count(&self) -> usize {
+        let is_over =
+            |state: SessionState| matches!(state, SessionState::Exited | SessionState::Failed);
+        self.sessions.values().filter(|session| !is_over(session.state)).count()
     }
 
     /// Applies a daemon message.
@@ -195,10 +224,7 @@ impl ClientState {
         match event {
             SessionEvent::Renamed(name) => session.name = Some(name.as_str().to_owned()),
             SessionEvent::Title(title) => title.as_str().clone_into(&mut session.title),
-            SessionEvent::CwdChanged(uri) => {
-                // OSC 7 reports `file://host/path`: the path is shown and read.
-                session.cwd = ferrum_daemon::cwd::from_uri(uri.as_str());
-            }
+            SessionEvent::CwdChanged(uri) => session.moved_to(uri.as_str()),
             SessionEvent::Exited { code } => {
                 session.state = SessionState::Exited;
                 session.exit_code = *code;

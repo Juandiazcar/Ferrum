@@ -34,6 +34,23 @@ pub fn to_proto(layout: Option<&Layout>) -> proto::Layout {
     proto::Layout(List::new(nodes).unwrap_or_default())
 }
 
+/// `layout` with each pane's session replaced by its pair in `pairs`. Recursion is bounded: the
+/// layout is a validated project layout, at most `MAX_LAYOUT_DEPTH` deep.
+pub(crate) fn renumbered(layout: Layout, pairs: &[(SessionKey, SessionKey)]) -> Layout {
+    match layout {
+        Layout::Pane { session } => {
+            let to = pairs.iter().find(|(from, _)| *from == session).map_or(session, |p| p.1);
+            Layout::Pane { session: to }
+        }
+        Layout::Split { axis, ratio, first, second } => Layout::Split {
+            axis,
+            ratio,
+            first: Box::new(renumbered(*first, pairs)),
+            second: Box::new(renumbered(*second, pairs)),
+        },
+    }
+}
+
 /// A pending split while reading the pre-order list.
 struct Open {
     axis: Axis,

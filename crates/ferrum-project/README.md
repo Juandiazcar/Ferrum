@@ -3,7 +3,7 @@
 **Responsibility:** project model, .git/HEAD reader, cwd tracking logic and startup recipes.
 
 **Status:** project model, layouts, startup recipes and the `.git/HEAD` reader implemented
-(WP-04). The cwd tracking logic arrives with shell integration (WP-12).
+(WP-04). A session's last directory is kept in its `SessionEntry`; the daemon follows it (WP-12).
 
 | | |
 |---|---|
@@ -54,6 +54,13 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   `Head::OtherRef`. Only regular files are opened (a FIFO would block), with a 4 KiB cap;
   anything git would not write (including `ref: refs/heads/` with no branch) is
   `GitError::Malformed`. Called on demand (focus or cwd change); there is no polling.
+
+- **`transfer`** (WP-14, `FR-DATA-002`/`003`): the jobs, previews and outcomes of an export or
+  import, shared by the UI, its helper process and the daemon, with the names of the staging
+  files; and `remap`, which moves a project's roots, working directories and recipe
+  sub-directories, written on Windows or Unix, to the directories of this computer.
+  A preview names what an import brings that can run something or loosen a protection (`Concern`).
+  Anti-hostile caps of one import: 1 024 projects, 512 sessions, 1 024 directories.
 
 ## Persistence
 

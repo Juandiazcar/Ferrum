@@ -36,3 +36,16 @@ clipboard_target_clipboard 00
 clipboard_target_primary 01
 clipboard_request_store 00010170
 clipboard_request_load 010300
+find_outcome_complete 00
+find_outcome_truncated 01
+find_outcome_invalid_pattern 02
+stage_scope_projects 00
+stage_scope_projects_and_history 01
+import_mode_merge 00
+import_mode_replace 01
+transfer_result_done 00
+transfer_result_refused 01
+transfer_result_busy 02
+transfer_result_failed 03
+image_hold_line 00
+image_hold_cells 01

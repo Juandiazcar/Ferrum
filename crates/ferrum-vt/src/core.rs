@@ -27,6 +27,18 @@ pub(crate) struct Scratch {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// Why [`Terminal::parse_step`](crate::Terminal::parse_step) stopped before the end of its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Pause {
+    /// The program ended a synchronized update (`CSI ? 2026 l`): the screen is a whole frame.
+    UpdateEnd,
+    /// An image came: decode it ([`Terminal::take_image_job`](crate::Terminal::take_image_job))
+    /// and hand the result over before parsing on, because where the text goes and what the
+    /// program is answered depend on it.
+    Image,
+}
+
 /// Everything except the byte-stream front end.
 pub(crate) struct Core<S> {
     pub(crate) sink: S,
@@ -59,6 +71,16 @@ pub(crate) struct Core<S> {
     pub(crate) cursor_style: Option<CursorStyle>,
     /// The DCS string in progress.
     pub(crate) dcs: Dcs,
+    /// Why parsing stops after the sequence just handled (`Terminal::parse_step`).
+    pub(crate) pause: Option<Pause>,
+    /// The images, once there was one.
+    pub(crate) images: Option<Box<crate::image::Images>>,
+    /// Counts the changes of `images`; the keys of new images come from it too.
+    pub(crate) image_serial: u32,
+    /// Most bytes of pixels of an image; 0 while its owner does not show images.
+    pub(crate) image_room: usize,
+    /// Width and height of a cell in pixels.
+    pub(crate) cell_size: (u16, u16),
     /// A resize waiting for the PTY's repaint (`repaint.rs`).
     pub(crate) repaint: Option<Box<crate::repaint::Repaint>>,
 }
@@ -84,6 +106,11 @@ impl<S: EventSink> Core<S> {
             dcs_end: false,
             cursor_style: None,
             dcs: Dcs::Ignore,
+            pause: None,
+            images: None,
+            image_serial: 0,
+            image_room: 0,
+            cell_size: crate::image::DEFAULT_CELL,
             repaint: None,
         }
     }

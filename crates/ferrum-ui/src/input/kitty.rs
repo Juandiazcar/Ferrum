@@ -14,10 +14,12 @@
 //! | 8 all keys as escapes | every key, text keys and lone modifiers included, as `CSI u` |
 //! | 16 associated text | the typed text as code points, with flag 8 |
 //!
-//! Not implemented in WP-08: the lock modifiers (Caps Lock 64, Num Lock 128) are never reported.
-//! The rest of the protocol (`docs/12`: "Kitty keyboard protocol full") belongs to WP-15.
+//! Caps Lock (64) and Num Lock (128) are reported with every key under flag 8, and otherwise only
+//! with keys that type no text, so programs that ignore them keep working (spec, *Disambiguate
+//! escape codes*). Hyper and Meta are sent as keys; no windowing system Ferrum uses tells whether
+//! they are held during another key.
 
-use super::key::{Key, KeyEvent, KeyLocation, KeyState, MAX_F, Modifiers, NamedKey};
+use super::key::{Key, KeyEvent, KeyLocation, KeyState, MAX_F, MediaKey, Modifiers, NamedKey};
 use super::legacy::{self, LegacyModes, Sequence};
 use super::{CSI, write_number};
 
@@ -84,11 +86,13 @@ const LEFT_SHIFT_CODE: u32 = 57_441;
 const LEFT_CONTROL_CODE: u32 = 57_442;
 const LEFT_ALT_CODE: u32 = 57_443;
 const LEFT_SUPER_CODE: u32 = 57_444;
+const LEFT_HYPER_CODE: u32 = 57_445;
+const LEFT_META_CODE: u32 = 57_446;
 const RIGHT_SHIFT_CODE: u32 = 57_447;
-/// The modifier keys of one hand this encoder sends: Shift, Ctrl, Alt, Super.
-const HAND_MODIFIERS: u32 = 4;
-/// One past the last right-hand modifier code this encoder sends (right Super, 57 450).
-const MODIFIER_CODES_END: u32 = RIGHT_SHIFT_CODE + HAND_MODIFIERS;
+/// Kitty's code of the ISO level 3 shift (`AltGr`).
+const ISO_LEVEL3_SHIFT_CODE: u32 = 57_453;
+/// Kitty's code of the first media key ([`MediaKey::Play`]); the others follow in order.
+const MEDIA_PLAY_CODE: u32 = 57_428;
 
 /// Appends the encoding of `event` under the kitty `flags` (non-zero) to `out`.
 pub(crate) fn encode(event: &KeyEvent<'_>, flags: u8, modes: LegacyModes, out: &mut Vec<u8>) {
@@ -111,7 +115,7 @@ pub(crate) fn encode(event: &KeyEvent<'_>, flags: u8, modes: LegacyModes, out: &
         return;
     }
     let Some(code) = key_code(event) else { return };
-    if !all && code.is_modifier() {
+    if !all && matches!(event.key, Key::Named(key) if key.is_modifier()) {
         return;
     }
     write(event, code, flags, out);
@@ -142,10 +146,6 @@ struct Code {
 impl Code {
     const fn u(number: u32) -> Self {
         Self { number, final_byte: b'u' }
-    }
-
-    fn is_modifier(self) -> bool {
-        self.final_byte == b'u' && (LEFT_SHIFT_CODE..MODIFIER_CODES_END).contains(&self.number)
     }
 }
 
@@ -201,6 +201,10 @@ fn named_code(key: NamedKey, location: KeyLocation) -> Option<Code> {
         NamedKey::Control => Code::u(side(LEFT_CONTROL_CODE)),
         NamedKey::Alt => Code::u(side(LEFT_ALT_CODE)),
         NamedKey::Super => Code::u(side(LEFT_SUPER_CODE)),
+        NamedKey::Hyper => Code::u(side(LEFT_HYPER_CODE)),
+        NamedKey::Meta => Code::u(side(LEFT_META_CODE)),
+        NamedKey::AltGraph => Code::u(ISO_LEVEL3_SHIFT_CODE),
+        NamedKey::Media(media) => Code::u(MEDIA_PLAY_CODE + media_offset(media)),
         _ => match legacy::function_sequence(key)? {
             Sequence::Cursor(byte) | Sequence::Ss3(byte) | Sequence::Csi(byte) => {
                 Code { number: DEFAULT_NUMBER, final_byte: byte }
@@ -209,6 +213,39 @@ fn named_code(key: NamedKey, location: KeyLocation) -> Option<Code> {
         },
     };
     Some(code)
+}
+
+/// The offset of a media key from [`MEDIA_PLAY_CODE`].
+fn media_offset(key: MediaKey) -> u32 {
+    match key {
+        MediaKey::Play => 0,
+        MediaKey::Pause => 1,
+        MediaKey::PlayPause => 2,
+        MediaKey::Reverse => 3,
+        MediaKey::Stop => 4,
+        MediaKey::FastForward => 5,
+        MediaKey::Rewind => 6,
+        MediaKey::TrackNext => 7,
+        MediaKey::TrackPrevious => 8,
+        MediaKey::Record => 9,
+        MediaKey::LowerVolume => 10,
+        MediaKey::RaiseVolume => 11,
+        MediaKey::MuteVolume => 12,
+    }
+}
+
+/// The modifiers sent with `event`: the held ones, and the locks that are on unless the key types
+/// text (Enter, Tab and Backspace count: their bytes are text) and flag 8 is not set.
+fn sent_modifiers(event: &KeyEvent<'_>, flags: u8) -> Modifiers {
+    let types_text = matches!(
+        event.key,
+        Key::Char(_) | Key::Named(NamedKey::Enter | NamedKey::Tab | NamedKey::Backspace)
+    );
+    if types_text && flags & REPORT_ALL == 0 {
+        event.modifiers
+    } else {
+        event.modifiers.with(event.locks)
+    }
 }
 
 /// The kitty code of a keypad key that types no text (kitty spec, flag 1: "all non text keypad
@@ -233,7 +270,7 @@ fn keypad_named_code(key: NamedKey) -> Option<u32> {
 
 /// Writes `CSI code[:alternates] [; mods[:event]] [; text] final`.
 fn write(event: &KeyEvent<'_>, code: Code, flags: u8, out: &mut Vec<u8>) {
-    let mods = event.modifiers.param();
+    let mods = sent_modifiers(event, flags);
     let event_type = match event.state {
         KeyState::Pressed => None,
         _ if flags & REPORT_EVENTS == 0 => None,
@@ -247,7 +284,7 @@ fn write(event: &KeyEvent<'_>, code: Code, flags: u8, out: &mut Vec<u8>) {
     out.extend_from_slice(CSI);
     let omit_number =
         code.final_byte != b'u' && code.final_byte != b'~' && code.number == DEFAULT_NUMBER;
-    let has_params = !event.modifiers.is_empty() || event_type.is_some() || text.is_some();
+    let has_params = !mods.is_empty() || event_type.is_some() || text.is_some();
     if !omit_number || has_params {
         write_number(out, code.number);
     }
@@ -256,7 +293,7 @@ fn write(event: &KeyEvent<'_>, code: Code, flags: u8, out: &mut Vec<u8>) {
     }
     if has_params {
         out.push(b';');
-        write_number(out, mods);
+        write_number(out, mods.param());
         if let Some(event_type) = event_type {
             out.push(b':');
             write_number(out, event_type);

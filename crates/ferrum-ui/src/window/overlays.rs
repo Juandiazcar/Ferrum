@@ -12,19 +12,22 @@ use ferrum_render::{Rect, Rgb};
 use super::{Layers, WindowView};
 use crate::action::Action;
 use crate::draw::Canvas;
+use crate::edit::settings::{SettingsNews, SettingsRequest};
 use crate::edit::{DirInfo, PickPurpose};
 use crate::geometry::Point;
 use crate::input::{KeyEvent, KeyState};
-use crate::overlay::{Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES};
-use crate::widgets::empty::{self, Card, EmptyButton};
+use crate::overlay::{
+    CloseWindow, Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES,
+    SettingsPanel,
+};
+use crate::widgets::empty::{self, Card};
 use crate::widgets::sidebar::{Place, SidebarRow};
-use crate::widgets::tooltip::Tooltip;
 
 /// The theme colors offered as project colors: ANSI 1–6 and 9–14 ([`SWATCHES`]).
 const SWATCH_INDICES: [usize; SWATCHES] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14];
 
 impl WindowView {
-    fn overlay_frame(&self) -> Frame<'_> {
+    pub(super) fn overlay_frame(&self) -> Frame<'_> {
         let palette = &self.theme.terminal.palette;
         let swatches = SWATCH_INDICES.map(|i| palette.get(i).copied().unwrap_or(Rgb::BLACK));
         let area = Rect {
@@ -58,6 +61,12 @@ impl WindowView {
         self.layers.overlay = Some(overlay);
     }
 
+    /// Asks what becomes of the `running` sessions when the window closes; `None` while there is
+    /// no connection to count them.
+    pub fn ask_to_close(&mut self, running: Option<usize>) {
+        self.open(Overlay::CloseWindow(Box::new(CloseWindow::new(running))));
+    }
+
     /// Lays the overlay out again (its input, the window or the model changed); when its
     /// rectangle changed, what it covered before is repainted.
     pub(super) fn layout_overlay(&mut self) {
@@ -71,7 +80,7 @@ impl WindowView {
         }
     }
 
-    fn close_overlay(&mut self) {
+    pub(super) fn close_overlay(&mut self) {
         if self.layers.overlay.take().is_some() {
             self.layers.repaint_all = true;
         }
@@ -98,6 +107,10 @@ impl WindowView {
             Reply::Paste { session, text } => {
                 self.close_overlay();
                 self.send_text(session, &text, out);
+            }
+            Reply::Run(command) => {
+                self.close_overlay();
+                self.command(command, out);
             }
             Reply::RenameProject(project) => {
                 self.close_overlay();
@@ -202,6 +215,59 @@ impl WindowView {
         self.open(Overlay::QuickSwitch(QuickSwitch::default()));
     }
 
+    /// Opens the command palette (`FR-UI-006`).
+    pub fn open_palette(&mut self) {
+        let session = self.model.focused.map(|session| (session, self.settings.name_chars));
+        let palette = QuickSwitch::palette(self.platform, &self.keymap, session);
+        self.open(Overlay::QuickSwitch(palette));
+    }
+
+    /// Opens the settings (`docs/09` §8) with the values and shortcuts in force.
+    pub fn open_settings(
+        &mut self,
+        settings: &ferrum_config::Settings,
+        bindings: &ferrum_config::Keybindings,
+        out: &mut Vec<Action>,
+    ) {
+        if let Some(panel) = SettingsPanel::new(self.platform, settings, bindings) {
+            self.open(Overlay::Settings(Box::new(panel)));
+            out.push(Action::Settings(SettingsRequest::Catalog));
+            out.push(Action::Redraw);
+        }
+    }
+
+    /// What came of a request of the settings; nothing when they are closed.
+    pub fn settings_news(&mut self, news: SettingsNews) {
+        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.news(news);
+        }
+        self.layout_overlay();
+    }
+
+    /// Shows `settings` and `bindings` on the open settings, which may show a change that is not
+    /// in force.
+    pub fn refresh_settings(
+        &mut self,
+        settings: &ferrum_config::Settings,
+        bindings: &ferrum_config::Keybindings,
+    ) {
+        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.refresh(settings, bindings);
+            self.layout_overlay();
+        }
+    }
+
+    /// Whether the settings are open.
+    pub fn is_in_settings(&self) -> bool {
+        matches!(self.layers.overlay, Some(Overlay::Settings(_)))
+    }
+
+    /// Whether the next keys are a new shortcut: they come as they are then, also the ones a
+    /// setting would turn into characters (`terminal.option_as_alt`).
+    pub fn is_capturing_keys(&self) -> bool {
+        matches!(&self.layers.overlay, Some(Overlay::Settings(panel)) if panel.is_capturing())
+    }
+
     /// Opens project `index`'s menu at `anchor`.
     pub(super) fn open_menu(&mut self, index: usize, anchor: Point) {
         if let Some(project) = self.model.projects.get(index) {
@@ -219,7 +285,7 @@ impl WindowView {
         self.open_menu(index, anchor);
     }
 
-    /// The folder picker answered for `purpose` (empty: cancelled).
+    /// The folder or archive picker answered for `purpose` (empty: cancelled).
     pub fn folders_picked(
         &mut self,
         purpose: PickPurpose,
@@ -272,92 +338,12 @@ impl WindowView {
             Some(dialog) if !dialog.closes_outside() => return, // modal: what it holds stays
             _ => self.open_new_project(),
         }
-        self.folders_picked(PickPurpose::NewProject, paths, out);
-    }
-
-    /// The timer of [`Action::StartTimer`] fired, `now` being seconds since the Unix epoch:
-    /// shows the tooltip of the session the pointer still rests on; `true` when a frame is
-    /// needed.
-    pub fn timer(&mut self, now: u64) -> bool {
-        let Some(session) = self.layers.tooltip_pending.take() else { return false };
-        let Some(SidebarRow::Session(project, index)) = self.sidebar.hovered() else {
-            return false;
-        };
-        let Some(entry) = self.model.projects.get(project).and_then(|p| p.sessions.get(index))
-        else {
-            return false;
-        };
-        if entry.id != session || self.layers.overlay.is_some() {
-            return false;
-        }
-        let place = self.sidebar_place();
-        let Some(row) =
-            self.sidebar.rect_of(&self.model, place, SidebarRow::Session(project, index))
-        else {
-            return false;
-        };
-        let tooltip = Tooltip::new(entry, Point::new(row.right(), row.y), now);
-        let rect = tooltip.rect(self.overlay_frame().area, self.spec.scale, &self.text);
-        self.layers.tooltip = Some((tooltip, rect));
-        true
-    }
-
-    /// The hovered sidebar row changed: the tooltip goes, and a session item arms its delay.
-    pub(super) fn hover_tooltip(&mut self, row: Option<SidebarRow>, out: &mut Vec<Action>) {
-        self.hide_tooltip();
-        let session = match row {
-            Some(SidebarRow::Session(project, index)) => {
-                self.model.projects.get(project).and_then(|p| p.sessions.get(index)).map(|s| s.id)
+        let _open = self.with_overlay(out, |overlay, ctx| {
+            if let Overlay::NewProject(dialog) = overlay {
+                dialog.add_paths(paths, ctx);
             }
-            _ => None,
-        };
-        self.layers.tooltip_pending = session;
-        if session.is_some() {
-            out.push(Action::StartTimer(self.settings.tooltip_delay));
-        }
-    }
-
-    pub(super) fn hide_tooltip(&mut self) {
-        self.layers.tooltip_pending = None;
-        if self.layers.tooltip.take().is_some() {
-            self.layers.repaint_all = true;
-        }
-    }
-
-    /// The empty state's card and buttons, while there is no project (`docs/09` §2).
-    pub(super) fn empty_card(&self) -> Option<Card> {
-        (self.model.is_connected && self.model.projects.is_empty()).then(|| {
-            empty::layout(self.layout.terminal, self.spec.scale, &self.text, self.row_height())
-        })
-    }
-
-    /// A press on the empty state's card; `false` when it is not there.
-    pub(super) fn empty_press(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
-        let Some((_, buttons)) = self.empty_card() else { return false };
-        let Some(button) = empty::hit(&buttons, point) else { return false };
-        self.layers.empty.pressed = Some(button);
-        self.empty_activate(button, out);
-        true
-    }
-
-    /// A click (or `Enter`/`Space`) on an empty state's button.
-    pub(super) fn empty_activate(&mut self, button: EmptyButton, out: &mut Vec<Action>) {
-        match button {
-            EmptyButton::ChooseFolders => {
-                self.open_new_project();
-                out.extend([Action::PickFolders(PickPurpose::NewProject), Action::Redraw]);
-            }
-            EmptyButton::QuickTerminal => out.push(Action::QuickTerminal),
-        }
-    }
-
-    /// The pointer moved over the empty state's card.
-    pub(super) fn hover_empty(&mut self, point: Point, out: &mut Vec<Action>) {
-        let hovered = self.empty_card().and_then(|(_, buttons)| empty::hit(&buttons, point));
-        if hovered != self.layers.empty.hovered {
-            self.layers.empty.hovered = hovered;
-            out.push(Action::Redraw);
-        }
+            Reply::Keep
+        });
     }
 }
 

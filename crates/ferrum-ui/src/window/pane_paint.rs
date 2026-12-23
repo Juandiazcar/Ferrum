@@ -1,5 +1,6 @@
 //! Painting the terminal area (`docs/09` §1, §4): each pane's rows, the panes' borders (the
-//! focused one's accent, shaken or in the danger color after a refused split), the 1 px
+//! focused one's accent, shaken or in the danger color after a refused split, the warning color
+//! while a bell pulses), the 1 px
 //! dividers, and the drop zone of a session dragged over a pane.
 //!
 //! A border is drawn in the band between a pane's frame and its grid: the border itself plus,
@@ -29,7 +30,7 @@ impl WindowView {
     pub(super) fn paint_panes(&mut self, glyphs: &mut Glyphs, target: &mut Target<'_>, age: u8) {
         if self.panes.geometry.frames.is_empty() {
             let area = self.layout.terminal;
-            target.fill(area, self.theme.terminal.background);
+            target.fill(area, self.panes.background());
             self.damage.push(area);
             return;
         }
@@ -43,11 +44,12 @@ impl WindowView {
     pub(super) fn paint_pane_borders(&mut self, target: &mut Target<'_>) {
         let look = self.border_look();
         let chrome = self.theme.chrome;
-        let background = self.theme.terminal.background;
+        let background = self.panes.background();
         for frame in &self.panes.geometry.frames {
             clear_band(target, frame.rect, look, background);
             let focused = self.model.focused == Some(frame.session);
             let (rect, color) = match self.pane_state.refusal {
+                _ if self.pane_state.ringing == Some(frame.session) => (frame.rect, chrome.warning),
                 _ if !focused => (frame.rect, background),
                 // No padding to move into: the border shows the refusal in the danger color for
                 // the shake's steps instead, so a refused split is never silent (`docs/09` §4).

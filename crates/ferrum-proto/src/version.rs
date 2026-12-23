@@ -25,8 +25,12 @@ pub struct ProtocolVersion {
 /// `SessionEvent::Started`, and `Answered` (the end of a client's request); 1.4 adds the
 /// selection and the clipboard (`ScreenTop`, `SelectStable`, `Selection`, `CopySelection` and
 /// `SelectionText`, the soft-wrapped mark of a row (`RowBlock`), OSC 52's `Clipboard` and
-/// `ClipboardReply`).
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 4 };
+/// `ClipboardReply`); 1.5 adds the search by stable lines and the prompt marks (`Find` and
+/// `Matches`, `ListPrompts` and `Prompts`), `RefreshCwd` and the daemon's part of an export or
+/// import (`StageProjects`, `ImportProjects`, `Transferred`); 1.6 adds the images (`Images`,
+/// `GetImage` and `ImageData`, `CellSize`, [`Attrs::IMAGE`](crate::Attrs)); 1.7 adds
+/// `ReloadSettings` and the startup recipes in the settings (`GetRecipe`, `SetRecipe` and `Recipe`).
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 7 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
@@ -40,6 +44,23 @@ pub const PROJECTS_MINOR: u16 = 3;
 /// never sends a selection before it, so the UI selects nothing (it has no `ScreenTop` to number
 /// its rows by); OSC 52 requests are dropped as before.
 pub const CLIPBOARD_MINOR: u16 = 4;
+
+/// The first minor version with the search, prompt and `RefreshCwd` messages (see
+/// [`PROTOCOL_VERSION`]). Before it the UI neither searches nor jumps to prompts, and the daemon
+/// ignores the requests.
+pub const SEARCH_MINOR: u16 = 5;
+
+/// The first minor version with the export and import messages (see [`PROTOCOL_VERSION`]). An
+/// older daemon closes the connection on them, so the UI does not offer an export or import.
+pub const TRANSFER_MINOR: u16 = 5;
+
+/// The first minor version with the messages 1.6 adds (see [`PROTOCOL_VERSION`]). Before it the
+/// daemon announces no image and leaves [`Attrs::IMAGE`](crate::Attrs) out of the rows.
+pub const IMAGES_MINOR: u16 = 6;
+
+/// The first minor version with `ReloadSettings` and the messages of a project's recipe. An older
+/// daemon reads the settings only when it starts and at an import, and tells no recipe.
+pub const SETTINGS_MINOR: u16 = 7;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

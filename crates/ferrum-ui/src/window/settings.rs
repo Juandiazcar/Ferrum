@@ -1,10 +1,17 @@
-//! The settings a window reads, taken from [`Settings`] once at creation.
+//! The settings a window reads, taken from [`Settings`] when it is made and when they change.
 
 use std::time::Duration;
 
-use ferrum_config::{Chrome, Settings, StatusBar as StatusSettings};
+use ferrum_config::{Chrome, Keybindings, Settings, SidebarState, StatusBar as StatusSettings};
 use ferrum_render::font::FontSpec;
 
+use super::WindowView;
+use crate::input::KittyKeyboard;
+use crate::keymap::Keymap;
+use crate::layout::SidebarMode;
+use crate::overlay::Overlay;
+use crate::terminal::{BoldIsBright, Resolver};
+use crate::theme::{Theme, blend};
 use crate::widgets::sidebar::RowDensity;
 
 /// The settings the window reads, taken from [`Settings`].
@@ -12,6 +19,8 @@ use crate::widgets::sidebar::RowDensity;
 pub(super) struct WindowSettings {
     pub(super) sidebar_width: u32,
     pub(super) chrome: Chrome,
+    /// Whether the panes' background takes the project's color (`appearance.project_tint`).
+    pub(super) is_tinted: bool,
     pub(super) density: RowDensity,
     pub(super) padding: (u32, u32),
     pub(super) ui_scale: u16,
@@ -51,11 +60,12 @@ pub(super) enum Motion {
 }
 
 impl WindowSettings {
-    pub(super) fn of(settings: &Settings) -> Self {
+    pub(super) fn of(settings: &Settings, theme: &Theme) -> Self {
         let appearance = &settings.appearance;
         Self {
             sidebar_width: u32::from(appearance.sidebar_width.get()),
             chrome: appearance.chrome,
+            is_tinted: appearance.project_tint,
             density: match appearance.sidebar_density {
                 ferrum_config::Density::Compact => RowDensity::Compact,
                 _ => RowDensity::Comfortable,
@@ -80,11 +90,94 @@ impl WindowSettings {
             terminal: settings.terminal.clone(),
             auto_scroll: Duration::from_millis(u64::from(settings.terminal.auto_scroll_ms.get())),
             font: FontSpec {
-                size_px: appearance.font_size.get(),
+                size_px: theme.fonts.size(appearance).get(),
                 scale_factor: 1.0,
                 line_height: appearance.line_height.get(),
                 letter_spacing_px: appearance.letter_spacing.get(),
             },
         }
     }
+}
+
+/// What the window takes with changed settings.
+#[derive(Debug, Clone, Copy)]
+pub struct SettingsChange<'a> {
+    /// The settings so far.
+    pub before: &'a Settings,
+    /// The settings now.
+    pub after: &'a Settings,
+    /// The shortcuts now.
+    pub bindings: &'a Keybindings,
+}
+
+impl WindowView {
+    /// Follows changed settings, shortcuts and `theme` at once (`docs/09` §8 "changes apply
+    /// live"); call [`prepare`](Self::prepare) after. What the user changed in the window for
+    /// this run (the sidebar's width and state, the font size) stays unless its own setting
+    /// changed.
+    pub fn apply_settings(&mut self, change: SettingsChange<'_>, theme: Theme) {
+        let SettingsChange { before, after, bindings } = change;
+        let (old, new) = (&before.appearance, &after.appearance);
+        let mut settings = WindowSettings::of(after, &theme);
+        if old.sidebar_width == new.sidebar_width {
+            settings.sidebar_width = self.settings.sidebar_width;
+        }
+        if self.theme.fonts.size(old) == theme.fonts.size(new) {
+            settings.font.size_px = self.settings.font.size_px;
+        }
+        let is_rail = if before.window.sidebar == after.window.sidebar {
+            self.spec.sidebar == SidebarMode::Rail
+        } else {
+            after.window.sidebar == SidebarState::Collapsed
+        };
+        self.spec.sidebar =
+            if is_rail { SidebarMode::Rail } else { SidebarMode::Expanded(settings.sidebar_width) };
+        self.spec.status_height = u32::from(settings.chrome.status_bar_height.get());
+        self.spec.sidebar_grip = u32::from(settings.chrome.sidebar_grip.get());
+        self.titlebar.set_button_height(u32::from(settings.chrome.button_height.get()));
+        self.panes.apply_settings(after, resolver_of(after, &theme), kitty_of(after));
+        self.keymap = Keymap::new(self.platform, bindings);
+        (self.settings, self.theme) = (settings, theme);
+        self.terminal_metrics = None;
+        self.tint_panes();
+        self.layers.repaint_all = true;
+        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.refresh(after, bindings);
+        }
+        self.relayout();
+    }
+}
+
+impl WindowView {
+    /// Gives the panes the background of the theme, with a little of the color of the project
+    /// shown when `appearance.project_tint` is on (`docs/09` §5).
+    pub(super) fn tint_panes(&mut self) {
+        let background = self.theme.terminal.background;
+        let project = self.model.shown_project().filter(|_| self.settings.is_tinted);
+        let percent = self.settings.chrome.project_tint.get();
+        self.panes.set_background(
+            project.map_or(background, |project| blend(project.color, background, percent)),
+        );
+    }
+
+    /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
+    pub fn take_over(&mut self, old: &mut Self) {
+        self.layers.overlay = old.layers.overlay.take();
+        self.set_home(std::mem::take(&mut old.home));
+        self.set_font_size(old.font_size());
+        self.layout_overlay();
+    }
+}
+
+/// How the panes resolve the colors of `theme`.
+pub(super) fn resolver_of(settings: &Settings, theme: &Theme) -> Resolver {
+    let appearance = &settings.appearance;
+    let bold = if appearance.bold_is_bright { BoldIsBright::On } else { BoldIsBright::Off };
+    Resolver::new(theme.terminal.clone(), bold)
+        .with_dim(appearance.dim_text.get())
+        .with_min_contrast(appearance.minimum_contrast.get())
+}
+
+pub(super) fn kitty_of(settings: &Settings) -> KittyKeyboard {
+    if settings.terminal.kitty_keyboard { KittyKeyboard::Enabled } else { KittyKeyboard::Disabled }
 }

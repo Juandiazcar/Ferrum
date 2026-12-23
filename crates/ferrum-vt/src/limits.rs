@@ -78,3 +78,30 @@ pub const MAX_REPEAT: u16 = 8_192;
 /// stream that forces a full table to be swept again and again is slowed by a constant factor,
 /// independent of the grid and history sizes, while legitimate reuse is rarely refused.
 pub const WORK_PER_REFUSAL: usize = 64;
+
+/// Most images a session keeps; the oldest one goes for a new one. Their pixels have a limit of
+/// their own, in bytes ([`crate::Terminal::set_image_room`]).
+pub const MAX_IMAGES: usize = 256;
+/// Most appearances of images on one screen and its history: 64 bytes each.
+pub const MAX_PLACEMENTS: usize = 1_024;
+/// Bytes of pixels an image may take by default: half of the 3 MiB of the image cache (`docs/03`
+/// §2), the other half being the UI's.
+pub const DEFAULT_IMAGE_BYTES: usize = 3 * 512 * 1_024;
+/// Largest side of an image in pixels, as in kitty (`docs/10` §3 item 8: dimension caps).
+pub const MAX_IMAGE_SIDE: u32 = 10_000;
+/// Most pixels of an image: 64 megapixels (`docs/10` §3 item 8). They are decoded row by row and
+/// scaled down, never held.
+pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
+/// Most bytes of an image that are held before it is decoded: what a program sends in chunks, a PNG
+/// file it compressed once more, and the frame of an interlaced PNG image. A 2 048 x 2 048 image
+/// sent uncompressed.
+pub const MAX_IMAGE_BYTES: usize = 16 * 1_024 * 1_024;
+/// Most bytes the PNG decoder may allocate for the chunks of a file: a row of the widest image, 16
+/// bits a channel, and room for the palette and the like.
+pub const MAX_PNG_CHUNK_BYTES: usize = 1_024 * 1_024;
+/// Color registers of a sixel image, as many as xterm has. Data for a higher one is an error of the
+/// program: the number wraps around, as in the VT340.
+pub const SIXEL_COLORS: usize = 256;
+/// Most pixels a sixel image may paint, repeats and overwritten ones included: twice the largest
+/// image. `!9999~` costs six bytes and paints 60 000 pixels.
+pub const MAX_SIXEL_WORK: u64 = 2 * MAX_IMAGE_PIXELS;

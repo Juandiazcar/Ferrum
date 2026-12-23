@@ -28,8 +28,14 @@ const fn info(
 /// `Ctrl+Shift+Up/Down` are prompt navigation `resize_pane_up`/`_down` are
 /// `Ctrl+Shift+Home/End`; `Ctrl+Cmd+Shift+arrow` on macOS), `equalize_panes` (`Ctrl+Shift+G`,
 /// `Ctrl+Cmd+Shift+E`), `swap_pane_previous`/`_next` (`Ctrl+Shift+PageUp/PageDown`,
-/// `Ctrl+Cmd+Left/Right`) and `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`: left,
-/// down, up, right).
+/// `Ctrl+Cmd+Left/Right`), `move_pane_*` (`Ctrl+Shift+H/J/K/L`, `Ctrl+Cmd+H/J/K/L`: left,
+/// down, up, right), `export_data` (`Ctrl+Shift+X`, `Cmd+Shift+E`) and `import_data`
+/// (`Ctrl+Shift+I`, `Cmd+Shift+I`). So are those of the search bar's buttons, which act only while
+/// it is open (otherwise the key is the program's): `find_next`/`find_previous`
+/// (`Ctrl+Shift+F3`/`F2`, on the key other programs find with; `Cmd+G`/`Cmd+Shift+G`), `find_case`
+/// and `find_regex` (`Ctrl+Shift+A`/`R`, `Cmd+Opt+C`/`R`), and that of the *Scroll to bottom* chip,
+/// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled back.
+/// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
@@ -164,6 +170,15 @@ pub const COMMANDS: &[CommandInfo] = &[
     ),
     info(Command::QuickSwitch, "quick_switch", strings::QUICK_SWITCH, ("Ctrl+P", "Cmd+P")),
     info(Command::Find, "find", strings::FIND, ("Ctrl+Shift+F", "Cmd+F")),
+    info(Command::FindNext, "find_next", strings::FIND_NEXT, ("Ctrl+Shift+F3", "Cmd+G")),
+    info(
+        Command::FindPrevious,
+        "find_previous",
+        strings::FIND_PREVIOUS,
+        ("Ctrl+Shift+F2", "Cmd+Shift+G"),
+    ),
+    info(Command::FindCase, "find_case", strings::FIND_CASE, ("Ctrl+Shift+A", "Cmd+Opt+C")),
+    info(Command::FindRegex, "find_regex", strings::FIND_REGEX, ("Ctrl+Shift+R", "Cmd+Opt+R")),
     info(Command::Copy, "copy", strings::COPY, ("Ctrl+Shift+C", "Cmd+C")),
     info(Command::Paste, "paste", strings::PASTE, ("Ctrl+Shift+V", "Cmd+V")),
     info(Command::OpenLink, "open_link", strings::OPEN_LINK, ("Ctrl+Shift+Y", "Cmd+Shift+Y")),
@@ -203,6 +218,12 @@ pub const COMMANDS: &[CommandInfo] = &[
         strings::SCROLL_PAGE_DOWN,
         ("Shift+PageDown", "Shift+PageDown"),
     ),
+    info(
+        Command::ScrollToBottom,
+        "scroll_to_bottom",
+        strings::SCROLL_TO_BOTTOM,
+        ("Ctrl+Shift+M", "Cmd+End"),
+    ),
     info(Command::WindowMenu, "window_menu", strings::WINDOW_MENU, ("Alt+Space", "")),
     info(Command::MinimizeWindow, "minimize_window", strings::MINIMIZE_WINDOW, ("", "")),
     info(Command::MaximizeWindow, "maximize_window", strings::MAXIMIZE_WINDOW, ("", "")),
@@ -232,6 +253,18 @@ pub const COMMANDS: &[CommandInfo] = &[
         "move_to_next_project",
         strings::MOVE_TO_NEXT_PROJECT,
         ("Alt+Shift+Right", "Cmd+Opt+Shift+Right"),
+    ),
+    info(
+        Command::ExportData,
+        "export_data",
+        strings::transfer::EXPORT_DATA,
+        ("Ctrl+Shift+X", "Cmd+Shift+E"),
+    ),
+    info(
+        Command::ImportData,
+        "import_data",
+        strings::transfer::IMPORT_DATA,
+        ("Ctrl+Shift+I", "Cmd+Shift+I"),
     ),
     info(Command::RestartDaemon, "restart_daemon", strings::RESTART_DAEMON, ("", "")),
 ];

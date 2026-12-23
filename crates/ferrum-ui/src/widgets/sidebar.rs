@@ -1,7 +1,8 @@
 //! The sidebar (`FR-UI-001`, `docs/09` §1–2): the *PROJECTS* header, each project as a
 //! collapsible group (disclosure arrow, color chip, icon, name, session count, the `…` menu
 //! button on hover) with its sessions as items (status dot, name), and the *New project*
-//! button; collapsed to the 48 px icon rail it shows the project chips only.
+//! button; *Settings* is at the bottom. Collapsed to the 48 px icon rail it shows the project
+//! chips and the icons of the buttons.
 //!
 //! Interaction: a click toggles a group or focuses a session; a double-click renames in place
 //! (`rename`); a press that moves past the drag threshold drags a header (reorder) or a session
@@ -19,7 +20,7 @@ use ferrum_proto::{ProjectId, SessionId};
 use ferrum_render::Rect;
 
 use crate::action::{Action, Command, CursorIcon};
-use crate::geometry::{Point, Scale, split_top};
+use crate::geometry::{Point, Scale, split_bottom, split_top};
 use crate::model::Model;
 
 pub(crate) use rename::RenameTarget;
@@ -44,6 +45,8 @@ pub enum SidebarRow {
     Session(usize, usize),
     /// The *New project* button.
     NewProject,
+    /// The *Settings* button at the bottom, there whatever the titlebar and the shortcuts are.
+    Settings,
 }
 
 /// A press on a row that may become a drag.
@@ -117,7 +120,11 @@ impl Sidebar {
         area: Rect,
         height: u32,
     ) -> impl Iterator<Item = (SidebarRow, Rect)> + 'a {
-        self.order(model).scan(area, move |rest, row| {
+        let (foot, list) = split_bottom(area, height);
+        self.order(model).scan(list, move |rest, row| {
+            if row == SidebarRow::Settings {
+                return Some((row, foot));
+            }
             let (rect, below) = split_top(*rest, height);
             *rest = below;
             Some((row, rect))
@@ -149,7 +156,7 @@ impl Sidebar {
         });
         std::iter::once(SidebarRow::Header)
             .chain(projects)
-            .chain(std::iter::once(SidebarRow::NewProject))
+            .chain([SidebarRow::NewProject, SidebarRow::Settings])
     }
 
     /// The row under `point`.
@@ -283,6 +290,7 @@ impl Sidebar {
                 }
             }
             SidebarRow::NewProject => out.push(Action::Command(Command::NewProject)),
+            SidebarRow::Settings => out.push(Action::Command(Command::Settings)),
             SidebarRow::Header => {}
         }
     }

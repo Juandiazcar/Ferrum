@@ -4,6 +4,8 @@
 //! Every implementation (Unix, `ConPTY`, the fake in `ferrum-testkit`) passes the same contract
 //! suite, `ferrum_testkit::pty_contract` (PT-01 to PT-25).
 
+use std::path::PathBuf;
+
 use crate::{ExitSource, ExitStatus, PtyError, PtySize, Readiness, ResizeOutput, SpawnSpec};
 
 /// Starts children in new pseudo terminals.
@@ -123,6 +125,14 @@ pub trait PtyResize: Send + Sync {
 pub trait PtyChild: Send {
     /// Process id of the child, when it has one.
     fn pid(&self) -> Option<u32>;
+
+    /// The working directory of the program in the foreground of the terminal (the leader of its
+    /// foreground process group), where the platform tells it: Linux (`docs/11` §2). `None`
+    /// elsewhere and when it cannot be read. One look, without blocking: call it on events, never
+    /// in a loop.
+    fn foreground_cwd(&self) -> Option<PathBuf> {
+        None
+    }
 
     /// Returns the exit status once the child has exited, without blocking.
     ///

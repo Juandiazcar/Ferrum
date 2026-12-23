@@ -63,6 +63,7 @@ fn text(cache: &ViewportCache, y: u16) -> String {
             CellText::Empty => '.',
             CellText::Char(ch) => ch,
             CellText::Cluster { .. } => '*',
+            CellText::Image => 'I',
         })
         .collect()
 }

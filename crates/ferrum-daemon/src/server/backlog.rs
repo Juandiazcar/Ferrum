@@ -2,7 +2,7 @@
 //! bounded queues). The backlog stays bounded: seals, reflows and closes are bounded by the
 //! sessions (at most two pending chunks each, one reflow, one close), copies by the clients (one
 //! each, `copy.rs`), the clip sweep is one, a newer search of a session replaces its older
-//! one, as a newer walk of a view replaces its cancelled one, a newer
+//! one, a newer image of a session and a newer walk of a view their cancelled one, a newer
 //! write of a file replaces the older one where it stands (it carries every change before it, so
 //! an announcement queued after the older write still follows a write that holds its change), and
 //! mutations (announcements) are refused while the backlog
@@ -28,12 +28,16 @@ impl Backlog {
         self.jobs.is_empty()
     }
 
+    pub(super) fn len(&self) -> usize {
+        self.jobs.len()
+    }
+
     pub(super) fn pop(&mut self) -> Option<Job> {
         self.jobs.pop_front()
     }
 
     /// Keeps `job`, merging it with a job it supersedes.
-    fn push(&mut self, job: Job) {
+    pub(super) fn push(&mut self, job: Job) {
         match job {
             Job::Write(write) => {
                 let older = self.jobs.iter_mut().find_map(|queued| match queued {
@@ -51,6 +55,12 @@ impl Backlog {
                     .retain(|queued| !matches!(queued, Job::Search(s) if s.session == session));
                 self.jobs.push_back(Job::Search(search));
             }
+            Job::Decode(image) => {
+                let session = image.session;
+                self.jobs
+                    .retain(|queued| !matches!(queued, Job::Decode(d) if d.session == session));
+                self.jobs.push_back(Job::Decode(image));
+            }
             Job::Walk(walk) => {
                 let of = (walk.client, walk.session);
                 self.jobs.retain(
@@ -66,6 +76,7 @@ impl Backlog {
 impl Daemon {
     /// Sends a job to the worker, or keeps it, in order, for the next turn.
     pub(super) fn submit(&mut self, job: Job) {
+        let Some(job) = self.hold_for_import(job) else { return };
         if !self.backlog.is_empty() {
             return self.backlog.push(job);
         }
@@ -74,9 +85,9 @@ impl Daemon {
         }
     }
 
-    /// Whether mutations must wait (`MAX_BACKLOG_JOBS`).
+    /// Whether mutations must wait (`MAX_BACKLOG_JOBS`), what an import holds back included.
     pub(super) fn is_backlog_full(&self) -> bool {
-        self.backlog.jobs.len() >= MAX_BACKLOG_JOBS
+        self.backlog.len().saturating_add(self.transfer.held()) >= MAX_BACKLOG_JOBS
     }
 
     pub(super) fn send_backlog(&mut self) {

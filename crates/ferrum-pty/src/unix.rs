@@ -72,16 +72,23 @@ fn io_error(op: &'static str) -> impl Fn(std::io::Error) -> PtyError {
     move |source| PtyError::io(op, source)
 }
 
+/// Width and height of a terminal in pixels, 0 when they are not known.
+fn pixels(size: PtySize) -> (u16, u16) {
+    let (width, height) = size.cell;
+    (size.cols.get().saturating_mul(width), size.rows.get().saturating_mul(height))
+}
+
 /// Opens a terminal: an owned master, the parent's slave descriptor and the terminal's identity.
 fn open_terminal(
     size: PtySize,
 ) -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd, Tty), PtyError> {
     let open = io_error("open the pseudo terminal");
+    let (pixel_width, pixel_height) = pixels(size);
     let pty_size = portable_pty::PtySize {
         rows: size.rows.get(),
         cols: size.cols.get(),
-        pixel_width: 0,
-        pixel_height: 0,
+        pixel_width,
+        pixel_height,
     };
     let pair = portable_pty::native_pty_system()
         .openpty(pty_size)
@@ -180,11 +187,12 @@ impl PtyResize for UnixResize {
         if self.terminal.is_closed() {
             return Err(PtyError::Closed);
         }
+        let (width, height) = pixels(size);
         let winsize = rustix::termios::Winsize {
             ws_row: size.rows.get(),
             ws_col: size.cols.get(),
-            ws_xpixel: 0,
-            ws_ypixel: 0,
+            ws_xpixel: width,
+            ws_ypixel: height,
         };
         rustix::termios::tcsetwinsize(self.terminal.master_fd(), winsize)
             .map_err(|errno| PtyError::io("resize", errno.into()))?;
@@ -215,6 +223,11 @@ struct UnixChild {
 impl PtyChild for UnixChild {
     fn pid(&self) -> Option<u32> {
         Some(self.pid)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn foreground_cwd(&self) -> Option<PathBuf> {
+        processes::foreground_cwd(self.terminal.master_fd())
     }
 
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, PtyError> {
@@ -269,4 +282,26 @@ fn kill(process: &Mutex<Process>) -> Result<(), PtyError> {
     process.child.kill().map_err(io_error("kill"))?;
     process.killed = true;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU16;
+
+    use super::*;
+
+    /// Programs that show images read the size of the terminal in pixels (`TIOCGWINSZ`).
+    #[test]
+    fn the_size_of_a_terminal_carries_its_pixels() {
+        let size = |cell| PtySize {
+            cols: NonZeroU16::new(80).unwrap(),
+            rows: NonZeroU16::new(24).unwrap(),
+            cell,
+        };
+        let (master, _slave, _tty) = open_terminal(size((10, 20))).unwrap();
+        let winsize = rustix::termios::tcgetwinsize(&master).unwrap();
+        assert_eq!((winsize.ws_xpixel, winsize.ws_ypixel), (800, 480));
+        assert_eq!(pixels(size((0, 0))), (0, 0), "not known");
+        assert_eq!(pixels(size((u16::MAX, 1))).0, u16::MAX);
+    }
 }

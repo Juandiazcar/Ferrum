@@ -13,8 +13,7 @@ use ferrum_render::font::SystemFonts;
 
 use super::pacing::{Backoff, Meter};
 use super::{
-    Connector, Events, KEEP_OUTBOX, Link, MeterSetting, Picker, Requests, SHORT_ID, Visibility,
-    Wire, lock, wire,
+    Connector, Events, KEEP_OUTBOX, Link, Picker, Requests, SHORT_ID, Visibility, Wire, lock, wire,
 };
 use crate::app::UserEvent;
 use crate::script::Recorder;
@@ -49,7 +48,6 @@ pub(super) struct Worker<E> {
     connector: Box<dyn Connector>,
     picker: Box<dyn Picker>,
     desk: super::desk::Desk,
-    meter_setting: MeterSetting,
     requests: Arc<Requests>,
     events: E,
     meter: Meter,
@@ -63,7 +61,6 @@ pub(super) struct Worker<E> {
 impl<E: Events> Worker<E> {
     pub(super) fn new(
         (connector, picker, clipboard): super::Services,
-        meter_setting: MeterSetting,
         requests: Arc<Requests>,
         events: E,
     ) -> Self {
@@ -74,7 +71,6 @@ impl<E: Events> Worker<E> {
             connector,
             picker,
             desk,
-            meter_setting,
             requests,
             events,
             meter,
@@ -111,6 +107,7 @@ impl<E: Events> Worker<E> {
             self.pause(Some(next));
         }
         self.script_chores(); // the files of a script that ended with `quit`
+        let _exiting = self.picker.abort();
     }
 
     /// Runs the chores and serves the clipboard until `until` (the next connection attempt), or
@@ -160,9 +157,12 @@ impl<E: Events> Worker<E> {
         let outcome =
             if self.events.send(connected) { self.read(wire.as_ref()) } else { Outcome::Dropped };
         *lock(&self.requests.wire) = None;
-        // Only a connection's read watches a picker: a running one ends now, reaped (`Failed`).
-        let aborted = self.picker.abort();
-        self.report_pick(aborted);
+        // A picker or an export has no use now: it ends, reaped (`Failed`). An import goes on, and
+        // the waits between connections watch it.
+        if !self.picker.is_importing() {
+            let aborted = self.picker.abort();
+            self.report_pick(aborted);
+        }
         self.renew_link();
         self.daemon_pid = None;
         let _gone = self.events.send(UserEvent::Disconnected); // exiting: nothing to tell
@@ -233,7 +233,7 @@ impl<E: Events> Worker<E> {
     fn desk_chores(&mut self) {
         let chores = std::mem::take(&mut *lock(&self.requests.desk));
         for chore in chores {
-            if let Some(event) = self.desk.run(chore) {
+            for event in self.desk.run(chore) {
                 let _gone = self.events.send(event);
             }
         }
@@ -242,7 +242,7 @@ impl<E: Events> Worker<E> {
         }
     }
 
-    /// WP-09: the folder pickers asked for start while connected (the read watches the one
+    /// WP-09, WP-14: the helpers asked for start while connected (the read watches the one
     /// running); between connections nothing would watch a helper, so a pick is answered
     /// `Failed` at once and the dialog says to type the path (ADR 0025 decision 3). What a
     /// running helper wrote is taken whenever the thread is awake. Then the paths asked about
@@ -250,13 +250,15 @@ impl<E: Events> Worker<E> {
     fn project_chores(&mut self) {
         let connected = lock(&self.requests.wire).is_some();
         let picks = std::mem::take(&mut *lock(&self.requests.pick));
-        for token in picks {
-            let refused = if connected {
-                self.picker.start(token)
+        for (token, task) in picks {
+            let answers = if connected {
+                self.picker.start(token, &task)
             } else {
-                Some((token, crate::pick::Picked::Failed))
+                vec![(token, crate::pick::Picked::Failed)]
             };
-            self.report_pick(refused);
+            for answer in answers {
+                self.report_pick(Some(answer));
+            }
         }
         let answered = self.picker.collect();
         self.report_pick(answered);
@@ -287,7 +289,8 @@ impl<E: Events> Worker<E> {
     }
 
     fn sample_memory(&mut self) {
-        let Some(pid) = self.daemon_pid.filter(|_| self.meter_setting == MeterSetting::On) else {
+        let Some(pid) = self.daemon_pid.filter(|_| self.requests.meter.load(Ordering::Acquire))
+        else {
             return;
         };
         let visibility = if self.requests.visible.load(Ordering::Acquire) {

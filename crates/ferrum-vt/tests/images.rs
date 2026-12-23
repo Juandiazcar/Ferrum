@@ -1,0 +1,270 @@
+//! Images and the text around them (FR-TERM-012, FR-TERM-013): where they go, where the cursor
+//! goes, and what scrolling, erasing, resizing and the alternate screen do to them.
+
+#![allow(clippy::unwrap_used, reason = "test code: a failed expectation is a failed test")]
+
+use ferrum_scrollback::{Scrollback, ScrollbackConfig};
+use ferrum_vt::{
+    Attrs, DEFAULT_IMAGE_BYTES, Event, EventSink, MAX_IMAGES, MAX_PLACEMENTS, Pause, Placement,
+    Size, Terminal,
+};
+
+const COLS: u16 = 10;
+const ROWS: u16 = 5;
+
+#[derive(Default)]
+struct Replies(String);
+
+impl EventSink for Replies {
+    fn event(&mut self, event: Event<'_>) {
+        if let Event::Reply(bytes) = event {
+            self.0.push_str(&bytes.escape_ascii().to_string());
+        }
+    }
+}
+
+fn terminal_with(history: usize) -> Terminal<Replies> {
+    let config = ScrollbackConfig::new(history, 1_024).unwrap();
+    let mut term =
+        Terminal::new(Size::new(COLS, ROWS), Scrollback::new(config), Replies::default());
+    term.set_image_room(DEFAULT_IMAGE_BYTES);
+    term.set_cell_size((10, 12));
+    term
+}
+
+fn terminal() -> Terminal<Replies> {
+    terminal_with(100)
+}
+
+fn replies(term: &mut Terminal<Replies>, bytes: &str) -> String {
+    term.sink_mut().0.clear();
+    term.parse(bytes.as_bytes());
+    std::mem::take(&mut term.sink_mut().0)
+}
+
+/// A sixel image of `cols` by `rows` cells of 10 x 12 pixels.
+fn sixel(cols: usize, rows: usize) -> String {
+    let bands = vec![format!("!{}~", cols * 10); rows * 2];
+    format!("\x1bP7;0q#1{}\x1b\\", bands.join("-"))
+}
+
+fn cursor(term: &Terminal<Replies>) -> (usize, usize) {
+    (term.cursor().y, term.cursor().x)
+}
+
+/// `(row on the screen, rows, rows cut off the top)` of every image.
+fn rows(term: &Terminal<Replies>) -> Vec<(i64, u16, u16)> {
+    let first = i64::try_from(term.screen_line(0)).unwrap();
+    let row = |p: &Placement| (i64::try_from(p.line).unwrap() - first, p.rows, p.skip);
+    term.image_placements().iter().map(row).collect()
+}
+
+/// Which cells show an image, a row a line.
+fn cells(term: &Terminal<Replies>) -> Vec<String> {
+    let grid = term.grid();
+    let mark = |cell: &ferrum_vt::Cell| if cell.attrs().contains(Attrs::IMAGE) { '#' } else { '.' };
+    (0..grid.lines()).map(|y| grid.row(y).unwrap().cells().iter().map(mark).collect()).collect()
+}
+
+#[test]
+fn a_sixel_image_covers_its_cells_and_leaves_the_cursor_on_its_last_row() {
+    let mut term = terminal();
+    term.parse(format!("ab{}c", sixel(3, 2)).as_bytes());
+    assert_eq!(rows(&term), [(0, 2, 0)]);
+    assert_eq!(cells(&term)[..3], ["..###.....", "...##.....", ".........."], "c wrote over it");
+    assert_eq!(cursor(&term), (1, 3));
+    let image = &term.image_placements()[0];
+    assert_eq!((image.col, image.cols, image.size, image.cell), (2, 3, (30, 24), (10, 12)));
+}
+
+#[test]
+fn a_final_new_line_in_sixel_data_puts_the_cursor_under_the_image() {
+    let mut term = terminal();
+    term.parse(b"\x1bP7q~-~-\x1b\\x");
+    assert_eq!((cursor(&term), rows(&term)), ((1, 1), vec![(0, 1, 0)]));
+}
+
+#[test]
+fn an_image_at_the_bottom_scrolls_the_screen_and_the_history_keeps_it() {
+    let mut term = terminal();
+    term.parse(format!("\x1b[5;1H{}", sixel(1, 7)).as_bytes());
+    assert_eq!(rows(&term), [(-2, 7, 0)]);
+    assert_eq!(cells(&term), ["#........."; 5]);
+    term.parse(b"\r\n\r\n");
+    assert_eq!(rows(&term), [(-4, 7, 0)], "its line did not change");
+}
+
+#[test]
+fn an_image_is_forgotten_when_its_last_line_leaves_the_history() {
+    let mut term = terminal_with(2);
+    term.parse(sixel(1, 2).as_bytes());
+    let key = term.image_placements()[0].image;
+    term.parse("\r\n".repeat(6).as_bytes());
+    term.retain_images(|_| true);
+    assert!(term.has_image(key), "its last row is the oldest one kept");
+    term.parse(b"\r\n");
+    term.retain_images(|_| true);
+    assert!(!term.has_image(key));
+    assert_eq!(term.image_placements(), []);
+}
+
+#[test]
+fn sixel_display_mode_neither_scrolls_nor_moves_the_cursor() {
+    let mut term = terminal();
+    term.parse(format!("\x1b[?80h\x1b[4;4H{}", sixel(2, 9)).as_bytes());
+    assert_eq!((cursor(&term), rows(&term)), ((3, 3), vec![(0, 5, 0)]));
+    assert_eq!(replies(&mut term, "\x1b[?80$p"), "\\x1b[?80;1$y");
+}
+
+#[test]
+fn transparent_pixels_keep_the_text_only_when_the_program_says_so() {
+    let mut term = terminal();
+    term.parse(b"abc\r\x1bP7;1q!10~\x1b\\");
+    assert!(term.dump().contains("|abc"));
+    term.parse(b"\r\x1bP7;0q!10~\x1b\\");
+    assert!(term.dump().contains("| bc"));
+}
+
+#[test]
+fn text_and_erases_remove_the_part_of_an_image_they_touch() {
+    let mut term = terminal();
+    term.parse(format!("{}\x1b[1;2Hx\x1b[2;3H\x1b[K", sixel(4, 2)).as_bytes());
+    assert_eq!(cells(&term)[..2], ["#.##......", "##........"]);
+}
+
+#[test]
+fn a_new_image_replaces_the_ones_it_covers() {
+    let mut term = terminal();
+    for _ in 0..50 {
+        term.parse(format!("\x1b[H{}", sixel(3, 2)).as_bytes());
+    }
+    assert_eq!(term.image_placements().len(), 1);
+}
+
+#[test]
+fn clearing_the_screen_removes_its_images_and_clearing_the_history_the_rest() {
+    let mut term = terminal();
+    term.parse(format!("{}{}", sixel(1, 1), "\r\n".repeat(6)).as_bytes());
+    term.parse(format!("{}\x1b[2J", sixel(1, 1)).as_bytes());
+    assert_eq!(rows(&term), [(-2, 1, 0)]);
+    term.parse(b"\x1b[3J");
+    assert_eq!(rows(&term), []);
+    term.parse(format!("{}\x1bc", sixel(1, 1)).as_bytes());
+    assert_eq!(rows(&term), []);
+}
+
+#[test]
+fn the_alternate_screen_has_images_of_its_own() {
+    let mut term = terminal();
+    term.parse(sixel(1, 1).as_bytes());
+    let first = term.image_placements().to_vec();
+    term.parse(format!("\x1b[?1049h{}", sixel(2, 8)).as_bytes());
+    assert_eq!(rows(&term), [(0, 5, 3)], "no history: what scrolled off the top is lost");
+    term.resize(Size::new(COLS, 3)).unwrap();
+    assert_eq!(rows(&term), [(0, 5, 3)]);
+    term.parse(b"\x1b[?1049l");
+    assert_eq!(term.image_placements(), first);
+}
+
+#[test]
+fn a_scroll_region_moves_and_cuts_the_images_inside() {
+    let mut term = terminal();
+    term.parse(format!("\x1b[2;4r\x1b[2;1H{}\x1b[4;1H\n", sixel(2, 2)).as_bytes());
+    assert_eq!(rows(&term), [(1, 1, 1)]);
+    assert_eq!(
+        cells(&term),
+        ["..........", "##........", "..........", "..........", ".........."]
+    );
+    term.parse(b"\x1b[2;1H\x1b[L\x1b[2L");
+    assert_eq!(rows(&term), [], "pushed past the bottom margin");
+}
+
+#[test]
+fn a_reflow_moves_images_with_their_text_and_cuts_them_at_the_new_edge() {
+    let mut term = terminal();
+    term.parse("0123456789abcdef\r\n".repeat(4).as_bytes());
+    term.parse(format!("ab{}\r\nend", sixel(6, 2)).as_bytes());
+    let pushed = term.scrollback().pushed_lines();
+    assert_eq!(term.image_placements()[0].line, 8);
+    term.resize(Size::new(5, ROWS)).unwrap();
+    // Every line above takes four rows now instead of two, and new numbers.
+    assert_eq!(term.image_placements()[0].line, pushed + 16);
+    assert_eq!(cells(&term)[2..], ["..###", "..###", "....."]);
+    assert!(term.dump().contains("02 |ab   |\n03 |     |\n04 |end"), "{}", term.dump());
+    term.resize(Size::new(COLS, ROWS)).unwrap();
+    assert_eq!(cells(&term)[2..], ["..###.....", "..###.....", ".........."]);
+}
+
+#[test]
+fn an_interrupted_reflow_keeps_images_on_their_rows() {
+    let mut term = terminal_with(5_000);
+    let marked = |term: &Terminal<Replies>| {
+        let line = term.image_placements()[0].line - term.scrollback().dropped_lines();
+        let mut cursor = ferrum_scrollback::LineCursor::new();
+        let line = usize::try_from(line).unwrap();
+        term.scrollback().read_line(line, &mut cursor).unwrap().unwrap().text.clone()
+    };
+    term.parse("0123456789abcdef\r\n".repeat(2_000).as_bytes());
+    term.parse(format!("mark{}\r\n", sixel(1, 1)).as_bytes());
+    term.parse("0123456789abcdef\r\n".repeat(10).as_bytes());
+    assert_eq!(marked(&term), "mark ");
+    let mut asked = 0;
+    let stop = &mut || {
+        asked += 1;
+        asked == 2
+    };
+    term.resize_until(Size::new(8, ROWS), stop).unwrap();
+    assert_eq!(marked(&term), "mark ");
+    term.reflow_until(&mut || false).unwrap();
+    assert_eq!(marked(&term), "mark ");
+}
+
+#[test]
+fn images_off_means_ignored_and_not_announced() {
+    let mut term = terminal();
+    assert_eq!(replies(&mut term, "\x1b[c"), "\\x1b[?62;4;22c");
+    assert_eq!(replies(&mut term, "\x1b[?1;1S\x1b[?2;1S"), "\\x1b[?1;0;256S\\x1b[?2;0;100;60S");
+    assert_eq!(
+        replies(&mut term, "\x1b[?1;3;16S\x1b[?2;9S\x1b[?3;1S"),
+        "\\x1b[?1;3;0S\\x1b[?2;2;0S\\x1b[?3;1;0S"
+    );
+    assert_eq!(replies(&mut term, "\x1b[14t\x1b[16t"), "\\x1b[4;60;100t\\x1b[6;12;10t");
+    term.set_image_room(0);
+    assert_eq!(replies(&mut term, "\x1b[c\x1b[?1;1S"), "\\x1b[?62;22c");
+    assert_eq!(term.parse_step(sixel(1, 1).as_bytes()).1, None);
+    assert_eq!((term.image_version(), cursor(&term)), (0, (0, 0)));
+}
+
+#[test]
+fn the_owner_decodes_the_image_before_what_follows_it() {
+    let mut term = terminal();
+    let bytes = format!("{}tail", sixel(1, 1));
+    let (used, pause) = term.parse_step(bytes.as_bytes());
+    assert_eq!((used, pause), (bytes.len() - 5, Some(Pause::Image)));
+    let job = term.take_image_job().unwrap();
+    assert!(term.take_image_job().is_none());
+    let (key, picture) = term.image_decoded(job.run()).unwrap();
+    assert!(term.has_image(key));
+    assert!(picture.pixels.len() <= DEFAULT_IMAGE_BYTES);
+    assert!(term.image_decoded(Err(ferrum_vt::ImageError::Abandoned)).is_none());
+    term.retain_images(|_| false);
+    assert_eq!(term.image_placements(), []);
+    term.parse(b"\\tail");
+    assert!(term.dump().contains("tail"));
+}
+
+#[test]
+fn a_cancelled_or_broken_sixel_string_shows_nothing() {
+    let mut term = terminal();
+    term.parse(b"\x1bP7q~~\x18a\x1bPq\x1b\\b\x1bPq!99999~\x1b\\c");
+    assert_eq!(term.image_placements(), []);
+    assert!(term.dump().contains("|abc"));
+}
+
+#[test]
+fn the_number_of_images_is_bounded() {
+    let mut term = terminal_with(5_000);
+    term.parse(format!("{}\r\n", sixel(1, 1)).repeat(2 * MAX_IMAGES).as_bytes());
+    assert_eq!(term.image_placements().len(), MAX_IMAGES);
+    const { assert!(MAX_IMAGES <= MAX_PLACEMENTS) };
+}

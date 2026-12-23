@@ -54,7 +54,7 @@ impl TerminalView {
                         let (start, len) = (start as usize, len as usize);
                         out.push_str(row.clusters.get(start..start + len).unwrap_or_default());
                     }
-                    CellText::Empty => out.push(' '),
+                    CellText::Empty | CellText::Image => out.push(' '),
                 }
             }
             let trimmed = out.trim_end_matches(' ').len();

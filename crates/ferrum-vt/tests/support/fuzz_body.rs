@@ -26,6 +26,8 @@ pub(crate) fn run(input: &[u8]) {
     let after = Size::new(dimension(header.get(3)), dimension(header.get(4)));
     let config = ScrollbackConfig::new(HISTORY_LINES, SPILL_THRESHOLD_LINES).unwrap_or_default();
     let mut term = Terminal::new(size, Scrollback::new(config), NullSink);
+    // A small room: the images of the input are scaled too.
+    term.set_image_room(4_096);
     let (first, second) = rest.split_at(rest.len() / 2);
     for chunk in first.chunks(read) {
         term.parse(chunk);

@@ -12,12 +12,13 @@ use ferrum_proto::{
     Arrangement, ClientMessage, List, NewProject, ProjectChange, ProjectId, RecipeEntry,
     RecipeSpec, Rgb, Text,
 };
+use ferrum_ui::edit::settings::SettingsNews;
 use ferrum_ui::edit::{DraftArrangement, PickPurpose, ProjectDraft, ProjectEdit};
 use ferrum_ui::{Action, strings};
 
 use super::Awaiting;
 use crate::app::App;
-use crate::pick::Picked;
+use crate::pick::{Picked, Task};
 
 /// The protocol form of a color.
 pub(super) fn rgb(color: ferrum_render::Rgb) -> Rgb {
@@ -85,6 +86,7 @@ impl App {
             Action::CreateProject(draft) => self.create_project(&draft),
             Action::QuickTerminal => self.quick_terminal(),
             Action::PickFolders(purpose) => self.pick(purpose),
+            Action::Transfer(request) => self.transfer(request),
             Action::InspectPaths(paths) => self.ipc.inspect(paths),
             Action::StartTimer(delay) => self.pending.tooltip_at = Some(Instant::now() + delay),
             other => return Some(other),
@@ -122,13 +124,7 @@ impl App {
             ProjectEdit::SetIcon(icon) => {
                 self.send(&change(ProjectChange::SetIcon(icon.map(Text::new))));
             }
-            ProjectEdit::SetRoots(roots) if newer => {
-                if let Some(roots) = path_texts(&roots) {
-                    self.send(&change(ProjectChange::SetRoots(roots)));
-                } else {
-                    tracing::warn!("a directory is not UTF-8; refused");
-                }
-            }
+            ProjectEdit::AddRoots(new) if newer => self.add_roots(project_id, new),
             ProjectEdit::NewSessionIn(root) => self.create_session(project_id, root),
             ProjectEdit::DuplicateLayout(name) if newer => {
                 let request = self.request();
@@ -145,6 +141,23 @@ impl App {
             ProjectEdit::Show => self.show_project(project_id),
             _ => tracing::warn!("the running daemon is too old for this action (protocol 1.3)"),
         }
+    }
+
+    /// `new` after the roots the project has now: another window may have changed them since the
+    /// dialog opened.
+    fn add_roots(&mut self, project_id: ProjectId, new: Vec<PathBuf>) {
+        let mut roots: Vec<PathBuf> =
+            self.state.roots_of(project_id).iter().map(PathBuf::from).collect();
+        for path in new {
+            if !roots.contains(&path) {
+                roots.push(path);
+            }
+        }
+        let Some(roots) = path_texts(&roots) else {
+            return tracing::warn!("a directory is not UTF-8; refused");
+        };
+        let change = ProjectChange::SetRoots(roots);
+        self.send(&ClientMessage::UpdateProject { project_id, change });
     }
 
     /// A quick terminal in the synthetic Scratch project, rooted at the home directory
@@ -171,33 +184,46 @@ impl App {
         self.send(&ClientMessage::CreateProject { name, roots });
     }
 
-    /// Starts the folder-picker helper for `purpose` (ADR 0025); while one runs, the dialog is
+    /// Starts the picker helper for `purpose` (ADR 0025); while one runs, the dialog is
     /// told to use its path field.
     fn pick(&mut self, purpose: PickPurpose) {
         if self.pending.pick.is_some() {
             return self.picker_failed(purpose);
         }
-        self.pending.last_token = self.pending.last_token.wrapping_add(1);
-        let token = self.pending.last_token;
+        let token = self.pending.next_token();
         self.pending.pick = Some((token, purpose));
-        self.ipc.pick_folders(token);
+        let task = match purpose {
+            PickPurpose::ImportArchive(_) => Task::Archive,
+            PickPurpose::ThemeFile(_) => Task::Theme,
+            PickPurpose::KeysFile(_) => Task::Keys,
+            _ => Task::Folders,
+        };
+        self.ipc.start_helper(token, task);
     }
 
     /// The helper answered (or could not).
     pub(in crate::app) fn picked(&mut self, token: u64, picked: Picked) {
+        if self.transfer_answered(token, &picked) {
+            return;
+        }
+        if let Picked::Installed(installed) = picked {
+            return self.settings_news(SettingsNews::Installed(installed));
+        }
         let Some((known, purpose)) = self.pending.pick else { return };
         if known != token {
             return;
         }
         self.pending.pick = None;
         match picked {
-            Picked::Folders(paths) => {
+            Picked::Paths(paths) => {
                 if let Some(window) = &mut self.window {
                     window.view.folders_picked(purpose, &paths, &mut self.actions);
                     window.window.request_redraw();
                 }
             }
-            Picked::Failed => self.picker_failed(purpose),
+            Picked::Failed | Picked::Transferred(_) | Picked::Installed(_) => {
+                self.picker_failed(purpose);
+            }
         }
     }
 

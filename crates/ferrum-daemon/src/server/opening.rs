@@ -17,6 +17,7 @@ use ferrum_proto::{
 use super::Daemon;
 use super::lifecycle::Start;
 use super::state::project_info;
+use crate::layout;
 use crate::session::SessionKind;
 use crate::worker::Job;
 
@@ -157,6 +158,7 @@ impl Daemon {
     pub(super) fn launch(&mut self, start: &Start, command: Option<&str>) {
         let session = self.start_session(start);
         self.sessions.insert(start.id, session);
+        self.replay_history(start.id);
         if let Some(info) = self.session_info(start.id) {
             let event = SessionEvent::Created(info);
             self.announce(DaemonMessage::SessionEvent { session_id: start.id, event });
@@ -201,7 +203,7 @@ impl Daemon {
             copy.key = to;
             parts.sessions.push(copy);
         }
-        parts.layout = layout.map(|tree| remap(tree, &pairs));
+        parts.layout = layout.map(|tree| layout::renumbered(tree, &pairs));
         (parts.id, parts.kind) = (ProjectKey::new_random(), ProjectKind::Regular);
         name.as_str().clone_into(&mut parts.name);
         let copy = self.add_parts(parts)?;
@@ -214,24 +216,7 @@ impl Daemon {
     /// Starts every session a project lists, each in its remembered directory or its root.
     fn start_listed(&mut self, id: ProjectId) {
         let Some(project) = self.projects.get(key(id)) else { return };
-        let starts: Vec<Start> = project
-            .sessions()
-            .iter()
-            .map(|entry| {
-                let root = project.roots().get(usize::from(entry.root)).cloned();
-                let cwd = entry.cwd.clone().filter(|cwd| cwd.is_dir()).or(root);
-                let cwd = cwd.unwrap_or_else(|| project.default_root().to_path_buf());
-                let profile = entry.profile.clone();
-                Start {
-                    id: SessionId(entry.key.0),
-                    project: id,
-                    kind: SessionKind::Terminal,
-                    profile,
-                    cwd,
-                }
-            })
-            .collect();
-        for start in starts {
+        for start in Start::listed(project) {
             self.launch(&start, None);
         }
     }
@@ -245,26 +230,13 @@ fn recipe_of(spec: RecipeSpec) -> Recipe {
         session.command = entry.command.map(Text::into_string);
         session
     };
-    let arrangement = match spec.arrangement {
-        ferrum_proto::Arrangement::SideBySide => Arrangement::SideBySide,
-        _ => Arrangement::Single,
-    };
-    Recipe::new(spec.sessions.into_vec().into_iter().map(session).collect(), arrangement)
+    let sessions = spec.sessions.into_vec().into_iter().map(session).collect();
+    Recipe::new(sessions, arrangement_of(spec.arrangement))
 }
 
-/// `layout` with each pane's session replaced by its pair in `pairs`. Recursion is bounded: the
-/// layout is a validated project layout, at most `MAX_LAYOUT_DEPTH` deep.
-fn remap(layout: Layout, pairs: &[(SessionKey, SessionKey)]) -> Layout {
-    match layout {
-        Layout::Pane { session } => {
-            let to = pairs.iter().find(|(from, _)| *from == session).map_or(session, |p| p.1);
-            Layout::Pane { session: to }
-        }
-        Layout::Split { axis, ratio, first, second } => Layout::Split {
-            axis,
-            ratio,
-            first: Box::new(remap(*first, pairs)),
-            second: Box::new(remap(*second, pairs)),
-        },
+pub(super) fn arrangement_of(arrangement: ferrum_proto::Arrangement) -> Arrangement {
+    match arrangement {
+        ferrum_proto::Arrangement::SideBySide => Arrangement::SideBySide,
+        _ => Arrangement::Single,
     }
 }

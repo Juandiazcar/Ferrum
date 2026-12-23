@@ -11,7 +11,7 @@
 use std::hint::black_box;
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use ferrum_render::font::{Family, FontSpec, Fonts};
+use ferrum_render::font::{EMBEDDED_FAMILY, Family, FontSpec, Fonts};
 use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Row, Target};
 
 #[path = "../tests/support/screens.rs"]
@@ -73,6 +73,15 @@ fn full_repaint(c: &mut Criterion) {
         let _warm = bench.paint(&rows, 0);
         group.bench_function(name, |b| b.iter(|| black_box(bench.paint(black_box(&rows), 0))));
     }
+    // `FR-TERM-019`: the dense screen with ligatures on; off is `dense_200x60`.
+    let screen = screens::screen(Mix::Dense, COLS, ROWS, 0x5EED);
+    let rows = screens::rows(&screen);
+    let mut bench = Bench::new(1.0);
+    bench.glyphs.set_ligatures(&[EMBEDDED_FAMILY.to_owned()]);
+    let _warm = bench.paint(&rows, 0);
+    group.bench_function("dense_ligatures_200x60", |b| {
+        b.iter(|| black_box(bench.paint(black_box(&rows), 0)));
+    });
     group.finish();
 }
 

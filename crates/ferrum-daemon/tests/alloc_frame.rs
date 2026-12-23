@@ -10,7 +10,7 @@
 use std::io::Write as _;
 
 use ferrum_daemon::View;
-use ferrum_daemon::frame::{FrameEncoder, WrapMarks, screen_top};
+use ferrum_daemon::frame::{FrameEncoder, ImageMarks, WrapMarks, screen_top};
 use ferrum_proto::{DaemonMessage, SessionId, encode_frame};
 use ferrum_scrollback::{Scrollback, ScrollbackConfig};
 use ferrum_vt::{NullSink, Size, Terminal};
@@ -54,6 +54,7 @@ fn frames_allocate_nothing_in_steady_state() {
     term.parse(SCROLL_REGION);
     let (mut encoder, mut view) = (FrameEncoder::default(), View::attached(0));
     encoder.mark_wraps(WrapMarks::Sent);
+    encoder.mark_images(ImageMarks::Sent);
     let mut buffer = Vec::new();
     let mut send = |message: &DaemonMessage| {
         buffer.clear();

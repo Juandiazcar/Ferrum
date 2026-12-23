@@ -30,12 +30,20 @@
   character, two for a wide glyph, none for a combining mark). `Glyphs::set_fonts` and
   `Glyphs::set_antialias` change what glyphs look like; `Glyphs::generation` changes with them,
   so painters repaint.
+- `Glyphs::set_ligatures(families)` (`FR-TERM-019`, off by default): when the font in use is one of
+  them, `paint::ligature` shapes runs of printable ASCII in one style and one pair of colors, up to
+  64 cells. Every cell keeps its column and the cursor's cell shows its own character; letter
+  spacing turns them off. What runs became is kept in a table of 1 024 places (200 KiB) taken from
+  the glyph cache's cap; with ligatures off the table does not exist.
 - `Painter::paint(&mut Glyphs, &mut Target, &Frame) -> &[Rect]`: paints one pane's `Grid` of
   `Row`s of `Cell`s (text or grapheme cluster, resolved colors, weight and slant, underline
   style and color, strikeout, overline, wide cells) with the `Overlay` (cursor: block,
   underline, bar, hollow, spanning both columns of a wide cell; linear or block selection).
-  Each row has a content hash (cells, cluster text, the cursor and the selection with its
-  colors); only rows whose hash differs from the frame the buffer holds (`Frame::buffer_age`,
+  `Rows::highlights` colors runs of cells under the selection (search matches).
+  `Rows::images` lends the pixels of the images on a row; a strip of each is scaled and blended
+  under the backgrounds, under the text, on marked cells or over the text (`ImageLayer`).
+  Each row has a content hash (cells, cluster text, highlights, images, the cursor and the
+  selection with its colors); only rows whose hash differs from the frame the buffer holds (`Frame::buffer_age`,
   `softbuffer`'s `Buffer::age`) are repainted, and the dirty rectangles are returned for
   `present_with_damage`. Age 0, an age past the remembered frames, a new layout or a new
   `Glyphs::generation` repaint everything, padding included. Steady-state painting allocates
@@ -65,7 +73,7 @@ and complementary blocks tile at odd sizes. A wide cell's synthesized glyph cove
 
 The glyph cache is a bounded LRU of grayscale coverage masks, per-channel LCD coverage (the LCD
 text setting, `Glyphs::set_antialias`; only over an opaque `Backdrop`, grayscale otherwise) and premultiplied color images (`docs/02` §6), capped in
-bytes by the caller (the glyph cache setting, default 3 MB); the cap counts pixels and the
+bytes by the caller (the glyph cache setting, default 3 MB; `Glyphs::set_cache_bytes` changes it); the cap counts pixels and the
 cache's containers, and a glyph larger than the whole cache is drawn without being kept.
 Blending uses SSE2 or AVX2 (detected at run time) on `x86_64` and NEON on `aarch64`; tests
 check every kernel against the scalar one bit for bit.
@@ -80,12 +88,13 @@ check every kernel against the scalar one bit for bit.
   also cannot be built there (`tiny-skia` compares function pointers, which Miri makes
   unequal); their nine-slicing has tests with tiles of plain pixels that pass under Miri when
   run locally (the nightly job does not reach this crate yet).
-- `tests/alloc_paint.rs` (`dhat`, `harness = false`): 0 allocations over 100 steady-state frames.
+- `tests/alloc_paint.rs` (`dhat`, `harness = false`): 0 allocations over 100 steady-state frames,
+  with ligatures off and on.
 - `tests/glyph_cache_memory.rs` (`dhat`, `harness = false`): the heap stays within the glyph
   cache cap.
 - `benches/repaint.rs`: `render_repaint/dense_200x60`, `typical_200x60` (NFR-PERF-03, 13 px at
-  scale 1, gated at 5 ms by `cargo xtask bench`), `dense_200x60_2x` (scale 2) and
-  `damage_4_rows` (four changed rows).
+  scale 1, gated at 5 ms by `cargo xtask bench`), `dense_ligatures_200x60` (the same with
+  ligatures on), `dense_200x60_2x` (scale 2) and `damage_4_rows` (four changed rows).
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

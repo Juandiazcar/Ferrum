@@ -6,8 +6,13 @@
 
 use std::path::PathBuf;
 
+use ferrum_project::transfer::{ImportMode, Part, RootMove};
 use ferrum_proto::{ProjectId, SessionId};
 use ferrum_render::Rgb;
+
+use crate::InputId;
+
+pub mod settings;
 
 /// A change to one project, from its header's menu, the color/icon picker or a rename.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,8 +24,8 @@ pub enum ProjectEdit {
     Recolor(Rgb),
     /// New icon glyph, or none.
     SetIcon(Option<String>),
-    /// New root directories (*Add directory*).
-    SetRoots(Vec<PathBuf>),
+    /// Directories to add after the roots the project has then (*Add directory*).
+    AddRoots(Vec<PathBuf>),
     /// A new session in root `n` (*Open directories in new session*, `FR-PROJ-003`).
     NewSessionIn(u16),
     /// *Duplicate layout*, the copy named so.
@@ -76,10 +81,49 @@ pub struct ProjectDraft {
 /// What picked folders are for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PickPurpose {
-    /// The new-project dialog's directories.
-    NewProject,
-    /// Another directory of a project (*Add directory*).
-    AddDirectory(ProjectId),
+    /// The directories of the new-project or the add-directory dialog with this input: a picker
+    /// can answer after its dialog closed, and another one must not take the answer.
+    Folders(InputId),
+    /// The folder an export goes to, for this input.
+    ExportFolder(InputId),
+    /// The archive to import, for this input: a file, not folders.
+    ImportArchive(InputId),
+    /// Where a folder of the archive is on this computer, for this input.
+    ImportRoot(InputId),
+    /// A theme file to import, for this input.
+    ThemeFile(InputId),
+    /// A shortcuts file to import, for this input.
+    KeysFile(InputId),
+    /// The folder the shortcuts are written to, for this input.
+    KeysFolder(InputId),
+}
+
+/// What the export and import dialogs ask for ([`Action::Transfer`](crate::Action::Transfer));
+/// one runs at a time, and its outcome comes back through
+/// [`WindowView::transfer_finished`](crate::WindowView::transfer_finished).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransferRequest {
+    /// Write an archive (`FR-DATA-002`).
+    Export {
+        /// The file to create.
+        path: PathBuf,
+        /// What it holds.
+        parts: Vec<Part>,
+    },
+    /// Unpack an archive and say what it holds.
+    Open {
+        /// The file.
+        path: PathBuf,
+    },
+    /// Import the archive opened last (`FR-DATA-003`).
+    Import {
+        /// Merge or replace.
+        mode: ImportMode,
+        /// Where its folders that are not here are.
+        roots: Vec<RootMove>,
+    },
+    /// Stop the export or the opening under way, or drop the archive opened; never an import.
+    Cancel,
 }
 
 /// What a path names, as the IPC thread found it (`FR-PROJ-004`: the branch is read on demand).

@@ -17,9 +17,8 @@ use ferrum_vt::{Reflowed, Size};
 
 use super::Daemon;
 use crate::encode::Term;
-use crate::search::Found;
 use crate::session::guarded;
-use crate::worker::{Done, Job, ReflowJob, ReflowTarget};
+use crate::worker::{Done, Job, REFLOW_BUDGET, ReflowJob, ReflowTarget};
 
 /// History lines above which a reflow goes to the worker: below this a reflow takes well under a
 /// frame interval (10 000 lines take at most 40 ms, `docs/03` §4, so 1 000 lines take ~4 ms).
@@ -28,9 +27,6 @@ const INLINE_REFLOW_LINES: usize = 1_000;
 const FAILED_IN_REFLOW: &str = "internal error while reflowing the terminal";
 /// What a failed install of a compressed history chunk reports.
 const FAILED_IN_INSTALL: &str = "internal error while storing history";
-/// Time a reflow runs on the worker before it gives the terminal back: one frame at 60 Hz, so a
-/// session's output waits at most about a frame (`docs/02` §3.2).
-const REFLOW_BUDGET: Duration = Duration::from_millis(16);
 
 impl Daemon {
     /// Applies the pending size of every session whose terminal is here.
@@ -57,7 +53,8 @@ impl Daemon {
         session.reflow_resume = None; // a new size rewraps everything
         let Some(mut term) = session.term.take() else { return };
         let _span = tracing::debug_span!("resize", session = id.0).entered();
-        if resize_pty(session.pty.as_ref(), size) == ResizeOutput::VisibleRows
+        if resize_pty(session.pty.as_ref(), pty_size(size, self.cell_size))
+            == ResizeOutput::VisibleRows
             && guarded(|| term.expect_repaint()).is_none()
         {
             session.term = Some(term);
@@ -116,10 +113,14 @@ impl Daemon {
             match done {
                 Done::Sealed { session, blob } => self.sealed(session, blob),
                 Done::Returned { session, term, reflowed } => {
+                    self.transfer.replayed(session);
                     self.returned(session, term, reflowed);
                 }
-                Done::Searched { session, client, found, cancel } => {
-                    self.searched(session, client, found, &cancel);
+                Done::Searched { session, asker, found, cancel } => {
+                    self.searched(session, asker, found, &cancel);
+                }
+                Done::Prompts { client, session, ask, stamp, list } => {
+                    self.prompts_listed((client, session), ask, (stamp, list));
                 }
                 Done::Copied { client, request, copied } => {
                     self.copied(client, request, copied);
@@ -127,7 +128,16 @@ impl Daemon {
                 Done::Walked { client, session, line, cancel } => {
                     self.walked((client, session), line, &cancel);
                 }
+                Done::Decoded { session, result, cancel } => {
+                    self.decoded(session, result, &cancel);
+                }
                 Done::Swept(next) => self.swept(next),
+                Done::Settings(settings) => self.settings_read(settings),
+                Done::Staged(staged) => self.staged(staged),
+                Done::Dumped(dumped) => self.dumped(dumped),
+                Done::Importing(import) => self.importing(import),
+                Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
+                Done::Replaying(replay) => self.replaying(replay),
                 Done::Announced(message) => self.announced(*message),
                 Done::Replied { client, message } => self.replies.push((client, *message)),
             }
@@ -159,10 +169,11 @@ impl Daemon {
     }
 
     pub(super) fn returned(&mut self, id: SessionId, term: Option<Box<Term>>, reflowed: Reflowed) {
-        let Some(session) = self.sessions.get_mut(&id) else { return };
         let Some(mut term) = term else {
             return self.fail_session(id, FAILED_IN_REFLOW);
         };
+        self.fit_images(&mut term);
+        let Some(session) = self.sessions.get_mut(&id) else { return };
         let waiting = std::mem::take(&mut session.sealed_waiting);
         // A blob whose chunk the reflow rewrote is ignored by the history.
         let installed =
@@ -174,6 +185,8 @@ impl Daemon {
         }
         self.renumbered(id);
         self.answer_reads(id);
+        self.sync_images(id);
+        self.show_image(id);
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let newer_size = session.reflow_cancel.load(Ordering::Acquire);
         if reflowed == Reflowed::Interrupted && newer_size {
@@ -187,26 +200,19 @@ impl Daemon {
         self.resized(id);
         self.start_search(id);
     }
-
-    fn searched(&mut self, id: SessionId, client: u64, found: Option<Found>, cancel: &AtomicBool) {
-        if cancel.load(Ordering::Acquire) || !self.sessions.contains_key(&id) {
-            return; // a newer search replaced it, or the session is gone
-        }
-        // A search that panicked found nothing; the session itself is untouched.
-        self.send_search_results(client, id, found.unwrap_or_default());
-    }
 }
 
-fn pty_size(size: Size) -> Option<PtySize> {
+/// The size of a PTY of `size` cells, each of `cell` pixels when that is known.
+pub(super) fn pty_size(size: Size, cell: Option<(u16, u16)>) -> Option<PtySize> {
     let cols = u16::try_from(size.cols()).ok().and_then(std::num::NonZeroU16::new)?;
     let rows = u16::try_from(size.rows()).ok().and_then(std::num::NonZeroU16::new)?;
-    Some(PtySize { cols, rows })
+    Some(PtySize { cols, rows, cell: cell.unwrap_or_default() })
 }
 
 /// Resizes the session's PTY; what it writes on its own afterwards (the repaint that follows is
 /// reconciled with the history, Q-48). A PTY that failed to resize writes nothing for it.
-fn resize_pty(pty: Option<&crate::session::Pty>, size: Size) -> ResizeOutput {
-    let (Some(pty), Some(pty_size)) = (pty, pty_size(size)) else { return ResizeOutput::Nothing };
+fn resize_pty(pty: Option<&crate::session::Pty>, size: Option<PtySize>) -> ResizeOutput {
+    let (Some(pty), Some(pty_size)) = (pty, size) else { return ResizeOutput::Nothing };
     match pty.resize.resize(pty_size) {
         Ok(()) => pty.resize.output_after_resize(),
         Err(error) => {

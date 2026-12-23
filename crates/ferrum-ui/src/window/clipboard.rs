@@ -5,6 +5,7 @@
 //! the status bar shows until the next key or click.
 
 use ferrum_config::{Osc52Policy, RightClick};
+use ferrum_project::transfer::{Part, TransferFailure};
 use ferrum_proto::{ClipboardRequest, ClipboardTarget, Modes, SessionId};
 
 use super::WindowView;
@@ -61,10 +62,28 @@ pub enum Notice {
     EditorUnset,
     /// The program that opens a link did not start.
     OpenFailed,
+    /// Changed settings could not be stored, so they are as before.
+    SettingsNotSaved,
+    /// The settings file changed meanwhile, so a change was left out.
+    SettingsChangedElsewhere,
+    /// The window waits for the daemon to end the sessions and closes then.
+    EndsLater,
     /// *Open link* with no link in the pane.
     NoLink,
+    /// *Find* with a daemon that cannot search for this window (before protocol 1.5).
+    SearchUnsupported,
+    /// *Previous / next prompt* in a session with no prompt marks (OSC 133).
+    NoPrompts,
+    /// *Previous / next prompt* with a daemon older than protocol 1.5.
+    PromptsUnsupported,
     /// A dropped or pasted path is not valid text, so it is not pasted (`docs/11` §4).
     PathNotText,
+    /// The export is done; the files in the archive.
+    Exported(u32),
+    /// The import is done; what was imported.
+    Imported(Vec<Part>),
+    /// An export or import did not happen.
+    TransferFailed(TransferFailure),
 }
 
 impl WindowView {
@@ -76,6 +95,9 @@ impl WindowView {
     /// Shows `notice` in the status bar until the next key or click.
     pub fn notify(&mut self, notice: &Notice) {
         self.notice = Some(match notice {
+            Notice::SettingsNotSaved => strings::settings::NOT_SAVED.to_owned(),
+            Notice::SettingsChangedElsewhere => strings::settings::CHANGED_ELSEWHERE.to_owned(),
+            Notice::EndsLater => strings::close::ENDS_LATER.to_owned(),
             Notice::CopyTruncated => strings::COPY_TRUNCATED.to_owned(),
             Notice::ClipboardFailed => strings::CLIPBOARD_FAILED.to_owned(),
             Notice::AnswerTooLarge => strings::ANSWER_TOO_LARGE.to_owned(),
@@ -84,8 +106,14 @@ impl WindowView {
             Notice::DirectoryUnknown => strings::DIRECTORY_UNKNOWN.to_owned(),
             Notice::EditorUnset => strings::EDITOR_UNSET.to_owned(),
             Notice::OpenFailed => strings::OPEN_FAILED.to_owned(),
+            Notice::SearchUnsupported => strings::SEARCH_UNSUPPORTED.to_owned(),
+            Notice::NoPrompts => strings::NO_PROMPTS.to_owned(),
+            Notice::PromptsUnsupported => strings::PROMPTS_UNSUPPORTED.to_owned(),
             Notice::NoLink => strings::NO_LINK.to_owned(),
             Notice::PathNotText => strings::PATH_NOT_TEXT.to_owned(),
+            Notice::Exported(files) => filled(strings::transfer::EXPORTED, files),
+            Notice::Imported(parts) => strings::transfer::imported(parts),
+            Notice::TransferFailed(why) => strings::transfer::failure(*why).to_owned(),
         });
     }
 

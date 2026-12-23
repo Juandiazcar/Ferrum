@@ -1,7 +1,7 @@
 //! The model of `keybindings.toml` (`FR-UI-014`, `FR-DATA-001`, `docs/09` §7).
 //!
 //! The file holds only the user's changes to the default shortcuts of `docs/09` §7 (the defaults
-//! live in the UI's action table, WP-13): each entry binds an action to a chord or unbinds it.
+//! live in the UI's action table): each entry binds an action to a chord or unbinds it.
 //!
 //! ```toml
 //! schema_version = 1

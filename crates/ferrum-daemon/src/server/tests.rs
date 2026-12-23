@@ -17,12 +17,18 @@ use ferrum_proto::{
 use ferrum_testkit::temp::TempDir;
 
 use super::*;
-use crate::echo_pty::EchoBackend;
 use crate::test_wire::Wire;
 
 mod clips;
+mod cwd;
+mod finding;
+mod images;
 mod osc52;
+mod recipes;
 mod selecting;
+mod settings;
+mod syncing;
+mod transfers;
 mod wrapping;
 
 const NONCE: [u8; 32] = [7; 32];
@@ -71,7 +77,7 @@ impl Listener for TestListener {
 struct NoSpill;
 
 impl SpillFactory for NoSpill {
-    fn create(&self, _: u64) -> Option<Box<dyn SpillStore>> {
+    fn create(&self, _: u64, _: u64) -> Option<Box<dyn SpillStore>> {
         None
     }
 }
@@ -125,27 +131,35 @@ struct Rig {
     listener: TestListener,
     sweep: Arc<TestSweep>,
     timer_sets: Arc<Mutex<Vec<SystemTime>>>,
+    /// Where the system says the program of every session works.
+    cwd: cwd::SystemCwd,
     /// The directories of the daemon, removed with the rig.
     dir: TempDir,
 }
 
 impl Rig {
     fn new() -> Self {
-        let dir = TempDir::new("rig").unwrap();
+        Self::of(TempDir::new("rig").unwrap())
+    }
+
+    /// A daemon on what `dir` holds.
+    fn of(dir: TempDir) -> Self {
         let config = DaemonConfig {
             data_dir: dir.join("data"),
             runtime_dir: dir.join("run"),
             nonce: NONCE,
             default_shell: "echo".into(),
             settings: Settings::default(),
+            settings_file: dir.join("settings.toml"),
         };
         let clock = TestClock(Arc::new(Mutex::new((Instant::now(), SystemTime::now()))));
         let listener = TestListener::default();
         let sweep = Arc::<TestSweep>::default();
         let timer_sets = Arc::default();
         let timer = TestTimer(wake_timer().unwrap(), Arc::clone(&timer_sets));
+        let cwd = cwd::SystemCwd::default();
         let ports = Ports {
-            pty: Box::new(EchoBackend),
+            pty: Box::new(cwd.clone()),
             exits: ferrum_pty::native_exit_watch().unwrap(),
             listener: Box::new(listener.clone()),
             spill: Box::new(NoSpill),
@@ -155,7 +169,7 @@ impl Rig {
             timer: Box::new(timer),
         };
         let daemon = Daemon::new(config, ports).unwrap();
-        Self { daemon, clock, listener, sweep, timer_sets, dir }
+        Self { daemon, clock, listener, sweep, timer_sets, cwd, dir }
     }
 
     fn pass(&self, time: Duration) {

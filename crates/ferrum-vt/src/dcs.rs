@@ -1,15 +1,18 @@
-//! DCS strings (FR-TERM-001): DECRQSS with a safe subset, XTGETTCAP answered as unavailable, and
-//! everything else discarded without storing a byte.
+//! DCS strings (FR-TERM-001): DECRQSS with a safe subset, XTGETTCAP answered as unavailable, sixel
+//! data (`image/sixel.rs`), and everything else discarded without storing a byte.
 //!
 //! `vte` hands a DCS string to the handlers one byte at a time and keeps nothing itself, so the
-//! only buffer is the few bytes of a DECRQSS request (`docs/10` §3 item 9).
+//! only buffers are the few bytes of a DECRQSS request and the sixel data, which the watchdog cuts
+//! at `MAX_SEQUENCE_BYTES` (`docs/10` §3 item 9).
 
 use vte::Params;
 
+use crate::args::Args;
 use crate::cell::Underline;
 use crate::core::Core;
 use crate::cursor::CursorShape;
 use crate::events::EventSink;
+use crate::image::{Ground, ImageSource, Request, SixelShape};
 use crate::limits::MAX_DCS_REQUEST_BYTES;
 use crate::modes::Mode;
 use crate::reply::{Reply, ST};
@@ -17,7 +20,7 @@ use crate::sgr::code;
 use crate::style_modes::decscusr;
 
 /// What the DCS string in progress is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) enum Dcs {
     /// No DCS string, or one that is discarded.
     #[default]
@@ -26,7 +29,12 @@ pub(crate) enum Dcs {
     Decrqss { request: [u8; MAX_DCS_REQUEST_BYTES], len: usize, overflow: bool },
     /// XTGETTCAP: answered "not available" when the string ends.
     Xtgettcap,
+    /// Sixel data, collected here (the watchdog of `input.rs` caps it).
+    Sixel { shape: SixelShape, ground: Ground, bytes: Vec<u8> },
 }
+
+/// P2 of a sixel sequence: the pixels nothing is drawn on keep what they showed.
+const SIXEL_KEEPS_GROUND: u16 = 1;
 
 /// SGR codes that switch on each attribute, in the order DECRQSS reports them.
 const SGR_ATTRIBUTES: [(crate::cell::Attrs, u16); 8] = [
@@ -58,26 +66,38 @@ const NO_CAPABILITIES: &[u8] = b"\x1bP0+r\x1b\\";
 
 impl<S: EventSink> Core<S> {
     /// Start of a DCS string.
-    pub(crate) fn dcs_hook(&mut self, _params: &Params, intermediates: &[u8], action: char) {
+    pub(crate) fn dcs_hook(&mut self, params: &Params, intermediates: &[u8], action: char) {
         self.dcs = match (intermediates, action) {
             ([b'$'], 'q') => {
                 Dcs::Decrqss { request: [0; MAX_DCS_REQUEST_BYTES], len: 0, overflow: false }
             }
             ([b'+'], 'q') => Dcs::Xtgettcap,
+            ([], 'q') if self.image_room > 0 => {
+                let args = Args::new(params);
+                let ground = if args.mode(1) == SIXEL_KEEPS_GROUND {
+                    Ground::Text
+                } else {
+                    Ground::Background
+                };
+                let shape = SixelShape::from_macro(args.mode(0));
+                Dcs::Sixel { shape, ground, bytes: Vec::new() }
+            }
             _ => Dcs::Ignore,
         };
     }
 
     /// One byte of a DCS string.
     pub(crate) fn dcs_put(&mut self, byte: u8) {
-        if let Dcs::Decrqss { request, len, overflow } = &mut self.dcs {
-            match request.get_mut(*len) {
+        match &mut self.dcs {
+            Dcs::Decrqss { request, len, overflow } => match request.get_mut(*len) {
                 Some(slot) => {
                     *slot = byte;
                     *len += 1;
                 }
                 None => *overflow = true,
-            }
+            },
+            Dcs::Sixel { bytes, .. } => bytes.push(byte),
+            Dcs::Xtgettcap | Dcs::Ignore => {}
         }
     }
 
@@ -99,6 +119,10 @@ impl<S: EventSink> Core<S> {
                 self.send(&reply);
             }
             Dcs::Xtgettcap => self.send(&Reply::new().text(NO_CAPABILITIES)),
+            Dcs::Sixel { shape, ground, bytes } => {
+                let source = ImageSource::Sixel { shape, bytes };
+                self.request_image(Request::Sixel(ground), source);
+            }
             Dcs::Ignore => {}
         }
     }

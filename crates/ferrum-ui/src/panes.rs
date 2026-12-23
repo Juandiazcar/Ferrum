@@ -8,13 +8,16 @@ use std::hash::{Hash, Hasher as _};
 use ferrum_project::{Layout, SessionKey};
 use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
 use ferrum_render::font::CellMetrics;
-use ferrum_render::{Glyphs, Rect, Target};
+use ferrum_render::{Glyphs, Rect, Rgb, Target};
 
 use crate::action::{Action, Direction};
 use crate::geometry::inset;
 use crate::input::KittyKeyboard;
 use crate::layout::panes::{Geometry, Sizes};
+use crate::terminal::view::changes_rows;
 use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
+
+mod images;
 
 /// Where a dragged session lands on a pane (`docs/09` §2: "left/right/top/bottom/center swap").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,7 +62,10 @@ pub(crate) struct Panes {
     kitty: KittyKeyboard,
     /// `terminal.link_characters`, for every pane.
     links: ferrum_config::LinkCharacters,
+    /// `appearance.chrome`, for every pane.
+    chrome: ferrum_config::Chrome,
     minor: Option<u16>,
+    images: images::ImagePull,
     /// Sessions whose pane went away while attached: `Detach` goes out with the next layout.
     detached: Vec<SessionId>,
     /// A hash of the frames and dividers last laid out (a change repaints them).
@@ -77,7 +83,9 @@ impl Panes {
             resolver,
             kitty,
             links: ferrum_config::LinkCharacters::default(),
+            chrome: ferrum_config::Chrome::default(),
             minor: None,
+            images: images::ImagePull::default(),
             detached: Vec::new(),
             look: 0,
         }
@@ -89,9 +97,59 @@ impl Panes {
         self
     }
 
+    /// Panes draw their marks with `chrome` (`appearance.chrome`).
+    pub(crate) fn with_chrome(mut self, chrome: ferrum_config::Chrome) -> Self {
+        self.chrome = chrome;
+        self
+    }
+
+    /// The panes follow changed settings: `resolver` and what [`Self::with_chrome`],
+    /// [`Self::with_links`] and [`Self::with_images`] take. Cells are colored when they arrive,
+    /// so with other colors the next layout attaches the sessions again for a new screen.
+    pub(crate) fn apply_settings(
+        &mut self,
+        settings: &ferrum_config::Settings,
+        resolver: Resolver,
+        kitty: KittyKeyboard,
+    ) {
+        self.set_image_room(settings);
+        (self.kitty, self.chrome) = (kitty, settings.appearance.chrome);
+        self.links = settings.terminal.link_characters.clone();
+        for pane in &mut self.list {
+            pane.view.set_kitty(kitty);
+            pane.view.set_chrome(self.chrome);
+            pane.view.set_link_characters(self.links.clone());
+        }
+        if self.resolver != resolver {
+            self.recolor(resolver);
+        }
+    }
+
+    /// The panes' background.
+    pub(crate) fn background(&self) -> Rgb {
+        self.resolver.colors().background
+    }
+
+    /// The panes get `background` (the project's tint): when it is another one, the next layout
+    /// attaches the sessions again.
+    pub(crate) fn set_background(&mut self, background: Rgb) {
+        if self.background() != background {
+            self.recolor(self.resolver.clone().with_background(background));
+        }
+    }
+
+    fn recolor(&mut self, resolver: Resolver) {
+        self.resolver = resolver;
+        for pane in &mut self.list {
+            pane.view.set_resolver(self.resolver.clone());
+            pane.attached = false;
+        }
+    }
+
     /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).
     pub(crate) fn set_protocol_minor(&mut self, minor: u16) {
         self.minor = Some(minor);
+        self.images.restart();
         self.list.iter_mut().for_each(|pane| pane.view.set_protocol_minor(minor));
     }
 
@@ -142,6 +200,7 @@ impl Panes {
         let mut view = TerminalView::new(self.resolver.clone(), self.kitty);
         let _no_report = view.set_focus(WindowFocus::Unfocused); // nothing attached yet
         view.set_link_characters(self.links.clone());
+        view.set_chrome(self.chrome);
         if let Some(minor) = self.minor {
             view.set_protocol_minor(minor);
         }
@@ -173,12 +232,15 @@ impl Panes {
         cell: CellLayout,
         out: &mut Vec<Action>,
     ) -> bool {
+        self.tell_cells(cell.metrics, out);
         if let Some(tree) = &self.tree {
             self.geometry.lay_out(tree, area, sizes, self.zoomed);
         } else {
             self.geometry.frames.clear();
             self.geometry.dividers.clear();
         }
+        // Before the attachments: a session left and shown again since the last layout is in both.
+        out.extend(self.detached.drain(..).map(Action::DetachSession));
         self.list.iter_mut().for_each(|pane| pane.shown = false);
         for frame in &self.geometry.frames {
             let Some(pane) = self.list.iter_mut().find(|p| p.session == frame.session) else {
@@ -195,7 +257,6 @@ impl Panes {
             }
         }
         self.detach_hidden(out);
-        out.extend(self.detached.drain(..).map(Action::DetachSession));
         let look = hash_of((&self.geometry.frames, &self.geometry.dividers));
         std::mem::replace(&mut self.look, look) != look
     }
@@ -242,6 +303,11 @@ impl Panes {
         self.list.iter_mut().map(|pane| (pane.session, &mut pane.view))
     }
 
+    /// The views on screen.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = &TerminalView> {
+        self.list.iter().filter(|pane| pane.shown).map(|pane| &pane.view)
+    }
+
     /// Applies a daemon message to its session's pane: `true` when a frame is needed. A pane
     /// whose cache went stale is attached again with the next layout; a history that moved is
     /// asked for again (`Action::Scroll`).
@@ -253,6 +319,9 @@ impl Panes {
         message: &DaemonMessage,
         out: &mut Vec<Action>,
     ) -> Result<bool, ProtoError> {
+        if let Some(needs_frame) = self.image_message(message, out) {
+            return Ok(needs_frame);
+        }
         let Some(session) = session_of(message) else { return Ok(false) };
         let Some(pane) = self.list.iter_mut().find(|pane| pane.session == session) else {
             return Ok(false);
@@ -283,6 +352,15 @@ impl Panes {
         for pane in self.list.iter_mut().filter(|pane| pane.shown) {
             damage.extend_from_slice(pane.view.paint(glyphs, target, buffer_age));
         }
+    }
+}
+
+/// The session whose text `message` changes: a new screen, or a frame that is more than a cursor.
+pub(crate) fn session_with_new_text(message: &DaemonMessage) -> Option<SessionId> {
+    match message {
+        DaemonMessage::Snapshot(_) => session_of(message),
+        DaemonMessage::Damage(_) if changes_rows(message) => session_of(message),
+        _ => None,
     }
 }
 

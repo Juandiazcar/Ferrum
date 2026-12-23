@@ -24,14 +24,11 @@ pub(crate) struct Launch<'a> {
     pub(crate) size: PtySize,
 }
 
-/// The profile named `name`, else the settings' default profile, else the first profile;
-/// `None` when no profile is configured.
+/// The profile named `name`, else the settings' default profile; `None` for the login shell.
 fn find_profile<'a>(config: &'a DaemonConfig, name: Option<&str>) -> Option<&'a Profile> {
     let shells = &config.settings.shells;
     let by_name = |wanted: &str| shells.profiles.iter().find(|profile| profile.name == wanted);
-    name.and_then(by_name)
-        .or_else(|| shells.default_profile.as_deref().and_then(by_name))
-        .or_else(|| shells.profiles.first())
+    name.and_then(by_name).or_else(|| shells.default_profile.as_deref().and_then(by_name))
 }
 
 /// The spawn request for `launch`.
@@ -64,4 +61,55 @@ fn profile_cwd(profile: Option<&Profile>, session_cwd: &Path) -> PathBuf {
         return session_cwd.to_path_buf();
     }
     profile.and_then(|profile| profile.cwd.clone()).unwrap_or_else(|| session_cwd.to_path_buf())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrum_config::Settings;
+    use ferrum_pty::PtySize;
+    use std::num::NonZeroU16;
+
+    /// The spawn of a profile that runs `bash`, changed by `edit`.
+    fn bash(edit: impl FnOnce(&mut Profile)) -> SpawnSpec {
+        let mut profile = Profile::new("bash", "bash");
+        edit(&mut profile);
+        let mut settings = Settings::default();
+        settings.shells.profiles = vec![profile];
+        settings.shells.default_profile = Some("bash".to_owned());
+        spawn_with(settings)
+    }
+
+    /// The spawn of a session that names no profile.
+    fn spawn_with(settings: Settings) -> SpawnSpec {
+        let config = DaemonConfig {
+            data_dir: PathBuf::new(),
+            runtime_dir: PathBuf::from("/run"),
+            nonce: [0; _],
+            default_shell: "sh".into(),
+            settings,
+            settings_file: PathBuf::new(),
+        };
+        let one = NonZeroU16::MIN;
+        let size = PtySize { cols: one, rows: one, cell: (0, 0) };
+        let cwd = PathBuf::new();
+        spawn_spec(&config, &Launch { session: 1, project: "p".into(), profile: None, cwd, size })
+    }
+
+    /// `FR-SESS-004` and the model: without a default profile a session runs the login shell, so
+    /// adding a profile does not change what every new session runs.
+    #[test]
+    fn profiles_without_a_default_leave_the_login_shell() {
+        let mut settings = Settings::default();
+        settings.shells.profiles = vec![Profile::new("fish", "fish")];
+        assert_eq!(spawn_with(settings.clone()).program, "sh");
+        settings.shells.default_profile = Some("fish".to_owned());
+        assert_eq!(spawn_with(settings).program, "fish");
+    }
+
+    #[test]
+    fn a_profile_can_turn_shell_integration_off() {
+        assert_eq!(bash(|_| ()).args.first().unwrap(), "--rcfile");
+        assert_eq!(bash(|profile| profile.shell_integration = false).args.len(), 0);
+    }
 }

@@ -1,11 +1,12 @@
-//! Painting one row: backgrounds, text, decorations, then the cursor. Glyphs are drawn after
-//! every background of the row, so a glyph may overhang into the next cell (a wide glyph into
-//! its spacer, an italic into its neighbor).
+//! Painting one row: backgrounds, images, text, decorations, images over the text, then the
+//! cursor. Glyphs are drawn after every background of the row, so a glyph may overhang into the
+//! next cell (a wide glyph into its spacer, an italic into its neighbor).
 // perf: `render_repaint/*` (benches/repaint.rs) — backgrounds are filled on the row's first pixel
 // line and copied down.
 
 use super::Grid;
-use super::cell::{Cell, CellText, CellWidth, Row, Strokes};
+use super::cell::{Cell, CellText, CellWidth, Highlight, Row, Rows, Strokes};
+use super::image::{self, ImageLayer};
 use super::overlay::{Cursor, CursorShape, Overlay};
 use crate::color::Rgb;
 use crate::glyph::{Backdrop, Glyphs, Placement};
@@ -19,28 +20,55 @@ pub(crate) struct Context<'a, 'b> {
     pub(crate) grid: &'a Grid,
     /// The pane, the grid and the target intersected: nothing is drawn outside.
     pub(crate) clip: Rect,
-    /// Text and background color of every column after the selection and the block cursor.
+    /// Text and background color of every column after the highlights, the selection and
+    /// the block cursor.
     pub(crate) colors: &'a mut Vec<(Rgb, Rgb)>,
+    /// The highlights of the row.
+    pub(crate) highlights: &'a mut Vec<Highlight>,
 }
 
-/// Paints row `y` (`row` is `None` past the end of the viewport).
-pub(crate) fn paint_row(cx: &mut Context<'_, '_>, y: u16, row: Option<Row<'_>>, overlay: &Overlay) {
+/// Paints row `y` of `rows` (empty past the end of the viewport).
+pub(crate) fn paint_row<R: Rows + ?Sized>(
+    cx: &mut Context<'_, '_>,
+    y: u16,
+    rows: &R,
+    overlay: &Overlay,
+) {
+    let row = rows.row(y);
     let blank = Cell::blank(cx.grid.background, cx.grid.background);
-    let cell =
-        |col: u16| row.and_then(|row| row.cells.get(usize::from(col)).copied()).unwrap_or(blank);
+    let cell = |col| cell_of(row, col).unwrap_or(blank);
     resolve_colors(cx, y, &cell, overlay);
     fill_backgrounds(cx, y);
-    for col in 0..cx.grid.cols {
-        draw_text(cx, y, col, (cell(col), row));
+    rows.images(y, &mut |strip, picture| {
+        if strip.layer != ImageLayer::OverText {
+            image::draw(cx, y, &cell, (strip, picture));
+        }
+    });
+    let cursor = overlay.cursor.filter(|cursor| cursor.row == y).map(|cursor| cursor.col);
+    if cx.glyphs.has_ligatures(&cx.grid.metrics) {
+        super::ligature::draw_text(cx, y, row, cursor);
+    } else {
+        for col in 0..cx.grid.cols {
+            draw_text(cx, y, col, (cell(col), row));
+        }
     }
     for col in 0..cx.grid.cols {
         draw_decorations(cx, y, col, &cell(col));
     }
+    rows.images(y, &mut |strip, picture| {
+        if strip.layer == ImageLayer::OverText {
+            image::draw(cx, y, &cell, (strip, picture));
+        }
+    });
     if let Some(cursor) =
         overlay.cursor.filter(|cursor| cursor.row == y && cursor.col < cx.grid.cols)
     {
         draw_cursor(cx, &cursor, cell(cursor.col).width);
     }
+}
+
+pub(super) fn cell_of(row: Option<Row<'_>>, col: u16) -> Option<Cell> {
+    row?.cells.get(usize::from(col)).copied()
 }
 
 fn resolve_colors(
@@ -54,11 +82,13 @@ fn resolve_colors(
         let cell = cell(col);
         (cell.fg, cell.bg)
     }));
-    if let Some(selection) = overlay.selection
-        && let Some((from, to)) = selection.columns(y, cx.grid.cols)
-    {
-        for colors in cx.colors.iter_mut().take(usize::from(to)).skip(usize::from(from)) {
-            *colors = (selection.fg.unwrap_or(colors.0), selection.bg);
+    let selected = overlay.selection.and_then(|selection| {
+        let (from, to) = selection.columns(y, cx.grid.cols)?;
+        Some(Highlight { from, to, bg: selection.bg, fg: selection.fg })
+    });
+    for span in cx.highlights.iter().chain(&selected) {
+        for colors in cx.colors.iter_mut().take(usize::from(span.to)).skip(usize::from(span.from)) {
+            *colors = (span.fg.unwrap_or(colors.0), span.bg);
         }
     }
     if let Some(cursor) =
@@ -100,7 +130,7 @@ fn columns(width: CellWidth) -> u32 {
     }
 }
 
-fn placement(
+pub(super) fn placement(
     cx: &Context<'_, '_>,
     (col, y): (u16, u16),
     color: Rgb,
@@ -121,14 +151,19 @@ fn placement(
     }
 }
 
-fn draw_text(cx: &mut Context<'_, '_>, y: u16, col: u16, (cell, row): (Cell, Option<Row<'_>>)) {
+pub(super) fn draw_text(
+    cx: &mut Context<'_, '_>,
+    y: u16,
+    col: u16,
+    (cell, row): (Cell, Option<Row<'_>>),
+) {
     if cell.width == CellWidth::Spacer {
         return;
     }
     let fg = cx.colors.get(usize::from(col)).map_or(cell.fg, |&(fg, _)| fg);
     let place = placement(cx, (col, y), fg, cell.width);
     match cell.text {
-        CellText::Empty | CellText::Char(' ') => {}
+        CellText::Empty | CellText::Image | CellText::Char(' ') => {}
         CellText::Char(ch) => cx.glyphs.draw_char(cx.target, ch, cell.style, &place),
         CellText::Cluster { start, len } => {
             if let Some(text) = row.and_then(|row| row.cluster(start, len)) {

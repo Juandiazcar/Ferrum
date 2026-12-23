@@ -2,15 +2,13 @@
 //! reported (replies to the PTY, session events, history chunks to seal, a damage frame or an
 //! `Activity`); write waiting input when the PTY has room again.
 
-use ferrum_project::SessionEntry;
 use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, Text};
 use ferrum_vt::ProgressState as VtProgress;
 
 use super::Daemon;
-use crate::cwd;
 use crate::session::sink::{Changes, Osc52};
 use crate::session::writer::InputRefused;
-use crate::session::{Pump, guarded};
+use crate::session::{Pump, UpdateEnds, guarded};
 use crate::worker::Job;
 
 /// What a session failed in parsing reports (`SessionEvent::Failed`).
@@ -31,14 +29,18 @@ impl Daemon {
         ready.clear();
         for session in self.sessions.values_mut() {
             session.take_notifications();
-            if session.readable && session.term.is_some() && session.pty.is_some() {
+            if session.is_ready() {
                 ready.push(session.id);
             }
         }
         for &id in &ready {
+            let ends = self.update_ends(id);
             let Some(session) = self.sessions.get_mut(&id) else { continue };
-            match session.pump(&mut self.read_buf) {
-                Pump::Drained | Pump::More => self.after_output(id),
+            match session.pump(&mut self.read_buf, ends) {
+                Pump::Drained | Pump::More => {
+                    self.after_output(id);
+                    self.decode_image(id);
+                }
                 Pump::Ended => {
                     self.after_output(id);
                     if let Some(mut session) = self.sessions.remove(&id) {
@@ -50,6 +52,20 @@ impl Daemon {
             }
         }
         self.scratch_ids = ready;
+    }
+
+    /// Whether the end of a synchronized update of session `id` can be shown at once.
+    fn update_ends(&self, id: SessionId) -> UpdateEnds {
+        let last = self.sessions.get(&id).and_then(|session| session.last_frame);
+        let due = last.is_none_or(|last| {
+            self.ports.clock.now().duration_since(last) >= self.config.frame_interval()
+        });
+        if due && self.is_visible(id) { UpdateEnds::Show } else { UpdateEnds::Pass }
+    }
+
+    /// Whether a client shows session `id`.
+    fn is_visible(&self, id: SessionId) -> bool {
+        self.clients.values().any(|client| client.views.contains_key(&id))
     }
 
     /// Writes waiting input of every session whose PTY has room again.
@@ -101,6 +117,7 @@ impl Daemon {
             self.submit(Job::Seal { session: id, chunk });
         }
         self.watch_input(id);
+        self.sync_images(id);
         self.report_changes(id, produced);
         self.after_damage(id);
     }
@@ -108,12 +125,16 @@ impl Daemon {
     fn report_changes(&mut self, id: SessionId, produced: Produced) {
         let Produced { changes, title, uri, clipboard } = produced;
         self.report_clipboard(id, clipboard);
+        let has_title = title.is_some();
         if let Some(title) = title {
             self.publish(id, SessionEvent::Title(title));
         }
         if let Some(uri) = uri {
-            self.remember_cwd(id, &uri);
-            self.publish(id, SessionEvent::CwdChanged(Text::new(uri)));
+            self.shell_cwd(id, &uri);
+        } else if has_title {
+            // A new title usually means another program or directory (`docs/11` §2: on change
+            // events only).
+            self.refresh_cwd(id);
         }
         if changes.bell {
             self.publish(id, SessionEvent::Bell);
@@ -134,8 +155,7 @@ impl Daemon {
     /// Schedules a frame for a visible session, or reports activity of a hidden one.
     pub(super) fn after_damage(&mut self, id: SessionId) {
         self.end_sync_hold(id);
-        let is_visible = self.clients.values().any(|client| client.views.contains_key(&id));
-        if is_visible {
+        if self.is_visible(id) {
             // Even without row damage the cursor or the modes may have changed.
             self.schedule_frame(id);
             return;
@@ -163,29 +183,6 @@ impl Daemon {
         }
         let next = session.last_frame.map_or(now, |last| last + interval);
         session.frame_due = Some(next.max(now));
-    }
-
-    /// Remembers a session's working directory in its project (FR-SESS-008).
-    fn remember_cwd(&mut self, id: SessionId, uri: &str) {
-        // A project file stores UTF-8 paths only: another cwd is not remembered (as before).
-        let Some(path) = cwd::from_uri(uri).filter(|path| path.to_str().is_some()) else { return };
-        let Some(project) = self.projects.owner_of(id.0) else { return };
-        if self.projects.session_cwd(project, id.0) == Some(path.as_path()) {
-            return; // shells report it at every prompt: write only changes
-        }
-        let changed = self.projects.update::<ferrum_project::ProjectError>(project, |parts| {
-            if let Some(entry) =
-                parts.sessions.iter_mut().find(|entry: &&mut SessionEntry| entry.key.0 == id.0)
-            {
-                entry.cwd = Some(path);
-            }
-            Ok(())
-        });
-        match changed {
-            Ok(Some(write)) => self.submit(Job::Write(write)),
-            Ok(None) => {}
-            Err(_) => tracing::warn!(session = id.0, "a working directory was not remembered"),
-        }
     }
 }
 

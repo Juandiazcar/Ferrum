@@ -4,7 +4,7 @@
 //! buffers, so a frame allocates nothing once the grid exists (unless a row's clusters outgrow its
 //! string).
 
-use ferrum_proto::{CellWidth as ProtoWidth, ProtoError, RowCells};
+use ferrum_proto::{Attrs, CellWidth as ProtoWidth, ProtoError, RowCells};
 use ferrum_render::{Cell, CellText, CellWidth, Row};
 
 use super::colors::{Look, Resolver};
@@ -140,7 +140,10 @@ impl RowGrid {
                 links.add((cell.col, last), uri, &mut self.known);
             }
             let look = resolver.look(&cell.style);
-            let text = cell_text(cell.text, clusters);
+            let text = match cell_text(cell.text, clusters) {
+                CellText::Empty if cell.style.attrs.contains(Attrs::IMAGE) => CellText::Image,
+                text => text,
+            };
             put(row, usize::from(cell.col), decoded(text, &look, wide), blank);
         }
         Ok(())

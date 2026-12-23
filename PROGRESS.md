@@ -2,6 +2,390 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-13 Settings UI, themes, keybindings (stacked PRs: config → themes → ui → daemon → platform → app → bell → tint → close → recipes → recent → ligatures → docs)
+
+**WP-13 does not merge before multiple windows (`FR-UI-018`)**, a change stacked on this one:
+*Open project in* is stored and has no effect until then.
+
+Every setting of `ferrum-config` is described once, in the table `GROUPS` of `ferrum-ui`
+`strings::settings` (key, label, help, kind); the pages, the search over all sections, *Reset section*,
+*Reset all* and the shortcut editor are drawn from it. A change is checked by the model, in force at
+once, written by the IPC thread and then told to the daemon (`ReloadSettings`, protocol 1.7, which
+keeps the bytes of 1.0–1.6). The file is the truth: what cannot be stored is taken back, and a list
+that changed on disk meanwhile is refused and shown again, never edited by its old place. Imported settings go the same way, so an import no longer waits for the next start. Also
+added: the importers of themes, nine built-in themes, minimum contrast (Q-43), the command palette,
+detected shells, the bell, the project tint, the question when the window closes, the startup recipes
+of every project (`GetRecipe`/`SetRecipe`, protocol 1.7 too), the projects shown last, and ligatures
+(`FR-TERM-019`: off by default, one switch per font, with the shaper of `swash`).
+
+Fixed on the way: a folder picker's late answer filled the next new-project dialog (WP-09); without a
+default profile the daemon did not run the login shell; a changed cursor did not show in a session that
+printed nothing; the focus ring did not show on a button filled with the accent.
+
+Exit clauses of `docs/12` WP-13:
+
+| Clause | Covered by |
+|---|---|
+| Every setting reachable | `ferrum-ui` `every_setting_of_the_model_is_in_the_table_once`, `every_kind_is_the_one_of_the_model`, `the_keyboard_reaches_every_setting` |
+| Every setting persisted | `ferrum-ui` `a_change_is_checked_applied_and_asked_for`; `ferrum-app` `a_change_is_in_force_stored_and_told_to_the_daemon`; `ferrum-config` `a_patch_keeps_unknown_keys_and_what_others_wrote` |
+| Theme importers tested with fixtures | `fixtures/themes/` (written for this repository); `ferrum-config` `every_format_gives_the_colors_of_the_fixture`, `unusable_files_say_why`, `hostile_nesting_and_counts_are_refused`, `no_file_panics`; fuzz target `theme` |
+| Live apply | `ferrum-app` `app/projects/tests/settings.rs`; `ferrum-daemon` tests of `ReloadSettings` |
+| Keybinding editor, conflict detection | `ferrum-ui` `a_shortcut_is_captured_and_a_conflict_asks`, `keys_that_already_run_a_command_ask_whatever_the_layout`, `every_letter_that_is_captured_is_found_again`, `a_control_character_is_taken_from_the_programs_only_when_asked`; `ferrum-app` `shortcuts_are_changed_reset_and_imported` |
+| Command palette | `ferrum-ui` `the_palette_lists_every_command_and_runs_one` |
+
+Sections of `docs/09` §8:
+
+| Section | Where it is, and what is not in effect |
+|---|---|
+| Appearance | `strings/settings/appearance.rs`; ligatures: `ferrum-app` `ligatures_are_drawn_once_they_are_on_for_the_font`, golden `text_ligatures`; opacity is v1.x |
+| Terminal | `strings/settings/terminal.rs`; the estimate of the scrollback's memory: `the_scrollback_says_its_memory` |
+| Shells & profiles | `overlay/settings/profiles.rs`: `a_profile_is_added_named_and_removed`; detection: `ferrum-platform` `shells/installed.rs` |
+| Projects | the list of recent projects: `a_recent_project_is_one_click_away`; startup recipes: `overlay/settings/recipes.rs`, `a_recipe_is_written_session_by_session` |
+| Keybindings | `overlay/settings/keys.rs` |
+| Window | *Open project in* has no effect before `FR-UI-018` |
+| Performance & memory | the image cache's cap is also on the Terminal page, beside images; diagnostics: `the_diagnostics_hold_no_names_or_paths` |
+| Import / Export | the dialogs of WP-14, and *Import theme* |
+| Updates | *Check automatically* and the channel are kept; nothing checks before WP-18. *Check now* opens the page of releases |
+| About | version, license, third-party notices |
+
+Measured on the maintainer's Mac (Apple M2), macOS, 2026-12-23:
+
+| Measurement | Result |
+|---|---|
+| Reference scenario (`AC-MEM-01`), release, `phys_footprint`, 3 runs (load 6.5 to 7.9) | UI 28.43 / 28.80 / 28.90 MB, daemon 12.39 / 12.60 / 12.94 MB, combined 40.81 / 41.40 / 41.85 MB; gate 50 MB |
+| Release binaries, macOS arm64 (`NFR-SIZE-01`: 6 and 3 MB) | `ferrum` 5 946 672 bytes (WP-15: 5 449 488), `ferrumd` 3 241 120 bytes (WP-15: 3 208 064) |
+| Start to the first frame (`NFR-PERF-05`: 120 ms with the daemon running, 250 ms without), 2 series of 10, timed from outside until the frame was in a file | daemon running: median 100 / 90 ms, largest 108 ms; without it: 123 / 102 ms, largest 140 ms. WP-15, alternating: 89 / 94 (100) and 123 / 102 ms (176) |
+| Flood latency (`NFR-PERF-04`, limit 10 ms), 5 runs (load 4.0 to 5.7) | p99 0.27 / 0.28 / 0.29 / 0.29 / 0.28 ms |
+| Full repaint 200x60 without ligatures (`NFR-PERF-03`), medians of 3 runs alternating with the commit before them (load 2 to 4) | dense 0.773 ms (before: 0.777), typical 0.398 (0.406), dense at scale 2 2.06 (2.07) |
+| The same, dense, with ligatures on | 1.67 to 1.76 ms |
+| `cargo +nightly fuzz run theme`, 91 s | 878 852 runs, no finding |
+| Full gate (`fmt`, `clippy`, `nextest`, doctests, `deny`, `check-deps`, typos, machete, docs, features) and Rust 1.97 | pass; 1 553 tests, 17 skipped |
+
+PROVISIONAL (the spec does not say; the constants are in `docs/14` §2 Q-30):
+- Closing the window with sessions running asks, *Keep running* focused; a second request to close
+  leaves at once and keeps them. *Quit* in the macOS menu keeps them without asking.
+- `appearance.minimum_contrast` is 1 (off) by default; the project tint is 8 % when it is on.
+- The bell rings at most once in 240 ms. Wayland has no sound.
+- *Reset* asks for a second press instead of a dialog.
+- Shells, profiles, scrollback and limits are for new sessions.
+- The settings stay in reach without a shortcut or Ferrum's titlebar: *Settings* is always the last
+  row of the sidebar, also when it is narrow.
+- The projects shown last are kept in `window.toml` and listed in Settings, Projects, where `docs/09`
+  §8 names them.
+- A theme's `[fonts]` are used while the setting still has its default value.
+- Ligatures are drawn within runs of ASCII of one style, off the cursor's cell, and never with letter
+  spacing. *End sessions* without a connection waits for it; closing again leaves them running.
+- Light themes are refused, as v1.0 has none. From a Windows Terminal `settings.json` the dark
+  schemes are taken.
+- A color change attaches the panes again, so one scrolled back returns to the live screen.
+- A daemon older than protocol 1.7 keeps its settings until it starts again.
+
+Open items / not verified:
+- "Every setting reachable" is met by the table; three have no effect yet, and their help says so:
+  *Open project in* (`FR-UI-018`, above) and *Check automatically* with its channel, whose updater is
+  **WP-18**'s.
+- **WP-16**: *Quit* in the macOS menu keeps the sessions also when the setting says *Never*. The menu
+  is of that WP, which must honor the setting.
+- Fonts that draw a ligature as one glyph for several characters are handled but not tested: no font
+  in the repository does so. The embedded one substitutes glyph by glyph.
+- **`ferrumd` stays over the 3 MB of `NFR-SIZE-01`** (it was before WP-13), and `ferrum` is
+  about 53 KB under its 6 MB.
+- The pages were looked at in renders without a window, every section, the open lists, the capture and
+  the conflict at scale 1, and some at scale 2.
+  In the real window on macOS: the Appearance page, a search, and a switch turned off, which was in
+  `settings.toml` afterwards.
+- The lists of themes, fonts and shells are read when the settings open. In one run (debug
+  build) they were there within 0.7 s, and the page moves down when they come.
+- The system's file dialogs, the opened folder and pages, the sound of the bell, the urgency hint,
+  the titlebar switch, WSL and Git Bash were not tried: MV-13-1 to MV-13-10. Nothing ran on Linux or Windows.
+- Clippy for Linux (x86_64) and Windows (MSVC) ran on `ferrum-platform` and `ferrum-pty` with their tests and on
+  the libraries of `ferrum-proto`, `ferrum-render` and `ferrum-vt`. The others need a C compiler
+  for the target (`zstd`), so CI checks them first.
+- The question at closing replaces a dialog that is open, and what was typed in it.
+- Over 400 lines (`docs/04`), all of them since before WP-13, which added at most 28 to one: `ferrum-daemon`
+  `worker.rs` 488 and `server.rs` 410, `ferrum-proto` `daemon.rs` 418, `ferrum-ui` `strings.rs` 403, and tests of
+  `ferrum-app`, `ferrum-proto` and `ferrum-render`.
+
+Next: WP-16 per `docs/12`.
+
+## WP-15 Advanced protocols (stacked PRs: vt sync → daemon sync → ui keyboard → vt decoders → vt sixel → vt reflow → vt reports → vt strings → vt kitty → vt deletion → vt iTerm2 → proto → pty → daemon moves → daemon → daemon tests → render → ui → render fix → tests → build → docs)
+
+Found in place: the kitty keyboard stack and flags, undercurl and colored underlines (parse, protocol,
+drawing) and a first form of synchronized output. Added: the lock modifiers, media, Hyper, Meta and
+`AltGr` keys of the kitty keyboard protocol; synchronized updates that never show half of one when a program
+sends them back to back, with the hold as a setting (`performance.sync_hold_ms`); sixel, the kitty
+graphics subset and iTerm2's `File=` with PNG data, in one bounded cache; protocol 1.6 (`Images`,
+`GetImage`/`ImageData`, `CellSize`, `Attrs::IMAGE`; the 1.0–1.5 bytes unchanged).
+
+`ferrum-vt` holds where images are, never their pixels: the parser pauses at an image, its owner
+decodes it (`ImageJob`, a row or a band a step, sizes checked before anything is allocated) and hands
+the picture back. `ferrum-daemon` decodes on the worker, 4 ms at a time in turn with the other jobs,
+keeps the pixels of all sessions in half of `performance.image_cache_mib` and sends them in pieces of
+64 KiB, only to a client that asks and whose output drains. `ferrum-ui` keeps the other half.
+`ferrum-render` blends the strips of images each row has, under or over the text.
+
+Exit clauses of `docs/12` WP-15:
+
+| Clause | Covered by |
+|---|---|
+| Kitty keyboard protocol, full (`FR-TERM-008`) | `ferrum-ui` `input` tests `kitty_locks_are_sent_with_keys_without_text_or_under_flag_8`, `kitty_modifier_lock_and_media_keys`; `ferrum-app` `keys/held.rs`; `fixtures/vt/keyboard/kitty_*`; manual MV-08-9, MV-15-7 |
+| Kitty graphics subset (`FR-TERM-012`) | `ferrum-vt` `tests/kitty_graphics.rs`, `fixtures/vt/images/kitty__*`; manual MV-15-1 |
+| Sixel (`FR-TERM-013`) | `ferrum-vt` `tests/images.rs`, `src/image/tests.rs`, `fixtures/vt/images/sixel*`; manual MV-15-2 |
+| iTerm2 inline images (`FR-TERM-009`) | `fixtures/vt/osc/osc1337_file__*`; manual MV-15-3 |
+| Bounded image cache (`NFR-MEM-02`) | `ferrum-daemon` `server/tests/images.rs` `the_images_of_all_sessions_share_one_budget`, `pixels_are_freed_with_the_image`; `ferrum-ui` `panes/images/tests.rs` `all_panes_share_one_budget`; `ferrum-vt` `the_number_of_images_is_bounded` |
+| Hostile images (`docs/10` §3 items 3, 8, 9, 11) | `ferrum-vt` `tests/image_limits.rs` (not a unit test: Miri runs those, and these decode megabytes) `a_decompression_bomb_is_stopped_at_the_cap`, `hostile_sixel_data_is_bounded`, `a_step_is_short_whatever_the_data`; `src/image/tests.rs` `a_png_file_that_declares_more_than_it_has_costs_nothing`; `tests/fuzz_seeds.rs`, `tests/chunking.rs` and the fuzz target `parse` with images on |
+| Undercurl and colored underlines | `ferrum-render` `tests/golden.rs`, `ferrum-proto` `tests/golden.rs`; manual MV-15-6 |
+| Synchronized output tuned (`FR-TERM-007`) | `ferrum-vt` `the_end_of_an_update_stops_the_step`; `ferrum-daemon` `an_update_followed_by_another_is_shown_whole_and_alone`, `an_update_that_never_ends_is_shown_after_the_hold`; manual MV-15-5 |
+| Another session never waits (`NFR-PERF-04`) | `ferrum-daemon` `output_after_an_image_waits_for_it_and_other_sessions_do_not` |
+| Images, resizes, a search and a transfer all go on | `ferrum-daemon` `worker/tests/mixed.rs` `searches_images_resizes_and_transfers_all_go_on` |
+| Export and import | `ferrum-daemon` `history/tests.rs` `an_image_is_left_out_of_an_export`, `an_import_shows_no_image`; `server/tests/images.rs` `an_import_that_replaces_a_session_frees_its_images` |
+| A renewed X11 surface shows them again | `ferrum-render` `paint/image/tests.rs` `a_new_buffer_gets_the_image_again` |
+| Older peers | `ferrum-daemon` `an_older_client_gets_neither_images_nor_marks`; `ferrum-ui` `an_older_daemon_is_told_nothing_and_neither_with_images_off`; `fixtures/proto/` |
+| Memory unaffected when unused (`NFR-MEM-01`) | `Cell` still 16 bytes (`const` assert, `cell.rs`), measured below |
+
+Measured on the maintainer's Mac (Apple M2) on 2026-12-22, on `wp12-tip` and against it (before the
+rebase on WP-14), but where a row says on WP-14 (2026-12-23):
+
+| Measurement | Result |
+|---|---|
+| Reference scenario, no image shown (`AC-MEM-01`), release, `phys_footprint`, 3 runs (load 2.8 to 3.6) | UI 28.87 / 28.36 / 28.46 MB, daemon 12.34 / 12.65 / 12.67 MB, combined 41.21 / 41.01 / 41.13 MB; gate 50 MB |
+| The same rebased on WP-14 (load 3.0 to 3.6) | UI 29.12 / 28.84 / 28.97 MB, daemon 12.44 / 12.42 / 12.60 MB, combined 41.55 / 41.26 / 41.57 MB |
+| The same on `wp12-tip` (load 5.1 to 7.3) | combined 40.65 / 40.90 / 35.93 MB (the UI of the third run read 23.09 MB, the others 28.05 and 28.38), daemon 12.60 / 12.52 / 12.85 MB |
+| The same before the size profile (load 4.7 to 5.3) | combined 40.83 / 40.75 / 40.90 MB |
+| Allocations in steady state with images on and shown (`dhat`: `ferrum-vt` `alloc_parse`, `ferrum-daemon` `alloc_frame`, `ferrum-render` `alloc_paint`, `ferrum-ui` `alloc_frame`) | 0 |
+| Release binaries, macOS arm64 | `ferrum` 4 043 648 bytes (was 4 092 864), `ferrumd` 2 910 000 bytes (was 2 793 728) |
+| The same rebased on WP-14 | `ferrum` 5 449 488 bytes (`wp14-q`: 5 498 528), `ferrumd` 3 208 064 bytes (`wp14-q`: 3 091 744) |
+| `ferrumd`, Linux arm64 / x86_64 | 2 956 272 / 3 349 624 bytes (was 2 825 176 / 3 300 448) |
+| Flood latency (`NFR-PERF-04`) alone, 5 runs (load 5.5 to 6.3) | p99 0.28 to 0.56 ms |
+| The same in a Linux container, 4 runs alternating with `wp12-tip` | p99 0.86 to 2.30 ms; `wp12-tip` 0.95 to 1.42 ms |
+| Worker with a search, images, two resizes and a transfer without a pause (`mixed.rs`, debug build, on WP-14, load 4.6) | each ended twice in 7.95 s; a reflow waited at most 62.6 ms |
+| Search of 10 000 lines after the size profile (`cargo bench`) | literal 6.84 ms, regular expression 5.91 ms; limit 15 ms |
+| `cargo +nightly fuzz run parse`, images on, 15 minutes | 398 157 runs, no crash, no timeout |
+
+PROVISIONAL:
+- Caps Lock and Num Lock are inferred from the keys typed: `winit` 0.30 reports neither. The Mac's
+  keypad has no Num Lock, and Hyper and Meta are sent as keys but not as held modifiers.
+- The hold of a synchronized update is a setting, 150 ms by default as before (`docs/14` Q-30).
+- The image cache is split half to the daemon and half to the UI, since `docs/03` §2 caps both
+  together. One image may use the whole half; a larger one is averaged down while it is decoded; past
+  the half the images used longest ago go, over all sessions.
+- An export leaves images out: blanks stand for the cells of a sixel or iTerm2 image, and an import
+  reads the sequence of an image in a file as text. Settings imported with projects reach the images of
+  the sessions that run.
+- Limits: 10 000 px a side (kitty's), 64 megapixels, 16 MiB of data for one image (held per session
+  only until it is decoded), 256 images and 1 024 placements per session, 4 s to decode one.
+- Images are on, and announced in DA1, only once a client says how large its cells are; without one
+  there is no way to size them.
+- After a sixel image the cursor is at the image's first column, on its last row.
+- `png` (in the lock file) with `flate2` (in it through `png`) instead of the `image` crate; so iTerm2
+  images are PNG only, and `MultipartFile` is ignored.
+- An image of iTerm2 given both sides keeps its proportions without being centered.
+- The part of a sixel or iTerm2 image past a narrower screen is cut and does not come back.
+- The UI shows an image once it has all of it, and scales it to the nearest pixel when painting.
+- The selection, highlights and a block cursor cover images under the text and on cells; a cell whose
+  explicit background is the default color shows images below `i32::MIN / 2`, like the default one.
+
+Found on the way: `ferrum-render` painted only the damage into a buffer that still held a frame of
+another layout, so old pixels stayed below the grid after a window lost rows. It repaints now.
+
+Open items / not verified:
+- **`ferrumd` is over the 3 MB of `NFR-SIZE-01` on Linux x86_64, and was before WP-15** (3 300 448 bytes
+  at `wp12-tip`, 3 349 624 before the rebase on WP-14), **and since WP-14 on macOS too** (3 091 744 at
+  `wp14-q`, 3 208 064 now). The image decoders, the configuration and the expression parser are
+  built with `opt-level = "s"` (`docs/03` §3 rule 10); the rest needs a decision on which crates are
+  hot. The Windows size was not measured.
+- Real programs (`kitten icat`, `img2sixel`, `chafa`, `imgcat`) were not run: MV-15-1 to MV-15-4. On
+  macOS a script of hand-made streams was looked at in the real window (sixel, kitty PNG over and
+  under text, iTerm2, underlines, zoom, resize, `clear`). Nothing ran on Windows; on Linux the tests ran
+  in a container (arm64), without looking at a window.
+- In that container the flood test failed once, during the whole suite and beside a fuzzer; alone it
+  passed 4 of 4.
+- ConPTY has no field for the size of a terminal in pixels: on Windows a program has to ask with
+  `CSI 14 t` or `CSI 16 t`. Whether ConPTY passes sixel, APC and OSC 1337 on was not tested.
+- `ferrum-daemon/src/worker.rs` has 477 lines (450 before) and `ferrum-ui/src/action.rs` 409 (405),
+  past the 400 of `docs/05`.
+
+Next: WP-13 settings UI, themes, keybindings.
+
+## WP-14 Export/import and migrations in the UI (stacked PRs: config → project → proto → daemon → ui → app → docs)
+
+Done: *Export to a file* and *Import from a file* (two commands with default chords; no settings
+panel, which is WP-13's). The archive engine and the migrations are WP-04's; this adds who owns
+what and the swap. `ferrum-config`: `swap::Swap` replaces several entries of a directory all or
+nothing by renames, keeps a backup and undoes what a failure or a crash cut short, never deleting
+what the user changed meanwhile (kept in `changed-<id>-<part>`); the merge
+of settings (a key set here stays) and keybindings (by action; a chord taken here is left out and
+counted), each archive
+file migrated first (`FR-DATA-004`). `ferrum-project`: `transfer`, the jobs and outcomes, and the
+remapping of a project's folders, Windows or Unix, to this computer. Protocol 1.5: `StageProjects`,
+`ImportProjects` and `Transferred` (1.0–1.4 bytes unchanged).
+`ferrum-daemon`: copies its projects, and the history as text with colors when asked, to a staging
+directory; checks an import whole, swaps it in under a lock, adopts the settings that came along,
+closes the replaced sessions and starts the new ones under their history, in slices of 16 ms, a
+file or a move at a time: a client that goes away before the commit has it undone, after it the
+import is finished. `ferrum-app`: `ferrum --transfer`, a
+helper process that packs, unpacks and swaps the settings, keybindings and themes, so neither the
+window, the IPC thread nor the daemon waits for an archive. `ferrum-ui`: the two dialogs; the review
+names what an archive brings that can run something or loosen a protection.
+
+Exit clause of `docs/12` WP-14 (`AC-DATA-01`) and the requirements behind it:
+
+| Clause | Covered by |
+|---|---|
+| `AC-DATA-01` settings, themes, projects, layouts reproduced (unit) | `ferrum-app` `transfer/tests.rs` `an_export_reproduces_everything_on_another_computer` (two temporary homes, each with a real daemon; also history, keybindings, order, and sessions started with the imported profile); `tests/transfer_helper.rs` `the_helper_does_the_job_it_is_given` (the real process) |
+| `AC-DATA-01` manual, between two OS | MV-14-1, pending |
+| `FR-DATA-002` choose contents, scrollback only when asked for | `transfer/tests.rs` `history_is_exported_only_when_asked_for`; `transfer/tests/refused.rs` `an_export_never_replaces_a_file_and_a_cancelled_one_leaves_none`; `ferrum-daemon` `history/tests.rs`; `ferrum-ui` `overlay/export.rs` tests |
+| `FR-DATA-003` merge, replace | `a_merge_adds_and_a_replace_takes_the_archives`; `ferrum-config` `incoming.rs` tests; `ferrum-daemon` `transfer/tests.rs`, `tests/transfer.rs` (live sessions) |
+| `FR-DATA-003` paths remapped, asked by the UI | `ferrum-project` `transfer.rs` `windows_paths_move_with_their_sessions_and_recipe`, `unix_paths_move_to_the_deepest_moved_directory`; `ferrum-app` `directories_that_cannot_be_used_change_nothing`; `ferrum-ui` `a_merge_asks_for_the_folders_that_are_not_here` |
+| All or nothing | `ferrum-config` `swap.rs` `a_crash_at_any_point_before_the_commit_is_undone`, `a_failure_in_the_middle_moves_everything_back`; `ferrum-daemon` `a_crash_in_the_middle_of_an_import_is_undone_at_the_next_start`; `ferrum-app` `a_failure_in_the_middle_undoes_the_settings_too`; `transfer/tests/crashes.rs`: an import stopped at each of 9 steps, then the window, the daemon and a second import (settings alone, or with projects) in every order, and a recovery while the daemon is still importing; `ferrum-daemon` `an_import_ends_the_one_a_crash_left`, `an_import_and_its_recovery_exclude_each_other`, `an_import_can_be_cancelled_between_any_two_moves`, `an_import_a_reflow_and_a_long_search_all_go_on` |
+| No history is lost to a second import | `ferrum-daemon` `a_second_import_waits_for_the_histories_of_the_first` (the daemon answers *busy* until every session has read its own), `a_restart_before_the_histories_are_read_loses_none` |
+| An import cut short loses nothing, and what is said is true | `ferrum-config` `swap/tests.rs` `a_failure_at_any_operation_is_undone_or_told_and_loses_nothing`, `an_undo_cut_short_anywhere_is_ended_by_the_next_one`, `an_undo_keeps_what_was_changed_and_nothing_else`; `ferrum-daemon` `a_project_made_before_the_undo_is_kept_and_does_not_stop_it`; `ferrum-app` `transfer/tests/edits.rs` (settings edited and a project made after each of the 9 steps, both orders of start, also after an undo that failed), `transfer/tests/ends.rs` (the daemon goes away or refuses, an undo that fails), `ipc/tests.rs` `a_running_import_outlives_the_connection` |
+| No start hangs, no file of a running import is swept | `a_lock_that_another_process_keeps_hangs_nothing`, `a_daemon_that_goes_on_importing_is_left_alone` |
+| Hostile and truncated archives | `an_archive_that_is_not_usable_changes_nothing`; `ferrum-config` `archive` tests (WP-04) |
+| What an archive can run or loosen is said first (`docs/10` §1) | `ferrum-app` `transfer/concerns/tests.rs`; `ferrum-ui` `the_review_names_what_can_run_or_loosens_a_protection`, `page_down_shows_every_line_of_the_review` |
+| Confirmation, cancel, keyboard only | `ferrum-ui` `a_replace_names_what_is_lost_and_starts_on_cancel`, `leaving_drops_what_was_unpacked_but_never_a_running_import`, `the_keyboard_alone_chooses_the_contents_and_exports` |
+
+PROVISIONAL (the spec does not say; `docs/14` §2 Q-30 has the constants):
+- What an import replaces is kept in `backup-<id>-config` and `backup-<id>-data`, beside the files,
+  and never deleted by Ferrum. What was changed before an import is undone goes to
+  `changed-<id>-config` and `changed-<id>-data`; a directory (`projects`, `themes`) goes whole.
+- The chords `Ctrl+Shift+X` / `Cmd+Shift+E` and `Ctrl+Shift+I` / `Cmd+Shift+I`.
+- A merge keeps what is here on a conflict and asks for no confirmation; a replace takes only what
+  the archive holds and asks, *Cancel* focused.
+- Imported settings apply to new sessions and to the window at once (since WP-13).
+- Imported sessions start as new shells under their old text; programs are not restarted. A
+  full-screen program's screen is not exported, its history is.
+- A folder that does not exist yet is allowed, with a hint.
+
+Evidence (Apple M2, macOS, debug builds, 2026-12-22, on the final WP-12 stack, with other builds and
+a soak test on this Mac): commit by commit, fmt and clippy (`-D warnings`) passed on all eight and
+nextest on the first seven (1246 to 1333 tests); on the last one, which changes documents only,
+`final_output_survives_fast_exit` of the PTY contract failed (1332 of 1333) and passed alone. At
+the tip every other check passed, and nextest but for `ferrum-daemon`
+`a_flooding_session_does_not_delay_the_other_nineteen` (1332 of 1333): p99 30.4 ms while flooding,
+gate 10 ms, with 7.5 ms before the flood and the flood at 12.6 MiB/s, a sixth of its usual speed,
+so the whole machine was slow (1-minute load up to 27). A later
+run of every check at the tip passed whole (1333 tests).
+
+That test alone at the tip, 1-minute load under 8 but falling from 20 (5-minute load 14 to 20): p99
+while flooding 32.9, 30.7, 0.58, 0.49 and 1.01 ms, so **2 of 5 over the gate**, both with a quiet
+p99 of 17 to 18 ms before the flood. In 21 alternating pairs right after, WP-12 without this work
+against the tip: median 0.52 and 0.44 ms, highest 70.0 and 12.6 ms, over the gate 2 and 1 times. So
+the misses are there without this work too; what stalls the machine was not found.
+
+Longest slice of an import of 1,024 projects and 512 histories, measured before the rebase on WP-12
+at load about 7: merge 24 to 35 ms, replace 19 to 26 ms, cancelled 20 to 24 ms (131 to 138 ms
+before the moves were steps). One run beside other tests had a slice of 66 ms.
+
+Linux (Docker, `rust:1-bookworm`, aarch64, as a normal user): all tests of `ferrum-config` and
+`ferrum-proto`, all unit tests of `ferrum-daemon` and `ferrum-ui`, and the transfer and `ipc` tests
+of `ferrum-app`, `ferrum-project` and `ferrum-daemon` passed.
+
+Open items / not verified:
+- Memory, latency and binary size are not measured on this stack: `cargo xtask memcheck` and
+  `latency` were not run. The code adds nothing to an idle window or daemon but the two commands.
+- Windows: built and run by CI only. The native pickers and the cross-OS import are MV-14-1 to
+  MV-14-7, on Linux too. A full disk is tested as a write that fails, not on a full volume.
+- The crash tests of the repository write the files each step leaves, they do not kill processes; a
+  power cut is not tested.
+- A daemon still at an import after 5 s keeps the settings of that import pending: the start goes on
+  with them, leaves the staged files, and the next start or import ends it. The daemon cancels
+  within a slice, so this needs a disk that hangs.
+- An import undone at a start is noted in the log only: no dialog says that something was kept.
+- A daemon that the window starts again while the helper is still undoing the settings may have
+  read the imported ones: it keeps them for new sessions until it starts again.
+- The swaps a crash left are undone by the next import in one slice, not in steps.
+- A search gives way to the other jobs of the worker for 16 ms at a time (`worker/searching.rs`); it
+  was one full queue of them, and an import and a reflow, each queued again while the other ran,
+  kept a search from going on.
+
+Next: WP-13 settings.
+
+## WP-12 Search, prompt navigation, shell integration (stacked PRs: proto → daemon search → daemon cwd → render → config → ui search → ui scrollbar and prompts → app → pty → daemon test → ci → docs)
+
+Done: protocol 1.5 (`Find`/`Matches`, `ListPrompts`/`Prompts`, `RefreshCwd`; the 1.0–1.4 bytes
+unchanged, a 1.5 daemon answers them only to 1.5 clients). `ferrum-daemon`: matches by stable
+lines, the newest 1 024 kept, an invalid expression told from no match, the alternate screen
+searched alone; the prompts listed on the worker from the line flags `ferrum-vt` already sets (no
+memory of their own); the cwd asked of the system on attach, focus and title change when the shell
+sends no OSC 7 (Linux, `docs/11` §2). `ferrum-ui`: the search bar, match tints, the overlay
+scrollbar with match and prompt marks, prompt jumps, the *scroll to bottom* chip. `ferrum-app`:
+the wiring and one wake-up each for the search refresh, the scrollbars' marks and their end. The
+shell scripts keep the user's hooks, prompt, key bindings and exit status (bash and PowerShell hid the status,
+PowerShell replaced the user's Enter binding, bash dropped a list `PROMPT_COMMAND`, an empty line
+marked the end of a command). In bash the marks are expansions of `PS1`, so a `DEBUG` or `ERR` trap,
+`set -e`, `PIPESTATUS`, an exported `PROMPT_COMMAND` and bash-preexec behave as without Ferrum; zsh
+never changes `PS1`, so powerlevel10k has its marks. Ctrl+L keeps the prompt's mark in every shell.
+A search gives way to the worker's other jobs every 4 ms, for about 16 ms at a time, and goes on
+where it was, so it ends also while two sessions are resized all the time; it matches an
+expression that is large for its text byte by byte, so nothing waits for it.
+
+Exit clauses of `docs/12` WP-12:
+
+| Clause | Covered by |
+|---|---|
+| Search bench at most 15 ms (`docs/03` §4) | `ferrum-daemon` `benches/search.rs`, measured below |
+| Scripts tested in CI per shell | `ferrum-testkit` `tests/shell_integration/`; the `test` job installs zsh and fish on Linux, checks bash-preexec and powerlevel10k out at fixed commits, and `FERRUM_TEST_SHELLS` makes a missing shell a failure |
+| Search (`FR-TERM-015`) | `ferrum-daemon` `search/tests.rs`, `server/tests/finding.rs`; `ferrum-ui` `terminal/view/find/tests.rs`, `window/search_tests.rs`; manual MV-12-1, MV-12-2 |
+| Scrollbar (`docs/09` §5) | `ferrum-ui` `terminal/view/scrollbar/tests.rs`, `window/scrollbar_tests.rs`; manual MV-12-3 |
+| Prompts (`FR-TERM-009`) | `ferrum-daemon` `prompts/tests.rs` (scroll, eviction, seal, reflow, alternate screen, a flood); `ferrum-ui` `terminal/view/prompts/tests.rs`; manual MV-12-4 |
+| Shell integration opt-out (`FR-SESS-005`) | `ferrum-daemon` `session/spawn.rs` `a_profile_can_turn_shell_integration_off`; manual MV-12-5 |
+| cwd (`FR-SESS-008`, `docs/11` §2) | `ferrum-daemon` `server/tests/cwd.rs`, `ferrum-testkit` `tests/foreground_cwd.rs` (Linux), `ferrum-app` `app/projects/tests/search.rs`; manual MV-12-6 |
+
+Measured on the maintainer's Mac (Apple M2) on 2026-12-22:
+
+| Measurement | Result |
+|---|---|
+| Search of 10 000 lines, literal (`cargo bench`, 3 runs; 1-minute load at start 4.79, 5.01, 4.59) | 7.25 / 7.23 / 7.23 ms |
+| Search of 10 000 lines, regular expression (same runs) | 6.26 / 6.33 / 6.26 ms |
+| From a cancel to the end of the search, one line of 240 KB, release build, 21 cancels per query of `search/tests.rs` `slow_queries` (load 4.7 to 5.4) | at most 1.9 ms (`\w{8}z\|a`); `(a?a?b?){2000}c` at most 0.05 ms, it was 436 ms |
+| Longest look of `regex`, which nothing interrupts (7 expression shapes over random text, at the limit `REGEX_LOOK`; load 7.7) | 11 ms |
+| A reflow's wait for its result while another session searches `.*z\|a` in a line of 240 KB, 4 runs (load 5.9 to 6.3 at the start) | reflows in one session: at most 12 / 8 / 9 / 10 ms with its own work (about 1 400 in a row, and the search ends after 7.1 to 8.1 s); in two sessions at once: at most 30 / 20 / 12 / 17 ms (about 6 600 in each, 27 to 30 s); before, the whole search: 5.6 / 5.9 / 5.4 s |
+| `cargo xtask memcheck` (`AC-MEM-01`), M2, release, `phys_footprint`, 3 runs (load 7.95 / 7.09 / 6.55), before the last review fixes (`wp12-squashed`) | UI 28.10 / 28.38 / 28.84 MB, daemon 12.71 / 12.09 / 12.47 MB, combined 40.81 / 40.47 / 41.31 MB; gate 50 MB |
+| Release binaries (`NFR-SIZE-01`) on the final tip (on `wp12-squashed`: 4 092 864 and 2 777 184 bytes) | `ferrum` 4 092 864 bytes, `ferrumd` 2 793 728 bytes |
+| Latency (`cargo xtask latency --against`) | the CI job compares it with the base on the three systems |
+| An open search (`ferrum-ui` `tests/alloc_selection.rs`, `dhat`) | 0 allocations over 100 rounds of 3 frames |
+
+PROVISIONAL:
+- Shortcuts with no chord in `docs/09` §7 (`FR-UI-014` asks for one), by its rule `Ctrl+Shift+…` on
+  Linux and Windows: `find_next`/`find_previous` `Ctrl+Shift+F3`/`F2` (`Cmd+G`/`Cmd+Shift+G`),
+  `find_case` `Ctrl+Shift+A` (`Cmd+Opt+C`), `find_regex` `Ctrl+Shift+R` (`Cmd+Opt+R`),
+  `scroll_to_bottom` `Ctrl+Shift+M` (`Cmd+End`). With nothing to act on, the key goes to the
+  program. A test checks that no two defaults collide on any platform.
+- `Enter` and *Find next* go to older matches, `Shift+Enter` and *Find previous* to newer ones,
+  wrapping; the count starts at the newest. The bar keeps the keyboard until `Esc`, its close button or the focus of
+  another pane; the toggles are kept between searches.
+- A prompt jump puts the prompt on the first row; past the newest it returns to the live screen.
+- The scrollbar shows on hover over the padding right of the text; while it is shown its prompt marks
+  are read again after output or a new screen, at most every `terminal.search_refresh_ms`.
+- `OSC 7` on Windows gives a session only a directory of a drive (`C:/…`): shares, devices and
+  percent-encoded forms of them are refused and the session keeps the directory it had
+  (`ferrum-daemon` `cwd.rs`), so `OSC 7` never names another computer (`docs/10` §3 item 6);
+  a drive letter the user mapped to a share still works. This answers the question of WP-11 below.
+
+Open items / not verified:
+- Shells that ran here: bash 3.2.57 and zsh 5.9 on macOS; in a Debian 12 container (Linux arm64) bash
+  4.4.18, 5.0 and 5.2.15, zsh 5.9, fish 3.6.0 and PowerShell 7.5.4; in an Ubuntu 26.04 container
+  (the system of `ubuntu-latest`, here arm64) bash 5.3.9, zsh 5.9, fish 4.2.1 and PowerShell 7.5.4;
+  both with bash-preexec `5ae4758` and the real powerlevel10k `00919c4`. Not run: Windows PowerShell
+  5.1 and `pwsh` on Windows (CI runs both).
+- bash 5.3 draws a prompt with non-ASCII text twice when it ends in an invisible sequence, so the end
+  mark goes before the prompt's last space; the limits left are in `assets/shell-integration/README.md`.
+- The Linux cwd fallback ran in that container. macOS and Windows have none
+  (`docs/11` lists it for Linux only): there, a shell without OSC 7 keeps its first directory.
+- Before bash 4.4 an empty line marks an exit status; without `promptvars` bash reports none. With a
+  `DEBUG` trap of the user and a theme that sets `PS1` at every prompt, bash reports only the prompt
+  and the directory (and Ctrl+L takes that mark away); with `functrace` on top, nothing.
+- A widget of the user on Ctrl+L in zsh that clears the screen without the word `clear` in its code
+  takes the mark away.
+- In a logical line of more than 64 KiB a match longer than 4 KiB that crosses a window's edge can be
+  missed or cut, and one longer than 64 KiB always is. The user is not told (`docs/user` says it).
+- While a search runs, a search in another session waits for its end; every other job does not.
+- `assets/terminfo` is still empty; its README named WP-12, `docs/12` does not.
+- The squashed commits each pass fmt and clippy (`-D warnings`), and the last one nextest (1 228 tests).
+
+Next: WP-13 settings UI, themes, keybindings.
+
 ## WP-11 Selection, clipboard, drag and drop, images (stacked PRs: vt → proto → daemon → platform → config → ui paste and quoting → ui links → ui selection → ui window → app → docs)
 
 Done: protocol 1.4 (`ScreenTop`, `SelectStable`, `Selection`, `CopySelection`/`SelectionText`, OSC 52's
@@ -100,7 +484,8 @@ Open items / not verified:
   double-width character that did not fit the end of a row ends the link.
 - Question for the maintainer: on Windows `OSC 7` can give a session a directory on another computer
   (`//host/share`), and a clicked relative `x.rs:3` would then open there (network access and the
-  user's credentials). `docs/10` §3 item 6 refuses other computers for `file:` URLs only.
+  user's credentials). `docs/10` §3 item 6 refuses other computers for `file:` URLs only. Answered by
+  WP-12: `OSC 7` there gives only a directory of a drive.
 - A folder picker that answers after its new-project dialog was closed and another opened fills the
   new one (from WP-09; not changed here).
 - The macOS and Windows clipboards, file managers, X11 and Wayland behavior are MV-11-1 to MV-11-10.
@@ -211,6 +596,40 @@ Open items / not verified:
   layout until the daemon's next `LayoutEvent`.
 
 Next: WP-11 selection, clipboard, drag and drop, images.
+
+## Fix: nightly soak and Miri jobs (branch `fix/nightly-soak-miri`)
+
+The nightly soak, `ferrum-ui` Miri and `ferrum-render` Miri jobs failed on every run since WP-08
+merged (2026-12-15).
+
+- **Soak (`AC-MEM-05`)**: `softbuffer` 0.4.8 leaks 8 bytes per frame presented on X11 (a dropped
+  `x11rb` cookie). The X11 presenter renews its context every 8 192 frames.
+- **Soak coverage**: the UI's script stopped in its second round, because a session left and shown
+  again before the next layout was attached and then detached. Detachments now go out first.
+- **Miri `ferrum-ui`**: all 62 leaks came from one test helper; six tests that draw `tiny-skia`
+  tiles are skipped under Miri, as in `ferrum-render`. 156 passed, 6 ignored
+  in 44 minutes (nightly run 51232409177). Three earlier runs were cancelled at the 60-minute
+  limit, so the viewport test, 25 of the 44 minutes, now has a job of its own.
+- **Miri `ferrum-render`**: one more test on mapped fonts is skipped. 95 passed, 15 ignored.
+
+Measured in a Linux container (arm64, Debian 12, Xvfb 1920×1080, Docker on an Apple M2 shared with
+other agents), growth of the anonymous memory, swapped pages included:
+
+| Run | UI | Daemon |
+|---|---|---|
+| Before, 7 minutes, from 60 s (the test fails) | 10.6 MB/h | -0.4 MB/h |
+| After, 60 minutes, from 600 s | 0.11 MB/h | 0.43 MB/h |
+
+The test's own result for the 60 minutes is -0.53 MB/h, limit 1 MB/h. It is too good: the host was
+short of memory, so file pages and up to 0.7 MB of anonymous pages left the PSS during the run.
+With the UI's shared window buffer (0.19 MB/h, its size is random) the sum is 0.73 MB/h.
+
+On x86-64 in CI the test passed with 0.67 MB/h over its 60 minutes (nightly run 51232409177, every
+job green, on a4fbe4ee: before the audit's fixes to the renewal's failure and hidden-window cases).
+
+Open: the daemon's 0.43 MB/h was not traced to one store (`heaptrack` shows only the sessions'
+bounded histories and grids growing); the two `ferrum-ui` Miri jobs have not finished apart in CI
+yet; `softbuffer`'s leak is not reported upstream.
 
 ## Memory work item (Q-38, Q-47, Q-48, Q-42; stacked PRs #144 → #145 → #146 and this record)
 

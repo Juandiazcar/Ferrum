@@ -2,7 +2,7 @@
 //! alternate screen (FR-TERM-004, FR-TERM-005, FR-TERM-006, FR-TERM-007).
 
 use crate::args::Args;
-use crate::core::Core;
+use crate::core::{Core, Pause};
 use crate::events::EventSink;
 use crate::modes::{Mode, Scope, Switch};
 use crate::reply::{self, Reply};
@@ -41,6 +41,7 @@ mod number {
     pub(super) const ALT_SCREEN_SAVE_CURSOR: u16 = 1049;
     pub(super) const BRACKETED_PASTE: u16 = 2004;
     pub(super) const SYNC_UPDATE: u16 = 2026;
+    pub(super) const SIXEL_DISPLAY: u16 = 80;
 }
 
 /// The flag behind an ANSI mode number.
@@ -75,6 +76,7 @@ fn private_flag(code: u16) -> Option<Mode> {
         number::ALTERNATE_SCROLL => Mode::ALTERNATE_SCROLL,
         number::BRACKETED_PASTE => Mode::BRACKETED_PASTE,
         number::SYNC_UPDATE => Mode::SYNC_UPDATE,
+        number::SIXEL_DISPLAY => Mode::SIXEL_DISPLAY,
         _ => return None,
     })
 }
@@ -116,9 +118,15 @@ impl<S: EventSink> Core<S> {
                 self.set_alt_screen(switch, CursorHandling::SaveAndRestore);
             }
             _ => {
+                if code == number::SYNC_UPDATE && self.modes.contains(Mode::SYNC_UPDATE) {
+                    self.pause = (!switch.is_set()).then_some(Pause::UpdateEnd);
+                }
                 if let Some(flag) = private_flag(code) {
                     self.modes.set(flag, switch.is_set());
-                    self.screen_mut().grid.damage_mut().mark_all();
+                    if flag != Mode::SYNC_UPDATE {
+                        // Holding frames back changes no row.
+                        self.screen_mut().grid.damage_mut().mark_all();
+                    }
                 }
                 if code == number::CURSOR_VISIBLE && switch.is_set() {
                     self.repaint_cursor_shown();
@@ -165,6 +173,7 @@ impl<S: EventSink> Core<S> {
                 self.alt_saved = alt.saved;
                 self.alt_keyboard = alt.keyboard;
             }
+            self.leave_alt_images();
             self.modes.remove(Mode::ALT_SCREEN);
             self.primary.grid.damage_mut().mark_all();
             if cursor == CursorHandling::SaveAndRestore {

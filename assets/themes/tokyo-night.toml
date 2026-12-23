@@ -1,0 +1,34 @@
+# Tokyo Night, by Enkia: terminal colors as published
+# (license and source in THIRD_PARTY.md). The [ui] colors are Ferrum's, from the same palette, lightened
+# where docs/09 §9 needs 4.5:1.
+schema_version = 1
+
+[meta]
+name = "Tokyo Night"
+author = "Enkia"
+variant = "dark"
+
+[colors]
+foreground = "#a9b1d6"
+background = "#1a1b26"
+cursor = "#c0caf5"
+cursor_text = "#1a1b26"
+selection_bg = "#2e3247"
+selection_fg = "#c0caf5"
+ansi = [
+  "#363b54", "#f7768e", "#73daca", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#787c99",
+  "#363b54", "#f7768e", "#73daca", "#e0af68", "#7aa2f7", "#bb9af7", "#7dcfff", "#acb0d0",
+]
+
+[ui]
+sidebar_bg = "#16161e"
+sidebar_fg = "#a9b1d6"
+accent = "#7aa2f7"
+border = "#292e42"
+status_bg = "#16161e"
+status_fg = "#848aa8"
+danger = "#f7768e"
+warning = "#e0af68"
+success = "#73daca"
+muted = "#848aa8"
+tertiary = "#7d8197"

@@ -31,6 +31,8 @@ pub(crate) struct PaneState {
     pub(super) drop: Option<(SessionId, SessionId, Placement)>,
     /// The answer to a refused split, while it shows.
     pub(super) refusal: Option<Refusal>,
+    /// The session whose bell pulses its pane's border (`bell.rs`).
+    pub(super) ringing: Option<SessionId>,
     /// The divider under the pointer or dragged: drawn in the accent.
     pub(super) hot_divider: Option<usize>,
     /// A keyboard resize not stored yet (stored when its key is released).

@@ -1,16 +1,30 @@
 //! Reflows, copies and walks as the worker runs them.
 
+use ferrum_proto::SearchOptions;
 use ferrum_scrollback::{Scrollback, ScrollbackConfig};
 use ferrum_vt::Terminal;
 
 use super::*;
+use crate::search::SearchInput;
 use crate::session::sink::Sink;
+
+mod mixed;
+
+/// History lines of which a reflow in slices leaves some for the next slice.
+const MANY_LINES: usize = 40_000;
+/// One logical line with more matches than an answer holds, each found after a look at the rest of
+/// the line.
+const LINE_BYTES: usize = 40_000;
 
 /// A terminal with enough history that a reflow passes several chunk boundaries.
 fn long_history() -> Box<Term> {
-    let config = ScrollbackConfig::new(10_000, 50_000).unwrap_or_default();
+    history_of(5_000)
+}
+
+fn history_of(lines: usize) -> Box<Term> {
+    let config = ScrollbackConfig::new(50_000, 50_000).unwrap_or_default();
     let mut term = Terminal::new(Size::new(80, 24), Scrollback::new(config), Sink::default());
-    for index in 0..5_000 {
+    for index in 0..lines {
         term.parse(format!("{index:05} {}\r\n", "word ".repeat(12)).as_bytes());
     }
     Box::new(term)
@@ -74,4 +88,67 @@ fn a_copy_and_a_walk_stop_once_their_asker_is_gone() {
     drop(asker);
     assert!(matches!(copy(job), Done::Copied { client: 1, request: 2, copied: None }));
     assert!(matches!(walk(line), Done::Walked { line: None, .. }));
+}
+
+/// Runs a long search while `sessions` are resized without a pause, each as soon as its last
+/// reflow is back; returns how long every reflow of each took to come back.
+fn search_among_reflows(sessions: std::ops::Range<usize>) -> Vec<Vec<Duration>> {
+    /// Most real time the search may take between the reflows.
+    const DEADLINE: Duration = Duration::from_secs(60);
+    let mut term = Terminal::new(
+        Size::new(200, 5),
+        Scrollback::new(ScrollbackConfig::default()),
+        Sink::default(),
+    );
+    term.parse("a".repeat(LINE_BYTES).as_bytes());
+    let options = SearchOptions { is_regex: true, ..SearchOptions::default() };
+    let query = Query { text: ".*z|a".into(), options, request: Some(1) };
+    let (stamp, asker) = (Stamp { numbering: 0, top: 0 }, CancelOnDrop::default());
+    let (session, input, cancel) = (SessionId(100), SearchInput::of(&term), asker.flag());
+    let search = SearchJob { session, stamp, client: 1, input, query, cancel };
+    let mut worker = Worker::start(Box::new(|| {})).unwrap();
+    let send = |job| assert!(worker.try_send(job).is_ok());
+    let resize = |session: usize, term, round: usize| {
+        let target = ReflowTarget::Resize(Size::new(40 + u16::try_from(round % 2).unwrap(), 24));
+        let (session, cancel) = (SessionId(u64::try_from(session).unwrap()), Arc::default());
+        let job = ReflowJob { session, term, target, cancel, budget: REFLOW_BUDGET };
+        send(Job::Reflow(Box::new(job)));
+        Instant::now()
+    };
+    send(Job::Search(Box::new(search)));
+    std::thread::sleep(Duration::from_millis(20)); // it runs
+    let begun = Instant::now();
+    let mut lent: Vec<_> = sessions.map(|id| resize(id, history_of(MANY_LINES), 0)).collect();
+    let mut waits = vec![Vec::new(); lent.len()];
+    let found = loop {
+        assert!(begun.elapsed() < DEADLINE, "the search starves");
+        match worker.done.recv_timeout(DEADLINE).unwrap() {
+            Done::Returned { session: SessionId(id), term, .. } => {
+                let id = usize::try_from(id).unwrap();
+                waits[id].push(lent[id].elapsed());
+                lent[id] = resize(id, term.unwrap(), waits[id].len());
+            }
+            Done::Searched { found, .. } => break found,
+            _ => {}
+        }
+    };
+    let found = found.unwrap_or_default();
+    assert!(found.is_truncated && found.matches.len() == ferrum_proto::MAX_LIST_ITEMS);
+    worker.stop();
+    waits
+}
+
+/// A session's output is not read while its reflow waits (B2): a search gives way to it, and still
+/// ends with every match however many reflows come. Two sessions keep a job in the queue all the
+/// time.
+#[test]
+fn reflows_do_not_wait_for_a_search_which_still_ends() {
+    /// Far below the time the search takes; the release times are in `PROGRESS.md`.
+    const WAITS: Duration = Duration::from_millis(500);
+    for sessions in [0..1, 0..2] {
+        for waits in search_among_reflows(sessions) {
+            let worst = waits.iter().max().copied().unwrap_or_default();
+            assert!(worst < WAITS && waits.len() > 1, "{} reflows, {worst:?}", waits.len());
+        }
+    }
 }

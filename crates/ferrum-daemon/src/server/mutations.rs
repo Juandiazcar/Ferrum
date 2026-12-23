@@ -58,6 +58,7 @@ impl Daemon {
                 self.save_layout(client, project_id, &layout);
             }
             ClientMessage::RemoveProject { project_id } => self.remove_project(project_id),
+            message @ ClientMessage::SetRecipe { .. } => self.set_recipe(client, message),
             message @ (ClientMessage::NewProject(_)
             | ClientMessage::OpenProject { .. }
             | ClientMessage::QuickTerminal { .. }
@@ -128,6 +129,7 @@ impl Daemon {
         self.drop_pty(&mut session);
         for client in self.clients.values_mut() {
             client.views.remove(&id);
+            client.listings.forget(id);
         }
         let project = session.project;
         drop(session); // the terminal and its spill file go now
@@ -176,14 +178,18 @@ impl Daemon {
         self.drop_pty(&mut old);
         let mut fresh = self.start_session(&start);
         fresh.numbering = old.numbering;
+        // A client waits for the answer.
+        (fresh.searching, fresh.pending_search) = (old.searching.take(), old.pending_search.take());
         // The screen and history stay: the new shell continues below the old output.
         let kept = old.term.take().filter(|_| !old.has_failed());
         let is_new = kept.is_none();
         fresh.term = kept.or(fresh.term);
+        fresh.pictures.adopt(old.pictures);
         self.sessions.insert(id, fresh);
         if is_new {
             self.renumbered(id);
         }
+        self.start_search(id);
         if let Some(info) = self.session_info(id) {
             self.announce(DaemonMessage::SessionEvent {
                 session_id: id,
@@ -325,7 +331,7 @@ impl Daemon {
     pub(super) fn layout_reply(&mut self, client: u64, project_id: ProjectId) {
         let Some(project) = self.projects.get(key(project_id)) else { return };
         let layout = layout::to_proto(project.layout());
-        let message = Box::new(DaemonMessage::LayoutEvent { project_id, layout });
-        self.submit(Job::Reply { client, message });
+        // It repeats what was announced or will be, so it needs no place in the job queue.
+        self.replies.push((client, DaemonMessage::LayoutEvent { project_id, layout }));
     }
 }

@@ -13,10 +13,12 @@
 //!   cwd change and window focus); the test script's files and memory samples
 //!   ([`crate::script::Chore`]);
 //! - what dropped, picked or typed paths name and their branches, the branches of the sidebar's
-//!   session chips, and the folder-picker helper process, started here and waited on in the same
+//!   session chips, and the helper process (folder and archive pickers, exports and imports), started here and waited on in the same
 //!   wait as the daemon's bytes (WP-09, [`chores`]);
 //! - the clipboard ([`desk`], WP-11): on Linux the texts copied from Ferrum are served from here
 //!   to the programs that paste them, connected or not, in the same wait too (`docs/14` Q-50);
+//! - the settings: changes are stored, themes, fonts and shells listed, files imported and exported
+//!   (WP-13, [`settings`]);
 //! - the live memory of the status bar, sampled at most every 2 s while the window is visible
 //!   (`docs/09` §1), only when the thread is awake for another reason.
 //!
@@ -27,6 +29,7 @@
 mod chores;
 mod desk;
 mod pacing;
+mod settings;
 mod wire;
 mod worker;
 
@@ -41,10 +44,15 @@ use ferrum_platform::ipc::Waker;
 use ferrum_proto::MAX_FRAME_LEN;
 
 use crate::app::UserEvent;
+use crate::pick::Task;
 use crate::script::Chore;
-pub(crate) use chores::{HelperPicker, PICK_FOLDER_OPTION, Picker};
-pub(crate) use desk::{DeskChore, MAX_DESK_CHORES, Pasted};
-pub(crate) use wire::{Connector, DaemonConnector, Wire};
+pub(crate) use chores::{
+    HelperPicker, INSTALLED_OPTION, PICK_ARCHIVE_OPTION, PICK_FOLDER_OPTION, PICK_KEYS_OPTION,
+    PICK_THEME_OPTION, Picker, TRANSFER_OPTION,
+};
+pub(crate) use desk::{DeskChore, MAX_DESK_CHORES, Pasted, Shown};
+pub(crate) use settings::{Files, SettingsAnswer, SettingsChore};
+pub(crate) use wire::{Connector, DaemonConnector, FrameReader, Wire};
 use worker::Worker;
 
 /// Stack of the IPC thread (`docs/03` §3 rule 9; frames and the font database are on the heap).
@@ -113,6 +121,8 @@ struct Requests {
     stop: AtomicBool,
     reconnect: AtomicBool,
     visible: AtomicBool,
+    /// Whether the memory is sampled ([`MeterSetting`]).
+    meter: AtomicBool,
     scan_fonts: AtomicBool,
     branch: Mutex<Option<PathBuf>>,
     script: Mutex<VecDeque<Chore>>,
@@ -120,8 +130,8 @@ struct Requests {
     inspect: Mutex<Vec<PathBuf>>,
     /// Directories whose branch to read (the sidebar's session chips).
     branches: Mutex<Vec<PathBuf>>,
-    /// Folder pickers to start, by token.
-    pick: Mutex<Vec<u64>>,
+    /// Helper processes to start, by token.
+    pick: Mutex<Vec<(u64, Task)>>,
     desk: Mutex<VecDeque<DeskChore>>,
     outbox: Mutex<Outbox>,
     /// The current connection, whose read a wake ends.
@@ -133,12 +143,13 @@ impl Requests {
     ///
     /// # Errors
     /// The OS error of creating the waker.
-    fn new() -> io::Result<Self> {
+    fn new(meter: MeterSetting) -> io::Result<Self> {
         Ok(Self {
             waker: Waker::new()?,
             stop: AtomicBool::default(),
             reconnect: AtomicBool::default(),
             visible: AtomicBool::new(true),
+            meter: AtomicBool::new(meter == MeterSetting::On),
             scan_fonts: AtomicBool::default(),
             branch: Mutex::default(),
             script: Mutex::default(),
@@ -172,11 +183,11 @@ impl Ipc {
         meter: MeterSetting,
         events: impl Events,
     ) -> io::Result<Self> {
-        let requests = Arc::new(Requests::new()?);
+        let requests = Arc::new(Requests::new(meter)?);
         let shared = Arc::clone(&requests);
         let thread = std::thread::Builder::new().name("ipc".into()).stack_size(IPC_STACK).spawn(
             move || {
-                Worker::new((connector, picker, clipboard), meter, shared, events).run();
+                Worker::new((connector, picker, clipboard), shared, events).run();
             },
         )?;
         Ok(Self { requests, thread: Some(thread) })
@@ -185,6 +196,12 @@ impl Ipc {
     /// The window was shown or hidden.
     pub(crate) fn set_visibility(&self, visibility: Visibility) {
         self.requests.visible.store(visibility == Visibility::Visible, Ordering::Release);
+    }
+
+    /// The memory meter was turned on or off.
+    pub(crate) fn set_meter(&self, meter: MeterSetting) {
+        self.requests.meter.store(meter == MeterSetting::On, Ordering::Release);
+        self.wake(); // a sample now, if it was turned on
     }
 
     /// Scans the system fonts.
@@ -217,9 +234,9 @@ impl Ipc {
         self.wake();
     }
 
-    /// Starts a folder-picker helper answering with `token`.
-    pub(crate) fn pick_folders(&self, token: u64) {
-        lock(&self.requests.pick).push(token);
+    /// Starts a helper process doing `task`, which answers with `token`.
+    pub(crate) fn start_helper(&self, token: u64, task: Task) {
+        lock(&self.requests.pick).push((token, task));
         self.wake();
     }
 
@@ -306,7 +323,7 @@ impl Drop for Ipc {
 ///
 /// # Errors
 /// An encoding error (none for a well-formed hello).
-fn hello_frame(nonce: [u8; ferrum_proto::NONCE_LEN]) -> io::Result<Vec<u8>> {
+pub(crate) fn hello_frame(nonce: [u8; ferrum_proto::NONCE_LEN]) -> io::Result<Vec<u8>> {
     use ferrum_proto::{ClientKind, ClientMessage, Hello, Nonce, PROTOCOL_VERSION};
     let hello = Hello {
         protocol_version: PROTOCOL_VERSION,

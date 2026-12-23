@@ -3,13 +3,19 @@
 
 use std::num::NonZeroU32;
 
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
 use softbuffer::{Context, Surface};
 
 use super::{Canvas, PresentError, Presented, Region, WindowPresenter};
 
 /// Bytes of one 32-bit pixel.
 const BYTES_PER_PIXEL: u64 = 4;
+/// Frames presented through one X11 connection wrapper before a new one replaces it.
+/// `softbuffer` 0.4.8 drops the cookie of the request that ends each X11 present, and `x11rb`
+/// 0.13 keeps 8 bytes for each dropped cookie until that wrapper is polled for events, which
+/// `softbuffer` never does: 1.7 MB per hour at 60 fps (`AC-MEM-05`). This many frames hold
+/// 64 KiB, and the full repaint of the new buffer comes at most once in two minutes at 60 fps.
+const X11_FRAMES_PER_CONTEXT: u32 = 8_192;
 
 /// A window's `softbuffer` surface, made when the window shows.
 pub(super) struct SoftPresenter<W> {
@@ -19,6 +25,8 @@ pub(super) struct SoftPresenter<W> {
     size: (u32, u32),
     damage: Vec<Region>,
     rects: Vec<softbuffer::Rect>,
+    /// Frames shown since `context` was made, or since its renewal was last due.
+    frames: u32,
 }
 
 impl<W: HasWindowHandle + HasDisplayHandle + Clone> SoftPresenter<W> {
@@ -26,11 +34,36 @@ impl<W: HasWindowHandle + HasDisplayHandle + Clone> SoftPresenter<W> {
     pub(super) fn new(window: W) -> Result<Self, PresentError> {
         let context = Context::new(window.clone()).map_err(|error| backend(&error))?;
         let (damage, rects) = (Vec::new(), Vec::new());
-        Ok(Self { context, window, surface: None, size: (0, 0), damage, rects })
+        Ok(Self { context, window, surface: None, size: (0, 0), damage, rects, frames: 0 })
+    }
+
+    /// Replaces the context and the surface once their frames are used up ([`renewal_due`], X11
+    /// only). When that fails, both stay in use for as many frames again.
+    fn renew_x11(&mut self) {
+        if self.surface.is_none() || !renewal_due(&mut self.frames) || !is_x11(&self.window) {
+            return;
+        }
+        // Ignored: the present ones still work, and this frame may be the last for a while.
+        let _kept = self.replace_context();
+    }
+
+    fn replace_context(&mut self) -> Result<(), PresentError> {
+        let (Some(columns), Some(rows)) =
+            (NonZeroU32::new(self.size.0), NonZeroU32::new(self.size.1))
+        else {
+            return Ok(());
+        };
+        let context = Context::new(self.window.clone()).map_err(|error| backend(&error))?;
+        let mut surface =
+            Surface::new(&context, self.window.clone()).map_err(|error| backend(&error))?;
+        surface.resize(columns, rows).map_err(|error| backend(&error))?;
+        (self.surface, self.context) = (Some(surface), context);
+        Ok(())
     }
 
     /// Paints the buffer with `paint` and presents the damage.
     fn paint_and_present(&mut self, paint: &mut dyn FnMut(Canvas<'_>) -> bool) -> Presented {
+        self.renew_x11();
         let Some(surface) = &mut self.surface else {
             return Presented::Failed(PresentError::Empty);
         };
@@ -49,7 +82,10 @@ impl<W: HasWindowHandle + HasDisplayHandle + Clone> SoftPresenter<W> {
             return Presented::Unchanged; // nothing changed: the buffer is not presented
         }
         match buffer.present_with_damage(&self.rects) {
-            Ok(()) => Presented::Shown,
+            Ok(()) => {
+                self.frames = self.frames.saturating_add(1);
+                Presented::Shown
+            }
             Err(error) => Presented::Failed(backend(&error)),
         }
     }
@@ -90,6 +126,21 @@ impl<W: HasWindowHandle + HasDisplayHandle + Clone> WindowPresenter for SoftPres
     }
 }
 
+/// Whether `frames` reached [`X11_FRAMES_PER_CONTEXT`]; the count then starts again.
+fn renewal_due(frames: &mut u32) -> bool {
+    let is_due = *frames >= X11_FRAMES_PER_CONTEXT;
+    if is_due {
+        *frames = 0;
+    }
+    is_due
+}
+
+fn is_x11(window: &impl HasDisplayHandle) -> bool {
+    window.display_handle().is_ok_and(|display| {
+        matches!(display.as_raw(), RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_))
+    })
+}
+
 fn backend(error: &softbuffer::SoftBufferError) -> PresentError {
     PresentError::Backend(error.to_string())
 }
@@ -101,4 +152,19 @@ fn to_softbuffer(region: Region) -> Option<softbuffer::Rect> {
         width: NonZeroU32::new(region.width)?,
         height: NonZeroU32::new(region.height)?,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_context_is_renewed_once_its_frames_are_used_up() {
+        let mut frames = X11_FRAMES_PER_CONTEXT - 1;
+        assert!(!renewal_due(&mut frames), "not one frame early");
+        frames += 1;
+        assert!(renewal_due(&mut frames));
+        assert_eq!(frames, 0, "the count starts again, also when the renewal then fails");
+        assert!(!renewal_due(&mut frames));
+    }
 }

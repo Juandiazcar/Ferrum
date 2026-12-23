@@ -151,6 +151,47 @@ fn kitty_event_types_and_all_keys() {
 }
 
 #[test]
+fn kitty_locks_are_sent_with_keys_without_text_or_under_flag_8() {
+    let locks = Modifiers::CAPS_LOCK.with(Modifiers::NUM_LOCK);
+    let locked = |event| KeyEvent { locks, ..event };
+    let level = modes(Modes::default(), DISAMBIGUATE);
+    assert_eq!(key(&locked(named(NamedKey::Up, Modifiers::NONE)), level), b"\x1b[1;193A");
+    assert_eq!(key(&locked(named(NamedKey::Escape, Modifiers::NONE)), level), b"\x1b[27;193u");
+    assert_eq!(key(&locked(KeyEvent::typed("c", Modifiers::CTRL)), level), b"\x1b[99;5u");
+    assert_eq!(key(&locked(KeyEvent::typed("A", Modifiers::NONE)), level), b"A");
+    assert_eq!(key(&locked(named(NamedKey::Enter, Modifiers::NONE)), level), b"\r");
+    assert_eq!(key(&locked(named(NamedKey::Enter, Modifiers::SHIFT)), level), b"\x1b[13;2u");
+    assert_eq!(legacy(&locked(named(NamedKey::Up, Modifiers::CTRL))), b"\x1b[1;5A");
+    let all = modes(Modes::default(), REPORT_ALL);
+    let caps = KeyEvent { locks: Modifiers::CAPS_LOCK, ..KeyEvent::typed("A", Modifiers::NONE) };
+    assert_eq!(key(&caps, all), b"\x1b[97;65u");
+}
+
+#[test]
+fn kitty_modifier_lock_and_media_keys() {
+    let level = modes(Modes::default(), DISAMBIGUATE);
+    let all = modes(Modes::default(), REPORT_ALL);
+    for (named_key, code) in [
+        (NamedKey::CapsLock, "57358"),
+        (NamedKey::ScrollLock, "57359"),
+        (NamedKey::NumLock, "57360"),
+        (NamedKey::Hyper, "57445"),
+        (NamedKey::Meta, "57446"),
+        (NamedKey::AltGraph, "57453"),
+    ] {
+        let event = named(named_key, Modifiers::NONE);
+        assert_eq!(key(&event, level), b"", "{named_key:?} is a modifier: flag 8 only");
+        assert_eq!(key(&event, all), format!("\x1b[{code}u").as_bytes());
+    }
+    let right = KeyEvent { location: KeyLocation::Right, ..named(NamedKey::Meta, Modifiers::NONE) };
+    assert_eq!(key(&right, all), b"\x1b[57452u");
+    let media = |key| named(NamedKey::Media(key), Modifiers::NONE);
+    assert_eq!(key(&media(MediaKey::Play), level), b"\x1b[57428u");
+    assert_eq!(key(&media(MediaKey::MuteVolume), level), b"\x1b[57440u");
+    assert_eq!(legacy(&media(MediaKey::Play)), b"");
+}
+
+#[test]
 fn kitty_alternates_and_text() {
     let alternates = modes(Modes::default(), DISAMBIGUATE | REPORT_ALTERNATES | REPORT_ALL);
     assert_eq!(key(&KeyEvent::typed("A", Modifiers::SHIFT), alternates), b"\x1b[97:65;2u");

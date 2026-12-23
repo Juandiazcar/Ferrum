@@ -51,7 +51,7 @@ impl ferrum_platform::ipc::Connection for Sink {
 struct NoSpill;
 
 impl SpillFactory for NoSpill {
-    fn create(&self, _: u64) -> Option<Box<dyn ferrum_scrollback::SpillStore>> {
+    fn create(&self, _: u64, _: u64) -> Option<Box<dyn ferrum_scrollback::SpillStore>> {
         None
     }
 }
@@ -80,6 +80,7 @@ fn daemon(home: &TempDir) -> Daemon {
         timer: ferrum_platform::wake_timer::wake_timer().unwrap(),
     };
     let config = DaemonConfig {
+        settings_file: "none".into(),
         data_dir,
         runtime_dir,
         nonce: [0; NONCE_LEN],

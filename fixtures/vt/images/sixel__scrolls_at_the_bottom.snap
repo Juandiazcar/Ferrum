@@ -1,0 +1,16 @@
+---
+source: crates/ferrum-vt/tests/fixtures.rs
+---
+size 20x6 primary
+cursor row=5 col=3 wrap_pending=false
+modes AUTOWRAP|CURSOR_VISIBLE
+00 |                    |
+01 |                    |
+02 |                    |
+03 |                    |
+04 |                    |
+05 |end                 |
+  r4 c0-0 image
+image 1 line 5 col 0 1x2 skip 0 px 10x24 at (0, 0) of [0, 0, 10, 24] z 0 on cells
+history 1
+h00 |top|

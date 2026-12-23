@@ -3,6 +3,7 @@
 
 pub mod empty;
 pub mod form;
+pub(crate) mod search_bar;
 pub mod sidebar;
 pub mod status_bar;
 pub mod titlebar;

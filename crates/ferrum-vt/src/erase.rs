@@ -46,7 +46,10 @@ impl<S: EventSink> Core<S> {
                 self.erase_rows(0, y);
                 self.erase_span(y, 0, x + 1);
             }
-            ED_ALL => self.erase_rows(0, lines),
+            ED_ALL => {
+                self.erase_rows(0, lines);
+                self.clear_images();
+            }
             ED_SCROLLBACK => self.clear_scrollback(),
             _ => {}
         }
@@ -92,6 +95,7 @@ impl<S: EventSink> Core<S> {
     pub(crate) fn clear_scrollback(&mut self) {
         self.scrollback.clear();
         self.extras.history.prune(&self.scrollback);
+        self.sweep_images();
         // The ids that only the dropped lines used are free again.
         self.sweep_extras(crate::extras::LinkId::NONE);
     }

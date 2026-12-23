@@ -8,6 +8,8 @@
 //! other session running (`docs/02` §10, NFR-REL-01). The terminal is lent to the worker only for
 //! a large reflow; meanwhile its output is not read, which is backpressure on that PTY only.
 
+pub(crate) mod pictures;
+mod pty;
 pub(crate) mod sink;
 pub(crate) mod spawn;
 pub(crate) mod writer;
@@ -15,15 +17,17 @@ pub(crate) mod writer;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
-use ferrum_pty::{ExitStatus, PtyChild, PtyReader, PtyResize, PtySession};
-use ferrum_vt::Size;
+use ferrum_pty::ExitStatus;
+use ferrum_vt::{Pause, Size};
 
 use crate::encode::Term;
+use crate::worker::{CancelOnDrop, Query};
+use pictures::Pictures;
+pub(crate) use pty::Pty;
 use sink::PerClipboard;
-use writer::Input;
 
 /// Largest read from a PTY (`docs/02` §5: chunks of at most 64 KiB).
 pub(crate) const READ_CHUNK_BYTES: usize = 64 * 1_024;
@@ -67,44 +71,6 @@ impl SessionKind {
     }
 }
 
-/// The PTY side of a running (or exited, not yet drained) session.
-pub(crate) struct Pty {
-    pub(crate) reader: Box<dyn PtyReader>,
-    pub(crate) resize: Box<dyn PtyResize>,
-    /// `None` once handed to the worker to be closed.
-    pub(crate) child: Option<Box<dyn PtyChild>>,
-    /// `None` once the child exited.
-    pub(crate) input: Option<Input>,
-    /// The loop waits for room in the PTY (input is waiting).
-    pub(crate) watching_room: bool,
-    /// The child's process id and when it started (seconds since the Unix epoch), for the
-    /// sidebar's tooltip (`docs/09` §2).
-    pub(crate) started: Option<(u32, u64)>,
-}
-
-impl Pty {
-    /// Takes the parts of a spawned session.
-    pub(crate) fn new(session: PtySession) -> Self {
-        let started = started_event(session.child.as_ref());
-        Self {
-            reader: session.reader,
-            resize: session.resize,
-            child: Some(session.child),
-            started,
-            input: Some(Input::new(session.writer)),
-            watching_room: false,
-        }
-    }
-}
-
-/// The process id and start time of a child that has just been spawned.
-fn started_event(child: &dyn PtyChild) -> Option<(u32, u64)> {
-    let pid = child.pid()?;
-    // A clock set before 1970 shows an uptime from the epoch; nothing depends on it.
-    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    Some((pid, since_epoch.as_secs()))
-}
-
 /// What one turn of reading did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pump {
@@ -116,6 +82,15 @@ pub(crate) enum Pump {
     Ended,
     /// Parsing panicked; the session must be failed.
     Panicked,
+}
+
+/// What the end of a synchronized update (FR-TERM-007) does to a turn of reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdateEnds {
+    /// It ends the turn: a client shows the session and its next frame is due.
+    Show,
+    /// Reading goes on: no frame may go yet, and a later update replaces this one.
+    Pass,
 }
 
 /// Flags set from the backend's threads (`Readiness::Notify`, Windows).
@@ -169,10 +144,18 @@ pub(crate) struct Session {
     pub(crate) last_frame: Option<Instant>,
     /// Since when synchronized output (mode 2026) holds the damage back.
     pub(crate) sync_since: Option<Instant>,
-    /// A search waiting for the terminal (lent to a reflow): the client that asked, the matcher.
-    pub(crate) pending_search: Option<(u64, crate::worker::Query)>,
-    /// Cancels the search running on the worker when a newer one is asked for.
-    pub(crate) search_cancel: Arc<AtomicBool>,
+    /// The program ended a synchronized update since the last look (it may have begun another).
+    pub(crate) update_ended: bool,
+    /// Output read and not parsed yet: what followed the end of an update shown on its own, or an
+    /// image. At most one read, parsed before the next one.
+    carry: Vec<u8>,
+    pub(crate) pictures: Pictures,
+    /// A search waiting for the terminal (lent to a reflow): the client that asked, the query.
+    pub(crate) pending_search: Option<(u64, Query)>,
+    /// The search running on the worker and the client that asked: dropping it stops the search.
+    pub(crate) searching: Option<(u64, CancelOnDrop)>,
+    /// Where the session works, as the clients know it.
+    pub(crate) cwd: crate::cwd::Known,
     /// Chunks sealed while the terminal was lent, installed when it comes back.
     pub(crate) sealed_waiting: Vec<ferrum_scrollback::SealedBlob>,
     /// The program's OSC 52 reads waiting for the user's answer (`ClipboardReply`), one per
@@ -238,9 +221,13 @@ impl Session {
             reflow_resume: None,
             pending_search: None,
             sync_since: None,
+            update_ended: false,
+            carry: Vec::new(),
+            pictures: Pictures::default(),
             frame_due: None,
             last_frame: None,
-            search_cancel: Arc::new(AtomicBool::new(false)),
+            searching: None,
+            cwd: crate::cwd::Known::default(),
             sealed_waiting: Vec::new(),
             pending_reads: PerClipboard::default(),
             pending_answers: PerClipboard::default(),
@@ -258,16 +245,27 @@ impl Session {
         }
     }
 
-    /// Reads and parses output until nothing is ready or the quantum is used up.
-    pub(crate) fn pump(&mut self, buf: &mut [u8]) -> Pump {
-        let (Some(term), Some(pty)) = (self.term.as_deref_mut(), self.pty.as_mut()) else {
-            return Pump::Drained;
-        };
+    /// Whether there may be output to read and it can be parsed now.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.readable && self.term.is_some() && self.pty.is_some() && !self.pictures.is_busy()
+    }
+
+    /// Reads and parses output until nothing is ready, the quantum is used up, an image is to be
+    /// decoded, or a synchronized update ended and `ends` says that its frame may go now.
+    pub(crate) fn pump(&mut self, buf: &mut [u8], ends: UpdateEnds) -> Pump {
         let mut parsed = 0;
+        if !self.carry.is_empty() {
+            let carried = std::mem::take(&mut self.carry);
+            parsed = carried.len();
+            if let Some(pump) = self.feed(&carried, ends) {
+                return pump;
+            }
+        }
         for _ in 0..FAIRNESS_READS_PER_TURN {
-            if parsed >= FAIRNESS_QUANTUM_BYTES {
+            if parsed >= FAIRNESS_QUANTUM_BYTES || self.term.is_none() {
                 break;
             }
+            let Some(pty) = self.pty.as_mut() else { return Pump::Drained };
             let read = match pty.reader.try_read(buf) {
                 Ok(Some(0)) => return Pump::Ended,
                 Ok(Some(read)) => read,
@@ -280,15 +278,39 @@ impl Session {
                     return Pump::Ended;
                 }
             };
-            let chunk = buf.get(..read).unwrap_or_default();
-            // The terminal is left as the panic found it; the session is failed and never parses
-            // again, so the broken state cannot be observed.
-            if catch_unwind(AssertUnwindSafe(|| term.parse(chunk))).is_err() {
-                return Pump::Panicked;
+            if let Some(pump) = self.feed(buf.get(..read).unwrap_or_default(), ends) {
+                return pump;
             }
             parsed += read;
         }
         Pump::More
+    }
+
+    /// Parses `bytes`; `Some` when the turn ends here, with the rest kept in `carry`.
+    fn feed(&mut self, bytes: &[u8], ends: UpdateEnds) -> Option<Pump> {
+        let term = self.term.as_deref_mut()?;
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            // The terminal is left as the panic found it; the session is failed and never parses
+            // again, so the broken state cannot be observed.
+            let Some((used, pause)) = guarded(|| term.parse_step(rest)) else {
+                return Some(Pump::Panicked);
+            };
+            rest = rest.get(used..).unwrap_or_default();
+            match pause {
+                Some(Pause::UpdateEnd) => {
+                    self.update_ended = true;
+                    if ends == UpdateEnds::Pass {
+                        continue;
+                    }
+                }
+                Some(Pause::Image) => self.pictures.wanted = term.take_image_job(),
+                _ => continue,
+            }
+            self.carry.extend_from_slice(rest);
+            return Some(Pump::More);
+        }
+        None
     }
 
     /// Records the exit status of the child.

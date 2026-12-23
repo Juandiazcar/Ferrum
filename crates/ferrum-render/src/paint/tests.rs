@@ -1,3 +1,4 @@
+use super::history::MAX_BUFFER_AGE;
 use super::*;
 use crate::font::{BOLD_WEIGHT, Family, FontSpec, Fonts, Slant, TextStyle};
 use crate::synth::Underline;
@@ -7,17 +8,17 @@ const BG: Rgb = Rgb::new(16, 18, 20);
 const FG: Rgb = Rgb::new(215, 218, 224);
 const PAD: u32 = 3;
 
-struct Screen {
-    glyphs: Glyphs,
+pub(super) struct Screen {
+    pub(super) glyphs: Glyphs,
     painter: Painter,
-    pixels: Vec<u32>,
+    pub(super) pixels: Vec<u32>,
     width: u32,
     height: u32,
-    grid: Grid,
+    pub(super) grid: Grid,
 }
 
 impl Screen {
-    fn new(cols: u16, rows: u16) -> Self {
+    pub(super) fn new(cols: u16, rows: u16) -> Self {
         Self::with_fonts(cols, rows, Fonts::new(Family::Embedded, None).unwrap())
     }
 
@@ -47,9 +48,18 @@ impl Screen {
         }
     }
 
-    fn paint(&mut self, rows: &[Row<'_>], overlay: Overlay, buffer_age: u8) -> Vec<Rect> {
+    pub(super) fn paint(
+        &mut self,
+        rows: &[Row<'_>],
+        overlay: Overlay,
+        buffer_age: u8,
+    ) -> Vec<Rect> {
+        self.paint_rows(rows, overlay, buffer_age)
+    }
+
+    fn paint_rows<R: Rows + ?Sized>(&mut self, rows: &R, overlay: Overlay, age: u8) -> Vec<Rect> {
         let mut target = Target::new(&mut self.pixels, self.width, self.height).unwrap();
-        let frame = Frame { grid: self.grid, rows, overlay, buffer_age };
+        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age };
         self.painter.paint(&mut self.glyphs, &mut target, &frame).to_vec()
     }
 
@@ -57,7 +67,7 @@ impl Screen {
         Rgb::from_pixel(self.pixels[(y * self.width + x) as usize])
     }
 
-    fn cell_pixels(&self, col: u16, row: u16) -> Vec<Rgb> {
+    pub(super) fn cell_pixels(&self, col: u16, row: u16) -> Vec<Rgb> {
         let cell = self.grid.cell_rect(col, row);
         (cell.y..cell.bottom())
             .flat_map(|y| (cell.x..cell.right()).map(move |x| (x, y)))
@@ -66,7 +76,7 @@ impl Screen {
     }
 }
 
-fn text(line: &str) -> Vec<Cell> {
+pub(super) fn text(line: &str) -> Vec<Cell> {
     line.chars().map(|ch| Cell { text: CellText::Char(ch), ..Cell::blank(FG, BG) }).collect()
 }
 
@@ -125,6 +135,22 @@ fn an_older_buffer_also_repaints_what_changed_in_the_frames_it_missed() {
     let rows = [Row { cells: &b, clusters: "" }, Row { cells: &a, clusters: "" }];
     assert_eq!(screen.paint(&rows, Overlay::default(), 0), [screen.grid.pane]);
     assert_eq!(screen.paint(&rows, Overlay::default(), MAX_BUFFER_AGE + 1), [screen.grid.pane]);
+}
+
+/// The window grew smaller: a frame of the old rows, then one of fewer rows into the other buffer;
+/// the first buffer comes back and shows nothing of the old rows below the grid.
+#[test]
+fn a_buffer_of_the_layout_before_is_painted_in_full() {
+    let mut screen = Screen::new(4, 3);
+    let a = text("aaaa");
+    let rows = [Row { cells: &a, clusters: "" }; 3];
+    let _old_layout = screen.paint(&rows, Overlay::default(), 0);
+    let first_buffer = screen.pixels.clone();
+    screen.grid.rows = 2;
+    let _other_buffer = screen.paint(&rows, Overlay::default(), 0);
+    screen.pixels = first_buffer;
+    assert_eq!(screen.paint(&rows, Overlay::default(), 2), [screen.grid.pane]);
+    assert!(screen.cell_pixels(0, 2).iter().all(|&pixel| pixel == BG));
 }
 
 #[test]
@@ -187,6 +213,44 @@ fn selected_cells_take_the_selection_colors() {
     assert_eq!(screen.pixel(cell.x, cell.y), blue);
     assert_eq!(screen.pixel(screen.grid.cell_rect(2, 0).x, cell.y), blue);
     assert_eq!(screen.pixel(screen.grid.cell_rect(3, 0).x, cell.y), BG);
+}
+
+/// One row with highlights.
+struct Highlighted<'a>(Row<'a>, &'a [Highlight]);
+
+impl Rows for Highlighted<'_> {
+    fn row(&self, y: u16) -> Option<Row<'_>> {
+        (y == 0).then_some(self.0)
+    }
+
+    fn highlights(&self, y: u16, out: &mut Vec<Highlight>) {
+        out.extend(self.1.iter().filter(|_| y == 0));
+    }
+}
+
+#[test]
+fn highlights_are_under_the_selection_and_repaint_their_row() {
+    let (one, two, three) = (Rgb::new(90, 0, 0), Rgb::new(0, 90, 0), Rgb::new(0, 0, 90));
+    let mut screen = Screen::new(6, 2);
+    let line = text("      ");
+    let row = Row { cells: &line, clusters: "" };
+    let _first = screen.paint(&[row], Overlay::default(), 0);
+    let marks = [
+        Highlight { from: 0, to: 4, bg: one, fg: None },
+        Highlight { from: 1, to: 2, bg: two, fg: Some(BG) },
+    ];
+    let selection =
+        Selection { start: (3, 0), end: (3, 0), kind: SelectionKind::Linear, bg: three, fg: None };
+    let overlay = Overlay { cursor: None, selection: Some(selection) };
+    let damage = screen.paint_rows(&Highlighted(row, &marks), overlay, 1);
+    assert_eq!(damage, [screen.grid.row_rect(0)], "only the row that has them");
+    let colors: Vec<Rgb> = (0..5).map(|col| screen.cell_pixels(col, 0)[0]).collect();
+    assert_eq!(colors, [one, two, one, three, BG]);
+    let past = [Highlight { from: 5, to: u16::MAX, bg: one, fg: None }];
+    let _clipped = screen.paint_rows(&Highlighted(row, &past), Overlay::default(), 1);
+    assert_eq!(screen.cell_pixels(5, 0)[0], one);
+    let _gone = screen.paint(&[row], Overlay::default(), 1);
+    assert_eq!(screen.cell_pixels(5, 0)[0], BG);
 }
 
 #[test]

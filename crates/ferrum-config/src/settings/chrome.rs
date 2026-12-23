@@ -170,6 +170,60 @@ bounded!(
     default = 120
 );
 
+bounded!(
+    /// Width of a pane's scrollbar in logical pixels (`docs/09` §5: "thin overlay"). Default 6: it
+    /// stays inside the default 8 px padding, so it never covers text. Bounds: 2 px is still
+    /// visible; 16 px (four spacing steps) is no longer thin.
+    ScrollbarWidth(u16),
+    min = 2,
+    max = 16,
+    default = 6
+);
+
+bounded!(
+    /// How long the scrollbar stays after the last scroll, in milliseconds (`docs/09` §5:
+    /// "appears on scroll/hover"). Default 1000: long enough to move the pointer onto it. Bounds:
+    /// 200 ms keeps it from flickering between two wheel notches; past 10 s it is not an overlay
+    /// that comes and goes.
+    ScrollbarLingerMs(u16),
+    min = 200,
+    max = 10_000,
+    default = 1_000
+);
+
+bounded!(
+    /// Width of the search bar in logical pixels (`docs/09` §5: "overlay top-right of the pane").
+    /// Default 420: its buttons and the count, and about 20 characters of the query at the 13 px
+    /// body size. A narrower pane narrows it. Bounds: 280 px keeps the query readable beside the
+    /// buttons; 960 px is the widest dialog.
+    SearchWidth(u16),
+    min = 280,
+    max = 960,
+    default = 420
+);
+
+bounded!(
+    /// Tint of the search matches other than the current one (`docs/09` §5: "highlights"), percent
+    /// of the theme's yellow over its background; the current one has the full yellow. Default 35:
+    /// apart from the current match, with the text's own color still readable on it. Bounds: 10 %
+    /// is still visible; from 80 % on it looks like the current match.
+    MatchTint(u8),
+    min = 10,
+    max = 80,
+    default = 35
+);
+
+bounded!(
+    /// How much of the project's color the terminal background takes with
+    /// `appearance.project_tint` on (`docs/09` §5: "may differ slightly"), percent. Default 8: two
+    /// projects are told apart side by side and the text stays readable. Bounds: 1 % is the least
+    /// there is; above 30 % a bright color takes the contrast of the text.
+    ProjectTint(u8),
+    min = 1,
+    max = 30,
+    default = 8
+);
+
 /// The chrome metrics (`appearance.chrome`).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -211,6 +265,16 @@ pub struct Chrome {
     pub shake_offset: ShakeOffset,
     /// Refused-split shake duration.
     pub shake_ms: ShakeMs,
+    /// Scrollbar width.
+    pub scrollbar_width: ScrollbarWidth,
+    /// How long the scrollbar stays after a scroll.
+    pub scrollbar_linger_ms: ScrollbarLingerMs,
+    /// Search bar width.
+    pub search_width: SearchWidth,
+    /// Tint of the search matches.
+    pub match_tint: MatchTint,
+    /// Tint of the terminal background with the project's color.
+    pub project_tint: ProjectTint,
 }
 
 #[cfg(test)]
@@ -238,5 +302,26 @@ mod tests {
         assert_eq!(chrome.shake_ms.get(), 120);
         assert!(toml::from_str::<Chrome>("shake_ms = 29").is_err());
         assert!(toml::from_str::<Chrome>("shake_ms = 121").is_err(), "docs/09 §10: ≤ 120 ms");
+    }
+
+    #[test]
+    fn the_scrollbar_and_the_search_are_bounded() {
+        let chrome = Chrome::default();
+        assert_eq!((chrome.scrollbar_width.get(), chrome.scrollbar_linger_ms.get()), (6, 1_000));
+        assert_eq!((chrome.search_width.get(), chrome.match_tint.get()), (420, 35));
+        for text in [
+            "scrollbar_width = 1",
+            "scrollbar_width = 17",
+            "scrollbar_linger_ms = 199",
+            "scrollbar_linger_ms = 10001",
+            "search_width = 279",
+            "search_width = 961",
+            "match_tint = 9",
+            "match_tint = 81",
+            "project_tint = 0",
+            "project_tint = 31",
+        ] {
+            assert!(toml::from_str::<Chrome>(text).is_err(), "{text}");
+        }
     }
 }

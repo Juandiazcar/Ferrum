@@ -44,12 +44,22 @@
   Windows: `DETACHED_PROCESS` in a new process group), `FR-SESS-003`, `docs/11` §2; and
   `autostart::terminate_daemon`, which stops a daemon that refused the UI's protocol version
   when the user restarts it (`docs/02` §4): `SIGTERM`, or `TerminateProcess`.
+- `installed_shells` (WP-13, `FR-SESS-004`): the shells the settings offer as profiles, at most
+  `MAX_SHELLS` (32: a computer has a handful, and `/etc/shells` is not ours to trust with the
+  size): the login shell, `/etc/shells`, `bash`, `zsh`, `fish` and `pwsh` on the `PATH`; on Windows
+  PowerShell 7, Windows PowerShell, `cmd`, Git Bash and the WSL distributions (`wsl -l -q`, given
+  2 s).
+- `bell::ring` (WP-13, `FR-TERM-018`): the system's alert sound (`NSBeep`, `MessageBeep`, `XBell`); it
+  says when there is none, as on Wayland. `open_path` opens a file or folder with the system's
+  program for it.
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.
 - `present`: the window presenter (`docs/02` §6) behind the `WindowPresenter` trait;
   `window_presenter` makes the platform's one. Linux and Windows: `softbuffer`'s buffers,
-  presented with their damage. macOS (`docs/11` §3, ADR 0029): `LayerPresenter` adds an opaque
+  presented with their damage; on X11 the `softbuffer` context is made again every 8 192 frames,
+  because it keeps 8 bytes of every frame it presents (`softbuffer` 0.4.8, `AC-MEM-05`). macOS
+  (`docs/11` §3, ADR 0029): `LayerPresenter` adds an opaque
   `CALayer` to the window's view and shows an `IOSurface` (`BGRA`, rows of exactly the frame's
   width, tagged with the device RGB color space) as its contents; the renderer paints straight
   into the surface, locked for the CPU. A surface the compositor still reads

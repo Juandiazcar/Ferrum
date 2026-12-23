@@ -23,6 +23,10 @@ impl App {
                 }
             }
         }
+        if self.has_left() {
+            event_loop.exit();
+        }
+        self.settle_window(event_loop);
         self.refresh_model();
     }
 
@@ -31,8 +35,10 @@ impl App {
     pub(super) fn dispatch(&mut self, action: Action) -> Option<Action> {
         let action = self.project_action(action)?;
         let action = self.clipboard_action(action)?;
+        let action = self.search_action(action)?;
         match self.pane_action(action)? {
             Action::Input { session, bytes } => {
+                self.state.mark_seen(session); // whoever types there saw what it had to tell
                 self.send(&ClientMessage::Input {
                     session_id: session,
                     bytes: ferrum_proto::Bytes::new(bytes),
@@ -46,15 +52,18 @@ impl App {
             }
             Action::FocusSession(session) => self.focus(session),
             Action::AttachSession { session, viewport } => self.attach(session, viewport),
+            Action::Images(message) => self.send(&message),
             Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),
             Action::Animate(delay) => self.animate_after(delay),
             Action::Command(command) => self.command(command),
+            Action::Settings(request) => self.settings_request(request),
             Action::SidebarResized(width) => {
-                let state = self.window_state;
+                let state = &self.window_state;
                 let size = (f64::from(state.width.get()), f64::from(state.height.get()));
                 self.window_state = WindowState::new(size, state.position, Some(width));
             }
-            close @ Action::CloseWindow => return Some(close),
+            Action::CloseWindow if self.close() => return Some(Action::CloseWindow),
+            Action::Leave(leaving) if self.leave(leaving) => return Some(Action::CloseWindow),
             _ => {}
         }
         None
@@ -117,6 +126,13 @@ impl App {
                 }
             }
             Command::RestartDaemon => self.restart_daemon(),
+            Command::Settings => self.open_settings(),
+            Command::CommandPalette => {
+                if let Some(window) = &mut self.window {
+                    window.view.open_palette();
+                    window.window.request_redraw();
+                }
+            }
             other => tracing::debug!(?other, "this command arrives with a later work package"),
         }
     }
@@ -155,7 +171,7 @@ impl App {
 
     fn font(&mut self, command: Command) {
         let Some(window) = &mut self.window else { return };
-        let configured = self.settings.appearance.font_size.get();
+        let configured = self.theme.fonts.size(&self.settings.appearance).get();
         let size = match command {
             Command::FontBigger => window.view.font_size() + FONT_STEP,
             Command::FontSmaller => window.view.font_size() - FONT_STEP,
@@ -169,8 +185,8 @@ impl App {
     /// for characters the embedded font lacks.
     pub(super) fn system_fonts(&mut self, system: SystemFonts) {
         self.has_system_fonts = true;
-        let family = &self.settings.appearance.font_family;
-        let family = if *family == ferrum_config::DEFAULT_FONT_FAMILY {
+        let family = self.theme.fonts.family(&self.settings.appearance);
+        let family = if family == ferrum_config::DEFAULT_FONT_FAMILY {
             Family::Embedded
         } else {
             Family::System(family)

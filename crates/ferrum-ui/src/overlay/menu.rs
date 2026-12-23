@@ -40,7 +40,7 @@ enum Item {
 impl Item {
     /// Whether a daemon speaking `protocol` can do it (the 1.3 messages: `docs/02` §4).
     fn is_available(self, protocol: Protocol) -> bool {
-        protocol == Protocol::Projects
+        protocol != Protocol::Older
             || !matches!(self, Self::AddDirectory | Self::Duplicate | Self::Remove)
     }
 }
@@ -215,7 +215,7 @@ impl Menu {
                 Reply::Replace(Box::new(Overlay::Picker(Box::new(picker))))
             }
             Item::AddDirectory => {
-                let dialog = AddDirectory::new(id, self.project.roots.clone());
+                let dialog = AddDirectory::new(id);
                 Reply::Replace(Box::new(Overlay::AddDirectory(Box::new(dialog))))
             }
             Item::OpenDirectories if self.project.roots.len() > 1 => {

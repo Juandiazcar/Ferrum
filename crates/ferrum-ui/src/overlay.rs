@@ -7,14 +7,20 @@
 //! while painting (`docs/03` §3 rule 8: no per-frame allocation).
 
 mod add_directory;
+mod close;
 mod confirm;
 mod controls;
 mod dirs;
+mod export;
+mod import;
 mod menu;
 mod new_project;
+mod page;
 mod picker;
+mod protocol;
 mod quick_switch;
 mod recipe;
+pub(crate) mod settings;
 mod sheet;
 
 use std::path::{Path, PathBuf};
@@ -32,27 +38,22 @@ use crate::model::Model;
 use crate::text_input::TextInput;
 
 pub(crate) use add_directory::AddDirectory;
+pub(crate) use close::CloseWindow;
 pub(crate) use confirm::{Confirm, Confirmed};
 #[cfg(test)]
 pub(crate) use confirm::{PASTE_QUIET, READ_QUIET};
+pub(crate) use export::Export;
+pub(crate) use import::Import;
 pub(crate) use menu::Menu;
 pub(crate) use new_project::NewProjectDialog;
 pub(crate) use picker::Picker;
+pub(crate) use protocol::Protocol;
 pub(crate) use quick_switch::QuickSwitch;
+pub(crate) use settings::SettingsPanel;
 
 /// Colors offered for projects: the theme's six chromatic ANSI colors, normal then bright
 /// (`docs/09` §9: the theme defines them), so they suit every theme.
 pub(crate) const SWATCHES: usize = 12;
-
-/// What the running daemon can do with projects (`ferrum_proto::PROJECTS_MINOR`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub(crate) enum Protocol {
-    /// Protocol 1.3 or newer: every project message.
-    #[default]
-    Projects,
-    /// Older: only the 1.0 project messages (create, rename, recolor, icon, sessions).
-    Older,
-}
 
 /// What an overlay is laid out in.
 #[derive(Debug, Clone, Copy)]
@@ -96,6 +97,8 @@ pub(crate) enum Reply {
         /// The text.
         text: String,
     },
+    /// Close it and run this command.
+    Run(crate::action::Command),
     /// Close it and rename the project in place (the menu's *Rename*).
     RenameProject(ferrum_proto::ProjectId),
 }
@@ -116,6 +119,10 @@ pub(crate) enum Overlay {
     AddDirectory(Box<AddDirectory>),
     QuickSwitch(QuickSwitch),
     Confirm(Box<Confirm>),
+    CloseWindow(Box<CloseWindow>),
+    Export(Box<Export>),
+    Import(Box<Import>),
+    Settings(Box<SettingsPanel>),
 }
 
 impl Overlay {
@@ -128,6 +135,13 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.layout(frame),
             Self::QuickSwitch(switch) => switch.layout(frame, model),
             Self::Confirm(dialog) => dialog.layout(frame),
+            Self::CloseWindow(dialog) => dialog.layout(frame),
+            Self::Export(dialog) => dialog.layout(frame),
+            Self::Import(dialog) => dialog.layout(frame, model),
+            Self::Settings(panel) => {
+                panel.follow(model);
+                panel.layout(frame);
+            }
         }
     }
 
@@ -140,12 +154,16 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.rect,
             Self::QuickSwitch(switch) => switch.rect,
             Self::Confirm(dialog) => dialog.rect,
+            Self::CloseWindow(dialog) => dialog.rect,
+            Self::Export(dialog) => dialog.page.rect,
+            Self::Import(dialog) => dialog.page.rect,
+            Self::Settings(panel) => panel.rect,
         }
     }
 
     /// Whether a click outside closes it (menus and popovers; dialogs are modal).
     pub(crate) fn closes_outside(&self) -> bool {
-        !matches!(self, Self::NewProject(_) | Self::AddDirectory(_) | Self::Confirm(_))
+        matches!(self, Self::Menu(_) | Self::Picker(_) | Self::QuickSwitch(_))
     }
 
     /// A key.
@@ -157,6 +175,10 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.key(event, ctx),
             Self::QuickSwitch(switch) => switch.key(event, ctx),
             Self::Confirm(dialog) => dialog.key(event, ctx),
+            Self::CloseWindow(dialog) => dialog.key(event, ctx),
+            Self::Export(dialog) => dialog.key(event, ctx),
+            Self::Import(dialog) => dialog.key(event, ctx),
+            Self::Settings(panel) => panel.key(event, ctx),
         }
     }
 
@@ -169,6 +191,10 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.click(point, ctx),
             Self::QuickSwitch(switch) => switch.click(point, ctx),
             Self::Confirm(dialog) => dialog.click(point, ctx),
+            Self::CloseWindow(dialog) => dialog.click(point, ctx),
+            Self::Export(dialog) => dialog.click(point, ctx),
+            Self::Import(dialog) => dialog.click(point, ctx),
+            Self::Settings(panel) => panel.click(point, ctx),
         }
     }
 
@@ -181,6 +207,10 @@ impl Overlay {
             Self::NewProject(dialog) => dialog.hover(point),
             Self::AddDirectory(dialog) => dialog.hover(point),
             Self::Confirm(dialog) => dialog.hover(point),
+            Self::CloseWindow(dialog) => dialog.hover(point),
+            Self::Export(dialog) => dialog.page.controls.hover(point),
+            Self::Import(dialog) => dialog.page.controls.hover(point),
+            Self::Settings(panel) => panel.hover(point),
         }
     }
 
@@ -193,6 +223,10 @@ impl Overlay {
             Self::NewProject(dialog) => dialog.release(),
             Self::AddDirectory(dialog) => dialog.release(),
             Self::Confirm(dialog) => dialog.release(),
+            Self::CloseWindow(dialog) => dialog.release(),
+            Self::Export(dialog) => dialog.page.controls.release(),
+            Self::Import(dialog) => dialog.page.controls.release(),
+            Self::Settings(panel) => panel.release(),
         }
     }
 
@@ -202,7 +236,10 @@ impl Overlay {
         match self {
             Self::NewProject(dialog) => dialog.wheel(pixels, point),
             Self::AddDirectory(dialog) => dialog.wheel(pixels, point),
-            Self::Menu(_) | Self::Picker(_) | Self::QuickSwitch(_) | Self::Confirm(_) => false,
+            Self::Export(dialog) => dialog.page.wheel(pixels, point),
+            Self::Import(dialog) => dialog.page.wheel(pixels, point),
+            Self::Settings(panel) => panel.wheel(pixels, point),
+            _ => false,
         }
     }
 
@@ -215,16 +252,23 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.paint(canvas),
             Self::QuickSwitch(switch) => switch.paint(canvas),
             Self::Confirm(dialog) => dialog.paint(canvas),
+            Self::CloseWindow(dialog) => dialog.paint(canvas),
+            Self::Export(dialog) => dialog.paint(canvas),
+            Self::Import(dialog) => dialog.paint(canvas),
+            Self::Settings(panel) => panel.paint(canvas),
         }
     }
 
     /// The text input with the keyboard, for the IME.
     pub(crate) fn input(&mut self) -> Option<&mut TextInput> {
         match self {
-            Self::Menu(_) | Self::Confirm(_) => None,
+            Self::Menu(_) | Self::Confirm(_) | Self::CloseWindow(_) => None,
             Self::Picker(picker) => picker.focused_input(),
             Self::NewProject(dialog) => dialog.focused_input(),
             Self::AddDirectory(dialog) => dialog.focused_input(),
+            Self::Export(dialog) => dialog.input(),
+            Self::Import(dialog) => dialog.input(),
+            Self::Settings(panel) => panel.focused_input(),
             Self::QuickSwitch(switch) => Some(&mut switch.query),
         }
     }
@@ -256,15 +300,28 @@ impl Overlay {
         }
     }
 
-    /// Folders the picker chose for `purpose`.
+    /// What the picker chose for `purpose`.
     pub(crate) fn folders(&mut self, purpose: PickPurpose, paths: &[PathBuf], ctx: &mut Ctx<'_>) {
         match (self, purpose) {
-            (Self::NewProject(dialog), PickPurpose::NewProject) => dialog.add_paths(paths, ctx),
-            (Self::AddDirectory(dialog), PickPurpose::AddDirectory(project))
-                if dialog.project == project =>
+            (Self::NewProject(dialog), PickPurpose::Folders(list)) if dialog.dirs.is_for(list) => {
+                dialog.add_paths(paths, ctx);
+            }
+            (Self::AddDirectory(dialog), PickPurpose::Folders(list))
+                if dialog.dirs.is_for(list) =>
             {
                 dialog.dirs.add(paths, ctx);
             }
+            (Self::Export(dialog), PickPurpose::ExportFolder(input)) => dialog.picked(input, paths),
+            (
+                Self::Import(dialog),
+                PickPurpose::ImportArchive(input) | PickPurpose::ImportRoot(input),
+            ) => dialog.picked(input, paths, ctx),
+            (
+                Self::Settings(panel),
+                PickPurpose::ThemeFile(input)
+                | PickPurpose::KeysFile(input)
+                | PickPurpose::KeysFolder(input),
+            ) => panel.picked(input, paths),
             _ => {}
         }
     }
@@ -272,12 +329,25 @@ impl Overlay {
     /// The folder picker for `purpose` gave no answer.
     pub(crate) fn picker_failed(&mut self, purpose: PickPurpose) {
         match (self, purpose) {
-            (Self::NewProject(dialog), PickPurpose::NewProject) => dialog.picker_failed(),
-            (Self::AddDirectory(dialog), PickPurpose::AddDirectory(project))
-                if dialog.project == project =>
+            (Self::NewProject(dialog), PickPurpose::Folders(list)) if dialog.dirs.is_for(list) => {
+                dialog.picker_failed();
+            }
+            (Self::AddDirectory(dialog), PickPurpose::Folders(list))
+                if dialog.dirs.is_for(list) =>
             {
                 dialog.picker_failed();
             }
+            (Self::Export(dialog), PickPurpose::ExportFolder(input)) => dialog.picker_failed(input),
+            (
+                Self::Import(dialog),
+                PickPurpose::ImportArchive(input) | PickPurpose::ImportRoot(input),
+            ) => dialog.picker_failed(input),
+            (
+                Self::Settings(panel),
+                PickPurpose::ThemeFile(input)
+                | PickPurpose::KeysFile(input)
+                | PickPurpose::KeysFolder(input),
+            ) => panel.picker_failed(input),
             _ => {}
         }
     }
@@ -287,6 +357,7 @@ impl Overlay {
         match self {
             Self::NewProject(dialog) => dialog.inspected(path, info),
             Self::AddDirectory(dialog) => dialog.dirs.inspected(path, info),
+            Self::Import(dialog) => dialog.inspected(path, info),
             _ => {}
         }
     }
@@ -312,19 +383,4 @@ pub(crate) fn anchored(area: Rect, size: (u32, u32), anchor: Point) -> Rect {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use super::*;
-
-    /// A frame for a window `height` px tall (1440 wide), at scale 1 with the default chrome.
-    pub(crate) fn frame(height: u32) -> Frame<'static> {
-        let text: &'static UiText = Box::leak(Box::default());
-        Frame {
-            area: Rect::new(0, 0, 1440, height),
-            scale: Scale::new(1.0).unwrap(),
-            row: 36,
-            text,
-            metrics: Chrome::default(),
-            swatches: [Rgb::BLACK; SWATCHES],
-        }
-    }
-}
+pub(crate) mod tests;

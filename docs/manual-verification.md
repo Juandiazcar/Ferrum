@@ -162,6 +162,75 @@ a person at a real desktop can see, with the system clipboard, a file manager an
 | MV-11-10 | *Open link* (`FR-TERM-016`, Q-54): with several links on the screen `Ctrl+Shift+Y` (`Cmd+Shift+Y`) underlines the last one and shows its target in the status bar, again the one before, and after the first the last again; `Enter` opens it and the shell gets no new line; `Esc` cancels; typing, a click or new output ends it; with no link the status bar says so | pending | pending | pending |
 | MV-11-11 | `docs/09` §5: paste an image, close every UI and leave one session running, put the computer to sleep, wake it more than 24 h after the paste: the file is gone from the clips directory within seconds of waking, with nothing typed. Shorter: set the file's date to 23 h 50 min ago (`touch -d`/`touch -t`), connect a UI once and quit it (the daemon looks then), sleep for 15 minutes, wake: gone | pending | pending | pending |
 
+## X11 presenter
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-X11-1 | (`AC-MEM-05`) On a real X11 desktop with a compositor, at scale 1 and at scale 2: run `yes` in a pane for five minutes (more than 8 192 frames, so the presenter is renewed), then stop it and type. No flicker, no black or stale frame at any moment, and the last line typed is shown. Repeat while resizing the window | pending | n/a | n/a |
+
+## Search, prompts and shell integration (WP-12)
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-12-1 | `FR-TERM-015`, `docs/09` §5: *Find* opens the bar at the focused pane's top right; typing tints the matches and shows the newest; `Enter`, `Shift+Enter`, the arrows and the buttons step and wrap; the case and regular-expression toggles search again; on Linux and Windows each of `Ctrl+Shift+F3`, `F2`, `A`, `R` and `M` reaches Ferrum (no desktop takes it); `(` with the expression toggle on says "Invalid expression"; a word that is not there says "No results"; the bar looks right at 100 % and 200 %, over a light and a dark program, and on a pane too narrow for it | pending | pending | pending |
+| MV-12-2 | Search while `yes` or a build prints: the matches stay on their text, the count grows, typing stays fluid; in `less` or `vim` only the screen is searched; an IME composes in the bar | pending | pending | pending |
+| MV-12-3 | `docs/09` §5 scrollbar: thin, over the pane's right padding, appears on scroll and on hover and goes about a second later; it does not appear on output alone; it comes on hover in a session that was never scrolled; while it stays, new prompts get their marks and evicted ones go; matches in yellow and prompts in the accent; the thumb drags to both ends; the *scroll to bottom* chip comes when output arrives while scrolled up | pending | pending | pending |
+| MV-12-4 | `FR-TERM-009` prompt jumps: `Ctrl+Shift+Up/Down` (`Cmd+Up/Down`) after several commands, after a resize and past 10 000 lines; with integration off the status bar says there are no marks | pending | pending | pending |
+| MV-12-5 | `FR-SESS-005` with shells the maintainer's Mac does not have: bash 4.4 or later (with a list `PROMPT_COMMAND` on 5.1), fish 4.x, `pwsh` 7 and Windows PowerShell 5.1: the user's prompt (starship, oh-my-posh), key bindings and `$?` are as without Ferrum; `Enter` on an empty line adds no exit status; the startup files are unchanged. `tests/shell_integration/` covers bash, zsh with powerlevel10k, fish and `pwsh` 7 in CI | pending | pending | pending |
+| MV-12-6 | `docs/11` §2 cwd fallback: with integration off, change to `/tmp` in a shell that sends no OSC 7, then focus another session and come back: the status bar shows `/tmp`, and after a daemon restart the session starts there | pending | n/a | n/a |
+
+## Export and import (WP-14)
+
+Tested without a window: `ferrum-app` `transfer/tests.rs` (`AC-DATA-01` between two temporary homes
+on one system, with real daemons), `ferrum-daemon` `tests/transfer.rs`, `ferrum-ui`
+`overlay/export.rs`, `overlay/import/tests.rs`. Use a test account, or `FERRUM_CONFIG_DIR`,
+`FERRUM_DATA_DIR`, `FERRUM_STATE_DIR` and `FERRUM_RUNTIME_DIR` set to empty directories.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-14-1 | `AC-DATA-01`: change a setting, a keybinding and a theme, make two projects with a split layout, *Export to a file* (`Ctrl+Shift+X` / `Cmd+Shift+E`) with every content but the history; copy the `.ferrum` file to another OS and *Import from a file* (`Ctrl+Shift+I` / `Cmd+Shift+I`) there with *Replace*: after the folders are said, the projects appear with their names, colors, order, layouts and sessions, and after a restart the settings, keybindings and theme are the exported ones. Each column is the OS that imports | pending | pending | pending |
+| MV-14-2 | Path remapping (`FR-DATA-003`): the import asks for each project folder that is not on this computer (a `C:\...` one on Unix, a `/home/...` one on Windows); *Browse...* opens the native folder dialog; the sessions start in the folders given | pending | pending | pending |
+| MV-14-3 | Terminal history (`FR-DATA-002`, `docs/10` §4): the export dialog says the archive holds none until it is chosen, then warns that it can hold secrets; with it, the imported sessions show the old output above a new prompt, colors included (Windows: ConPTY repaints the screen at start, check that the history is above it and not lost) | pending | pending | pending |
+| MV-14-4 | *Merge* and *Replace*: a merge keeps the settings and projects here and adds the missing ones; a replace with open sessions names the projects and the sessions it closes, with *Cancel* focused, and the dialog then names the backup directories, which hold the old files | pending | pending | pending |
+| MV-14-5 | Native archive picker: *Browse...* in the import dialog opens the system's file dialog showing `.ferrum` files only; cancelling it leaves the dialog as it was | pending | pending | pending |
+| MV-14-6 | Responsiveness: while a large export with history and a large import run, typing in a pane and `htop` stay smooth; `Esc` during an export stops it and leaves no file; quitting during an import leaves, at the next start, either everything imported or nothing; ending `ferrumd` during an import with the window open does so at once, the dialog says which, and a `settings.toml` edited meanwhile is in place or in `changed-...` | pending | pending | pending |
+| MV-14-7 | The review (`docs/10` §1): import an archive with a profile, an editor command, `osc52 = "ask"` and a project recipe with a command: each is listed with its value above *Import*, also when the list is longer than the window (`Page Down` reaches all of it without the mouse); *Merge* and *Replace* list what each brings; afterwards the imported sessions run the imported profile's program and the dialog says what applies when | pending | pending | pending |
+
+## Images and advanced protocols (WP-15)
+
+The behavior is tested without a window (`ferrum-vt` `tests/images.rs`, `tests/kitty_graphics.rs`;
+`ferrum-daemon` `server/tests/images.rs`; `ferrum-render` `paint/image/tests.rs`; `ferrum-ui`
+`terminal/images/tests.rs`, `panes/images/tests.rs`). What needs a person and real programs:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-15-1 | `FR-TERM-012`: `kitten icat --transfer-mode stream photo.png` shows the photo undistorted at scale 1.0 and 2.0; text printed after it starts below; it scrolls into the history and back; *Font bigger* keeps it on the same cells; `kitten icat --clear` removes it; `clear` removes it | pending | pending | pending |
+| MV-15-2 | `FR-TERM-013`: `img2sixel photo.png` and `chafa -f sixel photo.png` show the photo with its colors; `vim` opened and closed after it leaves the image where it was; typing over it removes the cells typed on | pending | pending | pending |
+| MV-15-3 | `FR-TERM-009`: iTerm2's `imgcat photo.png` shows the photo; `imgcat photo.jpg` shows nothing and prints no garbage | pending | pending | pending |
+| MV-15-4 | One pane prints images in a loop (`while :; do img2sixel photo.png; done`) while another one is typed in: typing stays fluid, and the memory in the status bar stays within the image cache (3 MB by default) of what it was | pending | pending | pending |
+| MV-15-5 | `FR-TERM-007`: `nvim` scrolling a large file and `tmux` redrawing show no half-drawn frame | pending | pending | pending |
+| MV-15-6 | Undercurl and colored underlines (`docs/12` WP-15): `printf '\e[4:3;58:2::255:80:80mcurl\e[m \e[4:2;58:5:4mdouble\e[m \e[4:4mdots\e[m \e[4:5mdashes\e[m\n'` at scales 1.0, 1.5 and 2.0; a red wave, a blue double line, dots and dashes, none cut | pending | pending | pending |
+| MV-15-7 | Kitty keyboard: `kitten show-key -m kitty` reports Caps Lock, Num Lock, the media keys, and left and right modifiers with their own codes | pending | pending | pending |
+
+## Settings (WP-13)
+
+The behavior is tested without a window (`ferrum-config` `theme/import/tests.rs`; `ferrum-ui`
+`overlay/settings/tests.rs`, `strings/settings/tests.rs`; `ferrum-app` `ipc/settings/tests.rs`,
+`app/projects/tests/settings.rs`). What needs a person:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-13-1 | `docs/09` §8: every section of the settings at scale 1.0 and 2.0: no text cut or overlapping, the focus ring visible on every control with `Tab` alone; each change shows at once behind the panel | pending | pending | pending |
+| MV-13-2 | `FR-UI-008`: *Import theme*, *Browse...* opens the system's file dialog; a real theme of Alacritty, iTerm2, Windows Terminal, Kitty and base16 is imported, listed with its preview and, when chosen, colors the panes and the chrome at once | pending | pending | pending |
+| MV-13-3 | `FR-UI-014`: the shortcut editor captures real keys, `AltGr` and, on macOS, Option included; keys already taken name their command and ask; *Import* and *Export* open the system's dialogs | pending | pending | pending |
+| MV-13-4 | `FR-SESS-004`: the shells of this computer are offered as profiles; on Windows also Git Bash and each WSL distribution, and a session of each starts | pending | pending | pending |
+| MV-13-5 | `FR-TERM-018`: `printf '\a'` flashes, or flashes and sounds, as set, at most four times a second; with the window unfocused the taskbar or Dock asks for attention when the setting is on (no sound on Wayland) | pending | pending | pending |
+| MV-13-6 | Titlebar custom to native and back while the window is open: the window keeps its place, and its buttons work | pending | pending | pending |
+| MV-13-7 | Closing with sessions running, by the titlebar button and the system's shortcut: the question shows; *Keep running* finds them at the next start, *End sessions* leaves none; *Quit* in the macOS menu keeps them | pending | pending | pending |
+| MV-13-8 | *Open config folder*, *Open log*, *Check now* and the third-party notices open in the system's file manager, viewer or browser; *Copy diagnostics* copies no name or path | pending | pending | pending |
+| MV-13-9 | `FR-TERM-019`: with a font that has ligatures (Fira Code, Cascadia Code) and its switch on, `->`, `!=` and `===` are drawn joined at scale 1.0 and 2.0; the cursor over them shows each character, selecting one cell copies one character, and with the switch off nothing is joined | pending | pending | pending |
+| MV-13-10 | *Settings* in the sidebar opens the settings with the native titlebar and the narrow sidebar; a startup recipe changed there is what the project opens the next time | pending | pending | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, installers and signing are added with the later work packages

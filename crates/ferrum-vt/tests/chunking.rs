@@ -22,7 +22,9 @@ impl EventSink for Log {
 
 fn terminal() -> Terminal<Log> {
     let config = ScrollbackConfig::new(HISTORY_LINES, SPILL_LINES).unwrap_or_default();
-    Terminal::new(Size::new(COLS, ROWS), Scrollback::new(config), Log::default())
+    let mut term = Terminal::new(Size::new(COLS, ROWS), Scrollback::new(config), Log::default());
+    term.set_image_room(4_096);
+    term
 }
 
 fn state(term: &Terminal<Log>) -> String {
@@ -47,6 +49,9 @@ fn piece() -> impl Strategy<Value = Vec<u8>> {
         ]).prop_map(|s: &str| s.as_bytes().to_vec()),
         2 => prop::sample::select(vec![
             "\x1bP+q544e\x1b\\", "\x1bP$qm\x1b\\", "\x1bP$qr", "\x1bP+q", "\x1bPq#0;2~~", "\x1b_Gf=1;AAAA",
+            "\x1bP7q#1;2;9;9;9!12~-~\x1b\\", "\x1b_Ga=T,i=1,s=1,v=1,m=1;AAAA\x1b\\",
+            "\x1b_Gm=0;AA==\x1b\\", "\x1b_Ga=T,s=1,v=1;AAAAAA==\x1b\\", "\x1b]1337;File=inline=1;width=2:AAAA\x07",
+            "\x1b_Ga=d\x1b\\", "\x1b_Ga=p,i=1,c=3\x1b\\",
             "\x1b^pm", "\x1bXsos", "\u{9c}", "\x1b[1?h", "\x1b[1;2$~",
         ]).prop_map(|s: &str| s.as_bytes().to_vec()),
         2 => prop::sample::select(vec!["é", "漢字", "e\u{301}", "👨‍👩‍👧", "🇺🇸", "\u{2764}\u{fe0f}", "ｱ"])

@@ -6,12 +6,13 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 use std::time::Instant;
 
+use ferrum_project::transfer::{ImportMode, TransferFailure, TransferJob, TransferOutcome};
 use ferrum_proto::{DaemonMessage, PROTOCOL_VERSION, ProtocolVersion, Refusal, RefusalReason};
 
 use super::fakes::{Channel, DEADLINE, FakeConnector, FakePicker, FakeWire, start};
 use super::pacing::{Backoff, METER_PERIOD, Meter, RETRY_FIRST, RETRY_MAX};
 use super::*;
-use crate::pick::Picked;
+use crate::pick::{Picked, Task};
 
 /// Longer than the meter's period: a periodic timer would fire within it.
 const IDLE_WINDOW: Duration = Duration::from_millis(2_500);
@@ -55,6 +56,7 @@ fn name(event: &UserEvent) -> &'static str {
         UserEvent::Branches(_) => "branches",
         UserEvent::Picked { .. } => "picked",
         UserEvent::Pasted { .. } => "pasted",
+        UserEvent::Settings(_) => "settings",
         UserEvent::ClipboardFailed | UserEvent::LaunchFailed => "clipboard failed",
     }
 }
@@ -125,20 +127,26 @@ fn pickers_and_path_checks_are_served_with_no_daemon_traffic() {
     let picker = FakePicker::default();
     let started = Arc::clone(&picker.started);
     let (ipc, events) = with_picker(picker);
-    ipc.pick_folders(7);
+    ipc.start_helper(7, Task::Folders);
     ipc.inspect(vec!["relative".into()]);
     assert_eq!(next(&events), "inspected", "served at once, the daemon silent");
-    assert_eq!(*started.lock().unwrap(), [7], "the helper started first, on the IPC thread");
-    ipc.pick_folders(8);
+    assert_eq!(
+        *started.lock().unwrap(),
+        [(7, Task::Folders)],
+        "the helper started first, on the IPC thread"
+    );
+    ipc.start_helper(8, Task::Folders);
     assert_eq!(picked(&events), (8, Picked::Failed), "one picker at a time (MAX_PICKERS)");
     drop(ipc);
 }
 
 #[test]
 fn a_helper_that_exits_without_an_answer_is_reported() {
-    let (ipc, events) =
-        with_picker(FakePicker { answer: Some(Picked::Failed), ..FakePicker::default() });
-    ipc.pick_folders(3);
+    let (ipc, events) = with_picker(FakePicker {
+        answer: Arc::new(Mutex::new(Some(Picked::Failed))),
+        ..FakePicker::default()
+    });
+    ipc.start_helper(3, Task::Folders);
     assert_eq!(picked(&events), (3, Picked::Failed), "reported, the dialog falls back");
     drop(ipc);
 }
@@ -152,7 +160,7 @@ fn without_a_daemon_a_pick_is_refused_at_once_and_starts_nothing() {
     let boxes: Services =
         (Box::new(connector), Box::new(picker), Box::new(fakes::FakeClipboard::default()));
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
-    ipc.pick_folders(6);
+    ipc.start_helper(6, Task::Folders);
     assert_eq!(picked(&events), (6, Picked::Failed), "the dialog falls back to its path field");
     assert!(started.lock().unwrap().is_empty(), "no helper that nothing would watch or reap");
     drop(ipc);
@@ -170,7 +178,7 @@ fn a_running_helper_ends_with_the_connection() {
     );
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
     assert_eq!(names(&events, 2), ["connected", "welcome"]);
-    ipc.pick_folders(5);
+    ipc.start_helper(5, Task::Folders);
     ipc.inspect(vec!["relative".into()]);
     assert_eq!(next(&events), "inspected", "the helper is running");
     wire.close();
@@ -181,6 +189,32 @@ fn a_running_helper_ends_with_the_connection() {
         }
     }
     assert_eq!(seen, [(5, Picked::Failed)], "ended with the connection, reported once");
+    drop(ipc);
+}
+
+/// An import ends what it began though the daemon is gone, and its answer is still told; only the
+/// end of the UI ends it.
+#[test]
+fn a_running_import_outlives_the_connection() {
+    let wire = welcomed();
+    let (sender, events) = channel();
+    let connector = FakeConnector { wires: Arc::new(Mutex::new([Arc::clone(&wire)].into())) };
+    let picker = FakePicker::default();
+    let answer = Arc::clone(&picker.answer);
+    let clipboard = Box::new(fakes::FakeClipboard::default());
+    let boxes: Services = (Box::new(connector), Box::new(picker), clipboard);
+    let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
+    assert_eq!(names(&events, 2), ["connected", "welcome"]);
+    let job = TransferJob::Import { id: 1, mode: ImportMode::Merge, roots: Vec::new() };
+    ipc.start_helper(5, Task::Transfer(job));
+    ipc.inspect(vec!["relative".into()]);
+    assert_eq!(next(&events), "inspected", "the helper is running");
+    wire.close();
+    assert_eq!(next(&events), "disconnected", "it was not ended");
+    let stopped = Picked::Transferred(TransferOutcome::Failed(TransferFailure::Stopped));
+    *answer.lock().unwrap() = Some(stopped.clone());
+    ipc.inspect(Vec::new()); // wakes the thread, as the helper's output does
+    assert_eq!(picked(&events), (5, stopped));
     drop(ipc);
 }
 

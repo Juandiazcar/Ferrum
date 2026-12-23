@@ -30,6 +30,7 @@ jobs:
           - { package: ferrum-scrollback, target: decode_chunk }
           - { package: ferrum-vt, target: parse }
           - { package: ferrum-config, target: load }
+          - { package: ferrum-config, target: theme }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master, 2026-11-15
@@ -91,20 +92,28 @@ jobs:
           # The other pure crates: all their tests (a crate that is still a skeleton runs none).
           - { crate: ferrum-config, args: "" }
           - { crate: ferrum-project, args: "" }
-          - { crate: ferrum-ui, args: "" }
+          # ferrum-ui: the four-session viewport test (25 minutes under Miri) in a job of its own.
+          - crate: ferrum-ui
+            part: ferrum-ui viewport
+            args: --lib four_sessions_scrolled_back
+          - crate: ferrum-ui
+            args: -- --skip four_sessions_scrolled_back
           # ferrum-render: the golden scenes (`tests/golden.rs`, minutes each under Miri) in jobs of
           # their own, the rest of the crate in one.
           - crate: ferrum-render
             args: >-
               -- --exact --skip text_styles_decorations_cursor_and_selection --skip text_styles_at_2x
               --skip lcd_text_on_an_opaque_background --skip cursor_shapes --skip box_drawing_blocks_and_powerline
-              --skip box_drawing_at_2x --skip a_box_drawn_frame_is_seamless
+              --skip box_drawing_at_2x --skip a_box_drawn_frame_is_seamless --skip text_with_ligatures
           - crate: ferrum-render
             part: ferrum-render golden text
             args: --test golden -- --exact text_styles_decorations_cursor_and_selection lcd_text_on_an_opaque_background
           - crate: ferrum-render
             part: ferrum-render golden text 2x
             args: --test golden -- --exact text_styles_at_2x
+          - crate: ferrum-render
+            part: ferrum-render golden ligatures
+            args: --test golden -- --exact text_with_ligatures
           - crate: ferrum-render
             part: ferrum-render golden box
             args: --test golden -- --exact box_drawing_blocks_and_powerline cursor_shapes a_box_drawn_frame_is_seamless

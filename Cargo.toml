@@ -65,10 +65,12 @@ lz4_flex          = { version = "0.14.2", default-features = false, features = [
 memmap2           = "0.9.12"
 memchr            = { version = "2.8.3", default-features = false, features = ["std"] }
 regex             = { version = "1.13.2", default-features = false, features = ["std", "perf-dfa", "unicode-case", "unicode-perl"] }
+regex-automata    = { version = "0.4.19", default-features = false, features = ["std", "syntax", "nfa-thompson", "unicode-case", "unicode-perl", "unicode-word-boundary"] }
 bytemuck          = { version = "1.25.2", features = ["derive"] }
 smallvec          = "1.16.6"
 rustc-hash        = { version = "2.1.3", default-features = false, features = ["std"] }
 bitflags          = { version = "2.13.2", default-features = false }
+flate2            = { version = "1.1.11", default-features = false, features = ["rust_backend"] }  # vt: compressed images of the kitty graphics protocol (FR-TERM-012)
 base64            = { version = "0.23.1", default-features = false, features = ["std"] }
 tar               = { version = "0.4.46", default-features = false }
 zstd              = { version = "0.14.4", default-features = false }
@@ -104,7 +106,7 @@ criterion         = { version = "0.8.2", default-features = false, features = ["
 proptest          = { version = "1.12.0", default-features = false, features = ["std"] }
 insta             = { version = "1.49.0", default-features = false }
 dhat              = { version = "0.3.3", default-features = false }
-png               = { version = "0.18.1", default-features = false }                                                      # ferrum-render golden images (dev); platform: pasted images (FR-UI-011)
+png               = { version = "0.18.1", default-features = false }                                                      # ferrum-render golden images (dev); platform: pasted images (FR-UI-011); vt: inline images (FR-TERM-012)
 
 # ───────────────────────── lints ─────────────────────────
 [workspace.lints.rust]
@@ -155,6 +157,26 @@ strip = "symbols"
 debug = false
 panic = "unwind"                 # session-level isolation with catch_unwind (docs/02 §10)
 incremental = false
+
+# Binary size is memory (docs/03 §3 rule 10): what runs once per file, search or image is built small.
+[profile.release.package.ferrum-config]
+opt-level = "s"
+[profile.release.package.ferrum-project]
+opt-level = "s"
+[profile.release.package.toml]
+opt-level = "s"
+[profile.release.package.toml_parser]
+opt-level = "s"
+[profile.release.package.regex-syntax]
+opt-level = "s"
+[profile.release.package.png]
+opt-level = "s"
+[profile.release.package.fdeflate]
+opt-level = "s"
+[profile.release.package.miniz_oxide]
+opt-level = "s"
+[profile.release.package.flate2]
+opt-level = "s"
 
 [profile.release-debug]          # profiling: keeps symbols
 inherits = "release"

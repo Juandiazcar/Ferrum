@@ -59,6 +59,9 @@ edit/su
 erase/ech
 erase/ed
 erase/el
+images/kitty
+images/sixel
+images/sixel_display
 keyboard/kitty_screens
 keyboard/kitty_set
 keyboard/kitty_stack
@@ -96,6 +99,7 @@ osc/osc111
 osc/osc112
 osc/osc12
 osc/osc133
+osc/osc1337_file
 osc/osc4
 osc/osc52
 osc/osc7
@@ -119,6 +123,7 @@ reports/da2
 reports/da3
 reports/decxcpr
 reports/dsr_status
+reports/graphics_attributes
 reports/modify_other_keys
 reports/window_size
 reports/xtversion

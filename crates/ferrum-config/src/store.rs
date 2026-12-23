@@ -152,9 +152,38 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     })
 }
 
-/// Reads `path` as UTF-8, `None` when it does not exist.
-pub(crate) fn read_capped(path: &Path) -> Result<Option<String>, ConfigError> {
-    let file = match File::open(path) {
+/// Opens the regular file `path` for reading. A pipe, a socket or a device is refused without
+/// being opened, and one put there in between never makes the caller wait: whoever reads a
+/// configuration or theme file has other work.
+///
+/// # Errors
+/// The I/O error; `InvalidInput` for what is no regular file.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    let checked = |meta: fs::Metadata| {
+        if meta.is_file() { Ok(()) } else { Err(io::Error::from(io::ErrorKind::InvalidInput)) }
+    };
+    checked(fs::metadata(path)?)?;
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        let flags = rustix::fs::OFlags::NONBLOCK.bits();
+        // INVARIANT: the flag is a low bit on every Unix, so it is in range.
+        let flags = i32::try_from(flags).unwrap_or_default();
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, flags);
+    }
+    let file = options.open(path)?;
+    checked(file.metadata()?)?;
+    Ok(file)
+}
+
+/// Reads the regular file `path` as UTF-8, `None` when it does not exist.
+///
+/// # Errors
+/// [`ConfigError::Io`], [`ConfigError::TooLarge`] beyond [`MAX_FILE_BYTES`], or
+/// [`ConfigError::Invalid`] when it is not UTF-8.
+pub fn read_capped(path: &Path) -> Result<Option<String>, ConfigError> {
+    let file = match open_regular(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ConfigError::io(path, e)),
@@ -213,7 +242,10 @@ fn set_aside(path: &Path, now: SystemTime) -> Result<PathBuf, ConfigError> {
 /// (`rename` would silently replace it on Unix, and an `exists()` check before it races). A hard
 /// link needs no space and no copy, so it works on a full disk and for any file size; only where
 /// the file system has no hard links is the file copied (into a `create_new` target).
-fn move_without_overwrite(from: &Path, to: &Path) -> io::Result<()> {
+///
+/// # Errors
+/// The I/O error; `from` stays then.
+pub fn move_without_overwrite(from: &Path, to: &Path) -> io::Result<()> {
     match fs::hard_link(from, to) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),

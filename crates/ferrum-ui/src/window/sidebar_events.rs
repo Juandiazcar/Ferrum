@@ -136,6 +136,9 @@ impl WindowView {
         match command {
             Command::NewProject => self.open_new_project(),
             Command::QuickSwitch => self.open_quick_switch(),
+            Command::CommandPalette => self.open_palette(),
+            Command::ExportData => self.open_export(),
+            Command::ImportData => self.open_import(),
             Command::RenameSession => self.rename_command(),
             Command::ProjectMenu => self.open_focused_menu(),
             Command::MoveItem(direction) => self.move_item(direction, out),
@@ -180,7 +183,7 @@ impl WindowView {
                 out.push(Action::MoveSession { session, project: project.id, index: index(to) });
                 self.set_focus(Some(FocusStop::Row(SidebarRow::Session(project_at, to))));
             }
-            SidebarRow::Header | SidebarRow::NewProject => {}
+            SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => {}
         }
     }
 

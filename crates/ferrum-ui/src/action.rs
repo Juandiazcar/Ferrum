@@ -8,10 +8,13 @@
 use std::time::Duration;
 
 use ferrum_project::{Axis, Layout};
-use ferrum_proto::{ClipboardTarget, ProjectId, SelectAction, SessionId, Viewport};
+use ferrum_proto::{
+    ClientMessage, ClipboardTarget, ProjectId, SearchOptions, SelectAction, SessionId, Viewport,
+};
 use ferrum_render::Rect;
 
-use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit};
+use crate::edit::settings::SettingsRequest;
+use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit, TransferRequest};
 use crate::geometry::Point;
 use crate::layout::ResizeEdge;
 use crate::panes::Placement;
@@ -29,125 +32,8 @@ pub enum Direction {
     Down,
 }
 
-/// A user-facing action with a shortcut (`docs/09` §7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Command {
-    /// New session in the current project.
-    NewSession,
-    /// New project.
-    NewProject,
-    /// Close the focused session.
-    CloseSession,
-    /// Focus the next session.
-    NextSession,
-    /// Focus the previous session.
-    PreviousSession,
-    /// Focus session 1 to 9 of the project.
-    GoToSession(u8),
-    /// Show the next project.
-    NextProject,
-    /// Show the previous project.
-    PreviousProject,
-    /// Split the focused pane to the right.
-    SplitRight,
-    /// Split the focused pane down.
-    SplitDown,
-    /// Focus the pane in a direction.
-    FocusPane(Direction),
-    /// Zoom the focused pane.
-    ZoomPane,
-    /// Move the focused pane's divider that way (`docs/09` §4 "keyboard resize").
-    ResizePane(Direction),
-    /// Share the space evenly between the panes (`docs/09` §4, the divider's double-click).
-    EqualizePanes,
-    /// Trade places with the next (`Right`) or previous (`Left`) pane (`FR-UI-004` "swap/move
-    /// panes" by keyboard, `FR-UI-014`).
-    SwapPane(Direction),
-    /// Move the focused pane to that side of its neighbour that way (the keyboard form of
-    /// dropping it on the neighbour's edge zone, `docs/09` §4, `FR-UI-014`).
-    MovePane(Direction),
-    /// Rename the focused session.
-    RenameSession,
-    /// Open the command palette.
-    CommandPalette,
-    /// Open the quick switch.
-    QuickSwitch,
-    /// Find in scrollback.
-    Find,
-    /// Copy the selection.
-    Copy,
-    /// Paste the clipboard.
-    Paste,
-    /// Pick a link of the focused pane by keyboard, the last one first; `Enter` opens it
-    /// (`FR-TERM-016`, maintainer decision Q-54).
-    OpenLink,
-    /// Larger font.
-    FontBigger,
-    /// Smaller font.
-    FontSmaller,
-    /// Font size from the settings.
-    FontReset,
-    /// Collapse or expand the sidebar.
-    ToggleSidebar,
-    /// Open the settings.
-    Settings,
-    /// Enter or leave fullscreen.
-    ToggleFullscreen,
-    /// Jump to the previous prompt.
-    PromptPrevious,
-    /// Jump to the next prompt.
-    PromptNext,
-    /// Send every key to the terminal (or stop doing so).
-    PassThrough,
-    /// Scroll the history up one page.
-    ScrollPageUp,
-    /// Scroll the history down one page.
-    ScrollPageDown,
-    /// Open the window menu (`docs/09` §1.1: `Alt+Space` on Windows/Linux).
-    WindowMenu,
-    /// Minimize the window.
-    MinimizeWindow,
-    /// Maximize or restore the window.
-    MaximizeWindow,
-    /// Close the window.
-    CloseWindow,
-    /// Give the keyboard to the chrome (titlebar controls and sidebar rows, `docs/09` §10).
-    FocusChrome,
-    /// Open the menu of the focused project, else of the one shown (`docs/09` §2 header menu).
-    ProjectMenu,
-    /// Move the focused project or session one place up or down (`FR-UI-003` by keyboard,
-    /// `FR-UI-014`).
-    MoveItem(Direction),
-    /// Move the focused session to the end of the previous (`Left`) or next (`Right`) project.
-    MoveToProject(Direction),
-    /// Stop a daemon that refused this UI's protocol version and start a new one (`docs/02` §4).
-    RestartDaemon,
-}
-
-/// One entry of the command table.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CommandInfo {
-    /// The command.
-    pub command: Command,
-    /// Its `keybindings.toml` name.
-    pub name: &'static str,
-    /// Its title in the command palette.
-    pub title: &'static str,
-    /// Default chord on Linux and Windows (`docs/09` §7); empty: none.
-    pub chord: &'static str,
-    /// Default chord on macOS (`docs/09` §7); empty: none.
-    pub chord_mac: &'static str,
-}
-
+pub use command::{Command, CommandInfo};
 pub use table::COMMANDS;
-
-impl Command {
-    /// The command's table entry.
-    pub fn info(self) -> Option<&'static CommandInfo> {
-        COMMANDS.iter().find(|info| info.command == self)
-    }
-}
 
 /// The mouse cursor shape the window should show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -162,8 +48,31 @@ pub enum CursorIcon {
     Resize(ResizeEdge),
 }
 
+/// What a timer of [`Action::Wake`] is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Wake {
+    /// Search again: the text changed.
+    Search,
+    /// List the prompts again for the scrollbars shown: the text changed.
+    Marks,
+    /// Hide the scrollbars: the last scroll was a while ago.
+    Scrollbar,
+    /// End the visual bell.
+    Bell,
+}
+
+/// What becomes of the sessions when the window closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Leaving {
+    /// They go on in the daemon.
+    KeepSessions,
+    /// They end.
+    EndSessions,
+}
+
 /// What a widget asks `ferrum-app` to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Action {
     /// Run a command.
@@ -248,8 +157,13 @@ pub enum Action {
     CreateProject(ProjectDraft),
     /// A quick terminal in the synthetic *Scratch* project (`docs/09` §2 empty states).
     QuickTerminal,
-    /// Open the native folder picker (ADR 0025: a helper process).
+    /// Open the native folder picker, or the file picker for an archive (ADR 0025: a helper
+    /// process).
     PickFolders(PickPurpose),
+    /// Export or import (`FR-DATA-002`, `FR-DATA-003`: a helper process).
+    Transfer(TransferRequest),
+    /// The settings pages ask for something (`docs/09` §8).
+    Settings(SettingsRequest),
     /// Check what these paths name and read their branches; the answers come back through
     /// [`WindowView::paths_inspected`](crate::WindowView::paths_inspected).
     InspectPaths(Vec<std::path::PathBuf>),
@@ -267,6 +181,8 @@ pub enum Action {
     },
     /// A pane of this session went away: stop sending its frames.
     DetachSession(SessionId),
+    /// Send this to the daemon: the size of the cells, or a request for an image's pixels.
+    Images(ClientMessage),
     /// Store the shown project's layout (`FR-PROJ-005`, the daemon persists it).
     SaveLayout(Layout),
     /// Split the pane of `session` along `axis` with a new session of the project on its right
@@ -339,6 +255,32 @@ pub enum Action {
         /// What was clicked.
         link: crate::terminal::Link,
     },
+    /// Close the window: the user said what becomes of the sessions.
+    Leave(Leaving),
+    /// Search the history and the screen of `session` (`FR-TERM-015`, `ClientMessage::Find`).
+    Find {
+        /// The session.
+        session: SessionId,
+        /// The number the answer carries.
+        request: u64,
+        /// The text or regular expression.
+        query: String,
+        /// The toggles.
+        options: SearchOptions,
+    },
+    /// List the prompts of `session` and the ones around `line` (`docs/09` §5,
+    /// `ClientMessage::ListPrompts`).
+    ListPrompts {
+        /// The session.
+        session: SessionId,
+        /// The number the answer carries.
+        request: u64,
+        /// The stable line.
+        line: u64,
+    },
+    /// Wake the window after `Duration`: call [`WindowView::wake`](crate::WindowView::wake) then.
+    /// A newer request of the same kind replaces it.
+    Wake(Wake, Duration),
     /// Files were dropped on `session`'s pane (`FR-UI-010`): quote them for its shell and hand
     /// them to [`WindowView::paste`](crate::WindowView::paste).
     DropOnPane {
@@ -349,4 +291,5 @@ pub enum Action {
     },
 }
 
+mod command;
 mod table;

@@ -4,7 +4,8 @@
 terminal pane, input mapping and theme application (`docs/02` §7).
 
 **Status:** WP-08 core, WP-09 projects and sidebar, WP-10 splits, WP-11 selection, clipboard,
-drops and links. Settings panels and the palette arrive with WP-13.
+drops and links, WP-12 search, scrollbar and prompt navigation, WP-14 the export and import
+dialogs, WP-13 the settings, the shortcut editor and the command palette.
 
 | | |
 |---|---|
@@ -40,8 +41,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   cursor and keypad modes, the keypad's Enter, F1–F20, modifier parameters, Alt as ESC, Ctrl
   codes) and the kitty keyboard protocol flags 1, 2, 4, 8 and 16 (disambiguate with the keypad's
   own codes, event types, alternate keys, all keys as escapes, associated text) per the modes the
-  daemon reports. Not in WP-08: the lock modifiers (Caps Lock, Num Lock) are never reported; the
-  rest of the protocol belongs to WP-15 (`docs/12`). Mouse reports (X10, normal, button, any;
+  daemon reports, with the lock modifiers (Caps Lock, Num Lock) and the media, Hyper, Meta and
+  `AltGr` keys. Mouse reports (X10, normal, button, any;
   legacy and SGR) and focus reports; alternate scroll.
 - **Actions** (`Action`, `Command`, `COMMANDS`, `Keymap`): every user command of `docs/09` §7 with
   its `keybindings.toml` name, palette title and default chords per platform family (Ctrl+Shift
@@ -84,6 +85,25 @@ pattern) and gives `WindowView::paint` the window buffer.
   output means the text under it. A drag past the top or bottom edge auto-scrolls one
   line a step (`Action::AutoScroll`, one wake-up at a time, `terminal.auto_scroll_ms`, none once
   the drag ends). Mouse reporting wins unless Shift is held.
+- **Images** (`terminal::images`, `panes::images`, WP-15, `FR-TERM-012`, `FR-TERM-013`): with a
+  daemon of protocol 1.6 and `terminal.images` on, the window says how large its cells are before it
+  attaches a session, keeps the placements of each pane's session and asks for the pixels it lacks,
+  one piece at a time for all panes, within its half of `performance.image_cache_mib`. An image is
+  painted once it is complete; its cells stay the same when the font changes.
+- **Search** (`terminal::view::find`, `widgets::search_bar`, `window::search`, WP-12,
+  `FR-TERM-015`): *Find* opens a bar at the pane's top right. The daemon searches (protocol 1.5);
+  the view keeps the matches by stable line, tints them, shows the current one, and steps to the
+  older (`Enter`, *Find next*) or newer (`Shift+Enter`, *Find previous*), wrapping. The toggles (case, regular
+  expression) search again; an invalid expression is told from no match. While the session prints,
+  the search is asked again at most every `terminal.search_refresh_ms` and keeps its place, or
+  the nearest match when its own was evicted. A closed or emptied search is cancelled with an
+  empty query.
+- **Scrollbar and prompts** (`terminal::view::scrollbar`, `terminal::view::prompts`,
+  `window::scrollbars`, WP-12, `docs/09` §5): a thin overlay in the pane's right padding, shown on
+  scroll, hover and search and gone after `appearance.chrome.scrollbar_linger_ms` (one wake-up),
+  with the matches and prompt marks; the thumb drags. While it is shown, output or a new screen
+  asks for the marks again, one question at a time and at the pace of the search's refresh. *Previous/next prompt* puts the prompt on
+  the view's first row; the chip brings a scrolled view back when output arrives.
 - **Copy and paste** (`paste`, `quote`, `window::clipboard`, WP-11, `FR-UI-009` to
   `FR-UI-011`): *Copy* and *Paste*, smart copy (`terminal.smart_copy`: Ctrl+C copies a
   selection), Ctrl+V on Windows off the alternate screen (`docs/14` Q-51), copy-on-select, the primary
@@ -101,8 +121,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   replaces an overlay or a rename: it stays denied). The status bar shows a notice until the next
   key or click, else the picked or hovered link's target; Ctrl/Cmd+click opens a link
   (`Action::OpenLink`). `tests/alloc_selection.rs`: a selection drag with its painting and the
-  pointer moving over text, output while the pointer rests on a link, and a picked link allocate
-  nothing per frame.
+  pointer moving over text, output while the pointer rests on a link, a picked link and an
+  open search allocate nothing per frame.
 - **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
   drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
   new-project button, the rail), the status bar (project, branch, cwd, session count, extension
@@ -133,6 +153,23 @@ pattern) and gives `WindowView::paint` the window buffer.
   a path field, color, icon, recipe presets and sessions) and the add-directory dialog, and the
   quick switch (`fuzzy` subsequence matching over projects and sessions). The empty state's card
   shows while there is no project. The overlays emit `Action`s carrying the `edit` values.
+- **Export and import** (WP-14, `overlay::export`, `overlay::import`, on `overlay::page`: rows of
+  text, fields and buttons walked with Tab, that scroll when they do not fit, by wheel, focus or Page Up and Page Down; `docs/09` §8):
+  *Export to a file* asks for the file and the contents, without terminal history unless chosen,
+  and says which; *Import from a file* opens the archive, shows what it holds and what of it can run
+  something or loosen a protection (`import/contents.rs`), asks where the folders that are not
+  here are, and merges, or replaces after a confirmation that names what is
+  lost. They emit `Action::Transfer`; `WindowView::transfer_finished` takes the outcome, a
+  status-bar notice when the dialog was closed; both say what applies when. `Chords` tells an
+  import which chords are taken here.
+- **Settings** (WP-13, `overlay::settings`, `strings::settings`, `docs/09` §8): one table (`GROUPS`)
+  gives each setting its key, label, help and kind; the pages, the search, the resets and the shortcut
+  editor come from it, and a test fails when the model has a setting the table lacks. A change is
+  checked by the model, applied and handed to the owner as a `SettingsRequest`; a list goes with the value
+  it was seen with, and `WindowView::refresh_settings` shows what is really in force. The command palette
+  is the quick switch over `COMMANDS`. Both are built on opening and dropped on closing.
+- **Closing and bell** (WP-13): `overlay::close` asks what becomes of running sessions;
+  `window::bell` flashes a pane for `BELL_PULSE`.
 - **Panes** (WP-10, `layout::panes`, `panes`, `window/pane_*.rs`, `docs/09` §4): the shown
   project's split tree (`Model::layout`; without one the focused session alone) as one
   `TerminalView` per pane, laid out by a pure geometry (`layout::panes`: ratio per mille of the

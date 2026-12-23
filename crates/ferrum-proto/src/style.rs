@@ -86,10 +86,11 @@ const UNDERLINE_MASK: u16 = 0b111 << UNDERLINE_SHIFT;
 /// Highest defined underline style value ([`Underline::Dashed`]).
 const MAX_UNDERLINE: u16 = 5;
 /// Every defined attribute bit, underline field included.
-const DEFINED_ATTRS: u16 = 0x07FF;
+const DEFINED_ATTRS: u16 = 0x0FFF;
 
 /// Text attribute bits, with the same layout as `ferrum-vt`: bold 0, dim 1, italic 2, underline
-/// style 3-5, blink 6, inverse 7, hidden 8, strike 9, overline 10. Bits 11-15 are not defined.
+/// style 3-5, blink 6, inverse 7, hidden 8, strike 9, overline 10, image 11. Bits 12-15 are not
+/// defined.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Attrs(u16);
 
@@ -110,6 +111,8 @@ impl Attrs {
     pub const STRIKE: Self = Self(1 << 9);
     /// Overline (SGR 53).
     pub const OVERLINE: Self = Self(1 << 10);
+    /// An image that hangs on cells shows on this one (protocol 1.6).
+    pub const IMAGE: Self = Self(1 << 11);
 
     /// No attribute set.
     pub const NONE: Self = Self(0);
@@ -145,6 +148,12 @@ impl Attrs {
     #[must_use]
     pub const fn with_underline(self, underline: Underline) -> Self {
         Self(self.0 & !UNDERLINE_MASK | (underline as u16) << UNDERLINE_SHIFT)
+    }
+
+    /// These attributes less `other`.
+    #[must_use]
+    pub const fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
     }
 
     /// The underline style.
@@ -222,6 +231,8 @@ mod tests {
         assert!(attrs.contains(Attrs::BOLD));
         assert_eq!(Attrs::from_bits(attrs.bits()), Some(attrs));
         assert_eq!(Attrs::from_bits(6 << UNDERLINE_SHIFT), None);
-        assert_eq!(Attrs::from_bits(1 << 11), None);
+        assert_eq!(Attrs::from_bits(1 << 11), Some(Attrs::IMAGE));
+        assert_eq!(Attrs::from_bits(1 << 12), None);
+        assert_eq!(attrs.with(Attrs::IMAGE).without(Attrs::IMAGE), attrs);
     }
 }

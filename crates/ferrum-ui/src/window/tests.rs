@@ -263,6 +263,10 @@ fn ime_preedit_and_commit_reach_the_terminal() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "tiny-skia 0.12 picks its tail stages by comparing function pointers (RasterPipelineBuilder::compile), which Miri gives distinct addresses, so its 16-pixel stages panic past the tile (pipeline/mod.rs:205): a Miri limitation, not UB here; native runs on the three OS cover it"
+)]
 fn painting_repaints_only_what_changed() {
     let (mut view, mut glyphs) = window(Platform::Other);
     attach(&mut view, &glyphs, Modes::default());
@@ -290,6 +294,10 @@ fn painting_repaints_only_what_changed() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "tiny-skia 0.12 picks its tail stages by comparing function pointers (RasterPipelineBuilder::compile), which Miri gives distinct addresses, so its 16-pixel stages panic past the tile (pipeline/mod.rs:205): a Miri limitation, not UB here; native runs on the three OS cover it"
+)]
 fn the_rail_and_a_disconnected_daemon_paint() {
     let (mut view, mut glyphs) = window(Platform::Mac);
     let mut out = Vec::new();

@@ -12,6 +12,9 @@ pub struct PtySize {
     pub cols: NonZeroU16,
     /// Number of rows.
     pub rows: NonZeroU16,
+    /// Width and height of a cell in pixels; 0 when they are not known. Programs that show images
+    /// read them from the terminal's size on Unix; `ConPTY` has no place for them.
+    pub cell: (u16, u16),
 }
 
 /// One change applied over the environment the child inherits from the spawning process.
@@ -142,7 +145,7 @@ mod tests {
             args: vec!["-c".into()],
             cwd: std::env::temp_dir(),
             env: vec![("A".into(), EnvOp::Set("1".into())), ("B".into(), EnvOp::Remove)],
-            size: PtySize { cols: one, rows: one },
+            size: PtySize { cols: one, rows: one, cell: (0, 0) },
         }
     }
 

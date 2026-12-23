@@ -197,7 +197,7 @@ impl Daemon {
 fn pty_size(size: Size) -> Option<PtySize> {
     let cols = u16::try_from(size.cols()).ok().and_then(std::num::NonZeroU16::new)?;
     let rows = u16::try_from(size.rows()).ok().and_then(std::num::NonZeroU16::new)?;
-    Some(PtySize { cols, rows })
+    Some(PtySize { cols, rows, cell: (0, 0) })
 }
 
 /// Resizes the session's PTY; what it writes on its own afterwards (the repaint that follows is

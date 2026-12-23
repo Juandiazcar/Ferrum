@@ -13,7 +13,7 @@ mod kitty;
 mod legacy;
 mod mouse;
 
-pub use key::{Key, KeyEvent, KeyLocation, KeyState, MAX_F, Modifiers, NamedKey};
+pub use key::{Key, KeyEvent, KeyLocation, KeyState, MAX_F, MediaKey, Modifiers, NamedKey};
 pub use kitty::{DISAMBIGUATE, REPORT_ALL, REPORT_ALTERNATES, REPORT_EVENTS, REPORT_TEXT};
 pub use mouse::{Focus, MouseAction, MouseButton, MouseEvent, encode_focus, encode_mouse};
 

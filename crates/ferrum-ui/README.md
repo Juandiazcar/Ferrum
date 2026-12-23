@@ -40,8 +40,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   cursor and keypad modes, the keypad's Enter, F1–F20, modifier parameters, Alt as ESC, Ctrl
   codes) and the kitty keyboard protocol flags 1, 2, 4, 8 and 16 (disambiguate with the keypad's
   own codes, event types, alternate keys, all keys as escapes, associated text) per the modes the
-  daemon reports. Not in WP-08: the lock modifiers (Caps Lock, Num Lock) are never reported; the
-  rest of the protocol belongs to WP-15 (`docs/12`). Mouse reports (X10, normal, button, any;
+  daemon reports, with the lock modifiers (Caps Lock, Num Lock) and the media, Hyper, Meta and
+  `AltGr` keys. Mouse reports (X10, normal, button, any;
   legacy and SGR) and focus reports; alternate scroll.
 - **Actions** (`Action`, `Command`, `COMMANDS`, `Keymap`): every user command of `docs/09` §7 with
   its `keybindings.toml` name, palette title and default chords per platform family (Ctrl+Shift

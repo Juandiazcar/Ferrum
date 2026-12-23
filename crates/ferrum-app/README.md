@@ -6,7 +6,8 @@ of all crates (`docs/02` §1).
 **Status:** WP-08 walking skeleton (one window with the custom titlebar, the sidebar, one
 terminal pane and the status bar with Ferrum's live memory) and WP-09 projects: the sidebar's
 actions, dialogs and quick switch sent to the daemon, the empty state, dropped folders and the
-folder-picker helper. WP-14: exports and imports in a helper process.
+folder-picker helper. WP-14: exports and imports in a helper process. WP-13: settings applied and
+stored while running.
 
 | | |
 |---|---|
@@ -17,7 +18,7 @@ folder-picker helper. WP-14: exports and imports in a helper process.
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
 Binary: `ferrum` (`src/main.rs`, no library target). Options `--native-titlebar` and, for the
-helpers the UI starts, `--pick-folder`, `--pick-archive` and `--transfer`, each with a `<token>`; the `FERRUM_*_DIR`
+helpers the UI starts, `--pick-folder`, `--pick-archive`, `--pick-theme`, `--pick-shortcuts`, `--transfer` and `--list-installed`, each with a `<token>`; the `FERRUM_*_DIR`
 variables move the per-user directories (`docs/11` §1).
 
 ## Model
@@ -83,6 +84,13 @@ variables move the per-user directories (`docs/11` §1).
   shake's `Action::Animate`, dispatched by `App::dispatch` (what `run_actions` calls), arms one
   wake-up a step (`pending.animation_at`); `step_animation` (what `new_events` calls) consumes it
   and steps the window; a disconnect keeps the armed step, so the shake ends.
+- **Settings** (`app/settings.rs`, `ipc/settings.rs`, WP-13): a change is in force at once, the IPC
+  thread writes the file, and then the daemon is told to read it again (`ReloadSettings`, protocol
+  1.7; an older daemon keeps its settings until it starts again). The answer has what the
+  file holds, which is what stays in force. The same thread lists themes and imports themes and
+  shortcuts; the fonts and shells are found by a helper process (`installed.rs`). `app/recent.rs`
+  keeps the projects shown last. `app/bell.rs` rings at most once in 240 ms;
+  `app/closing.rs` keeps or ends the sessions when the window closes.
 - **Folder picker** (`pick.rs`, `ipc/chores.rs`, ADR 0025 decision 3, `docs/14` Q-06): `ferrum
   --pick-folder <token>` opens the native dialog (`rfd`), prints the chosen folders (each path as
   the OS holds it, then a zero unit) and exits; the IPC thread starts it, one at a time, and

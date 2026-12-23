@@ -73,7 +73,7 @@ and complementary blocks tile at odd sizes. A wide cell's synthesized glyph cove
 
 The glyph cache is a bounded LRU of grayscale coverage masks, per-channel LCD coverage (the LCD
 text setting, `Glyphs::set_antialias`; only over an opaque `Backdrop`, grayscale otherwise) and premultiplied color images (`docs/02` §6), capped in
-bytes by the caller (the glyph cache setting, default 3 MB); the cap counts pixels and the
+bytes by the caller (the glyph cache setting, default 3 MB; `Glyphs::set_cache_bytes` changes it); the cap counts pixels and the
 cache's containers, and a glyph larger than the whole cache is drawn without being kept.
 Blending uses SSE2 or AVX2 (detected at run time) on `x86_64` and NEON on `aarch64`; tests
 check every kernel against the scalar one bit for bit.

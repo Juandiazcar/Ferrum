@@ -3,7 +3,8 @@
 **Responsibility:** settings model, TOML persistence, schema versions, migrations and export/import archive.
 
 **Status:** implemented (WP-04): settings model, versioned TOML store, migration framework,
-export/import archive, merge and all-or-nothing replacement of imported files (WP-14).
+export/import archive, merge and all-or-nothing replacement of imported files (WP-14), theme
+importers and changes of one setting or shortcut (WP-13).
 
 | | |
 |---|---|
@@ -28,7 +29,7 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   (status bar and row heights, indents, dots, the focus border within 1–2 px, glyph sizes, the
   ruler tick, the sidebar's resize grip, the keyboard focus ring, hover and selection tints, the scrollbar's width and
   how long it stays, the search bar's width and the match tint); `appearance` also has `cursor_blink_ms` and
-  `dim_text`, and `terminal` has `use_program_title` (`docs/09` §2) and
+  `dim_text`, `minimum_contrast` (1–21, `docs/14` Q-43) and `chrome.project_tint` (1–30 %), and `terminal` has `use_program_title` (`docs/09` §2) and
   `search_refresh_ms` (how often an open search follows new output).
 - **`Keybindings`** (`keybindings.toml`, `KEYBINDINGS_SCHEMA`) holds the user's changes to the
   default shortcuts of `docs/09` §7: `[[bindings]] action = "…" keys = "Ctrl+Shift+T"` (no `keys`
@@ -40,6 +41,14 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
 - **`Theme`** (`themes/<name>.toml`, `THEME_SCHEMA`) is the `docs/09` §9 format: `[meta]`
   (dark variant only in v1.0), `[colors]` with the 16-color `ansi` palette, `[ui]` (with the
   optional secondary and tertiary text, `muted` and `tertiary`), optional `[fonts]`.
+- **`theme::import`** (WP-13, `FR-UI-008`): Alacritty TOML and YAML, iTerm2, Windows Terminal, Kitty
+  and base16 files as `Theme`s; the chrome colors a format lacks are derived from its background and
+  text. The readers of JSON, YAML (the subset themes use) and property lists are bounded in size,
+  depth and values, and need no dependency. `theme::files` stores a theme under a free name and
+  lists at most `MAX_USER_THEMES`.
+- **`edit`** (WP-13): changes one setting or shortcut in the parsed file, checked by the model, and
+  keeps unknown keys. A list or a profile is changed only as it was seen (`ConfigError::Changed`).
+- **`store::open_regular`** (WP-13) opens only regular files: a pipe is refused, not waited for. `contrast` moves a color until it has a WCAG ratio against another one.
 - **`Schema`** versions one file kind. Every file has a top-level integer `schema_version`
   (missing = 0). A `Migration` is a pure function over the parsed `toml::Table` that upgrades
   version `n` to `n + 1`; `Schema::migrate` applies the steps in order before the typed value is
@@ -108,4 +117,5 @@ depth 8) stay constants, with their reason in the code.
   is C code).
 - `fuzz/` (own workspace, nightly): target `load` parses arbitrary bytes as `settings.toml` and
   checks that anything that loads saves and reloads to the same value. Run with
-  `cargo +nightly fuzz run load` from this directory; the nightly workflow runs it 10 minutes.
+  `cargo +nightly fuzz run load` from this directory; the nightly workflow runs it 10 minutes. Target
+  `theme` (WP-13) does the same with arbitrary bytes as a theme file of each format.

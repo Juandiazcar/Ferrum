@@ -2,6 +2,117 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-13 Settings UI, themes, keybindings (stacked PRs: config → themes → ui → daemon → platform → app → bell → tint → close → recipes → recent → ligatures → docs)
+
+**WP-13 does not merge before multiple windows (`FR-UI-018`)**, a change stacked on this one:
+*Open project in* is stored and has no effect until then.
+
+Every setting of `ferrum-config` is described once, in the table `GROUPS` of `ferrum-ui`
+`strings::settings` (key, label, help, kind); the pages, the search over all sections, *Reset section*,
+*Reset all* and the shortcut editor are drawn from it. A change is checked by the model, in force at
+once, written by the IPC thread and then told to the daemon (`ReloadSettings`, protocol 1.7, which
+keeps the bytes of 1.0–1.6). The file is the truth: what cannot be stored is taken back, and a list
+that changed on disk meanwhile is refused and shown again, never edited by its old place. Imported settings go the same way, so an import no longer waits for the next start. Also
+added: the importers of themes, nine built-in themes, minimum contrast (Q-43), the command palette,
+detected shells, the bell, the project tint, the question when the window closes, the startup recipes
+of every project (`GetRecipe`/`SetRecipe`, protocol 1.7 too), the projects shown last, and ligatures
+(`FR-TERM-019`: off by default, a switch for the font in use that each font keeps for itself in
+`appearance.ligature_fonts`, with the shaper of `swash`).
+
+Fixed on the way: a folder picker's late answer filled the next new-project dialog (WP-09); without a
+default profile the daemon did not run the login shell; a changed cursor did not show in a session that
+printed nothing; the focus ring did not show on a button filled with the accent.
+
+Exit clauses of `docs/12` WP-13:
+
+| Clause | Covered by |
+|---|---|
+| Every setting reachable | `ferrum-ui` `every_setting_of_the_model_is_in_the_table_once`, `every_kind_is_the_one_of_the_model`, `the_keyboard_reaches_every_setting` |
+| Every setting persisted | `ferrum-ui` `a_change_is_checked_applied_and_asked_for`; `ferrum-app` `a_change_is_in_force_stored_and_told_to_the_daemon`; `ferrum-config` `a_patch_keeps_unknown_keys_and_what_others_wrote` |
+| Theme importers tested with fixtures | `fixtures/themes/` (written for this repository); `ferrum-config` `every_format_gives_the_colors_of_the_fixture`, `unusable_files_say_why`, `hostile_nesting_and_counts_are_refused`, `no_file_panics`; fuzz target `theme` |
+| Live apply | `ferrum-app` `app/projects/tests/settings.rs`; `ferrum-daemon` tests of `ReloadSettings` |
+| Keybinding editor, conflict detection | `ferrum-ui` `a_shortcut_is_captured_and_a_conflict_asks`, `keys_that_already_run_a_command_ask_whatever_the_layout`, `every_letter_that_is_captured_is_found_again`, `a_control_character_is_taken_from_the_programs_only_when_asked`; `ferrum-app` `shortcuts_are_changed_reset_and_imported` |
+| Command palette | `ferrum-ui` `the_palette_lists_every_command_and_runs_one` |
+
+Sections of `docs/09` §8:
+
+| Section | Where it is, and what is not in effect |
+|---|---|
+| Appearance | `strings/settings/appearance.rs`; ligatures: `ligatures_are_a_switch_for_the_font_in_use`, `ferrum-app` `ligatures_are_drawn_once_they_are_on_for_the_font`, golden `text_ligatures`; opacity is v1.x |
+| Terminal | `strings/settings/terminal.rs`; the estimate of the scrollback's memory: `the_scrollback_says_its_memory` |
+| Shells & profiles | `overlay/settings/profiles.rs`: `a_profile_is_added_named_and_removed`; detection: `ferrum-platform` `shells/installed.rs` |
+| Projects | the list of recent projects: `a_recent_project_is_one_click_away`; startup recipes: `overlay/settings/recipes.rs`, `a_recipe_is_written_session_by_session` |
+| Keybindings | `overlay/settings/keys.rs` |
+| Window | *Open project in* has no effect before `FR-UI-018` |
+| Performance & memory | the image cache's cap is also on the Terminal page, beside images; diagnostics: `the_diagnostics_hold_no_names_or_paths` |
+| Import / Export | the dialogs of WP-14, and *Import theme* |
+| Updates | *Check automatically* and the channel are kept; nothing checks before WP-18. *Check now* opens the page of releases |
+| About | version, license, third-party notices |
+
+Measured on the maintainer's Mac (Apple M2), macOS, 2026-12-23, **on `wp13-r2`: before this branch moved
+to `wp15-r2` and got its last fixes**. **Not measured since**: memory, sizes, start, flood latency
+series, repaint. They are for the optimization phase, and no row below is a pass for the code as it is now.
+
+| Measurement | Result |
+|---|---|
+| Reference scenario (`AC-MEM-01`), release, `phys_footprint`, 3 runs (load 6.5 to 7.9) | UI 28.43 / 28.80 / 28.90 MB, daemon 12.39 / 12.60 / 12.94 MB, combined 40.81 / 41.40 / 41.85 MB; gate 50 MB |
+| Release binaries, macOS arm64 (`NFR-SIZE-01`: 6 and 3 MB) | `ferrum` 5 946 672 bytes (WP-15: 5 449 488), `ferrumd` 3 241 120 bytes (WP-15: 3 208 064) |
+| Start to the first frame (`NFR-PERF-05`: 120 ms with the daemon running, 250 ms without), 2 series of 10, timed from outside until the frame was in a file | daemon running: median 100 / 90 ms, largest 108 ms; without it: 123 / 102 ms, largest 140 ms. WP-15, alternating: 89 / 94 (100) and 123 / 102 ms (176) |
+| Flood latency (`NFR-PERF-04`, limit 10 ms), 5 runs (load 4.0 to 5.7) | p99 0.27 / 0.28 / 0.29 / 0.29 / 0.28 ms |
+| Full repaint 200x60 without ligatures (`NFR-PERF-03`), medians of 3 runs alternating with the commit before them (load 2 to 4) | dense 0.773 ms (before: 0.777), typical 0.398 (0.406), dense at scale 2 2.06 (2.07) |
+| The same, dense, with ligatures on | 1.67 to 1.76 ms |
+| `cargo +nightly fuzz run theme`, 91 s | 878 852 runs, no finding |
+| `wp13-r3`, not `wp13-r2`: `fmt`, `clippy`, `nextest`, doctests, `deny`, `check-deps`, typos, machete, docs, features and Rust 1.97 | pass but for one of 1 589 tests (17 skipped): the flood test read over its limit in the suite, with other builds running (load 9 to 15). Alone it passed twice (load 7.6 and 7.9) |
+
+PROVISIONAL (the spec does not say; the constants are in `docs/14` §2 Q-30):
+- Closing the window with sessions running asks, *Keep running* focused; a second request to close
+  leaves at once and keeps them. *Quit* in the macOS menu keeps them without asking.
+- `appearance.minimum_contrast` is 1 (off) by default; the project tint is 8 % when it is on.
+- The bell rings at most once in 240 ms. Wayland has no sound.
+- *Reset* asks for a second press instead of a dialog.
+- Shells, profiles, scrollback and limits are for new sessions.
+- The settings stay in reach without a shortcut or Ferrum's titlebar: *Settings* is always the last
+  row of the sidebar, also when it is narrow.
+- The projects shown last are kept in `window.toml` and listed in Settings, Projects, where `docs/09`
+  §8 names them.
+- A theme's `[fonts]` are used while the setting still has its default value.
+- Ligatures are drawn within runs of ASCII of one style, off the cursor's cell, and never with letter
+  spacing. *End sessions* without a connection waits for it; closing again leaves them running.
+- Light themes are refused, as v1.0 has none. From a Windows Terminal `settings.json` the dark
+  schemes are taken.
+- A color change attaches the panes again, so one scrolled back returns to the live screen.
+- A daemon older than protocol 1.7 keeps its settings until it starts again.
+
+Open items / not verified:
+- "Every setting reachable" is met by the table; three have no effect yet, and their help says so:
+  *Open project in* (`FR-UI-018`, above) and *Check automatically* with its channel, whose updater is
+  **WP-18**'s.
+- **WP-16**: *Quit* in the macOS menu keeps the sessions also when the setting says *Never*. The menu
+  is of that WP, which must honor the setting.
+- Fonts that draw a ligature as one glyph for several characters are handled but not tested: no font
+  in the repository does so. The embedded one substitutes glyph by glyph.
+- **`ferrumd` stays over the 3 MB of `NFR-SIZE-01`** (it was before WP-13), and `ferrum` was
+  about 53 KB under its 6 MB, both on `wp13-r2`.
+- The pages were looked at in renders without a window, every section, the open lists, the capture and
+  the conflict at scale 1, and some at scale 2.
+  In the real window on macOS: the Appearance page, a search, and a switch turned off, which was in
+  `settings.toml` afterwards.
+- The lists of themes, fonts and shells are read when the settings open. In one run (debug
+  build) they were there within 0.7 s, and the page moves down when they come.
+- The system's file dialogs, the opened folder and pages, the sound of the bell, the urgency hint,
+  the titlebar switch, WSL and Git Bash were not tried: MV-13-1 to MV-13-10. Nothing ran on Linux or Windows.
+- Clippy for Linux (x86_64) and Windows (MSVC) ran on `ferrum-platform` and `ferrum-pty` with their tests and on
+  the libraries of `ferrum-proto`, `ferrum-render` and `ferrum-vt`. The others need a C compiler
+  for the target (`zstd`), so CI checks them first.
+- The question at closing replaces a dialog that is open, and what was typed in it.
+- Over 400 lines (`docs/04`), all of them since before WP-13, which added at most 9 to one:
+  `ferrum-daemon` `server.rs` 424, `ferrum-proto` `daemon.rs` 418, `ferrum-ui` `strings.rs` 403, others it
+  does not touch, and tests (`message_roundtrip.rs` got 28 more).
+- *Ligatures* names the font of the settings or of the theme. When that font is not installed, the text
+  is drawn in the embedded one and the switch shows no effect.
+
+Next: WP-16 per `docs/12`.
+
 ## WP-15 Advanced protocols (stacked PRs: vt sync → daemon sync → ui keyboard → vt decoders → vt sixel → vt reflow → vt reports → vt strings → vt kitty → vt deletion → vt iTerm2 → proto → pty → daemon moves → daemon → daemon tests → render → ui → render fix → tests → build → docs)
 
 Found in place: the kitty keyboard stack and flags, undercurl and colored underlines (parse, protocol,
@@ -210,9 +321,7 @@ PROVISIONAL (the spec does not say; `docs/14` §2 Q-30 has the constants):
 - The chords `Ctrl+Shift+X` / `Cmd+Shift+E` and `Ctrl+Shift+I` / `Cmd+Shift+I`.
 - A merge keeps what is here on a conflict and asks for no confirmation; a replace takes only what
   the archive holds and asks, *Cancel* focused.
-- Settings imported with projects apply to new sessions at once; the window applies them at its next
-  start, as it has no live apply yet (WP-13). Settings imported alone reach the daemon when it starts
-  again. The dialog and `docs/user` say so.
+- Imported settings apply to new sessions and to the window at once (since WP-13).
 - Imported sessions start as new shells under their old text; programs are not restarted. A
   full-screen program's screen is not exported, its history is.
 - A folder that does not exist yet is allowed, with a hint.

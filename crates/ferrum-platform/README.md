@@ -49,6 +49,9 @@
   size): the login shell, `/etc/shells`, `bash`, `zsh`, `fish` and `pwsh` on the `PATH`; on Windows
   PowerShell 7, Windows PowerShell, `cmd`, Git Bash and the WSL distributions (`wsl -l -q`, given
   2 s).
+- `bell::ring` (WP-13, `FR-TERM-018`): the system's alert sound (`NSBeep`, `MessageBeep`, `XBell`); it
+  says when there is none, as on Wayland. `open_path` opens a file or folder with the system's
+  program for it.
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.

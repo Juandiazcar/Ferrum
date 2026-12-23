@@ -1,5 +1,5 @@
 //! The IPC thread's chores of the settings (WP-13, `docs/05` §5: files are read and written off
-//! the main thread): storing changes and finding the theme in use. The main thread applied a change before it asks to store it; every chore that
+//! the main thread): storing changes and listing the themes. The main thread applied a change before it asks to store it; every chore that
 //! writes answers with what the files hold then, which is what goes on being in force.
 
 use std::path::Path;
@@ -8,7 +8,8 @@ use ferrum_config::{
     ActionName, Change, ConfigError, KEYBINDINGS_FILE, KEYBINDINGS_SCHEMA, Keybindings, Rebind,
     SETTINGS_FILE, SETTINGS_SCHEMA, Settings, THEMES_DIR, Theme, store,
 };
-use ferrum_ui::edit::settings::SettingsNews;
+use ferrum_ui::edit::settings::{SettingsNews, ThemeChoice};
+use ferrum_ui::{builtin_theme, builtin_themes};
 
 /// A chore of the settings.
 #[derive(Debug, Clone, PartialEq)]
@@ -19,6 +20,8 @@ pub(crate) enum SettingsChore {
     Rebind(Keybindings, Vec<(ActionName, Rebind)>),
     /// Store the default of every one of these shortcuts.
     ResetKeys(Keybindings),
+    /// List the themes.
+    Themes,
     /// Read the settings and shortcuts again (an import replaced the files).
     Reload,
     /// Find the user's theme of this name.
@@ -71,6 +74,7 @@ pub(crate) fn run(config: &Path, chore: SettingsChore) -> Vec<SettingsAnswer> {
             let none = Keybindings::default();
             keys_answers(config, ferrum_config::replace_keybindings(&keys, &was, &none))
         }
+        SettingsChore::Themes => vec![themes(config).into()],
         SettingsChore::Reload => vec![SettingsAnswer::Files(Box::new(on_disk(config)))],
         SettingsChore::FindTheme(name) => {
             let mut themes = ferrum_config::user_themes(&config.join(THEMES_DIR)).into_iter();
@@ -103,6 +107,14 @@ fn on_disk(config: &Path) -> Files {
     let settings = store::load(&config.join(SETTINGS_FILE), &SETTINGS_SCHEMA).ok();
     let keys = store::load(&config.join(KEYBINDINGS_FILE), &KEYBINDINGS_SCHEMA).ok();
     Files { settings: settings.map(|file| file.value), keys: keys.map(|file| file.value) }
+}
+
+fn themes(config: &Path) -> SettingsNews {
+    let builtin = builtin_themes();
+    let mut user = ferrum_config::user_themes(&config.join(THEMES_DIR));
+    user.retain(|theme| !builtin.contains(&theme.meta.name.as_str()));
+    let themes = builtin.into_iter().filter_map(builtin_theme).chain(user);
+    SettingsNews::Themes(themes.map(|theme| ThemeChoice::of(&theme)).collect())
 }
 
 #[cfg(test)]

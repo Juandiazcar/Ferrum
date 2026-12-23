@@ -8,19 +8,27 @@ use ferrum_config::{ActionName, Change, Keybindings, Rebind, Settings, Theme as 
 use ferrum_platform::Dirs;
 use ferrum_proto::{ClientMessage, SETTINGS_MINOR};
 use ferrum_render::Antialias;
-use ferrum_ui::edit::settings::{SettingsNews, SettingsRequest};
+use ferrum_ui::edit::settings::{Act, SettingsNews, SettingsRequest};
 use ferrum_ui::{Notice, SettingsChange, Theme};
 use winit::event_loop::ActiveEventLoop;
 
-use super::{App, MIB, panes};
-use crate::ipc::{DeskChore, Files, MeterSetting, SettingsAnswer, SettingsChore};
+use super::{App, MIB, panes, startup};
+use crate::ipc::{DeskChore, Files, MeterSetting, SettingsAnswer, SettingsChore, Shown};
 use crate::state::Naming;
+
+/// The page of the released versions.
+const RELEASES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
+/// The notices of what Ferrum includes: beside the program, else in the repository.
+const NOTICES_FILE: &str = "THIRD_PARTY.md";
+const NOTICES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/THIRD_PARTY.md");
 
 /// Where the settings' files are.
 #[derive(Debug, Clone)]
 pub(super) struct Places {
     /// Settings, shortcuts and themes.
     config: PathBuf,
+    /// The log.
+    log: PathBuf,
     /// Where pasted images go unless a setting says otherwise.
     clips: PathBuf,
 }
@@ -29,6 +37,7 @@ impl Places {
     pub(super) fn of(dirs: &Dirs) -> Self {
         Self {
             config: dirs.config.clone(),
+            log: dirs.state.join(crate::logging::LOG_FILE),
             clips: dirs.runtime.join(ferrum_platform::clips::CLIPS_DIR),
         }
     }
@@ -74,9 +83,19 @@ pub(super) fn meter(settings: &Settings) -> MeterSetting {
 }
 
 impl App {
+    /// Opens the settings.
+    pub(super) fn open_settings(&mut self) {
+        if let Some(window) = &mut self.window {
+            window.view.open_settings(&self.settings, &self.keybindings, &mut self.actions);
+        }
+    }
+
     /// Does what the settings pages ask.
     pub(super) fn settings_request(&mut self, request: SettingsRequest) {
         match request {
+            SettingsRequest::Catalog => {
+                let _asked = self.settings_chore(SettingsChore::Themes);
+            }
             SettingsRequest::Change(changes) => self.change_settings(changes),
             SettingsRequest::Rebind(changes) => self.rebind(changes),
             SettingsRequest::ResetKeys => {
@@ -84,6 +103,7 @@ impl App {
                     self.put_in_force(self.settings.clone(), Keybindings::default());
                 }
             }
+            SettingsRequest::Open(act) => self.open_act(act),
             _ => tracing::debug!("a settings request this version does not know"),
         }
     }
@@ -283,5 +303,51 @@ impl App {
             new.window.focus_window();
         }
         self.refresh_model();
+    }
+
+    fn open_act(&mut self, act: Act) {
+        let chore = match act {
+            Act::OpenLog => DeskChore::Show(Shown::File(self.places.log.clone())),
+            Act::OpenConfigFolder => DeskChore::Show(Shown::Folder(self.places.config.clone())),
+            Act::CheckUpdates => DeskChore::Open(RELEASES_URL.to_owned()),
+            Act::OpenNotices => match startup::beside_program(NOTICES_FILE) {
+                Some(file) => DeskChore::Show(Shown::File(file)),
+                None => DeskChore::Open(NOTICES_URL.to_owned()),
+            },
+            Act::CopyDiagnostics => {
+                let board = ferrum_platform::clipboard::Board::Clipboard;
+                DeskChore::Write { board, text: self.diagnostics() }
+            }
+            _ => return,
+        };
+        let news = if !self.ipc.desk(chore) {
+            SettingsNews::NotOpened
+        } else if act == Act::CopyDiagnostics {
+            SettingsNews::DiagnosticsCopied
+        } else {
+            return;
+        };
+        self.settings_news(news);
+    }
+
+    /// What a problem report needs: versions and counts, no path, name or content (`docs/10`
+    /// §4).
+    fn diagnostics(&self) -> String {
+        let minor = self.protocol_minor.map_or("none".to_owned(), |minor| format!("1.{minor}"));
+        let scale = self.window.as_ref().map_or(1.0, |window| window.window.scale_factor());
+        let memory = self
+            .extras
+            .memory
+            .map_or("not measured".to_owned(), |bytes| format!("{} KiB", bytes / 1_024));
+        format!(
+            "Ferrum {}\nSystem: {} {}\nDaemon protocol: {minor}\nProjects: {}\nSessions: {}\n\
+             Memory: {memory}\nGlyph cache: {} KiB\nDisplay scale: {scale}\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            self.state.project_ids().count(),
+            self.state.session_count(),
+            self.glyphs.cache_bytes() / 1_024,
+        )
     }
 }

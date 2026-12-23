@@ -14,6 +14,7 @@ use ferrum_platform::clips;
 use ferrum_platform::launch::Launcher;
 
 use crate::app::UserEvent;
+use ferrum_ui::edit::settings::SettingsNews;
 
 /// Chores waiting for the IPC thread. Reason: each is one user gesture (a paste, a copy, a
 /// click on a link); more than this many queued means the thread is stuck in one of them (a disk
@@ -41,10 +42,21 @@ pub(crate) enum DeskChore {
     },
     /// Open a URL with the platform's opener.
     Open(String),
+    /// Open a file or folder; a folder that is not there yet is made.
+    Show(Shown),
     /// Store or read settings, in the config directory.
     Settings(PathBuf, super::settings::SettingsChore),
     /// Run a program (the editor command template, filled).
     Run(Vec<OsString>),
+}
+
+/// What [`DeskChore::Show`] opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Shown {
+    /// A file.
+    File(PathBuf),
+    /// A folder of Ferrum's.
+    Folder(PathBuf),
 }
 
 /// What a clipboard read gave.
@@ -120,6 +132,10 @@ impl Desk {
                 }
                 None
             }
+            DeskChore::Show(shown) => (!self.show(&shown)).then(|| {
+                tracing::warn!("a file or folder of Ferrum could not be opened");
+                UserEvent::Settings(SettingsNews::NotOpened.into())
+            }),
             DeskChore::Settings(..) => None, // `run`
             DeskChore::Run(command) => {
                 let (program, rest) = command.split_first()?;
@@ -131,6 +147,20 @@ impl Desk {
                 None
             }
         }
+    }
+
+    /// Whether the platform's opener started.
+    fn show(&mut self, shown: &Shown) -> bool {
+        let path = match shown {
+            Shown::File(path) => path,
+            Shown::Folder(path) => {
+                if !path.is_dir() && std::fs::create_dir_all(path).is_err() {
+                    return false;
+                }
+                path
+            }
+        };
+        path.exists() && self.launcher.open_path(path).is_ok()
     }
 
     /// The answer to a read, unless it comes later ([`Self::advance`]).

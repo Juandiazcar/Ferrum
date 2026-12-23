@@ -3,7 +3,7 @@
 
 use ferrum_config::{ActionName, Change, Chord, Rebind, SettingValue};
 use ferrum_proto::{IMAGES_MINOR, SETTINGS_MINOR};
-use ferrum_ui::edit::settings::{SettingsNews, SettingsRequest};
+use ferrum_ui::edit::settings::{Act, SettingsNews, SettingsRequest};
 
 use super::*;
 use crate::ipc::{DeskChore, SettingsAnswer};
@@ -166,4 +166,18 @@ fn a_user_theme_is_found_and_used() {
     std::fs::remove_dir_all(&dir).unwrap();
     let found = crate::app::startup::theme_of(&settings, &dir).unwrap();
     assert_eq!(found.meta.name, ferrum_config::DEFAULT_THEME);
+}
+
+/// `docs/10` §4: a report the user pastes anywhere names no directory, project or host.
+#[test]
+fn the_diagnostics_hold_no_names_or_paths() {
+    let mut h = harness(SETTINGS_MINOR);
+    h.daemon(&[project(1, "secret-project"), session(3, 1)]);
+    h.settings(SettingsRequest::Open(Act::CopyDiagnostics));
+    h.settings(SettingsRequest::Change(Vec::new()));
+    h.settled(stored); // the chores before it ran
+    let written = h.clipboard.written.lock().unwrap().clone();
+    let [(_, text)] = written.as_slice() else { panic!("one copy: {written:?}") };
+    assert!(text.contains("Sessions: 1") && text.contains("Daemon protocol: 1.7"), "{text}");
+    assert!(!text.contains("secret-project") && !text.contains("/w"), "{text}");
 }

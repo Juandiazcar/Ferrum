@@ -12,6 +12,26 @@ fn news(answers: Vec<SettingsAnswer>) -> Vec<SettingsNews> {
     answers.into_iter().filter_map(news).collect()
 }
 
+fn theme(name: &str) -> String {
+    let mut theme = builtin_theme("Nord").unwrap();
+    theme.meta.name = name.into();
+    store::to_toml_string(&theme, &ferrum_config::THEME_SCHEMA).unwrap()
+}
+
+#[test]
+fn the_themes_list_the_built_in_ones_first() {
+    let dir = TempDir::new("catalog").unwrap();
+    let themes = dir.join(THEMES_DIR);
+    std::fs::create_dir_all(&themes).unwrap();
+    std::fs::write(themes.join("a.toml"), theme("Aqua")).unwrap();
+    std::fs::write(themes.join("b.toml"), theme("Nord")).unwrap();
+    let mut news = news(run(dir.path(), SettingsChore::Themes));
+    let Some(SettingsNews::Themes(themes)) = news.pop() else { panic!("themes") };
+    let names: Vec<&str> = themes.iter().map(|theme| theme.name.as_str()).collect();
+    assert_eq!(names[..builtin_themes().len()], builtin_themes());
+    assert_eq!(names[builtin_themes().len()..], ["Aqua"], "a built-in name is not listed twice");
+}
+
 /// A file from a newer version is left alone, and the change is told not to be stored.
 #[test]
 fn a_file_of_a_newer_version_is_not_changed() {

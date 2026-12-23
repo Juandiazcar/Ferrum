@@ -2,7 +2,7 @@
 //! profile name sessions are named after, the test script) and the window state it writes after
 //! the loop ends (`docs/02` §8: `state_dir/ferrum/window.toml`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use ferrum_config::{
@@ -102,6 +102,12 @@ pub(super) fn theme_of(settings: &Settings, dir: &Path) -> Option<Theme> {
         tracing::warn!("the configured theme is not there; the default one is used");
         ferrum_ui::builtin_theme(ferrum_config::DEFAULT_THEME)
     })
+}
+
+/// The file `name` next to this executable, if it is there.
+pub(super) fn beside_program(name: &str) -> Option<PathBuf> {
+    let file = std::env::current_exe().ok()?.parent()?.join(name);
+    file.is_file().then_some(file)
 }
 
 /// The profile new sessions start with (`docs/09` §2 "profile name"): `shells.default_profile`,

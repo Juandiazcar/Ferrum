@@ -17,7 +17,8 @@
 //!   wait as the daemon's bytes (WP-09, [`chores`]);
 //! - the clipboard ([`desk`], WP-11): on Linux the texts copied from Ferrum are served from here
 //!   to the programs that paste them, connected or not, in the same wait too (`docs/14` Q-50);
-//! - the settings: changes are stored (WP-13, [`settings`]);
+//! - the settings: changes are stored, themes listed (WP-13,
+//!   [`settings`]);
 //! - the live memory of the status bar, sampled at most every 2 s while the window is visible
 //!   (`docs/09` §1), only when the thread is awake for another reason.
 //!
@@ -48,7 +49,7 @@ use crate::script::Chore;
 pub(crate) use chores::{
     HelperPicker, PICK_ARCHIVE_OPTION, PICK_FOLDER_OPTION, Picker, TRANSFER_OPTION,
 };
-pub(crate) use desk::{DeskChore, MAX_DESK_CHORES, Pasted};
+pub(crate) use desk::{DeskChore, MAX_DESK_CHORES, Pasted, Shown};
 pub(crate) use settings::{Files, SettingsAnswer, SettingsChore};
 pub(crate) use wire::{Connector, DaemonConnector, FrameReader, Wire};
 use worker::Worker;

@@ -121,6 +121,13 @@ impl App {
                 }
             }
             Command::RestartDaemon => self.restart_daemon(),
+            Command::Settings => self.open_settings(),
+            Command::CommandPalette => {
+                if let Some(window) = &mut self.window {
+                    window.view.open_palette();
+                    window.window.request_redraw();
+                }
+            }
             other => tracing::debug!(?other, "this command arrives with a later work package"),
         }
     }

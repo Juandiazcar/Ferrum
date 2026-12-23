@@ -8,6 +8,7 @@
 //! other session running (`docs/02` §10, NFR-REL-01). The terminal is lent to the worker only for
 //! a large reflow; meanwhile its output is not read, which is backpressure on that PTY only.
 
+pub(crate) mod pictures;
 mod pty;
 pub(crate) mod sink;
 pub(crate) mod spawn;
@@ -24,6 +25,7 @@ use ferrum_vt::{Pause, Size};
 
 use crate::encode::Term;
 use crate::worker::{CancelOnDrop, Query};
+use pictures::Pictures;
 pub(crate) use pty::Pty;
 use sink::PerClipboard;
 
@@ -144,9 +146,10 @@ pub(crate) struct Session {
     pub(crate) sync_since: Option<Instant>,
     /// The program ended a synchronized update since the last look (it may have begun another).
     pub(crate) update_ended: bool,
-    /// Output read and not parsed yet: what followed the end of an update shown on its own. At
-    /// most one read, parsed before the next one.
+    /// Output read and not parsed yet: what followed the end of an update shown on its own, or an
+    /// image. At most one read, parsed before the next one.
     carry: Vec<u8>,
+    pub(crate) pictures: Pictures,
     /// A search waiting for the terminal (lent to a reflow): the client that asked, the query.
     pub(crate) pending_search: Option<(u64, Query)>,
     /// The search running on the worker and the client that asked: dropping it stops the search.
@@ -220,6 +223,7 @@ impl Session {
             sync_since: None,
             update_ended: false,
             carry: Vec::new(),
+            pictures: Pictures::default(),
             frame_due: None,
             last_frame: None,
             searching: None,
@@ -241,8 +245,14 @@ impl Session {
         }
     }
 
-    /// Reads and parses output until nothing is ready, the quantum is used up, or a synchronized
-    /// update ended and `ends` says that its frame may go now.
+    /// Whether there may be output to read and it can be parsed now.
+    pub(crate) fn is_ready(&self) -> bool {
+        self.readable && self.term.is_some() && self.pty.is_some() && !self.pictures.is_busy()
+    }
+
+    /// Reads and parses output until nothing is ready, the quantum is used up, an image is to be
+    /// decoded, images took their share of work, or a synchronized update ended and `ends` says
+    /// that its frame may go now.
     pub(crate) fn pump(&mut self, buf: &mut [u8], ends: UpdateEnds) -> Pump {
         let mut parsed = 0;
         if !self.carry.is_empty() {
@@ -288,15 +298,26 @@ impl Session {
                 return Some(Pump::Panicked);
             };
             rest = rest.get(used..).unwrap_or_default();
-            if pause == Some(Pause::UpdateEnd) {
-                self.update_ended = true;
-                if ends == UpdateEnds::Show {
-                    self.carry.extend_from_slice(rest);
-                    return Some(Pump::More);
+            match pause {
+                Some(Pause::UpdateEnd) => {
+                    self.update_ended = true;
+                    if ends == UpdateEnds::Pass {
+                        continue;
+                    }
                 }
+                Some(Pause::Image) => self.pictures.wanted = term.take_image_job(),
+                Some(Pause::Work) => {} // it asked for a lot: the other sessions first
+                _ => continue,
             }
+            self.carry.extend_from_slice(rest);
+            return Some(Pump::More);
         }
         None
+    }
+
+    /// When the image its program sends is given up, unless the terminal is lent.
+    pub(crate) fn transfer_deadline(&self) -> Option<Instant> {
+        self.pictures.transfer_deadline().filter(|_| self.term.is_some())
     }
 
     /// Records the exit status of the child.

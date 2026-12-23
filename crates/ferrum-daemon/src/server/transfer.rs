@@ -317,6 +317,7 @@ impl Daemon {
     fn adopt(&mut self, imported: Imported) {
         self.config.settings = imported.settings;
         self.encoder = FrameEncoder::new(self.config.default_cursor());
+        self.resize_image_room();
         self.transfer.histories = imported.histories;
         for project in imported.projects {
             let info = project_info(&project);

@@ -22,6 +22,7 @@ use crate::test_wire::Wire;
 mod clips;
 mod cwd;
 mod finding;
+mod images;
 mod osc52;
 mod selecting;
 mod syncing;

@@ -261,8 +261,8 @@ pub enum ClientMessage {
         /// Merge or replace.
         mode: ImportMode,
     },
-    /// The size in pixels of the cells this client shows (protocol 1.6): programs ask for it to
-    /// size their images.
+    /// This client shows images, and its cells measure this many pixels (protocol 1.6): programs
+    /// ask for it to size their images.
     CellSize {
         /// Width.
         width: u16,

@@ -7,13 +7,16 @@
 //! frame may go the output is read only up to the end of the update (`Session::pump`), so a
 //! program whose updates follow each other without a pause never shows half of one.
 
-use ferrum_proto::{CLIPBOARD_MINOR, DaemonMessage, SessionId};
+use ferrum_proto::{CLIPBOARD_MINOR, DaemonMessage, IMAGES_MINOR, SessionId};
 use ferrum_vt::Mode;
 
 use super::Daemon;
+use super::images::send_images;
 use crate::client::Client;
 use crate::encode::Term;
-use crate::frame::{FrameEncoder, HistoryForm, HistoryReply, Tail, WrapMarks, screen_top};
+use crate::frame::{
+    FrameEncoder, HistoryForm, HistoryReply, ImageMarks, Tail, WrapMarks, screen_top,
+};
 use crate::view::View;
 
 /// History rows sent between two checks of the client's buffer: about 50 KiB of rows at 200
@@ -102,19 +105,9 @@ impl Daemon {
             }
             let Some(mut view) = client.views.remove(&id) else { continue };
             encoder.mark_wraps(wrap_marks(client));
+            encoder.mark_images(image_marks(client));
             let outcome = crate::session::guarded(|| {
-                if client.speaks(CLIPBOARD_MINOR) {
-                    // Before the rows it numbers, so the client never has one without the other.
-                    let top = &mut |message: &DaemonMessage| client.send(message);
-                    screen_top(term, (id, session.numbering), &mut view, top);
-                }
-                let mut send = |message: &DaemonMessage| client.send(message);
-                if let Some(history) = view.snapshot.take() {
-                    encoder.snapshot(term, (id, history), &mut view, &mut send);
-                }
-                encoder.damage(term, id, &mut view, &mut send);
-                send_history(client, (encoder, term), id, &mut view);
-                super::select::send_selection(client, term, id, &mut view);
+                send_view(client, (encoder, term), (id, session.numbering), &mut view);
             });
             // A panic while reading the terminal fails the session (`docs/02` §10); the view
             // gets a fresh snapshot of the blank failed screen.
@@ -130,9 +123,36 @@ impl Daemon {
     }
 }
 
+/// Sends `client` what its `view` of the session owes.
+fn send_view(
+    client: &mut Client,
+    (encoder, term): (&mut FrameEncoder, &Term),
+    (id, numbering): (SessionId, u32),
+    view: &mut View,
+) {
+    if client.speaks(CLIPBOARD_MINOR) {
+        // Before the rows it numbers, so the client never has one without the other.
+        let top = &mut |message: &DaemonMessage| client.send(message);
+        screen_top(term, (id, numbering), view, top);
+    }
+    send_images(client, term, (id, numbering), view);
+    let mut send = |message: &DaemonMessage| client.send(message);
+    if let Some(history) = view.snapshot.take() {
+        encoder.snapshot(term, (id, history), view, &mut send);
+    }
+    encoder.damage(term, id, view, &mut send);
+    send_history(client, (encoder, term), id, view);
+    super::select::send_selection(client, term, id, view);
+}
+
 /// Whether `client` decodes the mark of a soft-wrapped row.
 fn wrap_marks(client: &Client) -> WrapMarks {
     if client.speaks(CLIPBOARD_MINOR) { WrapMarks::Sent } else { WrapMarks::Omitted }
+}
+
+/// Whether `client` decodes the mark of a cell that shows an image.
+fn image_marks(client: &Client) -> ImageMarks {
+    if client.speaks(IMAGES_MINOR) { ImageMarks::Sent } else { ImageMarks::Omitted }
 }
 
 /// Sends the history rows `view` owes, [`HISTORY_STEP_ROWS`] at a time, until they are all sent

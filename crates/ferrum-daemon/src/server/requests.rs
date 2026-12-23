@@ -30,22 +30,14 @@ impl Daemon {
             | ClientMessage::Find { .. }
             | ClientMessage::ListPrompts { .. }
             | ClientMessage::RefreshCwd { .. } => self.handle_search(client, message),
+            ClientMessage::CellSize { .. } | ClientMessage::GetImage { .. } => {
+                self.handle_images(client, &message);
+            }
             // Its rows may have scrolled since the client saw them: 1.4 selects by stable line.
             ClientMessage::Select { .. } => {}
-            // A client that negotiated less than 1.4 does not know their answers.
             ClientMessage::SelectStable { .. }
             | ClientMessage::CopySelection { .. }
-            | ClientMessage::ClipboardReply { .. }
-                if !self.clients.get(&client).is_some_and(|c| c.speaks(CLIPBOARD_MINOR)) => {}
-            ClientMessage::SelectStable { session_id, action } => {
-                self.select(client, session_id, action);
-            }
-            ClientMessage::CopySelection { session_id, request } => {
-                self.copy_selection(client, session_id, request);
-            }
-            ClientMessage::ClipboardReply { session_id, request, text } => {
-                self.clipboard_reply(session_id, request, text);
-            }
+            | ClientMessage::ClipboardReply { .. } => self.handle_clipboard(client, message),
             ClientMessage::Hello(_) => {
                 tracing::warn!("a client sent a second hello; it is disconnected");
                 if let Some(c) = self.clients.get_mut(&client) {
@@ -56,6 +48,26 @@ impl Daemon {
                 self.handle_transfer(client, &message);
             }
             other => self.limited_mutation(client, other),
+        }
+    }
+
+    /// The requests about a selection, of protocol 1.4: a client that negotiated less does not know
+    /// their answers.
+    fn handle_clipboard(&mut self, client: u64, message: ClientMessage) {
+        if !self.clients.get(&client).is_some_and(|c| c.speaks(CLIPBOARD_MINOR)) {
+            return;
+        }
+        match message {
+            ClientMessage::SelectStable { session_id, action } => {
+                self.select(client, session_id, action);
+            }
+            ClientMessage::CopySelection { session_id, request } => {
+                self.copy_selection(client, session_id, request);
+            }
+            ClientMessage::ClipboardReply { session_id, request, text } => {
+                self.clipboard_reply(session_id, request, text);
+            }
+            _ => {}
         }
     }
 

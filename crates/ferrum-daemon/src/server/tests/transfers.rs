@@ -75,7 +75,7 @@ impl Rig {
 
 /// Stages a project with one session of `profile` and its history, for import `transfer` below
 /// `dir`.
-fn stage_project(dir: &TempDir, transfer: u64, profile: &str) {
+pub(super) fn stage_project(dir: &TempDir, transfer: u64, profile: &str) {
     let staging = staging_dir(&dir.join("data"), transfer);
     std::fs::create_dir_all(staging.join(HISTORY_DIR)).unwrap();
     std::fs::write(staging.join(HISTORY_DIR).join(history_file(1)), format!("{transfer}\n"))

@@ -15,8 +15,8 @@ use ferrum_proto::{
 use ferrum_scrollback::LineCursor;
 use ferrum_vt::{CellFlags, EventSink, Terminal};
 
-pub use crate::encode::WrapMarks;
 use crate::encode::{self, HistoryRow, RowScratch, clamp_u16};
+pub use crate::encode::{ImageMarks, WrapMarks};
 use crate::view::{View, best_shift, predicted};
 
 /// Bytes of rows after which a block is sent: a full 200×55 screen of plain text is about
@@ -141,6 +141,11 @@ impl FrameEncoder {
     /// Whether the next rows say that they are soft-wrapped: set before the rows of each client.
     pub fn mark_wraps(&mut self, marks: WrapMarks) {
         self.scratch.marks = marks;
+    }
+
+    /// Whether the next rows say which cells show an image: set in the same way.
+    pub fn mark_images(&mut self, marks: ImageMarks) {
+        self.scratch.images = marks;
     }
 
     /// Sends the block as `out` (`has_more` when rows follow) and takes its buffer back. Only

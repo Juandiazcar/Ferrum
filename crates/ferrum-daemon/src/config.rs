@@ -72,6 +72,16 @@ impl DaemonConfig {
         u64::from(self.settings.performance.spill_disk_cap_mib.get()).saturating_mul(MIB)
     }
 
+    /// Bytes of pixels the daemon keeps for the images of all sessions (FR-TERM-012): half of the
+    /// image cache, the other half being the window's; 0 when images are off.
+    pub fn image_room(&self) -> usize {
+        if !self.settings.terminal.images {
+            return 0;
+        }
+        let cache = u64::from(self.settings.performance.image_cache_mib.get()) * MIB;
+        usize::try_from(cache / 2).unwrap_or(usize::MAX)
+    }
+
     /// The cursor style of the user's settings, for programs that set none (`docs/09` §8).
     pub(crate) fn default_cursor(&self) -> DefaultCursor {
         let appearance = &self.settings.appearance;

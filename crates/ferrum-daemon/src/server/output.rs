@@ -29,7 +29,7 @@ impl Daemon {
         ready.clear();
         for session in self.sessions.values_mut() {
             session.take_notifications();
-            if session.readable && session.term.is_some() && session.pty.is_some() {
+            if session.is_ready() {
                 ready.push(session.id);
             }
         }
@@ -37,7 +37,10 @@ impl Daemon {
             let ends = self.update_ends(id);
             let Some(session) = self.sessions.get_mut(&id) else { continue };
             match session.pump(&mut self.read_buf, ends) {
-                Pump::Drained | Pump::More => self.after_output(id),
+                Pump::Drained | Pump::More => {
+                    self.after_output(id);
+                    self.decode_image(id);
+                }
                 Pump::Ended => {
                     self.after_output(id);
                     if let Some(mut session) = self.sessions.remove(&id) {
@@ -114,8 +117,20 @@ impl Daemon {
             self.submit(Job::Seal { session: id, chunk });
         }
         self.watch_input(id);
+        self.watch_transfer(id);
+        self.sync_images(id);
         self.report_changes(id, produced);
         self.after_damage(id);
+    }
+
+    /// An image that is being sent has some seconds for each piece.
+    fn watch_transfer(&mut self, id: SessionId) {
+        let now = self.ports.clock.now();
+        if let Some(session) = self.sessions.get_mut(&id)
+            && let Some(term) = session.term.as_deref()
+        {
+            session.pictures.sent(term.image_progress(), now);
+        }
     }
 
     fn report_changes(&mut self, id: SessionId, produced: Produced) {

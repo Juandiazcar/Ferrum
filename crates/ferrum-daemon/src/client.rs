@@ -25,6 +25,7 @@ use ferrum_proto::{
 };
 
 use crate::server::copy::Copies;
+use crate::server::images::Piece;
 use crate::server::listing::Listings;
 use crate::view::View;
 pub(crate) use outputs::{Outputs, Whole, refused_copy};
@@ -104,6 +105,8 @@ pub(crate) struct Client {
     pub(crate) copies: Copies,
     /// The same for its listings of prompts.
     pub(crate) listings: Listings,
+    /// The pixels of an image this client waits for.
+    pub(crate) wanted_piece: Option<Piece>,
     mutations: Bucket,
     inbox: Vec<u8>,
     encode: Vec<u8>,
@@ -125,6 +128,7 @@ impl Client {
             skipped_frames: false,
             copies: Copies::default(),
             listings: Listings::default(),
+            wanted_piece: None,
             mutations: Bucket { tokens: MUTATION_BURST, since: now },
             inbox: Vec::new(),
             encode: Vec::new(),

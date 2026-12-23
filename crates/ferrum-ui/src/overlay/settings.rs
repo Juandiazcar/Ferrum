@@ -18,7 +18,7 @@ mod profiles;
 mod tests;
 mod values;
 
-use ferrum_config::{Change, Keybindings, SettingValue, Settings, Values};
+use ferrum_config::{Change, Keybindings, SettingValue, Settings, ThemeFonts, Values};
 use ferrum_render::Rect;
 
 use super::controls::{Controls, Scroll};
@@ -58,6 +58,8 @@ pub(crate) struct SettingsPanel {
     values: Values,
     bindings: Keybindings,
     keymap: Keymap,
+    /// The font the theme in use brings.
+    theme_fonts: ThemeFonts,
     /// The themes to choose from.
     themes: Vec<ThemeChoice>,
     /// The fonts and shells to choose from.
@@ -101,6 +103,7 @@ impl SettingsPanel {
             settings: settings.clone(),
             keymap: Keymap::new(platform, bindings),
             bindings: bindings.clone(),
+            theme_fonts: ThemeFonts::default(),
             themes: Vec::new(),
             installed: Installed::default(),
             page: Page::Section(Section::Appearance),
@@ -140,6 +143,11 @@ impl SettingsPanel {
         }
         self.controls.elements.clear();
         self.adopt(settings, bindings);
+    }
+
+    /// The theme in use brings `fonts`.
+    pub(crate) fn set_theme_fonts(&mut self, fonts: &ThemeFonts) {
+        self.theme_fonts.clone_from(fonts);
     }
 
     /// Goes on with `settings` and `bindings`.

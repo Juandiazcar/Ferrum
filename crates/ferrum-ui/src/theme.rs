@@ -112,7 +112,7 @@ pub struct ChromeColors {
 }
 
 /// Everything a widget needs to look right.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Theme {
     /// The theme's name.
     pub name: String,
@@ -120,6 +120,8 @@ pub struct Theme {
     pub terminal: TerminalColors,
     /// Chrome colors.
     pub chrome: ChromeColors,
+    /// The font it brings.
+    pub fonts: ferrum_config::ThemeFonts,
 }
 
 impl Theme {
@@ -142,6 +144,7 @@ impl Theme {
         let chrome_bg = rgb(ui.sidebar_bg);
         Self {
             name: theme.meta.name.clone(),
+            fonts: theme.fonts.clone().unwrap_or_default(),
             terminal: TerminalColors {
                 foreground: rgb(colors.foreground),
                 background: rgb(colors.background),

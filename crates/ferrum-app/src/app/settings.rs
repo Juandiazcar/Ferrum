@@ -258,12 +258,13 @@ impl App {
         self.keybindings = bindings;
         self.change_theme_file(&before.appearance.theme);
         let after = &self.settings;
+        let family = self.theme.fonts.family(&before.appearance).to_owned();
         self.theme = theme(&self.theme_file, after);
         self.glyphs.set_antialias(antialias(after));
         if glyph_cache(&before) != glyph_cache(after) {
             self.glyphs.set_cache_bytes(glyph_cache(after));
         }
-        if before.appearance.font_family != after.appearance.font_family {
+        if self.theme.fonts.family(&after.appearance) != family {
             self.ipc.scan_fonts();
         }
         self.clips_dir = self.places.clips_dir(after);

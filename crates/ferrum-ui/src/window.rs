@@ -171,7 +171,7 @@ pub struct WindowStyle {
 impl WindowView {
     /// A window drawn in `style`, sized by the first [`UiEvent::Resized`].
     pub fn new(style: WindowStyle, settings: &Settings, theme: Theme, keymap: Keymap) -> Self {
-        let window_settings = WindowSettings::of(settings);
+        let window_settings = WindowSettings::of(settings, &theme);
         let (chrome, spec) =
             (window_settings.chrome, first_layout(style, settings, &window_settings));
         Self {

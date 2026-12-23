@@ -30,13 +30,13 @@ pub(super) const TEXT: Group = Group {
         set(
             "appearance.font_family",
             "Font",
-            "The monospaced font of the terminal and the window.",
+            "The monospaced font of the terminal and the window. While it is the default, a theme can bring its own.",
             Font,
         ),
         set(
             "appearance.font_size",
             "Font size",
-            "Size of the terminal text in points.",
+            "Size of the terminal text in points. While it is the default, a theme can bring its own.",
             decimal!(FontSize, 1.0),
         ),
         set(

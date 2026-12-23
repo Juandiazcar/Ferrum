@@ -171,7 +171,7 @@ impl App {
 
     fn font(&mut self, command: Command) {
         let Some(window) = &mut self.window else { return };
-        let configured = self.settings.appearance.font_size.get();
+        let configured = self.theme.fonts.size(&self.settings.appearance).get();
         let size = match command {
             Command::FontBigger => window.view.font_size() + FONT_STEP,
             Command::FontSmaller => window.view.font_size() - FONT_STEP,
@@ -185,8 +185,8 @@ impl App {
     /// for characters the embedded font lacks.
     pub(super) fn system_fonts(&mut self, system: SystemFonts) {
         self.has_system_fonts = true;
-        let family = &self.settings.appearance.font_family;
-        let family = if *family == ferrum_config::DEFAULT_FONT_FAMILY {
+        let family = self.theme.fonts.family(&self.settings.appearance);
+        let family = if family == ferrum_config::DEFAULT_FONT_FAMILY {
             Family::Embedded
         } else {
             Family::System(family)

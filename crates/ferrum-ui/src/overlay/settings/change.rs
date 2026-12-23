@@ -42,9 +42,9 @@ impl SettingsPanel {
         }
     }
 
-    /// The name of the font in use.
+    /// The name of the font in use: the user's, or the one the theme brings.
     pub(crate) fn font(&self) -> &str {
-        &self.settings.appearance.font_family
+        self.theme_fonts.family(&self.settings.appearance)
     }
 
     /// Whether ligatures are on for the font in use.

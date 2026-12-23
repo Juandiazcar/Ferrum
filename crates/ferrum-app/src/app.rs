@@ -203,7 +203,7 @@ impl App {
         let theme = settings::theme(&theme_file, &settings);
         let clips_dir = desk.places.clips_dir(&settings);
         let restore = panes::Restore::of(settings.projects.restore_last_layout);
-        if settings.appearance.font_family != ferrum_config::DEFAULT_FONT_FAMILY {
+        if theme.fonts.family(&settings.appearance) != ferrum_config::DEFAULT_FONT_FAMILY {
             ipc.scan_fonts();
         }
         Ok(Self {

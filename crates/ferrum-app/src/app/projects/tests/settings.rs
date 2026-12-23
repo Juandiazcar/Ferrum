@@ -305,3 +305,18 @@ fn the_window_asks_when_sessions_run_or_may() {
     h.app.disconnected();
     assert_eq!(h.app.closing(), Closing::Ask(None), "they run all the same");
 }
+
+/// A theme of the user that brings a font: the fonts of the system are looked for.
+#[test]
+fn a_theme_with_a_font_of_its_own_has_it_looked_for() {
+    let mut h = harness(SETTINGS_MINOR);
+    let themes = h.dir.join("config").join("themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    let nord = include_str!("../../../../../../assets/themes/nord.toml");
+    let own = format!("{}\n[fonts]\nfamily = \"Other Mono\"\n", nord.replace("Nord", "Mine"));
+    std::fs::write(themes.join("mine.toml"), own).unwrap();
+    h.settings(set("appearance.theme", SettingValue::Text("Mine".into())));
+    h.settled(|answer| matches!(answer, SettingsAnswer::Theme(_)));
+    assert_eq!(h.app.theme.fonts.family(&h.app.settings.appearance), "Other Mono");
+    while !matches!(h.events.recv_timeout(DEADLINE).unwrap(), UserEvent::Fonts(_)) {}
+}

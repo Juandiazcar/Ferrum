@@ -92,7 +92,7 @@ pub(super) enum Motion {
 }
 
 impl WindowSettings {
-    pub(super) fn of(settings: &Settings) -> Self {
+    pub(super) fn of(settings: &Settings, theme: &Theme) -> Self {
         let appearance = &settings.appearance;
         Self {
             sidebar_width: u32::from(appearance.sidebar_width.get()),
@@ -122,7 +122,7 @@ impl WindowSettings {
             terminal: settings.terminal.clone(),
             auto_scroll: Duration::from_millis(u64::from(settings.terminal.auto_scroll_ms.get())),
             font: FontSpec {
-                size_px: appearance.font_size.get(),
+                size_px: theme.fonts.size(appearance).get(),
                 scale_factor: 1.0,
                 line_height: appearance.line_height.get(),
                 letter_spacing_px: appearance.letter_spacing.get(),
@@ -150,11 +150,11 @@ impl WindowView {
     pub fn apply_settings(&mut self, change: SettingsChange<'_>, theme: Theme) {
         let SettingsChange { before, after, bindings } = change;
         let (old, new) = (&before.appearance, &after.appearance);
-        let mut settings = WindowSettings::of(after);
+        let mut settings = WindowSettings::of(after, &theme);
         if old.sidebar_width == new.sidebar_width {
             settings.sidebar_width = self.settings.sidebar_width;
         }
-        if old.font_size == new.font_size {
+        if self.theme.fonts.size(old) == theme.fonts.size(new) {
             settings.font.size_px = self.settings.font.size_px;
         }
         let is_rail = if before.window.sidebar == after.window.sidebar {
@@ -174,6 +174,7 @@ impl WindowView {
         self.tint_panes();
         self.layers.repaint_all = true;
         if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.set_theme_fonts(&self.theme.fonts);
             panel.refresh(after, bindings);
         }
         self.relayout();

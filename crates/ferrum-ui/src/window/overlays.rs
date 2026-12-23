@@ -229,7 +229,8 @@ impl WindowView {
         bindings: &ferrum_config::Keybindings,
         out: &mut Vec<Action>,
     ) {
-        if let Some(panel) = SettingsPanel::new(self.platform, settings, bindings) {
+        if let Some(mut panel) = SettingsPanel::new(self.platform, settings, bindings) {
+            panel.set_theme_fonts(&self.theme.fonts);
             self.open(Overlay::Settings(Box::new(panel)));
             out.push(Action::Settings(SettingsRequest::Catalog));
             out.push(Action::Redraw);

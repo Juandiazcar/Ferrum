@@ -79,12 +79,10 @@ pub struct ProjectDraft {
 /// What picked folders are for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PickPurpose {
-    /// The new-project dialog's directories.
-    NewProject,
-    /// Another directory of a project (*Add directory*).
-    AddDirectory(ProjectId),
-    /// The folder an export goes to, for this input: a picker can answer after its dialog closed,
-    /// and another one must not take the answer.
+    /// The directories of the new-project or the add-directory dialog with this input: a picker
+    /// can answer after its dialog closed, and another one must not take the answer.
+    Folders(InputId),
+    /// The folder an export goes to, for this input.
     ExportFolder(InputId),
     /// The archive to import, for this input: a file, not folders.
     ImportArchive(InputId),

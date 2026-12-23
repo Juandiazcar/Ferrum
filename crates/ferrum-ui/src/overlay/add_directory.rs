@@ -8,7 +8,7 @@ use ferrum_render::Rect;
 
 use crate::action::Action;
 use crate::draw::{Canvas, TextStyleSpec};
-use crate::edit::{PickPurpose, ProjectEdit};
+use crate::edit::ProjectEdit;
 use crate::geometry::Point;
 use crate::input::KeyEvent;
 use crate::strings;
@@ -35,7 +35,7 @@ fn is_input(id: Id) -> bool {
 /// The *Add directory* dialog of a project.
 #[derive(Debug)]
 pub(crate) struct AddDirectory {
-    pub(super) project: ProjectId,
+    project: ProjectId,
     roots: Vec<String>,
     pub(super) dirs: DirList,
     pub(super) rect: Rect,
@@ -102,7 +102,7 @@ impl AddDirectory {
     fn activate(&mut self, id: Id, ctx: &mut Ctx<'_>) -> Reply {
         match id {
             Id::Dir(dir) => {
-                let _click = self.dirs.click(dir, PickPurpose::AddDirectory(self.project), ctx);
+                let _click = self.dirs.click(dir, ctx);
                 Reply::Keep
             }
             Id::Cancel => Reply::Close,

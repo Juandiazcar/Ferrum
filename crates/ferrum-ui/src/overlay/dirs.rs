@@ -15,7 +15,7 @@ use crate::action::Action;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::edit::{DirInfo, PickPurpose};
 use crate::strings;
-use crate::text_input::{Cap, TextInput};
+use crate::text_input::{Cap, InputId, TextInput};
 use crate::tokens;
 use crate::widgets::form::{self, Cells, Element, Focus, Look, Rows};
 
@@ -63,6 +63,8 @@ pub(super) fn is_storable(path: &Path) -> bool {
 pub(super) struct DirList {
     pub(super) entries: Vec<DirEntry>,
     path: TextInput,
+    /// Which list this is, for the answer of the folder picker.
+    id: InputId,
     /// The folder picker gave no answer: the path field's hint says to type the path.
     picker_failed: bool,
     /// The left edge of the rows (the paths are painted there).
@@ -71,18 +73,19 @@ pub(super) struct DirList {
 
 impl Default for DirList {
     fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            path: TextInput::with_cap("", Cap::Bytes(MAX_TEXT_BYTES)),
-            picker_failed: false,
-            left: 0,
-        }
+        let path = TextInput::with_cap("", Cap::Bytes(MAX_TEXT_BYTES));
+        Self { entries: Vec::new(), id: path.id(), path, picker_failed: false, left: 0 }
     }
 }
 
 impl DirList {
     pub(super) fn path_input(&mut self) -> &mut TextInput {
         &mut self.path
+    }
+
+    /// Whether the folder picker was asked for this list.
+    pub(super) fn is_for(&self, input: InputId) -> bool {
+        self.id == input
     }
 
     /// The directories, in order.
@@ -167,8 +170,8 @@ impl DirList {
         elements.push(Element::Control { rect: cells.take(add), id: wrap(DirId::Add) });
     }
 
-    /// A click (or `Enter`/`Space`) on `id`; `purpose` is what *Choose folder(s)…* picks for.
-    pub(super) fn click(&mut self, id: DirId, purpose: PickPurpose, ctx: &mut Ctx<'_>) -> DirClick {
+    /// A click (or `Enter`/`Space`) on `id`.
+    pub(super) fn click(&mut self, id: DirId, ctx: &mut Ctx<'_>) -> DirClick {
         let last = self.entries.len().saturating_sub(1);
         match id {
             DirId::Up(index) if index > 0 && index <= last => self.entries.swap(index, index - 1),
@@ -178,7 +181,7 @@ impl DirList {
             }
             DirId::Choose => {
                 self.picker_failed = false;
-                ctx.out.push(Action::PickFolders(purpose));
+                ctx.out.push(Action::PickFolders(PickPurpose::Folders(self.id)));
             }
             DirId::Path => return DirClick::FocusPath,
             DirId::Add => self.submit_path(ctx),

@@ -12,7 +12,7 @@ use ferrum_render::{Rect, Rgb};
 
 use crate::action::Action;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
-use crate::edit::{DirInfo, PickPurpose, ProjectDraft};
+use crate::edit::{DirInfo, ProjectDraft};
 use crate::geometry::Point;
 use crate::input::{Key, KeyEvent, KeyState, NamedKey};
 use crate::strings;
@@ -57,7 +57,7 @@ pub(crate) struct NewProjectDialog {
     name: TextInput,
     name_chars: usize,
     name_typed: bool,
-    dirs: DirList,
+    pub(super) dirs: DirList,
     color: Rgb,
     swatches: [Rgb; SWATCHES],
     hex: TextInput,
@@ -96,6 +96,11 @@ impl NewProjectDialog {
     pub(crate) fn add_paths(&mut self, paths: &[PathBuf], ctx: &mut Ctx<'_>) {
         self.dirs.add(paths, ctx);
         self.name_from_first();
+    }
+
+    /// Asks for the folder picker, as *Choose folder(s)…* does.
+    pub(crate) fn choose_folders(&mut self, ctx: &mut Ctx<'_>) {
+        let _done = self.dirs.click(DirId::Choose, ctx);
     }
 
     /// The picker gave no answer: the path field takes the keyboard.
@@ -202,7 +207,7 @@ impl NewProjectDialog {
     fn activate(&mut self, id: Id, ctx: &mut Ctx<'_>) -> Reply {
         match id {
             Id::Dir(dir) => {
-                if self.dirs.click(dir, PickPurpose::NewProject, ctx) == DirClick::FocusPath {
+                if self.dirs.click(dir, ctx) == DirClick::FocusPath {
                     self.controls.ui.focused = Some(Id::Dir(DirId::Path));
                 }
                 self.name_from_first();

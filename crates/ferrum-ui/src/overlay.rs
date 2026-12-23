@@ -299,9 +299,11 @@ impl Overlay {
     /// What the picker chose for `purpose`.
     pub(crate) fn folders(&mut self, purpose: PickPurpose, paths: &[PathBuf], ctx: &mut Ctx<'_>) {
         match (self, purpose) {
-            (Self::NewProject(dialog), PickPurpose::NewProject) => dialog.add_paths(paths, ctx),
-            (Self::AddDirectory(dialog), PickPurpose::AddDirectory(project))
-                if dialog.project == project =>
+            (Self::NewProject(dialog), PickPurpose::Folders(list)) if dialog.dirs.is_for(list) => {
+                dialog.add_paths(paths, ctx);
+            }
+            (Self::AddDirectory(dialog), PickPurpose::Folders(list))
+                if dialog.dirs.is_for(list) =>
             {
                 dialog.dirs.add(paths, ctx);
             }
@@ -317,9 +319,11 @@ impl Overlay {
     /// The folder picker for `purpose` gave no answer.
     pub(crate) fn picker_failed(&mut self, purpose: PickPurpose) {
         match (self, purpose) {
-            (Self::NewProject(dialog), PickPurpose::NewProject) => dialog.picker_failed(),
-            (Self::AddDirectory(dialog), PickPurpose::AddDirectory(project))
-                if dialog.project == project =>
+            (Self::NewProject(dialog), PickPurpose::Folders(list)) if dialog.dirs.is_for(list) => {
+                dialog.picker_failed();
+            }
+            (Self::AddDirectory(dialog), PickPurpose::Folders(list))
+                if dialog.dirs.is_for(list) =>
             {
                 dialog.picker_failed();
             }

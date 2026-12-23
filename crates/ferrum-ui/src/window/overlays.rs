@@ -272,7 +272,12 @@ impl WindowView {
             Some(dialog) if !dialog.closes_outside() => return, // modal: what it holds stays
             _ => self.open_new_project(),
         }
-        self.folders_picked(PickPurpose::NewProject, paths, out);
+        let _open = self.with_overlay(out, |overlay, ctx| {
+            if let Overlay::NewProject(dialog) = overlay {
+                dialog.add_paths(paths, ctx);
+            }
+            Reply::Keep
+        });
     }
 
     /// The timer of [`Action::StartTimer`] fired, `now` being seconds since the Unix epoch:
@@ -345,7 +350,12 @@ impl WindowView {
         match button {
             EmptyButton::ChooseFolders => {
                 self.open_new_project();
-                out.extend([Action::PickFolders(PickPurpose::NewProject), Action::Redraw]);
+                let _open = self.with_overlay(out, |overlay, ctx| {
+                    if let Overlay::NewProject(dialog) = overlay {
+                        dialog.choose_folders(ctx);
+                    }
+                    Reply::Keep
+                });
             }
             EmptyButton::QuickTerminal => out.push(Action::QuickTerminal),
         }

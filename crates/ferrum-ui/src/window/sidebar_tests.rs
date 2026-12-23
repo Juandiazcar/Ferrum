@@ -127,12 +127,42 @@ fn the_new_project_dialog_creates_a_project_from_dropped_folders() {
     assert!(view.layers.overlay.is_none());
 }
 
+/// What the folder picker is asked for by *Choose folder(s)…* of the new-project dialog.
+fn choose(view: &mut WindowView) -> PickPurpose {
+    let mut out = Vec::new();
+    let _open = view.with_overlay(&mut out, |overlay, ctx| {
+        let Overlay::NewProject(dialog) = overlay else { panic!("no new-project dialog") };
+        dialog.choose_folders(ctx);
+        crate::overlay::Reply::Keep
+    });
+    match out.first() {
+        Some(Action::PickFolders(purpose)) => *purpose,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A picker is another process: it can answer after its dialog closed and another opened.
+#[test]
+fn a_late_answer_of_the_folder_picker_fills_no_other_dialog() {
+    let mut view = window(model());
+    view.open_new_project();
+    let asked = choose(&mut view);
+    let _closed = named(&mut view, NamedKey::Escape, Modifiers::NONE);
+    view.open_new_project();
+    let mut out = Vec::new();
+    view.folders_picked(asked, &["/w/a".into()], &mut out);
+    view.picker_failed(asked, &mut out);
+    assert_eq!(out, [Action::Redraw, Action::Redraw], "no folder is inspected");
+    assert_eq!(view.ime_input().map(|input| input.text().to_owned()), Some(String::new()));
+}
+
 #[test]
 fn escape_closes_a_dialog_and_the_picker_fills_it() {
     let mut view = window(model());
     view.open_new_project();
+    let asked = choose(&mut view);
     let mut out = Vec::new();
-    view.folders_picked(PickPurpose::NewProject, &["/w/a".into()], &mut out);
+    view.folders_picked(asked, &["/w/a".into()], &mut out);
     assert_eq!(out.first(), Some(&Action::InspectPaths(vec!["/w/a".into()])));
     let _closed = named(&mut view, NamedKey::Escape, Modifiers::NONE);
     assert!(view.layers.overlay.is_none());
@@ -202,7 +232,7 @@ fn the_empty_state_offers_folders_and_a_quick_terminal() {
     let out = press(&mut view, PointerButton::Left, center(buttons[1].1));
     assert!(out.contains(&Action::QuickTerminal));
     let out = press(&mut view, PointerButton::Left, center(buttons[0].1));
-    assert!(out.contains(&Action::PickFolders(PickPurpose::NewProject)));
+    assert!(out.iter().any(|a| matches!(a, Action::PickFolders(PickPurpose::Folders(_)))));
     assert!(matches!(view.layers.overlay, Some(Overlay::NewProject(_))));
     assert!(window(model()).empty_card().is_none(), "projects: no card");
 }

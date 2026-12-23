@@ -1,7 +1,6 @@
 //! Copy, cut and paste in every text input (`docs/02` §7, finding 3).
 
 use super::*;
-use crate::edit::PickPurpose;
 use crate::model::ProjectEntry;
 use crate::overlay::{AddDirectory, Picker};
 use crate::widgets::sidebar::SidebarRow;
@@ -28,7 +27,6 @@ fn every_text_input_copies_cuts_and_pastes_one_line() {
                 project.id,
                 project.roots.clone(),
             ))));
-            view.picker_failed(PickPurpose::AddDirectory(project.id), &mut Vec::new());
         }),
         ("picker", |view, project| {
             view.open(Overlay::Picker(Box::new(Picker::new(project, Point::new(0, 0)))));
@@ -70,7 +68,12 @@ fn a_paste_counts_as_typing_and_needs_a_field() {
     let asked = term.view.ime_input().unwrap().id();
     term.view.paste_text(asked, "mine", &mut Vec::new());
     let paths = [PathBuf::from("/w/other")];
-    term.view.folders_picked(PickPurpose::NewProject, &paths, &mut Vec::new());
+    let _open = term.view.with_overlay(&mut Vec::new(), |overlay, ctx| {
+        if let Overlay::NewProject(dialog) = overlay {
+            dialog.add_paths(&paths, ctx);
+        }
+        crate::overlay::Reply::Keep
+    });
     assert_eq!(input_text(&mut term), "mine", "the pasted name is the user's");
     let mut bare = self::term();
     let mut out = Vec::new();

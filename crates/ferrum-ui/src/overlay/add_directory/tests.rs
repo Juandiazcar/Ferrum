@@ -49,8 +49,10 @@ fn every_control_is_reachable_by_keyboard_both_ways() {
     ];
     assert_eq!(seen, expected, "from the path field, in layout order, wrapping");
     let _keep = key(&mut dialog, Key::Named(NamedKey::Enter), Modifiers::NONE, &mut out);
-    let picked = Action::PickFolders(PickPurpose::AddDirectory(dialog.project));
-    assert_eq!(out.last(), Some(&picked), "Enter acts on Choose folder(s)");
+    let Some(Action::PickFolders(crate::edit::PickPurpose::Folders(id))) = out.last() else {
+        panic!("{out:?}")
+    };
+    assert!(dialog.dirs.is_for(*id), "Enter acts on Choose folder(s)");
     let _keep = key(&mut dialog, Key::Named(NamedKey::Tab), Modifiers::SHIFT, &mut out);
     assert_eq!(dialog.controls.ui.focused, Some(Id::Dir(DirId::Remove(0))), "Shift+Tab goes back");
     let _keep = key(&mut dialog, Key::Char(' '), Modifiers::NONE, &mut out);

@@ -107,6 +107,7 @@ Principle: on Linux/Windows, app shortcuts use `Ctrl+Shift+…` so they never co
 | Quick switch | Ctrl+Shift+O | Cmd+P |
 | Find in scrollback | Ctrl+Shift+F | Cmd+F |
 | Copy / Paste | Ctrl+Shift+C / V | Cmd+C / V |
+| Open link | Ctrl+Shift+Y | Cmd+Shift+Y |
 | Font bigger / smaller / reset | Ctrl+= / Ctrl+- / Ctrl+0 | Cmd+= / Cmd+- / Cmd+0 |
 | Toggle sidebar | Ctrl+Shift+B | Cmd+B |
 | Settings | Ctrl+, | Cmd+, |

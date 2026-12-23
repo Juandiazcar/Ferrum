@@ -58,7 +58,7 @@ A terminal executes arbitrary programs and renders arbitrary bytes from untruste
 - `Cargo.lock` committed; builds in CI use `--locked`.
 - `cargo deny` (licenses allow-list, banned crates, duplicate-version warnings, unknown registries/git sources denied) on every PR; `cargo audit` nightly; Dependabot/Renovate weekly.
 - No `build.rs` network access; build scripts of dependencies are reviewed when added (`cargo-vet` optional).
-- Third-party code (fixtures, fonts, themes) tracked in `THIRD_PARTY.md` with licenses; only permissive licenses (MIT, Apache-2.0, BSD, ISC, OFL for fonts, Unicode, Zlib, MPL-2.0 for unmodified deps).
+- Third-party code (fixtures, fonts, themes) tracked in `THIRD_PARTY.md` with licenses; only permissive licenses (MIT, Apache-2.0, BSD, ISC, OFL for fonts, Unicode, Zlib, BSL-1.0 (Boost; `docs/14` Q-53), MPL-2.0 for unmodified deps).
 - GitHub Actions pinned by SHA; workflow permissions default `contents: read`, elevated per job; secrets only in the release workflow; no `pull_request_target` with untrusted code.
 
 ## 7. Phase 2 secret handling (design constraints now)

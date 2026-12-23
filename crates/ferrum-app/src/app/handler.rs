@@ -6,7 +6,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_config::WindowState;
 use ferrum_ui::layout::Platform;
-use ferrum_ui::{Keymap, WindowView};
+use ferrum_ui::{Action, Keymap, WindowView};
 use winit::application::ApplicationHandler;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
@@ -114,7 +114,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.paint();
         } else {
             let change = window.event(&event, &self.glyphs, &mut self.actions);
-            self.window_changed(event_loop, change);
+            self.window_changed(change);
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);
@@ -236,9 +236,9 @@ impl App {
 
     /// Follows what happened to the window: closing, visibility (the meter), focus (the branch
     /// and the working directory are read again, `FR-PROJ-004`), its size and place (`window.toml`).
-    fn window_changed(&mut self, event_loop: &ActiveEventLoop, change: WindowChange) {
+    fn window_changed(&mut self, change: WindowChange) {
         match change {
-            WindowChange::Close => event_loop.exit(),
+            WindowChange::Close => self.actions.push(Action::CloseWindow), // run next
             WindowChange::Visibility(visibility) => self.ipc.set_visibility(visibility),
             WindowChange::Focused => {
                 self.refresh_cwd();

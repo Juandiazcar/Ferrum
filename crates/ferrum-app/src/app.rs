@@ -25,6 +25,7 @@ use winit::event_loop::{ControlFlow, EventLoop};
 
 mod bell;
 mod clipboard;
+mod closing;
 mod commands;
 mod handler;
 mod panes;
@@ -170,6 +171,8 @@ struct App {
     held: Vec<DaemonMessage>,
     /// Copies and clipboard reads waiting for answers (WP-11).
     clip: clipboard::Clip,
+    /// The window closes once its sessions have (`closing.rs`).
+    is_leaving: bool,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
     places: settings::Places,
     settling: settings::Settling,
@@ -230,6 +233,7 @@ impl App {
             held: Vec::new(),
             clip: clipboard::Clip::default(),
             clips_dir,
+            is_leaving: false,
             places: desk.places,
             settling: settings::Settling::default(),
             default_shell: desk.default_shell,
@@ -271,6 +275,7 @@ impl App {
             return;
         }
         self.state.apply(message);
+        self.keep_leaving(message);
         self.bell(message);
         self.project_message(message);
         self.pane_message(message);
@@ -287,7 +292,7 @@ impl App {
         }
         self.apply_to_view(message);
         self.clipboard_message(message);
-        if self.state.is_synced {
+        if self.state.is_synced && !self.is_leaving {
             self.ensure_session();
             if crate::state::changes_dirs(message) {
                 self.read_branches();

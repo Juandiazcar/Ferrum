@@ -117,6 +117,18 @@ impl ClientState {
         self.sessions.len()
     }
 
+    /// Every session.
+    pub(crate) fn session_ids(&self) -> Vec<SessionId> {
+        self.sessions.keys().copied().collect()
+    }
+
+    /// How many sessions have a program running.
+    pub(crate) fn running_count(&self) -> usize {
+        let is_over =
+            |state: SessionState| matches!(state, SessionState::Exited | SessionState::Failed);
+        self.sessions.values().filter(|session| !is_over(session.state)).count()
+    }
+
     /// Applies a daemon message.
     pub(crate) fn apply(&mut self, message: &DaemonMessage) {
         match message {

@@ -42,7 +42,7 @@ pub mod tokens;
 pub mod widgets;
 mod window;
 
-pub use action::{Action, COMMANDS, Command, CommandInfo, CursorIcon, Direction, Wake};
+pub use action::{Action, COMMANDS, Command, CommandInfo, CursorIcon, Direction, Leaving, Wake};
 pub use error::UiError;
 pub use geometry::{Point, Scale};
 pub use keymap::{Chords, Keymap, press_of, without_conflicts};

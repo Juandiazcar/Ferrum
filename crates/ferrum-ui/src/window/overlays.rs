@@ -17,7 +17,8 @@ use crate::edit::{DirInfo, PickPurpose};
 use crate::geometry::Point;
 use crate::input::{KeyEvent, KeyState};
 use crate::overlay::{
-    Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES, SettingsPanel,
+    CloseWindow, Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES,
+    SettingsPanel,
 };
 use crate::widgets::empty::{self, Card};
 use crate::widgets::sidebar::{Place, SidebarRow};
@@ -58,6 +59,12 @@ impl WindowView {
         }
         overlay.layout(&self.overlay_frame(), &self.model);
         self.layers.overlay = Some(overlay);
+    }
+
+    /// Asks what becomes of the `running` sessions when the window closes; `None` while there is
+    /// no connection to count them.
+    pub fn ask_to_close(&mut self, running: Option<usize>) {
+        self.open(Overlay::CloseWindow(Box::new(CloseWindow::new(running))));
     }
 
     /// Lays the overlay out again (its input, the window or the model changed); when its

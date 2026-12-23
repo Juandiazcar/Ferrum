@@ -7,6 +7,7 @@
 //! while painting (`docs/03` §3 rule 8: no per-frame allocation).
 
 mod add_directory;
+mod close;
 mod confirm;
 mod controls;
 mod dirs;
@@ -37,6 +38,7 @@ use crate::model::Model;
 use crate::text_input::TextInput;
 
 pub(crate) use add_directory::AddDirectory;
+pub(crate) use close::CloseWindow;
 pub(crate) use confirm::{Confirm, Confirmed};
 #[cfg(test)]
 pub(crate) use confirm::{PASTE_QUIET, READ_QUIET};
@@ -117,6 +119,7 @@ pub(crate) enum Overlay {
     AddDirectory(Box<AddDirectory>),
     QuickSwitch(QuickSwitch),
     Confirm(Box<Confirm>),
+    CloseWindow(Box<CloseWindow>),
     Export(Box<Export>),
     Import(Box<Import>),
     Settings(Box<SettingsPanel>),
@@ -132,6 +135,7 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.layout(frame),
             Self::QuickSwitch(switch) => switch.layout(frame, model),
             Self::Confirm(dialog) => dialog.layout(frame),
+            Self::CloseWindow(dialog) => dialog.layout(frame),
             Self::Export(dialog) => dialog.layout(frame),
             Self::Import(dialog) => dialog.layout(frame, model),
             Self::Settings(panel) => panel.layout(frame),
@@ -147,6 +151,7 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.rect,
             Self::QuickSwitch(switch) => switch.rect,
             Self::Confirm(dialog) => dialog.rect,
+            Self::CloseWindow(dialog) => dialog.rect,
             Self::Export(dialog) => dialog.page.rect,
             Self::Import(dialog) => dialog.page.rect,
             Self::Settings(panel) => panel.rect,
@@ -167,6 +172,7 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.key(event, ctx),
             Self::QuickSwitch(switch) => switch.key(event, ctx),
             Self::Confirm(dialog) => dialog.key(event, ctx),
+            Self::CloseWindow(dialog) => dialog.key(event, ctx),
             Self::Export(dialog) => dialog.key(event, ctx),
             Self::Import(dialog) => dialog.key(event, ctx),
             Self::Settings(panel) => panel.key(event, ctx),
@@ -182,6 +188,7 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.click(point, ctx),
             Self::QuickSwitch(switch) => switch.click(point, ctx),
             Self::Confirm(dialog) => dialog.click(point, ctx),
+            Self::CloseWindow(dialog) => dialog.click(point, ctx),
             Self::Export(dialog) => dialog.click(point, ctx),
             Self::Import(dialog) => dialog.click(point, ctx),
             Self::Settings(panel) => panel.click(point, ctx),
@@ -197,6 +204,7 @@ impl Overlay {
             Self::NewProject(dialog) => dialog.hover(point),
             Self::AddDirectory(dialog) => dialog.hover(point),
             Self::Confirm(dialog) => dialog.hover(point),
+            Self::CloseWindow(dialog) => dialog.hover(point),
             Self::Export(dialog) => dialog.page.controls.hover(point),
             Self::Import(dialog) => dialog.page.controls.hover(point),
             Self::Settings(panel) => panel.hover(point),
@@ -212,6 +220,7 @@ impl Overlay {
             Self::NewProject(dialog) => dialog.release(),
             Self::AddDirectory(dialog) => dialog.release(),
             Self::Confirm(dialog) => dialog.release(),
+            Self::CloseWindow(dialog) => dialog.release(),
             Self::Export(dialog) => dialog.page.controls.release(),
             Self::Import(dialog) => dialog.page.controls.release(),
             Self::Settings(panel) => panel.release(),
@@ -227,7 +236,7 @@ impl Overlay {
             Self::Export(dialog) => dialog.page.wheel(pixels, point),
             Self::Import(dialog) => dialog.page.wheel(pixels, point),
             Self::Settings(panel) => panel.wheel(pixels, point),
-            Self::Menu(_) | Self::Picker(_) | Self::QuickSwitch(_) | Self::Confirm(_) => false,
+            _ => false,
         }
     }
 
@@ -240,6 +249,7 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.paint(canvas),
             Self::QuickSwitch(switch) => switch.paint(canvas),
             Self::Confirm(dialog) => dialog.paint(canvas),
+            Self::CloseWindow(dialog) => dialog.paint(canvas),
             Self::Export(dialog) => dialog.paint(canvas),
             Self::Import(dialog) => dialog.paint(canvas),
             Self::Settings(panel) => panel.paint(canvas),
@@ -249,7 +259,7 @@ impl Overlay {
     /// The text input with the keyboard, for the IME.
     pub(crate) fn input(&mut self) -> Option<&mut TextInput> {
         match self {
-            Self::Menu(_) | Self::Confirm(_) => None,
+            Self::Menu(_) | Self::Confirm(_) | Self::CloseWindow(_) => None,
             Self::Picker(picker) => picker.focused_input(),
             Self::NewProject(dialog) => dialog.focused_input(),
             Self::AddDirectory(dialog) => dialog.focused_input(),

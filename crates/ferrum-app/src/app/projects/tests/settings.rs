@@ -229,3 +229,79 @@ fn a_bell_marks_its_session_until_the_next_input_unless_it_is_off() {
         assert_eq!(state(&h), SessionState::Running);
     }
 }
+
+/// `window.keep_sessions_on_close = "never"`: the window goes once the daemon closed them, or
+/// at a second request.
+#[test]
+fn sessions_that_shall_not_be_kept_end_before_the_window_goes() {
+    let mut settings = Settings::default();
+    settings.window.keep_sessions_on_close = ferrum_config::KeepSessions::Never;
+    let mut h = harness_with(SETTINGS_MINOR, settings);
+    h.daemon(&[project(1, "api"), session(1, 1), session(2, 1), DaemonMessage::Synced]);
+    let _attached = h.sent();
+    assert_eq!(h.app.dispatch(Action::CloseWindow), None, "it waits");
+    let mut ended = h.sent();
+    ended.sort_by_key(|message| format!("{message:?}"));
+    let end = |id| ClientMessage::CloseSession { session_id: SessionId(id) };
+    assert_eq!(ended, [end(1), end(2)]);
+    h.daemon(&[closed(1)]);
+    assert!(!h.app.has_left());
+    assert_eq!(h.app.dispatch(Action::CloseWindow), Some(Action::CloseWindow), "asked again");
+    h.daemon(&[closed(2)]);
+    assert!(h.app.has_left());
+}
+
+#[test]
+fn kept_sessions_are_left_alone() {
+    use ferrum_ui::Leaving;
+    let mut settings = Settings::default();
+    settings.window.keep_sessions_on_close = ferrum_config::KeepSessions::Always;
+    let mut h = harness_with(SETTINGS_MINOR, settings);
+    h.daemon(&[project(1, "api"), session(1, 1)]);
+    assert_eq!(h.app.state.running_count(), 1);
+    for action in [Action::CloseWindow, Action::Leave(Leaving::KeepSessions)] {
+        assert_eq!(h.app.dispatch(action), Some(Action::CloseWindow));
+    }
+    assert_eq!(h.sent(), []);
+}
+/// *Never* while the window reconnects: the daemon still has the sessions, so the window waits
+/// for it and ends them then; a second request leaves.
+#[test]
+fn a_choice_made_without_a_connection_is_kept() {
+    let mut settings = Settings::default();
+    settings.window.keep_sessions_on_close = ferrum_config::KeepSessions::Never;
+    let mut h = harness_with(SETTINGS_MINOR, settings);
+    let listed = [project(1, "api"), session(1, 1), DaemonMessage::Synced];
+    h.daemon(&listed);
+    let _attached = h.sent();
+    let link = h.app.link;
+    h.app.disconnected();
+    assert_eq!(h.app.dispatch(Action::CloseWindow), None);
+    assert!(!h.app.has_left(), "no session is listed, but they run");
+    h.app.link = link;
+    h.daemon(&listed);
+    assert_eq!(h.sent(), [ClientMessage::CloseSession { session_id: SessionId(1) }]);
+    h.daemon(&[closed(1)]);
+    assert!(h.app.has_left());
+    assert_eq!(h.sent(), [], "no session is started for a window that goes");
+    h.app.disconnected();
+    assert_eq!(h.app.dispatch(Action::CloseWindow), Some(Action::CloseWindow), "asked again");
+}
+
+/// *Ask*: only when sessions run, or may: without a connection the window knows of none, and says
+/// no number.
+#[test]
+fn the_window_asks_when_sessions_run_or_may() {
+    use crate::app::closing::Closing;
+    use ferrum_ui::Leaving;
+    let mut settings = Settings::default();
+    settings.window.keep_sessions_on_close = ferrum_config::KeepSessions::Ask;
+    let mut h = harness_with(SETTINGS_MINOR, settings);
+    assert_eq!(h.app.closing(), Closing::Ask(None), "the daemon did not list them yet");
+    h.daemon(&[project(1, "api"), DaemonMessage::Synced]);
+    assert_eq!(h.app.closing(), Closing::Leave(Leaving::KeepSessions), "none runs");
+    h.daemon(&[session(1, 1), session(2, 1)]);
+    assert_eq!(h.app.closing(), Closing::Ask(Some(2)));
+    h.app.disconnected();
+    assert_eq!(h.app.closing(), Closing::Ask(None), "they run all the same");
+}

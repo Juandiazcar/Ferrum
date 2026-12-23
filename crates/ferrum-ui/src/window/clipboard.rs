@@ -66,6 +66,8 @@ pub enum Notice {
     SettingsNotSaved,
     /// The settings file changed meanwhile, so a change was left out.
     SettingsChangedElsewhere,
+    /// The window waits for the daemon to end the sessions and closes then.
+    EndsLater,
     /// *Open link* with no link in the pane.
     NoLink,
     /// *Find* with a daemon that cannot search for this window (before protocol 1.5).
@@ -95,6 +97,7 @@ impl WindowView {
         self.notice = Some(match notice {
             Notice::SettingsNotSaved => strings::settings::NOT_SAVED.to_owned(),
             Notice::SettingsChangedElsewhere => strings::settings::CHANGED_ELSEWHERE.to_owned(),
+            Notice::EndsLater => strings::close::ENDS_LATER.to_owned(),
             Notice::CopyTruncated => strings::COPY_TRUNCATED.to_owned(),
             Notice::ClipboardFailed => strings::CLIPBOARD_FAILED.to_owned(),
             Notice::AnswerTooLarge => strings::ANSWER_TOO_LARGE.to_owned(),

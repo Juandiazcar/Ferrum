@@ -1,5 +1,5 @@
-//! What the window asks of its host besides an [`Action`](super::Action): a pointer shape and a
-//! time to wake up.
+//! What the window asks of its host besides an [`Action`](super::Action): a pointer shape, a time
+//! to wake up, and what becomes of the sessions.
 
 use crate::layout::ResizeEdge;
 
@@ -28,4 +28,13 @@ pub enum Wake {
     Scrollbar,
     /// End the visual bell.
     Bell,
+}
+
+/// What becomes of the sessions when the window closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Leaving {
+    /// They go on in the daemon.
+    KeepSessions,
+    /// They end.
+    EndSessions,
 }

@@ -87,7 +87,7 @@ pub(super) const WINDOW: Group = Group {
         set(
             "window.keep_sessions_on_close",
             "Keep sessions on close",
-            "Whether sessions keep running after the window closes.",
+            "Whether sessions keep running after the window closes. Ask does so while any runs.",
             Choice(&[("ask", "Ask"), ("always", "Always"), ("never", "Never")]),
         ),
     ],

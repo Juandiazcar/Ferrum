@@ -23,6 +23,9 @@ impl App {
                 }
             }
         }
+        if self.has_left() {
+            event_loop.exit();
+        }
         self.settle_window(event_loop);
         self.refresh_model();
     }
@@ -59,7 +62,8 @@ impl App {
                 let size = (f64::from(state.width.get()), f64::from(state.height.get()));
                 self.window_state = WindowState::new(size, state.position, Some(width));
             }
-            close @ Action::CloseWindow => return Some(close),
+            Action::CloseWindow if self.close() => return Some(Action::CloseWindow),
+            Action::Leave(leaving) if self.leave(leaving) => return Some(Action::CloseWindow),
             _ => {}
         }
         None

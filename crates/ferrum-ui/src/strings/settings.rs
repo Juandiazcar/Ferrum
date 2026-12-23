@@ -5,6 +5,8 @@
 use crate::edit::settings::Act;
 
 mod appearance;
+mod shells;
+mod terminal;
 
 /// A page of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -152,7 +154,20 @@ pub const GROUPS: &[Group] = &[
     appearance::LAYOUT,
     appearance::MOTION,
     appearance::CHROME,
+    terminal::SCROLLING,
+    terminal::CLIPBOARD,
+    terminal::PROGRAMS,
+    terminal::LINKS,
+    terminal::IMAGES,
+    shells::DEFAULT,
+    shells::PROFILES,
 ];
+
+/// The place of the group with the list of profiles in [`GROUPS`] (a test checks it).
+pub const PROFILES_GROUP: usize = 12;
+
+/// The settings of one shell profile; the keys are below `shells.profiles.N`.
+pub const PROFILE: &[Setting] = shells::PROFILE_SETTINGS;
 
 #[cfg(test)]
 mod tests;

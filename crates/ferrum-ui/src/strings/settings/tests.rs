@@ -59,11 +59,13 @@ fn every_kind_is_the_one_of_the_model() {
 /// texts follow `docs/09` §11.
 #[test]
 fn the_texts_are_plain() {
-    for setting in GROUPS.iter().flat_map(|group| group.settings) {
+    for setting in GROUPS.iter().flat_map(|group| group.settings).chain(PROFILE) {
         assert!(setting.label.is_ascii() && setting.help.is_ascii(), "{}", setting.label);
         assert!(setting.help.ends_with('.'), "{}", setting.help);
         assert!(!setting.help.contains('\n') && setting.help.len() <= 120, "{}", setting.help);
     }
+    let profiles = GROUPS.get(PROFILES_GROUP).and_then(|group| group.settings.first());
+    assert_eq!(profiles.map(|setting| setting.kind), Some(Kind::Profiles));
 }
 
 /// `docs/09` §8: "Changes apply live". The daemon gives a changed setting to the open sessions

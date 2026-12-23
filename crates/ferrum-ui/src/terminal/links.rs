@@ -3,10 +3,11 @@
 //! pointer is shown in the status bar (`docs/10` §3 item 6), underlined while Ctrl (Cmd on
 //! macOS) is held (`docs/09` §5), and opened on Ctrl/Cmd+click; which schemes may open and how a
 //! path opens is `ferrum-app`'s (the `terminal.url_schemes` and `terminal.editor_command`
-//! settings). The characters that cut a link out of the text are `terminal.link_characters`.
+//! settings). A URL or a path that goes on over soft-wrapped rows is one link on all of them; two
+//! rows that are full lines of their own are never joined. The characters that cut a link out of the text are `terminal.link_characters`.
 
 use ferrum_config::{LinkCharacters, LinkChars};
-use ferrum_render::{Cell, CellText, CellWidth, Row, Rows, Underline};
+use ferrum_render::{Cell, CellText, CellWidth, Row, Rows};
 
 /// What a link points at.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -35,31 +36,46 @@ impl Link {
     }
 }
 
-/// A link on one row: its first and last columns.
+/// A cell of the rows shown: its row and its column (in reading order).
+pub type Place = (u16, u16);
+
+/// A link in the rows shown, on one row or over several soft-wrapped ones.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Found {
     /// What it points at.
     pub link: Link,
-    /// First column.
-    pub start: u16,
-    /// Last column.
-    pub end: u16,
+    /// First cell.
+    pub start: Place,
+    /// Last cell.
+    pub end: Place,
 }
 
+/// Rows that know which of them are soft-wrapped into the next one.
+pub(crate) trait WrappedRows: Rows {
+    /// Whether row `y` goes on in the next one with no line end.
+    fn is_wrapped(&self, y: u16) -> bool;
+}
+
+/// Most rows a link written in the text goes over, so a lookup reads at most 65 rows whatever a
+/// program prints: 2 560 characters in a pane of 80 columns. A longer one is no link.
+const MAX_JOINED_ROWS: u16 = 32;
+
 /// Buffers [`detect`] reuses, so looking under the pointer allocates nothing once they have
-/// grown to a row (only a link found is allocated), and the characters that cut a link out of
+/// grown to the rows joined (only a link found is allocated), and the characters that cut a link out of
 /// the text (`terminal.link_characters`).
 #[derive(Debug, Default)]
 pub(crate) struct Scratch {
     text: Vec<char>,
-    cols: Vec<u16>,
+    cells: Vec<Place>,
+    /// Whether the line of the text goes on before and after the rows read.
+    goes_on: (bool, bool),
     word: String,
     pub(crate) chars: LinkCharacters,
 }
 
-/// The URL or `path:line[:col]` written at column `col` of `row`.
-pub(crate) fn detect(row: &Row<'_>, col: u16, scratch: &mut Scratch) -> Option<Found> {
-    let (start, end) = word_at(row, col, scratch)?;
+/// The URL or `path:line[:col]` written at the cell `at`.
+pub(crate) fn detect(rows: &impl WrappedRows, at: Place, scratch: &mut Scratch) -> Option<Found> {
+    let (start, end) = word_at(rows, at, scratch)?;
     Some(Found { link: link(&scratch.word)?, start, end })
 }
 
@@ -68,10 +84,15 @@ fn link(word: &str) -> Option<Link> {
     url(word).or_else(|| file(word))
 }
 
-/// Whether [`detect`] would find `found` again at column `col` of `row`, compared in place
-/// (no allocation): output that leaves the link alone keeps it hovered.
-pub(crate) fn still(found: &Found, row: &Row<'_>, col: u16, scratch: &mut Scratch) -> bool {
-    if word_at(row, col, scratch) != Some((found.start, found.end)) {
+/// Whether [`detect`] would find `found` again at the cell `at`, compared in place (no
+/// allocation): output that leaves the link alone keeps it hovered.
+pub(crate) fn still(
+    found: &Found,
+    rows: &impl WrappedRows,
+    at: Place,
+    scratch: &mut Scratch,
+) -> bool {
+    if word_at(rows, at, scratch) != Some((found.start, found.end)) {
         return false;
     }
     let word = scratch.word.as_str();
@@ -83,31 +104,69 @@ pub(crate) fn still(found: &Found, row: &Row<'_>, col: u16, scratch: &mut Scratc
     }
 }
 
-/// The word around column `col` of `row` that a link is looked for in, into `scratch.word`,
-/// with its first and last columns.
-fn word_at(row: &Row<'_>, col: u16, scratch: &mut Scratch) -> Option<(u16, u16)> {
-    row_text(row, scratch);
-    let at = scratch.cols.iter().rposition(|&c| c <= col)?;
-    word_around(row, at, scratch)
+/// The word around the cell `at` that a link is looked for in, into `scratch.word`, with its first
+/// and last cells.
+fn word_at(rows: &impl WrappedRows, at: Place, scratch: &mut Scratch) -> Option<(Place, Place)> {
+    join(rows, at.0, scratch);
+    let index = scratch.cells.iter().rposition(|&cell| cell <= at)?;
+    let (start, end) = trimmed(rows, bounds(index, scratch)?, scratch)?;
+    (start..=end).contains(&at).then_some((start, end))
 }
 
-/// [`word_at`] for the character `at` of the row's text, already in the scratch buffers.
-fn word_around(row: &Row<'_>, at: usize, scratch: &mut Scratch) -> Option<(u16, u16)> {
-    let Scratch { text, cols, word, chars } = scratch;
-    let in_set = |set: &LinkChars, i: usize| text.get(i).is_some_and(|&ch| set.get().contains(ch));
+/// The last link written in a word that starts on row `limit.0` before the cell `limit` (*Open
+/// link*).
+pub(crate) fn last_before(
+    rows: &impl WrappedRows,
+    limit: Place,
+    scratch: &mut Scratch,
+) -> Option<Found> {
+    join(rows, limit.0, scratch);
+    let mut next = scratch.cells.iter().rposition(|&cell| cell < limit);
+    while let Some(at) = next.filter(|&at| scratch.cells.get(at).is_some_and(|c| c.0 == limit.0)) {
+        let Some((first, last)) = bounds(at, scratch) else {
+            next = at.checked_sub(1);
+            continue;
+        };
+        if let Some((start, end)) = trimmed(rows, (first, last), scratch)
+            && (limit.0, 0) <= start
+            && start < limit
+            && let Some(link) = link(&scratch.word)
+        {
+            return Some(Found { link, start, end });
+        }
+        next = first.checked_sub(1); // on to the word before
+    }
+    None
+}
+
+/// The characters between two delimiters around the character `at` of the text; `None` when it is
+/// a delimiter.
+fn bounds(at: usize, scratch: &Scratch) -> Option<(usize, usize)> {
     let is_delimiter =
-        |i: usize| text.get(i).is_none_or(|&ch| ch.is_whitespace()) || in_set(&chars.delimiters, i);
-    if is_delimiter(at) {
+        |ch: &char| ch.is_whitespace() || scratch.chars.delimiters.get().contains(*ch);
+    if scratch.text.get(at).is_none_or(is_delimiter) {
         return None;
     }
-    let mut first = at;
-    while first > 0 && !is_delimiter(first - 1) {
-        first -= 1;
+    let before = scratch.text.get(..at)?.iter().rposition(is_delimiter);
+    let after = scratch.text.get(at..)?.iter().position(is_delimiter);
+    let first = before.map_or(0, |before| before + 1);
+    Some((first, after.map_or(scratch.text.len(), |after| at + after) - 1))
+}
+
+/// The word `first..=last` of the text without the punctuation around it, into `scratch.word`, with
+/// its first and last cells. `None` for a word of punctuation, one over too many rows, and one that
+/// goes on in rows not read or not shown: a part of a link would open another place.
+fn trimmed(
+    rows: &impl WrappedRows,
+    (mut first, mut last): (usize, usize),
+    scratch: &mut Scratch,
+) -> Option<(Place, Place)> {
+    let Scratch { text, cells, goes_on, word, chars } = scratch;
+    let is_cut = (first == 0 && goes_on.0) || (last + 1 == text.len() && goes_on.1);
+    if is_cut || cells.get(last)?.0 - cells.get(first)?.0 >= MAX_JOINED_ROWS {
+        return None;
     }
-    let mut last = at;
-    while !is_delimiter(last + 1) {
-        last += 1;
-    }
+    let in_set = |set: &LinkChars, i: usize| text.get(i).is_some_and(|&ch| set.get().contains(ch));
     while first < last && in_set(&chars.leading, first) {
         first += 1;
     }
@@ -115,14 +174,13 @@ fn word_around(row: &Row<'_>, at: usize, scratch: &mut Scratch) -> Option<(u16, 
     while last > first && in_set(&chars.trailing, last) && unopened.trims(*text.get(last)?) {
         last -= 1;
     }
-    if at < first || at > last {
-        return None;
-    }
     word.clear();
     word.extend(text.get(first..=last)?);
-    let end = *cols.get(last)?;
-    let wide = row.cells.get(usize::from(end)).is_some_and(|cell| cell.width == CellWidth::Wide);
-    Some((*cols.get(first)?, end.saturating_add(u16::from(wide))))
+    let (y, col) = *cells.get(last)?;
+    let is_wide =
+        |cells: &[Cell]| cells.get(usize::from(col)).map(|c| c.width) == Some(CellWidth::Wide);
+    let wide = rows.row(y).is_some_and(|row| is_wide(row.cells));
+    Some((*cells.get(first)?, (y, col.saturating_add(u16::from(wide)))))
 }
 
 /// The bracket pairs a URL may hold.
@@ -148,12 +206,39 @@ impl Unopened {
     }
 }
 
-/// The characters of `row` and the column of each one's cell (the marks of a cluster share its
-/// column, a wide cell takes two), into the scratch buffers.
-fn row_text(row: &Row<'_>, scratch: &mut Scratch) {
-    let Scratch { text, cols, .. } = scratch;
-    text.clear();
-    cols.clear();
+/// The text of row `y` and of the rows soft-wrapped with it, at most [`MAX_JOINED_ROWS`] on each
+/// side, into the scratch buffers.
+fn join(rows: &impl WrappedRows, y: u16, scratch: &mut Scratch) {
+    scratch.text.clear();
+    scratch.cells.clear();
+    // shortcut: whether the first row shown goes on from one above the view is not known, so a link
+    // whose start is scrolled out is looked for in what is left; when the protocol tells it.
+    let goes_on_from = |y: u16| y.checked_sub(1).filter(|&above| rows.is_wrapped(above));
+    let mut first = y;
+    while let Some(above) = goes_on_from(first).filter(|&above| y - above <= MAX_JOINED_ROWS) {
+        first = above;
+    }
+    let mut at = first;
+    let is_cut = loop {
+        let Some(row) = rows.row(at) else { break at > first };
+        row_text(&row, at, scratch);
+        if !rows.is_wrapped(at) {
+            break false;
+        }
+        if at >= y.saturating_add(MAX_JOINED_ROWS) {
+            break true;
+        }
+        at = at.saturating_add(1);
+    };
+    scratch.goes_on = (goes_on_from(first).is_some(), is_cut);
+}
+
+/// Appends the characters of row `y` and each one's cell (the marks of a cluster share its cell, a
+/// wide cell takes two columns).
+// shortcut: a wide character that did not fit the end of its row leaves a blank there, which ends
+// the link; when a daemon says which blanks those are.
+fn row_text(row: &Row<'_>, y: u16, scratch: &mut Scratch) {
+    let Scratch { text, cells, .. } = scratch;
     for (col, cell) in row.cells.iter().enumerate() {
         let col = u16::try_from(col).unwrap_or(u16::MAX);
         match cell.text {
@@ -166,7 +251,7 @@ fn row_text(row: &Row<'_>, scratch: &mut Scratch) {
                 text.extend(row.clusters.get(start..end).unwrap_or(" ").chars());
             }
         }
-        cols.resize(text.len(), col);
+        cells.resize(text.len(), (y, col));
     }
 }
 
@@ -214,175 +299,5 @@ fn file(word: &str) -> Option<Link> {
     Some(Link::File { path: path.to_owned(), line, col })
 }
 
-/// Rows with the link under the pointer underlined on one row (Ctrl/Cmd held, `docs/09` §5),
-/// written into a copy of that row so the painter's row hashes repaint it as it changes.
-pub(crate) struct LinkRows<'a, R: Rows + ?Sized> {
-    inner: &'a R,
-    row: Option<u16>,
-    cells: &'a [Cell],
-    clusters: &'a str,
-}
-
-impl<'a, R: Rows + ?Sized> LinkRows<'a, R> {
-    /// `inner` with columns `start..=end` of row `y` underlined, when `underlined` is some.
-    pub(crate) fn new(
-        inner: &'a R,
-        underlined: Option<(u16, u16, u16)>,
-        scratch: &'a mut Vec<Cell>,
-    ) -> Self {
-        let Some((y, start, end)) = underlined else {
-            return Self { inner, row: None, cells: &[], clusters: "" };
-        };
-        let Some(base) = inner.row(y) else {
-            return Self { inner, row: None, cells: &[], clusters: "" };
-        };
-        scratch.clear();
-        scratch.extend_from_slice(base.cells);
-        let (start, end) = (usize::from(start), usize::from(end));
-        for cell in scratch.iter_mut().skip(start).take(end.saturating_sub(start) + 1) {
-            cell.underline = Underline::Single;
-            cell.underline_color = cell.fg;
-        }
-        Self { inner, row: Some(y), cells: scratch, clusters: base.clusters }
-    }
-}
-
-impl<R: Rows + ?Sized> Rows for LinkRows<'_, R> {
-    fn row(&self, y: u16) -> Option<Row<'_>> {
-        if Some(y) == self.row {
-            return Some(Row { cells: self.cells, clusters: self.clusters });
-        }
-        self.inner.row(y)
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use ferrum_render::Rgb;
-
-    use super::*;
-
-    fn row(text: &str) -> Vec<Cell> {
-        text.chars()
-            .map(|ch| Cell {
-                text: CellText::Char(ch),
-                ..Cell::blank(Rgb::new(255, 255, 255), Rgb::BLACK)
-            })
-            .collect()
-    }
-
-    fn found(text: &str, col: u16) -> Option<Found> {
-        let cells = row(text);
-        detect(&Row { cells: &cells, clusters: "" }, col, &mut Scratch::default())
-    }
-
-    #[test]
-    fn urls_are_found_without_surrounding_punctuation() {
-        let line = "see (https://example.test/a?b=1). or";
-        let hit = found(line, 10).unwrap();
-        assert_eq!(hit.link, Link::Url("https://example.test/a?b=1".into()));
-        assert_eq!((hit.start, hit.end), (5, 30));
-        assert_eq!(found(line, 1), None, "a word that is no link");
-        assert_eq!(found(line, 3), None, "a space");
-        let mail = found("mail mailto:me@example.test now", 8).unwrap();
-        assert_eq!(mail.link, Link::Url("mailto:me@example.test".into()));
-        assert_eq!(found("9x://a", 2), None, "a scheme starts with a letter");
-    }
-
-    #[test]
-    fn paths_need_a_line_and_may_have_a_column() {
-        let hit = found("error: src/main.rs:12:5: oops", 10).unwrap();
-        let expected = Link::File { path: "src/main.rs".into(), line: 12, col: Some(5) };
-        assert_eq!((hit.link, hit.start, hit.end), (expected, 7, 22));
-        let line_only = found("at /a b/x.py:7", 8).unwrap();
-        assert_eq!(line_only.link, Link::File { path: "b/x.py".into(), line: 7, col: None });
-        assert_eq!(found("at src/main.rs now", 5), None, "no line, no link");
-        assert_eq!(found(":12", 1), None, "no path");
-        assert_eq!(Link::File { path: "a".into(), line: 1, col: Some(2) }.target(), "a:1:2");
-    }
-
-    #[test]
-    fn the_link_characters_are_the_setting() {
-        let line = "<https://x.test/a>";
-        assert_eq!(found(line, 3).unwrap().link, Link::Url("https://x.test/a".into()));
-        let mut chars = LinkCharacters::default();
-        chars.delimiters = "|".to_owned().try_into().unwrap();
-        let cells = row("a|https://x.test/a>b");
-        let mut scratch = Scratch { chars, ..Scratch::default() };
-        let hit = detect(&Row { cells: &cells, clusters: "" }, 5, &mut scratch).unwrap();
-        assert_eq!(hit.link, Link::Url("https://x.test/a>b".into()), "`>` is no delimiter now");
-    }
-
-    #[test]
-    fn a_link_is_still_there_until_its_text_changes() {
-        let mut scratch = Scratch::default();
-        let before = row("go https://x.test/a now");
-        let hit = detect(&Row { cells: &before, clusters: "" }, 6, &mut scratch).unwrap();
-        assert!(still(&hit, &Row { cells: &before, clusters: "" }, 10, &mut scratch));
-        let changed = row("go https://x.test/b now");
-        assert!(!still(&hit, &Row { cells: &changed, clusters: "" }, 10, &mut scratch));
-        let file = row("at src/a.rs:3 x");
-        let hit = detect(&Row { cells: &file, clusters: "" }, 4, &mut scratch).unwrap();
-        assert!(still(&hit, &Row { cells: &file, clusters: "" }, 4, &mut scratch));
-        let moved = row("at  src/a.rs:3 x");
-        assert!(!still(&hit, &Row { cells: &moved, clusters: "" }, 5, &mut scratch), "moved");
-    }
-
-    #[test]
-    fn wide_characters_keep_their_columns() {
-        let mut cells = row("漢 https://x.test");
-        cells.insert(
-            1,
-            Cell { width: CellWidth::Spacer, ..Cell::blank(Rgb::new(255, 255, 255), Rgb::BLACK) },
-        );
-        if let Some(first) = cells.first_mut() {
-            first.width = CellWidth::Wide;
-        }
-        let hit = detect(&Row { cells: &cells, clusters: "" }, 6, &mut Scratch::default()).unwrap();
-        assert_eq!((hit.start, hit.end), (3, 16));
-    }
-
-    /// Finding 19: a bracket opened inside the URL belongs to it; one around it does not.
-    #[test]
-    fn a_closing_bracket_stays_when_the_url_opened_it() {
-        let link = |text| found(text, 8).map(|hit| hit.link.target());
-        let wiki = "https://w.test/A_(b)";
-        assert_eq!(link(wiki).as_deref(), Some(wiki));
-        assert_eq!(link("(https://w.test/A_(b)).").as_deref(), Some(wiki));
-        assert_eq!(link("[https://w.test/a]").as_deref(), Some("https://w.test/a"));
-        assert_eq!(link("https://w.test/a[1]).").as_deref(), Some("https://w.test/a[1]"));
-    }
-
-    #[test]
-    fn times_and_host_ports_are_no_files() {
-        for text in
-            ["12:30:45", "2026-12-22T12:30:45", "localhost:8080", "127.0.0.1:80", "[::1]:80"]
-        {
-            assert_eq!(found(text, 4), None, "{text}");
-        }
-        for text in ["Makefile:12", "./12:3", "~/x.rs:3", r"C:\a.rs:4"] {
-            assert!(matches!(found(text, 1).unwrap().link, Link::File { .. }), "{text}");
-        }
-    }
-
-    #[test]
-    fn combining_marks_stay_in_the_link() {
-        let mut cells = row("https://x.test/e/a");
-        let text = "e\u{301}";
-        cells[15].text = CellText::Cluster { start: 0, len: 3 };
-        let row = Row { cells: &cells, clusters: text };
-        let hit = detect(&row, 15, &mut Scratch::default()).unwrap();
-        assert_eq!(hit.link, Link::Url("https://x.test/e\u{301}/a".into()));
-        assert_eq!((hit.start, hit.end), (0, 17), "a mark takes no column");
-        assert!(still(&hit, &row, 17, &mut Scratch::default()));
-    }
-
-    #[test]
-    fn a_final_wide_character_is_covered_whole() {
-        let mut cells = row("https://x.test/漢");
-        cells[15].width = CellWidth::Wide;
-        cells.push(Cell { width: CellWidth::Spacer, ..cells[0] });
-        let hit = detect(&Row { cells: &cells, clusters: "" }, 3, &mut Scratch::default()).unwrap();
-        assert_eq!((hit.start, hit.end), (0, 16), "both cells of it are underlined");
-    }
-}
+mod tests;

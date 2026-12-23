@@ -76,7 +76,7 @@ impl TerminalView {
     }
 
     /// Scrolls the history by `lines` (positive: back) when the daemon bounds it.
-    fn scroll_history(&mut self, lines: i64, out: &mut Vec<Action>) {
+    pub(super) fn scroll_history(&mut self, lines: i64, out: &mut Vec<Action>) {
         let Some(cache) = self.cache.as_mut() else { return };
         if self.history == HistoryReplies::Rows {
             return;
@@ -92,6 +92,8 @@ impl TerminalView {
         };
         if offset != before {
             out.push(Action::Scroll { session: cache.session(), offset });
+            self.picked = None;
+            let _changed = self.look_again(); // other text there; every scroll repaints
         }
     }
 }

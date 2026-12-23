@@ -19,6 +19,8 @@ pub(crate) struct RowGrid {
     clusters: Vec<String>,
     /// The hyperlinks of each row that has had some (kept once made, so writing reuses them).
     links: Vec<Option<Box<RowLinks>>>,
+    /// Whether each row is soft-wrapped into the next one.
+    wrapped: Vec<bool>,
     /// The URIs of the row being written.
     known: RowUris,
 }
@@ -62,6 +64,8 @@ impl RowGrid {
         self.clusters.iter_mut().for_each(String::clear);
         self.links.resize_with(usize::from(rows), || None);
         self.links.iter_mut().flatten().for_each(|links| links.clear());
+        self.wrapped.clear();
+        self.wrapped.resize(usize::from(rows), false);
     }
 
     /// Moves the rows by `delta` (positive: toward row 0); rows brought in are blank.
@@ -77,6 +81,8 @@ impl RowGrid {
             self.cells.copy_within(lines * cols.., 0);
             self.clusters.rotate_left(lines);
             self.links.rotate_left(lines);
+            self.wrapped.rotate_left(lines);
+            self.wrapped.iter_mut().skip(rows - lines).for_each(|wrapped| *wrapped = false);
             if let Some(cells) = self.cells.get_mut(kept..) {
                 cells.fill(blank);
             }
@@ -86,6 +92,8 @@ impl RowGrid {
             self.cells.copy_within(..kept, lines * cols);
             self.clusters.rotate_right(lines);
             self.links.rotate_right(lines);
+            self.wrapped.rotate_right(lines);
+            self.wrapped.iter_mut().take(lines).for_each(|wrapped| *wrapped = false);
             if let Some(cells) = self.cells.get_mut(..lines * cols) {
                 cells.fill(blank);
             }
@@ -114,6 +122,9 @@ impl RowGrid {
         ) else {
             return Ok(());
         };
+        if let Some(wrapped) = self.wrapped.get_mut(y) {
+            *wrapped = cells.is_wrapped();
+        }
         row.fill(blank);
         clusters.clear();
         self.known.clear();
@@ -148,6 +159,9 @@ impl RowGrid {
         if let Some(Some(links)) = self.links.get_mut(usize::from(y)) {
             links.clear();
         }
+        if let Some(wrapped) = self.wrapped.get_mut(usize::from(y)) {
+            *wrapped = false;
+        }
     }
 
     /// The OSC 8 hyperlink at column `col` of row `y`: its URI, first and last columns.
@@ -156,6 +170,11 @@ impl RowGrid {
         let &(first, last, from, to) =
             links.runs.iter().find(|run| (run.0..=run.1).contains(&col))?;
         Some((links.uris.get(from..to)?, first, last))
+    }
+
+    /// Whether row `y` is soft-wrapped into the next one.
+    pub(crate) fn is_wrapped(&self, y: u16) -> bool {
+        self.wrapped.get(usize::from(y)).copied().unwrap_or_default()
     }
 
     /// Heap bytes held (cells and cluster strings).
@@ -173,6 +192,7 @@ impl RowGrid {
         self.cells.capacity() * size_of::<Cell>()
             + self.clusters.capacity() * size_of::<String>()
             + self.links.capacity() * size_of::<Option<Box<RowLinks>>>()
+            + self.wrapped.capacity()
             + clusters
             + links
     }

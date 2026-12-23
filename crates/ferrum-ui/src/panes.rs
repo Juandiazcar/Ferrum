@@ -287,7 +287,9 @@ fn session_of(message: &DaemonMessage) -> Option<SessionId> {
         DaemonMessage::Snapshot(snapshot) => Some(snapshot.session_id),
         DaemonMessage::Damage(damage) => Some(damage.session_id),
         DaemonMessage::Rows { session_id, .. }
-        | DaemonMessage::HistoryWindow { session_id, .. } => Some(*session_id),
+        | DaemonMessage::HistoryWindow { session_id, .. }
+        | DaemonMessage::Selection { session_id, .. }
+        | DaemonMessage::ScreenTop { session_id, .. } => Some(*session_id),
         _ => None,
     }
 }

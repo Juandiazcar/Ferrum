@@ -7,7 +7,7 @@ use crate::edit::settings::SettingsRequest;
 use crate::overlay::Ctx;
 use crate::strings::settings::{self as text, Kind, Section, Setting};
 
-use super::{Id, Place, SettingsPanel, lines, values};
+use super::{Id, Page, Place, SettingsPanel, lines, values};
 
 impl SettingsPanel {
     /// A control that changes its setting at once.
@@ -70,6 +70,7 @@ impl SettingsPanel {
         let name = match Self::setting(place).map(|setting| setting.kind) {
             Some(Kind::Theme) => self.themes.get(at).map(|theme| theme.name.clone()),
             Some(Kind::Font) => lines::fonts(&self.installed).nth(at).map(str::to_owned),
+            Some(Kind::DefaultProfile) => return self.pick_profile(place, at, ctx),
             _ => None,
         };
         if let Some(name) = name {
@@ -97,6 +98,9 @@ impl SettingsPanel {
         }
         if section.is_none_or(|section| section == Section::Keybindings) {
             ctx.out.push(Action::Settings(SettingsRequest::ResetKeys));
+        }
+        if let Page::Profile(_) = self.page {
+            self.show(Page::Section(Section::Shells));
         }
     }
 }

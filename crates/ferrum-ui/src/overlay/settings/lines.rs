@@ -83,7 +83,10 @@ impl SettingsPanel {
         if !query.is_empty() {
             return self.found_lines(query);
         }
-        let Page::Section(section) = self.page;
+        let section = match self.page {
+            Page::Section(section) => section,
+            Page::Profile(index) => return self.profile_page(index),
+        };
         let mut lines = Vec::new();
         for (at, group) in text::GROUPS.iter().enumerate().filter(|(_, g)| g.section == section) {
             lines.push(Line::Heading(group.title.to_owned()));
@@ -110,6 +113,17 @@ impl SettingsPanel {
         }
         if lines.is_empty() {
             lines.push(Line::Note(text::NO_MATCH.to_owned()));
+        }
+        lines
+    }
+
+    fn profile_page(&self, index: usize) -> Vec<Line> {
+        let profile = self.settings.shells.profiles.get(index);
+        let name = profile.map(|profile| profile.name.clone()).unwrap_or_default();
+        let back = Cell::button(Id::Back, text::BACK, ButtonLook::Plain);
+        let mut lines = vec![Line::Cells(vec![back]), Line::Heading(name)];
+        for (at, setting) in text::PROFILE.iter().enumerate() {
+            self.setting_lines(Place::Profile(at), setting, &mut lines);
         }
         lines
     }
@@ -154,10 +168,15 @@ impl SettingsPanel {
                 let items = self.theme_items(place);
                 lines.extend(items.into_iter().map(|cell| Line::Cells(vec![cell])));
             }
-            Kind::Font if self.open_list == Some(place) => {
-                let items = self.font_items(place);
+            Kind::Font | Kind::DefaultProfile if self.open_list == Some(place) => {
+                let items = if setting.kind == Kind::Font {
+                    self.font_items(place)
+                } else {
+                    self.default_items(place)
+                };
                 lines.extend(items.into_iter().map(|cell| Line::Cells(vec![cell])));
             }
+            Kind::Profiles => lines.extend(self.profile_lines()),
             _ => {}
         }
     }
@@ -182,13 +201,10 @@ impl SettingsPanel {
             Kind::Text | Kind::OptionalText | Kind::Words | Kind::Pairs | Kind::Color => {
                 vec![field()]
             }
-            Kind::Font => vec![self.list_button(place)],
-            Kind::Theme
-            | Kind::DefaultProfile
-            | Kind::Profiles
-            | Kind::Fixed(_)
-            | Kind::Button(_)
-            | Kind::File(..) => Vec::new(),
+            Kind::Font | Kind::DefaultProfile => vec![self.list_button(place)],
+            Kind::Theme | Kind::Profiles | Kind::Fixed(_) | Kind::Button(_) | Kind::File(..) => {
+                Vec::new()
+            }
         }
     }
 
@@ -205,8 +221,12 @@ impl SettingsPanel {
 
     /// The button that opens the list of `place` and says what is chosen.
     fn list_button(&self, place: Place) -> Cell {
+        let mut label = self.shown(place);
+        if label.is_empty() {
+            text::LOGIN_SHELL.clone_into(&mut label);
+        }
         let is_open = self.open_list == Some(place);
-        Cell::button(Id::List(place), &self.shown(place), selected(is_open))
+        Cell::button(Id::List(place), &label, selected(is_open))
     }
 
     fn theme_items(&self, place: Place) -> Vec<Cell> {

@@ -2,6 +2,7 @@
 
 use super::lines::Cell;
 use super::{Ctx, Id, Page, Reply, SettingsPanel};
+use crate::strings::settings::Section;
 use crate::widgets::form::ButtonLook;
 
 impl SettingsPanel {
@@ -16,6 +17,10 @@ impl SettingsPanel {
         match id {
             Id::Search => {}
             Id::Section(section) => self.show(Page::Section(section)),
+            Id::Back => {
+                self.show(Page::Section(Section::Shells));
+                self.controls.ui.focused = Some(Id::AddProfile);
+            }
             Id::Done => return Reply::Close,
             Id::ResetSection => self.reset(Some(self.section()), ctx),
             Id::ResetAll => self.reset(None, ctx),
@@ -24,13 +29,16 @@ impl SettingsPanel {
                 self.open_list = if self.open_list == Some(place) { None } else { Some(place) };
             }
             Id::Toggle(_) | Id::Step(..) | Id::Choice(..) | Id::Pick(..) => self.adjust(id, ctx),
+            Id::EditProfile(_) | Id::RemoveProfile(_) | Id::AddProfile | Id::AddShell(_) => {
+                self.profile_act(id, ctx);
+            }
         }
         Reply::Keep
     }
 
     /// Whether `id` takes away what the user made, with no way back: it asks for a second press.
     pub(super) fn discards(id: Id) -> bool {
-        matches!(id, Id::ResetSection | Id::ResetAll)
+        matches!(id, Id::ResetSection | Id::ResetAll | Id::RemoveProfile(_))
     }
 
     /// `label`, or `sure` once `id` was pressed and waits for the second press.

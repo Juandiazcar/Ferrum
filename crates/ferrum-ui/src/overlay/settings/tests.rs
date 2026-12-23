@@ -1,7 +1,9 @@
 //! The settings used as a person does: with the keyboard, looking at what they show.
 
+use ferrum_config::Profile;
+
 use super::*;
-use crate::edit::settings::SettingsNews;
+use crate::edit::settings::{SettingsNews, ShellChoice};
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use crate::layout::Platform;
 use crate::overlay::tests::frame;
@@ -129,11 +131,8 @@ fn the_keyboard_reaches_every_setting() {
                 for (row, setting) in group.settings.iter().enumerate() {
                     let place = Place::Setting(at, row);
                     let is_reached = match setting.kind {
-                        Kind::Fixed(_)
-                        | Kind::DefaultProfile
-                        | Kind::Profiles
-                        | Kind::Button(_)
-                        | Kind::File(..) => true,
+                        Kind::Fixed(_) | Kind::Button(_) | Kind::File(..) => true,
+                        Kind::Profiles => reached.contains(&Id::AddProfile),
                         _ => reached.iter().any(|id| place_of(*id) == Some(place)),
                     };
                     assert!(is_reached, "{} at height {height}", setting.label);
@@ -216,6 +215,72 @@ fn the_search_looks_in_every_section() {
     assert!(user.says(text::NO_MATCH));
     user.section(Section::Window);
     assert!(user.says("Titlebar"), "a section ends the search");
+}
+
+#[test]
+fn a_profile_is_added_named_and_removed() {
+    let mut user = User::new(&Settings::default());
+    let shell = |name: &str| ShellChoice {
+        name: name.to_owned(),
+        command: format!("/bin/{name}"),
+        args: Vec::new(),
+    };
+    let shells = vec![shell("zsh"), shell("fish")];
+    user.panel.news(SettingsNews::Installed(Installed { shells, ..Installed::default() }));
+    user.section(Section::Shells);
+    let list = place("shells.default_profile");
+    let _keep = user.act(Id::List(list));
+    let _keep = user.act(Id::Pick(list, 2)); // login shell, zsh, fish
+    let default = |user: &User| user.panel.settings.shells.default_profile.clone();
+    assert_eq!(default(&user), Some("fish".to_owned()));
+    assert_eq!(user.panel.settings.shells.profiles, [Profile::new("fish", "/bin/fish")]);
+    let _keep = user.act(Id::AddShell(0));
+    let _keep = user.act(Id::EditProfile(0));
+    user.typed("zsh");
+    let _keep = user.press(ENTER);
+    assert_eq!(user.panel.refused.as_ref().map(|(_, why)| why.as_str()), Some(text::NAME_TAKEN));
+    user.typed("fish2");
+    let _keep = user.press(ENTER);
+    assert_eq!(default(&user), Some("zshfish2".to_owned()), "the default follows the name");
+    let _keep = user.act(Id::Back);
+    let _keep = user.act(Id::RemoveProfile(0));
+    assert_eq!(user.panel.settings.shells.profiles.len(), 2);
+    let _keep = user.act(Id::RemoveProfile(0));
+    assert_eq!(user.panel.settings.shells.profiles, [Profile::new("zsh", "/bin/zsh")]);
+    assert_eq!(default(&user), None, "a profile that is gone is no default");
+}
+
+/// The file got another profile meanwhile: what is on the page belongs to the same one as
+/// before, and a removal pressed once does not hit the profile now at that place.
+#[test]
+fn a_profile_stays_the_same_when_the_list_changes() {
+    let (nu, zsh) = (Profile::new("nu", "nu"), Profile::new("zsh", "zsh"));
+    let mut settings = Settings::default();
+    settings.shells.profiles = vec![zsh.clone(), Profile::new("fish", "fish")];
+    let mut longer = settings.clone();
+    longer.shells.profiles.insert(0, nu);
+    let refresh = |user: &mut User, now: &Settings| {
+        user.panel.refresh(now, &Keybindings::default());
+        assert!(user.panel.controls.elements.is_empty(), "nothing to press before the layout");
+        user.panel.layout(&frame(HEIGHT));
+    };
+    let mut user = User::new(&settings);
+    user.section(Section::Shells);
+    let _once = user.act(Id::RemoveProfile(0));
+    refresh(&mut user, &longer);
+    let _once = user.act(Id::RemoveProfile(0));
+    assert_eq!(user.requests(), [], "nu was not asked about");
+    let _keep = user.act(Id::EditProfile(1));
+    refresh(&mut user, &settings);
+    assert_eq!(user.panel.page, Page::Profile(0));
+    user.typed("zsh 2");
+    let _keep = user.press(ENTER);
+    let Some(SettingsRequest::Change(changes)) = user.requests().pop() else { panic!() };
+    let value = Some(SettingValue::Text("zsh 2".to_owned()));
+    let renamed = Change::EditProfile { was: Box::new(zsh), key: "name".into(), value };
+    assert_eq!(changes, [renamed]);
+    refresh(&mut user, &Settings::default());
+    assert_eq!(user.panel.page, Page::Section(Section::Shells), "it is gone");
 }
 
 /// A text that is refused is not dropped by a click elsewhere, and not by *Done*.

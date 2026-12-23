@@ -11,6 +11,7 @@ mod keyboard;
 mod layout;
 mod lines;
 mod paint;
+mod profiles;
 #[cfg(test)]
 mod tests;
 mod values;
@@ -108,6 +109,18 @@ impl SettingsPanel {
         if self.settings == *settings && self.bindings == *bindings {
             return;
         }
+        let was = &self.settings.shells.profiles;
+        if *was != settings.shells.profiles {
+            self.armed = None; // a removal pressed once names a place in the old list
+            if let Page::Profile(index) = self.page {
+                let name = was.get(index).map(|profile| &profile.name);
+                let mut now = settings.shells.profiles.iter();
+                match now.position(|profile| Some(&profile.name) == name) {
+                    Some(index) => self.page = Page::Profile(index),
+                    None => self.show(Page::Section(Section::Shells)),
+                }
+            }
+        }
         self.controls.elements.clear();
         self.adopt(settings, bindings);
     }
@@ -160,16 +173,21 @@ impl SettingsPanel {
     fn setting(place: Place) -> Option<&'static Setting> {
         match place {
             Place::Setting(group, at) => text::GROUPS.get(group)?.settings.get(at),
+            Place::Profile(at) => text::PROFILE.get(at),
         }
     }
 
     /// The key of the setting at `place` in the file.
-    fn key_of(place: Place) -> &'static str {
-        Self::setting(place).map_or("", |setting| setting.key)
+    fn key_of(&self, place: Place) -> String {
+        let key = Self::setting(place).map_or("", |setting| setting.key);
+        match (place, self.page) {
+            (Place::Profile(_), Page::Profile(index)) => profiles::key(index, key),
+            _ => key.to_owned(),
+        }
     }
 
     fn value(&self, place: Place) -> Option<SettingValue> {
-        self.values.get(Self::key_of(place))
+        self.values.get(&self.key_of(place))
     }
 
     /// Applies `changes`, asked for at `place`.
@@ -191,10 +209,14 @@ impl SettingsPanel {
         self.change(place, vec![change], ctx);
     }
 
-    /// What makes the setting at `place` `value`: a list is named by what it holds,
-    /// so it is not taken for another one in the file.
+    /// What makes the setting at `place` `value`: a profile is named by what it is now, and a
+    /// list by what it holds, so neither is taken for another one in the file.
     fn change_of(&self, place: Place, value: Option<SettingValue>) -> Change {
         let key = Self::setting(place).map_or("", |setting| setting.key).to_owned();
+        if let (Place::Profile(_), Page::Profile(index)) = (place, self.page) {
+            let was = self.settings.shells.profiles.get(index).cloned().unwrap_or_default();
+            return Change::EditProfile { was: Box::new(was), key, value };
+        }
         match self.values.get(&key) {
             was @ Some(SettingValue::List(_) | SettingValue::Map(_)) => {
                 Change::Replace { key, was, value }
@@ -227,9 +249,9 @@ impl SettingsPanel {
         if typed != editing.before {
             let value = values::parsed(setting.kind, &typed)
                 .and_then(|value| values::checked(setting.key, value.as_ref()).map(|()| value))
-                .map(|value| self.change_of(place, value));
+                .and_then(|value| self.changes(place, value));
             match value {
-                Ok(change) => self.change(place, vec![change], ctx),
+                Ok(changes) => self.change(place, changes, ctx),
                 Err(values::Refused(why)) => self.refused = Some((place, why)),
             }
             if self.refused.as_ref().is_some_and(|(refused, _)| *refused == place) {
@@ -238,6 +260,18 @@ impl SettingsPanel {
         }
         self.editing = None;
         true
+    }
+
+    /// What storing `value` at `place` changes: a profile's new name also where it is referred
+    /// to.
+    fn changes(
+        &self,
+        place: Place,
+        value: Option<SettingValue>,
+    ) -> Result<Vec<Change>, values::Refused> {
+        let change = self.change_of(place, value);
+        let default = profiles::renamed(&self.settings.shells, &change)?;
+        Ok(std::iter::once(change).chain(default).collect())
     }
 
     pub(super) fn click(&mut self, point: Point, ctx: &mut Ctx<'_>) -> Reply {
@@ -255,6 +289,7 @@ impl SettingsPanel {
     fn section(&self) -> Section {
         match self.page {
             Page::Section(section) => section,
+            Page::Profile(_) => Section::Shells,
         }
     }
 

@@ -296,7 +296,7 @@ impl SettingsPanel {
 
     /// Whether the section shown has a setting to put back.
     fn can_reset_section(&self) -> bool {
-        let Page::Section(section) = self.page;
+        let Page::Section(section) = self.page else { return false };
         let mut groups = text::GROUPS.iter().filter(|group| group.section == section);
         let is_setting = |kind| !matches!(kind, Kind::Fixed(_) | Kind::Button(_) | Kind::File(..));
         section == Section::Keybindings

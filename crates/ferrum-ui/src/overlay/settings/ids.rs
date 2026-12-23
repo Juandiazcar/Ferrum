@@ -1,18 +1,26 @@
 //! What the settings page shows, and what of it can be clicked or have the keyboard.
 
-use crate::strings::settings::Section;
+use crate::strings::settings::{self as text, Section};
 
 /// What the right side shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Page {
     Section(Section),
+    /// One shell profile.
+    Profile(usize),
 }
 
-/// A row of the table: a setting of [`GROUPS`](crate::strings::settings::GROUPS), by group and
-/// place in it.
+/// A row of the table: a setting of [`text::GROUPS`] (group and place in it), or one of
+/// [`text::PROFILE`] for the profile shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Place {
     Setting(usize, usize),
+    Profile(usize),
+}
+
+impl Place {
+    /// The row of the list of profiles.
+    pub(super) const PROFILES: Self = Self::Setting(text::PROFILES_GROUP, 0);
 }
 
 /// What can be clicked or have the keyboard.
@@ -23,13 +31,18 @@ pub(super) enum Id {
     ResetSection,
     ResetAll,
     Done,
+    Back,
     Toggle(Place),
     /// One step less or more.
     Step(Place, i8),
     Field(Place),
     Choice(Place, usize),
-    /// Theme or font number `n` of the row's list.
+    /// Theme, font or profile number `n` of the row's list.
     Pick(Place, usize),
     /// Opens or closes the row's list.
     List(Place),
+    EditProfile(usize),
+    RemoveProfile(usize),
+    AddProfile,
+    AddShell(usize),
 }

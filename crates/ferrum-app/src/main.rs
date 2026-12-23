@@ -10,7 +10,7 @@
 //! when it is awake anyway.
 //!
 //! Options: `--native-titlebar` (`docs/09` §1.1: the platform's titlebar); `--pick-folder`,
-//! `--pick-archive`, `--transfer` and `--list-installed`,
+//! `--pick-archive`, `--pick-theme`, `--pick-shortcuts`, `--transfer` and `--list-installed`,
 //! each with a token that names the request, run a helper instead of the UI (ADR 0025; the UI
 //! starts them, `ipc::HelperPicker`). The `FERRUM_*_DIR` variables move the per-user directories
 //! (`docs/11` §1).
@@ -54,7 +54,8 @@ pub(crate) struct Options {
 /// A helper process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Helper {
-    /// `--pick-folder <token>`, `--pick-archive <token>`.
+    /// `--pick-folder <token>`, `--pick-archive <token>`, `--pick-theme <token>`,
+    /// `--pick-shortcuts <token>`.
     Pick(pick::Dialog),
     /// `--transfer <token>`.
     Transfer,
@@ -67,6 +68,8 @@ fn helper(name: &str) -> Option<Helper> {
     match format!("--{name}").as_str() {
         ipc::PICK_FOLDER_OPTION => Some(Helper::Pick(pick::Dialog::Folders)),
         ipc::PICK_ARCHIVE_OPTION => Some(Helper::Pick(pick::Dialog::Archive)),
+        ipc::PICK_THEME_OPTION => Some(Helper::Pick(pick::Dialog::Theme)),
+        ipc::PICK_KEYS_OPTION => Some(Helper::Pick(pick::Dialog::Keys)),
         ipc::TRANSFER_OPTION => Some(Helper::Transfer),
         ipc::INSTALLED_OPTION => Some(Helper::Installed),
         _ => None,

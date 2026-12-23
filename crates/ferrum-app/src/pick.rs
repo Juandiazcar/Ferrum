@@ -1,5 +1,5 @@
-//! The picker helper (ADR 0025 decision 3, `docs/14` Q-06): `ferrum --pick-folder <token>`
-//! or `--pick-archive`, started by the UI's IPC thread, opens
+//! The picker helper (ADR 0025 decision 3, `docs/14` Q-06): `ferrum --pick-folder <token>`,
+//! `--pick-archive`, `--pick-theme` or `--pick-shortcuts`, started by the UI's IPC thread, opens
 //! the native dialog (`rfd`), prints the chosen folders or file (none when cancelled) and exits,
 //! so the dialog's libraries never stay resident in the UI process. The paths are printed as the
 //! OS holds them, never converted: on Unix their bytes, on Windows their UTF-16 units
@@ -10,9 +10,14 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
+use ferrum_config::THEME_EXTENSIONS;
 use ferrum_config::archive::ARCHIVE_EXTENSION;
 use ferrum_project::transfer::{TransferJob, TransferOutcome};
 use ferrum_ui::edit::settings::Installed;
+
+/// What the native dialog calls the files it shows.
+const THEMES: &str = "Themes";
+const SHORTCUTS: &str = "Shortcuts";
 
 /// What a helper process does; each is an option of `ferrum`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +26,10 @@ pub(crate) enum Task {
     Folders,
     /// Choose a `.ferrum` archive.
     Archive,
+    /// Choose a theme file of a format Ferrum imports.
+    Theme,
+    /// Choose a file of shortcuts.
+    Keys,
     /// Export or import (`transfer.rs`).
     Transfer(TransferJob),
     /// Find the fonts and shells of this computer (`installed.rs`).
@@ -32,6 +41,8 @@ pub(crate) enum Task {
 pub(crate) enum Dialog {
     Folders,
     Archive,
+    Theme,
+    Keys,
 }
 
 /// What the helper answered.
@@ -55,14 +66,18 @@ pub(crate) fn run(dialog: Dialog) -> anyhow::Result<()> {
     let native = rfd::FileDialog::new();
     let picked = match dialog {
         Dialog::Folders => native.pick_folders().unwrap_or_default(),
-        Dialog::Archive => {
-            let archives = native.add_filter(ARCHIVE_EXTENSION, &[ARCHIVE_EXTENSION]);
-            archives.pick_file().into_iter().collect()
-        }
+        Dialog::Archive => file(native, (ARCHIVE_EXTENSION, &[ARCHIVE_EXTENSION])),
+        Dialog::Theme => file(native, (THEMES, &THEME_EXTENSIONS)),
+        Dialog::Keys => file(native, (SHORTCUTS, &["toml"])),
     };
     let mut out = std::io::stdout().lock();
     out.write_all(&encode(&picked)).context("the paths could not be printed")?;
     out.flush().context("the paths could not be printed")
+}
+
+/// The file chosen among those called `name` with one of `extensions`.
+fn file(native: rfd::FileDialog, (name, extensions): (&str, &[&str])) -> Vec<PathBuf> {
+    native.add_filter(name, extensions).pick_file().into_iter().collect()
 }
 
 /// `paths`, each followed by a zero unit (a path never holds one).

@@ -105,6 +105,17 @@ impl App {
                     self.put_in_force(self.settings.clone(), Keybindings::default());
                 }
             }
+            SettingsRequest::ImportTheme(file) => {
+                let _asked = self.settings_chore(SettingsChore::ImportTheme(file));
+            }
+            SettingsRequest::ImportKeys(file) => {
+                let chore = SettingsChore::ImportKeys(self.keybindings.clone(), file);
+                let _asked = self.settings_chore(chore);
+            }
+            SettingsRequest::ExportKeys(folder) => {
+                let chore = SettingsChore::ExportKeys(folder, self.keybindings.clone());
+                let _asked = self.settings_chore(chore);
+            }
             SettingsRequest::Open(act) => self.open_act(act),
             _ => tracing::debug!("a settings request this version does not know"),
         }

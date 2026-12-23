@@ -181,8 +181,13 @@ impl App {
         }
         let token = self.pending.next_token();
         self.pending.pick = Some((token, purpose));
-        let is_archive = matches!(purpose, PickPurpose::ImportArchive(_));
-        self.ipc.start_helper(token, if is_archive { Task::Archive } else { Task::Folders });
+        let task = match purpose {
+            PickPurpose::ImportArchive(_) => Task::Archive,
+            PickPurpose::ThemeFile(_) => Task::Theme,
+            PickPurpose::KeysFile(_) => Task::Keys,
+            _ => Task::Folders,
+        };
+        self.ipc.start_helper(token, task);
     }
 
     /// The helper answered (or could not).

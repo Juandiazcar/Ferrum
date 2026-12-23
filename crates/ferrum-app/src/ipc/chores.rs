@@ -2,8 +2,9 @@
 //! what dropped, picked or typed paths name and their git branches (`FR-PROJ-004`, read on
 //! demand), and the helper process: `ferrum --pick-folder` (ADR 0025 decision 3) opens the
 //! native dialog, prints the chosen folders and exits; `--pick-archive` and `--transfer`
-//! (WP-14) choose an archive and export or import; `--list-installed` (WP-13) finds the
-//! fonts and shells the settings offer. This thread starts it with its output piped, and its read of the daemon also watches the
+//! (WP-14) choose an archive and export or import; `--pick-theme` and `--pick-shortcuts` (WP-13)
+//! choose the file the settings import, and `--list-installed` finds the fonts and shells they
+//! offer. This thread starts it with its output piped, and its read of the daemon also watches the
 //! helper (`ipc::read_or_wake`'s watch: the output pipe on Unix, the process handle on Windows), so
 //! the answer is collected at once with no other thread and no timer (`docs/02` §5, `NFR-PERF-06`).
 
@@ -23,6 +24,10 @@ use ferrum_project::transfer::{TransferFailure, TransferJob, TransferOutcome};
 pub(crate) const PICK_FOLDER_OPTION: &str = "--pick-folder";
 /// The option that makes `ferrum` the archive-picker helper.
 pub(crate) const PICK_ARCHIVE_OPTION: &str = "--pick-archive";
+/// The option that makes `ferrum` the picker of theme files.
+pub(crate) const PICK_THEME_OPTION: &str = "--pick-theme";
+/// The option that makes `ferrum` the picker of files of shortcuts.
+pub(crate) const PICK_KEYS_OPTION: &str = "--pick-shortcuts";
 /// The option that makes `ferrum` the transfer helper.
 pub(crate) const TRANSFER_OPTION: &str = "--transfer";
 /// The option that makes `ferrum` list the fonts and shells.
@@ -86,7 +91,7 @@ impl Kind {
         match task {
             Task::Transfer(_) => Self::Outcome,
             Task::Installed => Self::Installed,
-            Task::Folders | Task::Archive => Self::Paths,
+            Task::Folders | Task::Archive | Task::Theme | Task::Keys => Self::Paths,
         }
     }
 }
@@ -209,6 +214,8 @@ fn spawn(exe: &Path, token: u64, task: &Task) -> io::Result<(Child, ChildOutput)
     let (option, job) = match task {
         Task::Folders => (PICK_FOLDER_OPTION, None),
         Task::Archive => (PICK_ARCHIVE_OPTION, None),
+        Task::Theme => (PICK_THEME_OPTION, None),
+        Task::Keys => (PICK_KEYS_OPTION, None),
         Task::Installed => (INSTALLED_OPTION, None),
         Task::Transfer(job) => (TRANSFER_OPTION, Some(encode_job(job).map_err(io::Error::other)?)),
     };

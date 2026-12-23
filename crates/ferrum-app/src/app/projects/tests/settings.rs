@@ -134,18 +134,22 @@ fn a_change_the_model_refuses_changes_nothing() {
 }
 
 #[test]
-fn shortcuts_are_changed_and_reset() {
+fn shortcuts_are_changed_reset_and_imported() {
     let mut h = harness(SETTINGS_MINOR);
     let action = ActionName::try_from("new_session".to_owned()).unwrap();
     let chord = Chord::parse("Ctrl+Alt+N").unwrap();
     h.settings(SettingsRequest::Rebind(vec![(action, Rebind::To(chord))]));
     assert_eq!(h.app.keybindings.bindings.len(), 1);
-    h.settled(stored);
-    assert!(h.file("keybindings.toml").contains("new_session"));
+    let folder = h.dir.path().to_owned();
+    h.settings(SettingsRequest::ExportKeys(folder.clone()));
+    h.settled(|_| true);
     h.settings(SettingsRequest::ResetKeys);
     assert_eq!(h.app.keybindings, Keybindings::default());
+    h.settings(SettingsRequest::ImportKeys(folder.join("keybindings.toml")));
     h.settled(stored);
-    assert!(!h.file("keybindings.toml").contains("new_session"));
+    h.settled(stored);
+    assert_eq!(h.app.keybindings.bindings.len(), 1);
+    assert!(h.file("keybindings.toml").contains("new_session"));
 }
 
 /// A theme of the user is read by the IPC thread; the one in force stays until then.
@@ -180,4 +184,22 @@ fn the_diagnostics_hold_no_names_or_paths() {
     let [(_, text)] = written.as_slice() else { panic!("one copy: {written:?}") };
     assert!(text.contains("Sessions: 1") && text.contains("Daemon protocol: 1.7"), "{text}");
     assert!(!text.contains("secret-project") && !text.contains("/w"), "{text}");
+}
+
+/// Each path field opens the dialog for what it takes.
+#[test]
+fn the_picker_shows_the_files_of_its_field() {
+    use crate::pick::Task;
+    let input = ferrum_ui::InputId::default();
+    for (purpose, task) in [
+        (PickPurpose::ThemeFile(input), Task::Theme),
+        (PickPurpose::KeysFile(input), Task::Keys),
+        (PickPurpose::KeysFolder(input), Task::Folders),
+    ] {
+        let mut h = harness(SETTINGS_MINOR);
+        h.act(Action::PickFolders(purpose));
+        h.app.ipc.inspect(vec!["relative".into()]); // served after the helpers started
+        while !matches!(h.events.recv_timeout(DEADLINE).unwrap(), UserEvent::Inspected(_)) {}
+        assert_eq!(*h.started.lock().unwrap(), [(1, task)]);
+    }
 }

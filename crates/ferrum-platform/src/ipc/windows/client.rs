@@ -14,7 +14,7 @@ use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{
     ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, ERROR_PIPE_NOT_CONNECTED, HANDLE,
-    WAIT_FAILED, WAIT_OBJECT_0,
+    WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -200,14 +200,20 @@ fn wait_first(read: Option<HANDLE>, waker: &Waker, until: Until<'_>) -> io::Resu
         *slot = event;
         count += 1;
     }
-    let timeout = until.deadline.map_or(INFINITE, |at| {
-        let left = at.saturating_duration_since(Instant::now());
-        // Rounded up: the wait does not end before the deadline.
-        u32::try_from(left.as_micros().div_ceil(1_000)).unwrap_or(INFINITE - 1).min(INFINITE - 1)
-    });
-    // SAFETY: the first `count` entries of `events` are open handles (the events owned by
-    // `waker`, and the borrowed watched handles, alive for this call); any one ends the wait.
-    let which = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, timeout) };
+    let which = loop {
+        let timeout = until.deadline.map_or(INFINITE, |at| {
+            let left = at.saturating_duration_since(Instant::now());
+            u32::try_from(left.as_micros().div_ceil(1_000)).unwrap_or(INFINITE).min(INFINITE - 1)
+        });
+        // SAFETY: the first `count` entries of `events` are open handles (the events owned by
+        // `waker`, and the borrowed watched handles, alive for this call); any one ends the wait.
+        let which = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, timeout) };
+        // Windows counts the time in clock ticks, so a wait may end before its deadline.
+        let is_early = until.deadline.is_some_and(|at| Instant::now() < at);
+        if which != WAIT_TIMEOUT || !is_early {
+            break which;
+        }
+    };
     if which == WAIT_FAILED {
         return Err(io::Error::last_os_error());
     }

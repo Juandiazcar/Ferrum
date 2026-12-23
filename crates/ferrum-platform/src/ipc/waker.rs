@@ -310,10 +310,12 @@ mod wait_tests {
     #[test]
     fn a_wait_ends_at_its_deadline_and_a_kept_wake_ends_the_next_one() {
         let waker = Waker::new().unwrap();
-        let deadline = Instant::now() + Duration::from_millis(5);
-        let until = Until { deadline: Some(deadline), ..Until::default() };
-        assert_eq!(wait(&waker, until).unwrap(), Readout::Watched);
-        assert!(Instant::now() >= deadline, "not before it");
+        for _ in 0..20 {
+            let deadline = Instant::now() + Duration::from_millis(5);
+            let until = Until { deadline: Some(deadline), ..Until::default() };
+            assert_eq!(wait(&waker, until).unwrap(), Readout::Watched);
+            assert!(Instant::now() >= deadline, "not before it");
+        }
         waker.wake().unwrap();
         assert_eq!(wait(&waker, Until::default()).unwrap(), Readout::Woken);
     }

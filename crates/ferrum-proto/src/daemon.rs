@@ -23,11 +23,13 @@ use serde::{Deserialize, Serialize};
 use crate::block::RowBlock;
 use crate::client::ProjectChange;
 use crate::handshake::Refusal;
+use crate::image::ImagePlacement;
 use crate::list::List;
 use crate::redact::{Bytes, Text};
+use crate::search::{FindOutcome, SearchMatch, StableMatch};
 use crate::transfer::TransferResult;
 use crate::types::{
-    ClipboardRequest, Cursor, Layout, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion,
+    ClipboardRequest, Cursor, Layout, Percent, ProgressState, ProjectId, Rgb, RowRegion,
     SelectionSpan, SessionId, SessionKind, SessionStatus, TerminalModes, Viewport,
 };
 use crate::version::ProtocolVersion;
@@ -209,48 +211,38 @@ pub enum DaemonMessage {
         /// How it ended.
         result: TransferResult,
     },
-}
-
-/// How a search ended (protocol 1.5).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[non_exhaustive]
-pub enum FindOutcome {
-    /// Every match is listed.
-    Complete,
-    /// There are older matches than the ones listed.
-    Truncated,
-    /// The regular expression is invalid or needs too much memory.
-    InvalidPattern,
-}
-
-/// One match of a [`DaemonMessage::Matches`]: from its first cell to the cell after its last one
-/// (on the last one's line), by stable line numbers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct StableMatch {
-    /// Line of the first cell.
-    pub line: u64,
-    /// Column of the first cell.
-    pub col: u16,
-    /// Line of the last cell.
-    pub end_line: u64,
-    /// The column after the last cell.
-    pub end_col: u16,
+    /// The images of a session, in drawing order (protocol 1.6): all of them, whenever one
+    /// changes. Sent before the rows they are drawn with (a `Snapshot` or `Damage`, though it may
+    /// hold no row); never for a session that had none.
+    Images {
+        /// The session.
+        session_id: SessionId,
+        /// The numbering of the lines (`ScreenTop`).
+        numbering: u32,
+        /// Where the images are.
+        placements: List<ImagePlacement>,
+    },
+    /// Pixels of an image, answering `GetImage` (protocol 1.6): premultiplied RGBA, row by row.
+    ImageData {
+        /// The session.
+        session_id: SessionId,
+        /// The image.
+        image: u32,
+        /// Width and height of its pixels; 0 when the daemon does not hold it any more.
+        size: (u32, u32),
+        /// Its width and height as the program sent it: `ImagePlacement::source` refers to it.
+        original: (u32, u32),
+        /// Position of the first of `bytes`.
+        offset: u32,
+        /// At most [`MAX_IMAGE_PIECE_BYTES`](crate::MAX_IMAGE_PIECE_BYTES).
+        bytes: Bytes,
+    },
 }
 
 /// The most text a [`DaemonMessage::SelectionText`] carries: 1 MB, so the whole message stays
 /// below the daemon's output limit for one client (1 MiB, `ferrum-daemon` `client.rs`) with room
 /// for its header, and a copy never costs the client its connection (`docs/02` §4).
 pub const MAX_SELECTION_TEXT_BYTES: usize = 1_000_000;
-
-/// One match of a search: from `start` to `end` (exclusive column), in the line coordinates of
-/// [`Point`] at the time of the search.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct SearchMatch {
-    /// First cell.
-    pub start: Point,
-    /// The cell after the last one, on the line of the last one.
-    pub end: Point,
-}
 
 /// The full screen of a session for a viewport: its metadata and the screen rows that fit one
 /// block.

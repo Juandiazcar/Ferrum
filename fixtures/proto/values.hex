@@ -47,3 +47,5 @@ transfer_result_done 00
 transfer_result_refused 01
 transfer_result_busy 02
 transfer_result_failed 03
+image_hold_line 00
+image_hold_cells 01

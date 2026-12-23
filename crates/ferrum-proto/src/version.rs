@@ -27,8 +27,9 @@ pub struct ProtocolVersion {
 /// `SelectionText`, the soft-wrapped mark of a row (`RowBlock`), OSC 52's `Clipboard` and
 /// `ClipboardReply`); 1.5 adds the search by stable lines and the prompt marks (`Find` and
 /// `Matches`, `ListPrompts` and `Prompts`), `RefreshCwd` and the daemon's part of an export or
-/// import (`StageProjects`, `ImportProjects`, `Transferred`).
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 5 };
+/// import (`StageProjects`, `ImportProjects`, `Transferred`); 1.6 adds the images (`Images`,
+/// `GetImage` and `ImageData`, `CellSize`, [`Attrs::IMAGE`](crate::Attrs)).
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 6 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
@@ -51,6 +52,10 @@ pub const SEARCH_MINOR: u16 = 5;
 /// The first minor version with the export and import messages (see [`PROTOCOL_VERSION`]). An
 /// older daemon closes the connection on them, so the UI does not offer an export or import.
 pub const TRANSFER_MINOR: u16 = 5;
+
+/// The first minor version with the messages 1.6 adds (see [`PROTOCOL_VERSION`]). Before it the
+/// daemon announces no image and leaves [`Attrs::IMAGE`](crate::Attrs) out of the rows.
+pub const IMAGES_MINOR: u16 = 6;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

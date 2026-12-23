@@ -5,12 +5,12 @@
 
 use ferrum_proto::{
     Attrs, Axis, Bytes, CellRef, CellWidth, ClientKind, ClientMessage, Color, Cursor, CursorShape,
-    DaemonMessage, Damage, FindOutcome, Hello, Layout, LayoutNode, List, Modes, NONCE_LEN, Nonce,
-    PerMille, Percent, Point, ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
-    ProtocolVersion, Refusal, RefusalReason, Rgb, RowBlock, RowRegion, ScreenSelectAction,
-    SearchOptions, SelectAction, SelectionKind, SessionEvent, SessionId, SessionInfo, SessionKind,
-    SessionStatus, Snapshot, StableMatch, StablePoint, Style, TerminalModes, Text, Uuid, Viewport,
-    decode_message, encode_frame, split_frame,
+    DaemonMessage, Damage, FindOutcome, Hello, ImageHold, ImagePlacement, Layout, LayoutNode, List,
+    Modes, NONCE_LEN, Nonce, PerMille, Percent, Point, ProgressState, ProjectChange, ProjectEvent,
+    ProjectId, ProjectInfo, ProtocolVersion, Refusal, RefusalReason, Rgb, RowBlock, RowRegion,
+    ScreenSelectAction, SearchOptions, SelectAction, SelectionKind, SessionEvent, SessionId,
+    SessionInfo, SessionKind, SessionStatus, Snapshot, StableMatch, StablePoint, Style,
+    TerminalModes, Text, Uuid, Viewport, decode_message, encode_frame, split_frame,
 };
 use proptest::prelude::*;
 use serde::Serialize;
@@ -224,6 +224,59 @@ fn search_requests() -> impl Strategy<Value = ClientMessage> {
     ]
 }
 
+/// The requests protocol 1.6 adds.
+fn image_requests() -> impl Strategy<Value = ClientMessage> {
+    use ClientMessage as M;
+    prop_oneof![
+        any::<(u16, u16)>().prop_map(|(width, height)| M::CellSize { width, height }),
+        (session(), any::<u32>(), any::<u32>())
+            .prop_map(|(session_id, image, offset)| M::GetImage { session_id, image, offset }),
+    ]
+}
+
+/// The messages about images protocol 1.6 adds.
+fn image_answers() -> impl Strategy<Value = DaemonMessage> {
+    use DaemonMessage as M;
+    let hold = prop_oneof![Just(ImageHold::Line), Just(ImageHold::Cells)];
+    let area = any::<(u32, u64, u16, u16, u16, (u16, u16))>();
+    let shape = any::<((u16, u16), (u32, u32), (u16, u16), [u32; 4], i32)>();
+    let placement = (area, shape, hold).prop_map(
+        |((image, line, col, cols, rows, skip), (offset, size, cell, source, z), hold)| {
+            ImagePlacement {
+                image,
+                line,
+                col,
+                cols,
+                rows,
+                skip,
+                offset,
+                size,
+                cell,
+                source,
+                z,
+                hold,
+            }
+        },
+    );
+    let list = prop::collection::vec(placement, 0..5);
+    let sizes = any::<((u32, u32), (u32, u32), u32)>();
+    prop_oneof![
+        (session(), any::<u32>(), list).prop_map(|(session_id, numbering, placements)| {
+            M::Images { session_id, numbering, placements: List::new(placements).unwrap() }
+        }),
+        (session(), any::<u32>(), sizes, bytes()).prop_map(
+            |(session_id, image, (size, original, offset), bytes)| M::ImageData {
+                session_id,
+                image,
+                size,
+                original,
+                offset,
+                bytes
+            }
+        ),
+    ]
+}
+
 /// The answers protocol 1.5 adds.
 fn search_answers() -> impl Strategy<Value = DaemonMessage> {
     use DaemonMessage as M;
@@ -261,7 +314,13 @@ fn search_answers() -> impl Strategy<Value = DaemonMessage> {
 }
 
 fn client_message() -> impl Strategy<Value = ClientMessage> {
-    prop_oneof![hello(), session_requests(), project_requests(), search_requests()]
+    prop_oneof![
+        hello(),
+        session_requests(),
+        project_requests(),
+        search_requests(),
+        image_requests()
+    ]
 }
 
 fn session_event() -> impl Strategy<Value = SessionEvent> {
@@ -377,6 +436,7 @@ fn daemon_message() -> impl Strategy<Value = DaemonMessage> {
         (session(), session_event())
             .prop_map(|(session_id, event)| M::SessionEvent { session_id, event }),
         search_answers(),
+        image_answers(),
         project_event().prop_map(M::ProjectEvent),
         (project(), layout())
             .prop_map(|(project_id, layout)| M::LayoutEvent { project_id, layout }),

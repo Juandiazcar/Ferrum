@@ -23,11 +23,13 @@ mod daemon;
 mod error;
 mod frame;
 mod handshake;
+mod image;
 mod links;
 mod list;
 mod redact;
 mod row;
 mod row_decode;
+mod search;
 mod style;
 mod transfer;
 mod types;
@@ -39,8 +41,8 @@ pub use client::{
     ScreenSelectAction, SelectAction,
 };
 pub use daemon::{
-    DaemonMessage, Damage, FindOutcome, MAX_SELECTION_TEXT_BYTES, ProjectEvent, ProjectInfo,
-    SearchMatch, SessionEvent, SessionInfo, Snapshot, StableMatch,
+    DaemonMessage, Damage, MAX_SELECTION_TEXT_BYTES, ProjectEvent, ProjectInfo, SessionEvent,
+    SessionInfo, Snapshot,
 };
 pub use error::ProtoError;
 pub use frame::{
@@ -48,11 +50,13 @@ pub use frame::{
     split_frame,
 };
 pub use handshake::{ClientKind, Hello, NONCE_LEN, Nonce, Refusal, RefusalReason, answer_hello};
+pub use image::{ImageHold, ImagePlacement, MAX_IMAGE_PIECE_BYTES};
 pub use links::LinkTable;
 pub use list::{List, MAX_LIST_ITEMS};
 pub use redact::{Bytes, Text};
 pub use row::{CellRef, CellWidth, encode_row};
 pub use row_decode::{CellView, RowCells, decode_row};
+pub use search::{FindOutcome, SearchMatch, StableMatch};
 pub use style::{Attrs, Color, ColorKind, Style, Underline};
 pub use transfer::{ImportMode, StageScope, TransferResult};
 pub use types::{
@@ -63,6 +67,6 @@ pub use types::{
 };
 pub use uuid::Uuid;
 pub use version::{
-    CLIPBOARD_MINOR, HISTORY_WINDOW_MINOR, PROJECTS_MINOR, PROTOCOL_VERSION, ProtocolVersion,
-    SEARCH_MINOR, TRANSFER_MINOR,
+    CLIPBOARD_MINOR, HISTORY_WINDOW_MINOR, IMAGES_MINOR, PROJECTS_MINOR, PROTOCOL_VERSION,
+    ProtocolVersion, SEARCH_MINOR, TRANSFER_MINOR,
 };

@@ -5,9 +5,13 @@
 //! and again when the file is patched ([`patch_settings`]). The patch touches only the keys it
 //! names, so unknown keys (`docs/02` §8) and what another process wrote meanwhile stay. A change
 //! made to a value that is another one in the file by now is refused
-//! ([`ConfigError::Changed`]), never applied to whatever is there.
+//! ([`ConfigError::Changed`]), never applied to whatever is there. Reading, comparing and writing
+//! are one step for every writer: they hold [`lock_config`], as an import does.
 
+use std::fs::File;
+use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
@@ -16,9 +20,15 @@ use crate::error::ConfigError;
 use crate::keybindings::{ActionName, Binding, Chord, KEYBINDINGS_SCHEMA, Keybindings};
 use crate::schema::Schema;
 use crate::settings::{Profile, SETTINGS_SCHEMA, Settings};
-use crate::store;
+use crate::{store, swap};
 
 mod path;
+
+/// The part of an import ([`swap::Swap`]) that is the configuration directory's.
+pub const CONFIG_PART: &str = "config";
+/// How long a writer waits for another one, which takes milliseconds. Short: the thread that
+/// writes the settings also passes on the frames of the sessions.
+pub const CONFIG_WAIT: Duration = Duration::from_millis(500);
 
 /// The list of `keybindings.toml`.
 const BINDINGS: &str = "bindings";
@@ -143,6 +153,19 @@ impl Keybindings {
     }
 }
 
+/// Takes the lock of whoever changes the files of the directory `config`, which is made if it is
+/// missing: another Ferrum, or an import. Dropping the file releases it.
+///
+/// # Errors
+/// [`ConfigError::Io`]: of the lock file, or `WouldBlock` when it is still held after
+/// [`CONFIG_WAIT`].
+pub fn lock_config(config: &Path) -> Result<File, ConfigError> {
+    let failed = |error| ConfigError::io(config, error);
+    std::fs::create_dir_all(config).map_err(failed)?;
+    let lock = swap::lock(config, CONFIG_PART, CONFIG_WAIT).map_err(failed)?;
+    lock.ok_or_else(|| failed(io::ErrorKind::WouldBlock.into()))
+}
+
 /// Applies `changes` to the settings file `path` and returns the settings it now holds. The file
 /// is replaced only when the result is valid.
 ///
@@ -196,6 +219,7 @@ fn patch<T: DeserializeOwned>(
     schema: &Schema,
     change: impl FnOnce(&mut Table) -> Result<(), ConfigError>,
 ) -> Result<T, ConfigError> {
+    let _lock = lock_config(path.parent().unwrap_or(Path::new("")))?;
     let table = store::read_capped(path)?.map_or_else(|| Ok(Table::new()), |text| text.parse())?;
     let is_new = table.is_empty();
     // A new file is at the current version, not at the synthetic version 0.

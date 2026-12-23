@@ -157,7 +157,11 @@ fn import_theme(config: &Path, file: &Path) -> Vec<SettingsAnswer> {
         Err(error) => return vec![SettingsNews::ThemeRefused(error).into()],
     };
     let dir = config.join(THEMES_DIR);
-    let add = |theme| ferrum_config::add_user_theme(&dir, theme, &builtin_themes()).ok();
+    let lock = ferrum_config::lock_config(config); // no other writer takes the same name
+    let add = |theme| {
+        lock.as_ref().ok()?;
+        ferrum_config::add_user_theme(&dir, theme, &builtin_themes()).ok()
+    };
     let (count, names) = (imported.len(), imported.into_iter().map_while(add).collect::<Vec<_>>());
     let news = if names.len() == count {
         SettingsNews::ThemesImported(names)

@@ -9,6 +9,7 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -24,6 +25,8 @@ pub const MAX_FILE_BYTES: u64 = 1_024 * 1_024;
 
 /// Suffix of the temporary file an atomic write goes through (hidden: a leading dot is added).
 const TEMP_SUFFIX: &str = ".tmp";
+/// Writes so far in this process.
+static WRITES: AtomicU64 = AtomicU64::new(0);
 
 /// Most numbered backup names tried (`.bad-<secs>`, `-1`, …). Anti-loop cap: it takes more than
 /// 16 corrupt loads of one file within the same second to exhaust it, and then loading fails
@@ -200,6 +203,9 @@ fn temp_path(path: &Path) -> Result<(PathBuf, PathBuf), ConfigError> {
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
     let mut temp_name = std::ffi::OsString::from(".");
     temp_name.push(name);
+    // Its own for every write: two of them never share, or remove, one file.
+    let number = WRITES.fetch_add(1, Ordering::Relaxed);
+    temp_name.push(format!(".{}-{number}", std::process::id()));
     temp_name.push(TEMP_SUFFIX);
     let temp = dir.join(temp_name);
     Ok((dir, temp))

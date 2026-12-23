@@ -8,12 +8,11 @@
 use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use ferrum_config::archive::{Section, import_archive};
 use ferrum_config::store::{read_capped, to_toml_string, write_atomic};
 use ferrum_config::swap::{self, Swap};
-use ferrum_config::{ConfigError, SETTINGS_FILE, THEMES_DIR};
+use ferrum_config::{CONFIG_PART, CONFIG_WAIT, ConfigError, SETTINGS_FILE, THEMES_DIR};
 use ferrum_platform::Dirs;
 use ferrum_platform::private_fs::create_private_dir;
 use ferrum_project::transfer::{
@@ -25,7 +24,7 @@ use ferrum_proto::ClientMessage;
 
 use super::contents::{ConfigFile, describe, read, staged_projects, toml_files};
 use super::link::{Link, REQUEST};
-use super::recovery::{CONFIG_PART, settle, sweep_stale};
+use super::recovery::{settle, sweep_stale};
 use super::{
     PRIVATE_FS, Step, archive_failure, config_failure, io_failure, limits, remove_dir, settings_in,
 };
@@ -59,7 +58,7 @@ pub(super) fn import(
     (mode, roots): (ImportMode, &[RootMove]),
 ) -> Step<TransferOutcome> {
     fs::create_dir_all(&dirs.config).map_err(|error| io_failure(&error))?;
-    let lock = swap::lock(&dirs.config, CONFIG_PART, Duration::ZERO);
+    let lock = swap::lock(&dirs.config, CONFIG_PART, CONFIG_WAIT);
     let _lock = lock.map_err(|error| io_failure(&error))?.ok_or(TransferFailure::Busy)?;
     // One that was cut short would be undone later, over this one.
     settle(dirs).map_err(|error| match error.kind() {

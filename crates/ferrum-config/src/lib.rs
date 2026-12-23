@@ -43,7 +43,8 @@ mod window_state;
 
 pub use contrast::{contrast, readable};
 pub use edit::{
-    Change, Rebind, SettingValue, Values, patch_keybindings, patch_settings, replace_keybindings,
+    CONFIG_PART, CONFIG_WAIT, Change, Rebind, SettingValue, Values, lock_config, patch_keybindings,
+    patch_settings, replace_keybindings,
 };
 pub use error::{ArchiveError, ConfigError};
 pub use incoming::{incoming_keybindings, incoming_settings};

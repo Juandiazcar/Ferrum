@@ -202,6 +202,7 @@ impl App {
         let fonts = Fonts::new(Family::Embedded, None).context("the embedded font is unusable")?;
         let mut glyphs = Glyphs::new(fonts, settings::glyph_cache(&settings));
         glyphs.set_antialias(settings::antialias(&settings));
+        glyphs.set_ligatures(&settings.appearance.ligature_fonts);
         let theme_file = theme_file.context("the built-in theme is invalid")?;
         let theme = settings::theme(&theme_file, &settings);
         let clips_dir = desk.places.clips_dir(&settings);

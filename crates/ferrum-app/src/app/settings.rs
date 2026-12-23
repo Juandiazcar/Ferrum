@@ -278,6 +278,7 @@ impl App {
         let family = self.theme.fonts.family(&before.appearance).to_owned();
         self.theme = theme(&self.theme_file, after);
         self.glyphs.set_antialias(antialias(after));
+        self.glyphs.set_ligatures(&after.appearance.ligature_fonts);
         if glyph_cache(&before) != glyph_cache(after) {
             self.glyphs.set_cache_bytes(glyph_cache(after));
         }

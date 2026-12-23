@@ -365,3 +365,15 @@ fn the_projects_shown_last_are_kept_for_the_next_launch() {
     h.settings(set("projects.recent_projects", SettingValue::Int(0)));
     assert_eq!(kept(&h), Vec::<String>::new());
 }
+
+/// `FR-TERM-019`: off until the user turns them on for the font in use, then at once.
+#[test]
+fn ligatures_are_drawn_once_they_are_on_for_the_font() {
+    let mut h = harness(SETTINGS_MINOR);
+    let before = h.app.glyphs.generation();
+    let fonts = |name: &str| SettingValue::List(vec![name.to_owned()]);
+    h.settings(set("appearance.ligature_fonts", fonts("Fira Code")));
+    assert_eq!(h.app.glyphs.generation(), before, "another font");
+    h.settings(set("appearance.ligature_fonts", fonts(ferrum_config::DEFAULT_FONT_FAMILY)));
+    assert_ne!(h.app.glyphs.generation(), before);
+}

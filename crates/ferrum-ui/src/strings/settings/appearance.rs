@@ -66,7 +66,7 @@ pub(super) const TEXT: Group = Group {
         set(
             "appearance.ligature_fonts",
             "Ligatures",
-            "Joins characters such as -> into one sign in {a}. Kept, but not drawn in this version.",
+            "Joins characters such as -> into one sign in {a}. Not with letter spacing.",
             Ligatures,
         ),
         set(

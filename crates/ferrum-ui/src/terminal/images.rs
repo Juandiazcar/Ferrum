@@ -135,6 +135,13 @@ impl Images {
         self.held.iter().map(Held::full).sum()
     }
 
+    /// Keeps what fits in `room` bytes, as [`Self::place`] does, and takes it off `room`.
+    pub(crate) fn keep_within(&mut self, room: &mut usize) {
+        let placements = std::mem::take(&mut self.placements);
+        self.place(self.numbering, &placements, *room);
+        *room = room.saturating_sub(self.bytes());
+    }
+
     /// The image to ask for next, the one on top first, and how many of its bytes are there.
     pub(crate) fn wanted(&self) -> Option<(u32, u32)> {
         self.placements.iter().rev().find_map(|placement| {

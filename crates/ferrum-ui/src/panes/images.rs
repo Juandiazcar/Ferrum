@@ -12,8 +12,11 @@ use crate::terminal::images::{Piece, Progress};
 /// What the panes know of images.
 #[derive(Debug, Default)]
 pub(super) struct ImagePull {
-    /// Most bytes that images take in the panes together, their places included; 0: images are off.
+    /// Most bytes that images take in the windows together, their places included; 0: images are
+    /// off.
     room: usize,
+    /// How many windows share it; 0 is one.
+    windows: usize,
     /// The cell size the daemon was told.
     told: Option<(u16, u16)>,
     /// A request is under way.
@@ -27,9 +30,24 @@ impl ImagePull {
     pub(super) fn restart(&mut self) {
         (self.told, self.is_waiting) = (None, false);
     }
+
+    /// The window's part of the room.
+    fn share(&self) -> usize {
+        self.room / self.windows.max(1)
+    }
 }
 
 impl Panes {
+    /// The panes share the room for images with those of all `windows`, from now on.
+    pub(crate) fn share_images(&mut self, windows: usize) {
+        self.images.windows = windows;
+        let mut room = self.images.share();
+        for pane in &mut self.list {
+            pane.view.images.keep_within(&mut room);
+        }
+        self.images.taken = self.image_bytes(); // no one gets another chance for what went
+    }
+
     /// Holds images within the UI's half of `performance.image_cache_mib` (the daemon has the
     /// other one, `docs/03` §2); none when `terminal.images` is off.
     pub(crate) fn with_images(mut self, settings: &ferrum_config::Settings) -> Self {
@@ -67,7 +85,7 @@ impl Panes {
         let mut progress = Progress::Incomplete;
         match message {
             DaemonMessage::Images { session_id, numbering, placements } => {
-                let free = self.images.room.saturating_sub(self.image_bytes());
+                let free = self.images.share().saturating_sub(self.image_bytes());
                 let view = self.view_mut(*session_id)?;
                 let room = free.saturating_add(view.images.bytes());
                 view.images.place(*numbering, placements.as_slice(), room);
@@ -86,7 +104,7 @@ impl Panes {
     }
 
     fn add_piece(&mut self, session: SessionId, piece: Piece<'_>) -> Progress {
-        let room = self.images.room.saturating_sub(self.image_bytes());
+        let room = self.images.share().saturating_sub(self.image_bytes());
         let view = self.view_mut(session); // `None`: the pane went away
         view.map_or(Progress::Incomplete, |view| view.images.add(piece, room))
     }

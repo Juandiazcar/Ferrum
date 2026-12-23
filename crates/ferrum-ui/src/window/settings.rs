@@ -193,6 +193,11 @@ impl WindowView {
         );
     }
 
+    /// `windows` windows of the app hold images within the one limit of the settings.
+    pub fn share_images(&mut self, windows: usize) {
+        self.panes.share_images(windows);
+    }
+
     /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
     pub fn take_over(&mut self, old: &mut Self) {
         self.layers.overlay = old.layers.overlay.take();

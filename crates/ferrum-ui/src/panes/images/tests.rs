@@ -146,3 +146,27 @@ fn a_pane_that_closes_leaves_its_room_to_the_others() {
     let _moved = panes.lay_out(AREA, SIZES, cell(), &mut out);
     assert!(out.contains(&request(2, 2, 0)[0]), "{out:?}");
 }
+
+#[test]
+fn all_windows_share_one_budget() {
+    let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
+    let one = PLACE + RECORD + 8;
+    panes.images.room = 2 * one; // two images, with their places
+    for message in [images(1, &[1]), images(2, &[2]), pixel(1, 1, 0), pixel(1, 1, 4)] {
+        let _frame = panes.apply(&message, &mut out).unwrap();
+    }
+    for offset in [0, 4] {
+        let _frame = panes.apply(&pixel(2, 2, offset), &mut out).unwrap();
+    }
+    let held = |panes: &Panes| panes.list.iter().map(|p| p.view.images.bytes()).sum::<usize>();
+    assert_eq!(held(&panes), 2 * one);
+    panes.share_images(2);
+    assert_eq!(held(&panes), one, "the other half is the new window's");
+    let _frame = panes.apply(&images(2, &[2]), &mut out).unwrap();
+    let _frame = panes.apply(&pixel(2, 2, 0), &mut out).unwrap();
+    assert_eq!(held(&panes), one, "no room here");
+    panes.share_images(1);
+    let _frame = panes.apply(&images(2, &[2]), &mut out).unwrap();
+    let _frame = panes.apply(&pixel(2, 2, 0), &mut out).unwrap();
+    assert_eq!(held(&panes), 2 * one);
+}

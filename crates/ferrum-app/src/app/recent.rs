@@ -21,7 +21,7 @@ impl Recent {
 }
 
 impl App {
-    fn most_recent(&self) -> usize {
+    pub(super) fn most_recent(&self) -> usize {
         usize::from(self.settings.projects.recent_projects.get())
     }
 

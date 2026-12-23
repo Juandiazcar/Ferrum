@@ -124,7 +124,7 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
     let result = event_loop.run_app(&mut app).context("the event loop failed");
-    startup::save_window_state(&dirs, &app.state_to_keep());
+    startup::save_window_state(&dirs, app.state_to_keep(), app.most_recent());
     drop(app); // stops and joins the IPC thread
     result
 }

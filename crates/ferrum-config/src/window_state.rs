@@ -4,15 +4,18 @@
 //! sidebar's edge. Values are range-checked like settings, so a corrupt file falls back to the
 //! defaults (`docs/02` §10).
 
+use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
+use crate::edit::CONFIG_WAIT;
 use crate::error::ConfigError;
 use crate::schema::Schema;
 use crate::settings::SidebarWidth;
 use crate::store::{self, Loaded};
+use crate::swap;
 use crate::value::bounded;
 
 /// File name of the window state inside the per-user state directory.
@@ -94,6 +97,27 @@ impl WindowState {
         store::load_or_recover(path, &WINDOW_STATE_SCHEMA, now)
     }
 
+    /// Writes the state to `path` when a Ferrum ends: its size and place, and its recent projects
+    /// before those another one stored there meanwhile, at most `most` together.
+    ///
+    /// # Errors
+    /// [`ConfigError::Io`], `WouldBlock` when another one holds the file for [`CONFIG_WAIT`], or
+    /// those of [`Self::load`] and [`Self::save`].
+    pub fn keep(mut self, path: &Path, most: usize) -> Result<(), ConfigError> {
+        let failed = |error| ConfigError::io(path, error);
+        let dir = path.parent().unwrap_or(Path::new(""));
+        std::fs::create_dir_all(dir).map_err(failed)?;
+        let lock = swap::lock(dir, "window", CONFIG_WAIT).map_err(failed)?;
+        let _lock = lock.ok_or_else(|| failed(io::ErrorKind::WouldBlock.into()))?;
+        for id in Self::load(path, SystemTime::now())?.value.recent_projects {
+            if !self.recent_projects.contains(&id) {
+                self.recent_projects.push(id);
+            }
+        }
+        self.recent_projects.truncate(most);
+        self.save(path)
+    }
+
     /// Writes the state atomically to `path`.
     ///
     /// # Errors
@@ -106,6 +130,29 @@ impl WindowState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_ferrums_that_end_at_once_keep_the_projects_of_both() {
+        let dir = ferrum_testkit::temp::TempDir::new("window-state").unwrap();
+        for round in 0..20 {
+            let path = dir.join(format!("{round}.toml"));
+            let start = std::sync::Barrier::new(2);
+            let end = |id: &str| {
+                let state = WindowState::default().with_recent_projects(vec![id.to_owned()]);
+                let _both = start.wait();
+                state.keep(&path, 10).unwrap();
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| end("one"));
+                end("two");
+            });
+            let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
+            assert_eq!(kept.recent_projects.len(), 2);
+            kept.with_recent_projects(vec!["three".to_owned()]).keep(&path, 1).unwrap();
+            let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
+            assert_eq!(kept.recent_projects, ["three"]);
+        }
+    }
 
     #[test]
     fn the_state_round_trips_and_clamps() {

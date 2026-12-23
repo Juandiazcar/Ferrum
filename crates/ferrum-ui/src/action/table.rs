@@ -166,6 +166,7 @@ pub const COMMANDS: &[CommandInfo] = &[
     info(Command::Find, "find", strings::FIND, ("Ctrl+Shift+F", "Cmd+F")),
     info(Command::Copy, "copy", strings::COPY, ("Ctrl+Shift+C", "Cmd+C")),
     info(Command::Paste, "paste", strings::PASTE, ("Ctrl+Shift+V", "Cmd+V")),
+    info(Command::OpenLink, "open_link", strings::OPEN_LINK, ("Ctrl+Shift+Y", "Cmd+Shift+Y")),
     info(Command::FontBigger, "font_bigger", strings::FONT_BIGGER, ("Ctrl+=", "Cmd+=")),
     info(Command::FontSmaller, "font_smaller", strings::FONT_SMALLER, ("Ctrl+-", "Cmd+-")),
     info(Command::FontReset, "font_reset", strings::FONT_RESET, ("Ctrl+0", "Cmd+0")),

@@ -14,9 +14,8 @@ use crate::action::Action;
 use crate::draw::Canvas;
 use crate::edit::{DirInfo, PickPurpose};
 use crate::geometry::Point;
-use crate::input::KeyEvent;
+use crate::input::{KeyEvent, KeyState};
 use crate::overlay::{Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES};
-use crate::text_input::TextInput;
 use crate::widgets::empty::{self, Card, EmptyButton};
 use crate::widgets::sidebar::{Place, SidebarRow};
 use crate::widgets::tooltip::Tooltip;
@@ -52,6 +51,9 @@ impl WindowView {
         self.cancel_sidebar_press();
         self.set_focus(None);
         self.hide_tooltip();
+        if let Some(view) = self.focused_view() {
+            let _dropped = view.end_pick(); // the overlay has the keyboard
+        }
         overlay.layout(&self.overlay_frame(), &self.model);
         self.layers.overlay = Some(overlay);
     }
@@ -75,6 +77,16 @@ impl WindowView {
         }
     }
 
+    /// Closes a confirmation about a session that is gone (closed, or its daemon's connection
+    /// ended: another daemon numbers its sessions from 1 again).
+    pub(super) fn close_orphan_dialog(&mut self) {
+        if let Some(Overlay::Confirm(dialog)) = &self.layers.overlay
+            && self.model.session(dialog.session()).is_none()
+        {
+            self.close_overlay();
+        }
+    }
+
     fn reply(&mut self, reply: Reply, out: &mut Vec<Action>) {
         match reply {
             Reply::Keep => self.layout_overlay(),
@@ -82,6 +94,10 @@ impl WindowView {
             Reply::Replace(next) => {
                 self.close_overlay();
                 self.open(*next);
+            }
+            Reply::Paste { session, text } => {
+                self.close_overlay();
+                self.send_text(session, &text, out);
             }
             Reply::RenameProject(project) => {
                 self.close_overlay();
@@ -97,7 +113,7 @@ impl WindowView {
     }
 
     /// Runs `event` on the overlay; `false` when there is none.
-    fn with_overlay(
+    pub(super) fn with_overlay(
         &mut self,
         out: &mut Vec<Action>,
         event: impl FnOnce(&mut Overlay, &mut Ctx<'_>) -> Reply,
@@ -110,9 +126,14 @@ impl WindowView {
         true
     }
 
-    /// A key for the overlay; `false` when none is open.
+    /// A key for the overlay; `false` when none is open. The key that closes it is still held: its
+    /// repeats and its release are for nothing under it.
     pub(super) fn overlay_key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) -> bool {
-        self.with_overlay(out, |overlay, ctx| overlay.key(event, ctx))
+        let is_taken = self.with_overlay(out, |overlay, ctx| overlay.key(event, ctx));
+        if is_taken && self.layers.overlay.is_none() && event.state != KeyState::Released {
+            self.held_key = Some(event.key);
+        }
+        is_taken
     }
 
     /// A left press for the overlay; `false` when none is open. Outside a menu it closes it;
@@ -165,14 +186,6 @@ impl WindowView {
             out.push(Action::Redraw);
         }
         true
-    }
-
-    /// The text input that takes the IME's text: the overlay's, else a rename's.
-    pub(super) fn ime_input(&mut self) -> Option<&mut TextInput> {
-        match self.layers.overlay.as_mut() {
-            Some(overlay) => overlay.input(),
-            None => self.sidebar.rename_input(),
-        }
     }
 
     /// Opens the new-project dialog (`＋ New project`, the *New project* command).
@@ -241,13 +254,23 @@ impl WindowView {
     /// Paths were dropped on the window at `at` (physical pixels in the window; `None` when
     /// the platform did not tell, then the pointer's last known place counts): over the
     /// sidebar they start a new project (`FR-PROJ-002`, `docs/09` §3: "drop one/more folders
-    /// on the sidebar"); elsewhere, or with no place at all, the drop is not taken.
+    /// on the sidebar"); over a pane, with no dialog open, they are pasted into its session
+    /// (`FR-UI-010`, [`Action::DropOnPane`]); elsewhere, over another dialog's window, or with no
+    /// place at all, the drop is not taken.
     pub fn drop_paths(&mut self, paths: &[PathBuf], at: Option<Point>, out: &mut Vec<Action>) {
-        if !at.or(self.pointer).is_some_and(|point| point.is_in(self.layout.sidebar)) {
+        let at = at.or(self.pointer);
+        let pane = at.and_then(|point| self.pane_at(point));
+        if let Some(session) = pane.filter(|_| self.layers.overlay.is_none()) {
+            // `FR-UI-010`: the shell-quoted paths are pasted into the pane under the drop.
+            return out.push(Action::DropOnPane { session, paths: paths.to_vec() });
+        }
+        if !at.is_some_and(|point| point.is_in(self.layout.sidebar)) {
             return;
         }
-        if !matches!(self.layers.overlay, Some(Overlay::NewProject(_))) {
-            self.open_new_project();
+        match &self.layers.overlay {
+            Some(Overlay::NewProject(_)) => {}
+            Some(dialog) if !dialog.closes_outside() => return, // modal: what it holds stays
+            _ => self.open_new_project(),
         }
         self.folders_picked(PickPurpose::NewProject, paths, out);
     }

@@ -36,3 +36,7 @@ harness = false
 [[test]]
 name = "alloc_panes"
 harness = false
+
+[[test]]
+name = "alloc_selection"
+harness = false

@@ -210,6 +210,7 @@ impl Picker {
         match input.handle_key(event, platform) {
             TextOutcome::Cancel => return Reply::Close,
             TextOutcome::Submit => self.apply(ctx),
+            TextOutcome::PasteRequested(input) => ctx.out.push(Action::PasteText(input)),
             TextOutcome::Copy(text) => ctx.out.push(Action::CopyText(text)),
             _ => {}
         }

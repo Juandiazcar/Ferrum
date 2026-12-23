@@ -15,6 +15,8 @@
 //! - what dropped, picked or typed paths name and their branches, the branches of the sidebar's
 //!   session chips, and the folder-picker helper process, started here and waited on in the same
 //!   wait as the daemon's bytes (WP-09, [`chores`]);
+//! - the clipboard ([`desk`], WP-11): on Linux the texts copied from Ferrum are served from here
+//!   to the programs that paste them, connected or not, in the same wait too (`docs/14` Q-50);
 //! - the live memory of the status bar, sampled at most every 2 s while the window is visible
 //!   (`docs/09` §1), only when the thread is awake for another reason.
 //!
@@ -23,6 +25,7 @@
 //! ([`Ipc::reconnect`], `docs/02` §4); a refused nonce is read again and retried with backoff.
 
 mod chores;
+mod desk;
 mod pacing;
 mod wire;
 mod worker;
@@ -40,6 +43,7 @@ use ferrum_proto::MAX_FRAME_LEN;
 use crate::app::UserEvent;
 use crate::script::Chore;
 pub(crate) use chores::{HelperPicker, PICK_FOLDER_OPTION, Picker};
+pub(crate) use desk::{DeskChore, MAX_DESK_CHORES, Pasted};
 pub(crate) use wire::{Connector, DaemonConnector, Wire};
 use worker::Worker;
 
@@ -53,6 +57,11 @@ const OUTBOX_MAX: usize = MAX_FRAME_LEN;
 /// The outbound buffer keeps at most this capacity once written: a large paste must not stay
 /// resident (`docs/03` §2).
 const KEEP_OUTBOX: usize = 64 * 1_024;
+
+/// What the IPC thread serves besides the daemon: the connector, the folder picker and the
+/// clipboard (`ferrum_platform::clipboard`, WP-11).
+pub(crate) type Services =
+    (Box<dyn Connector>, Box<dyn Picker>, Box<dyn ferrum_platform::clipboard::Clipboard>);
 
 /// Where the IPC thread's events go: the event loop (its proxy), or a test.
 pub(crate) trait Events: Send + 'static {
@@ -113,6 +122,7 @@ struct Requests {
     branches: Mutex<Vec<PathBuf>>,
     /// Folder pickers to start, by token.
     pick: Mutex<Vec<u64>>,
+    desk: Mutex<VecDeque<DeskChore>>,
     outbox: Mutex<Outbox>,
     /// The current connection, whose read a wake ends.
     wire: Mutex<Option<Arc<dyn Wire>>>,
@@ -135,6 +145,7 @@ impl Requests {
             inspect: Mutex::default(),
             branches: Mutex::default(),
             pick: Mutex::default(),
+            desk: Mutex::default(),
             outbox: Mutex::default(),
             wire: Mutex::default(),
         })
@@ -157,16 +168,17 @@ impl Ipc {
     /// # Errors
     /// The OS error of creating the waker or spawning the thread.
     pub(crate) fn start(
-        (connector, picker): (Box<dyn Connector>, Box<dyn Picker>),
+        (connector, picker, clipboard): Services,
         meter: MeterSetting,
         events: impl Events,
     ) -> io::Result<Self> {
         let requests = Arc::new(Requests::new()?);
         let shared = Arc::clone(&requests);
-        let thread = std::thread::Builder::new()
-            .name("ipc".into())
-            .stack_size(IPC_STACK)
-            .spawn(move || Worker::new((connector, picker), meter, shared, events).run())?;
+        let thread = std::thread::Builder::new().name("ipc".into()).stack_size(IPC_STACK).spawn(
+            move || {
+                Worker::new((connector, picker, clipboard), meter, shared, events).run();
+            },
+        )?;
         Ok(Self { requests, thread: Some(thread) })
     }
 
@@ -209,6 +221,28 @@ impl Ipc {
     pub(crate) fn pick_folders(&self, token: u64) {
         lock(&self.requests.pick).push(token);
         self.wake();
+    }
+
+    /// Whether the IPC thread took every chore of [`Self::desk`].
+    #[cfg(test)]
+    pub(crate) fn is_desk_queue_empty(&self) -> bool {
+        lock(&self.requests.desk).is_empty()
+    }
+
+    /// Queues a clipboard, clip or launch chore (WP-11), at most [`MAX_DESK_CHORES`]; `false`
+    /// when it is dropped because that many wait.
+    #[must_use]
+    pub(crate) fn desk(&self, chore: DeskChore) -> bool {
+        {
+            let mut queue = lock(&self.requests.desk);
+            if queue.len() >= MAX_DESK_CHORES {
+                tracing::warn!("the IPC thread is behind; a clipboard or link request is dropped");
+                return false;
+            }
+            queue.push_back(chore);
+        }
+        self.wake();
+        true
     }
 
     /// Connects again after a refusal (the user restarted the daemon).

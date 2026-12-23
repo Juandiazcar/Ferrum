@@ -22,7 +22,7 @@ use super::*;
 use crate::app::startup::Startup;
 use crate::app::{App, UserEvent};
 use crate::ipc::fakes::{Channel, DEADLINE, FakeConnector, FakePicker, FakeWire};
-use crate::ipc::{Connector, Ipc, MeterSetting, Picker};
+use crate::ipc::{Ipc, MeterSetting};
 use crate::state::Naming;
 use ferrum_ui::Action;
 use ferrum_ui::edit::{DraftArrangement, ProjectDraft, ProjectEdit};
@@ -39,6 +39,8 @@ struct Harness {
     /// Marker frames sent so far.
     marks: u64,
     started: Arc<Mutex<Vec<u64>>>,
+    /// The clipboard the IPC thread reads and writes.
+    clipboard: crate::ipc::fakes::FakeClipboard,
 }
 
 fn harness(minor: u16) -> Harness {
@@ -54,7 +56,9 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
     let connector = FakeConnector { wires: Arc::new(Mutex::new([Arc::clone(&wire)].into())) };
     let picker = FakePicker::default();
     let started = Arc::clone(&picker.started);
-    let boxes: (Box<dyn Connector>, Box<dyn Picker>) = (Box::new(connector), Box::new(picker));
+    let clipboard = crate::ipc::fakes::FakeClipboard::default();
+    let boxes: crate::ipc::Services =
+        (Box::new(connector), Box::new(picker), Box::new(clipboard.clone()));
     let ipc = Ipc::start(boxes, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
     let startup = Startup {
         options: crate::Options::default(),
@@ -63,6 +67,11 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
         window_state: WindowState::default(),
         naming: Naming::default(),
         script: None,
+        desk: super::super::startup::Desk {
+            clips_dir: std::env::temp_dir().join("ferrum-app-test-clips"),
+            default_shell: "/bin/sh".into(),
+            host: "test".into(),
+        },
     };
     let mut app = App::new(startup, ipc).unwrap();
     for _ in 0..2 {
@@ -76,7 +85,7 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
     }
     assert_eq!(app.protocol_minor, Some(minor));
     let seen = wire.written_until(&[]).len();
-    Harness { app, wire, events, seen, marks: 0, started }
+    Harness { app, wire, events, seen, marks: 0, started, clipboard }
 }
 
 impl Harness {
@@ -387,4 +396,5 @@ fn a_session_works_in_the_deepest_root_holding_its_cwd() {
 
 mod animate;
 mod branches;
+mod clipboard;
 mod panes;

@@ -239,6 +239,11 @@ impl ClientState {
         self.projects.iter().find(|p| p.id == project).map_or(&[], |p| p.roots.as_slice())
     }
 
+    /// The profile `session` started with, when it is not the default one.
+    pub(crate) fn profile_of(&self, session: SessionId) -> Option<&str> {
+        self.sessions.get(&session)?.profile.as_deref()
+    }
+
     /// The working directory of `session`, when known.
     pub(crate) fn cwd_of(&self, session: SessionId) -> Option<&Path> {
         self.sessions.get(&session)?.cwd.as_deref()

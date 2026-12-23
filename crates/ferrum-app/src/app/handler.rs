@@ -1,7 +1,6 @@
 //! The event loop's callbacks: the window is created on resume, the IPC thread's events and the
 //! window's events are handled, the actions they produce are run, and the loop's deadlines are
-//! the cursor blink, armed only while the cursor blinks, the sidebar tooltip's delay, and a frame
-//! waiting for a free buffer, only while one waits (`NFR-PERF-06`).
+//! those of [`App::timers`], each armed only while something waits for it (`NFR-PERF-06`).
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -13,6 +12,7 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::window::WindowId;
 
+use super::projects::Pending;
 use super::{App, UserEvent};
 use crate::script::Stage;
 use crate::window::{AppWindow, WindowChange};
@@ -41,6 +41,13 @@ impl ApplicationHandler<UserEvent> for App {
             {
                 window.window.request_redraw();
             }
+        }
+        if self.pending.auto_scroll_at.is_some_and(|at| at <= now) {
+            self.pending.auto_scroll_at = None;
+            if let Some(window) = &mut self.window {
+                window.view.auto_scroll(&mut self.actions);
+            }
+            self.run_actions(event_loop);
         }
         if self.window.as_mut().is_some_and(|window| window.retry.due(now)) {
             self.paint(); // the frame that waited for a free buffer
@@ -96,6 +103,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.refresh_model();
             }
             UserEvent::Picked { token, picked } => self.picked(token, picked),
+            UserEvent::Pasted { token, pasted } => self.pasted(token, pasted),
+            UserEvent::ClipboardFailed => self.clipboard_failed(),
+            UserEvent::LaunchFailed => self.launch_failed(),
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);
@@ -114,33 +124,43 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if let Some((paths, at)) = self.clip.take_drops()
+            && let Some(window) = &mut self.window
+        {
+            window.view.drop_paths(&paths, at, &mut self.actions);
+            window.window.request_redraw();
+            self.run_actions(event_loop);
+        }
         let interval = self.window.as_ref().and_then(|window| window.view.cursor_blink());
         if let Some(interval) = interval {
             self.next_blink.get_or_insert_with(|| Instant::now() + interval);
         } else {
             self.next_blink = None;
         }
-        let script = self.script.as_ref().and_then(|script| script.resume_at);
-        // A frame waiting for a free buffer (only while one waits).
-        let retry = self.window.as_ref().and_then(|window| window.retry.deadline());
-        // A spare buffer still read after a frame (a bounded tail, never at rest).
-        let release = self.window.as_ref().and_then(|window| window.release.deadline());
-        let animation = self.pending.animation_at;
-        let timers = self.next_blink.into_iter().chain(script).chain(self.pending.tooltip_at);
-        let timers = timers.chain(retry).chain(release).chain(animation);
-        event_loop.set_control_flow(control_flow(timers));
+        event_loop.set_control_flow(control_flow(self.timers()));
     }
 }
 
-/// How long the loop sleeps: until the earliest of `timers` (the cursor blink, armed only while
-/// the cursor blinks in a focused window; a test script's pacing; the sidebar tooltip's delay; a
-/// frame waiting for a free buffer; a spare buffer still read after a frame), or with none,
-/// until an event arrives (`NFR-PERF-06`: an idle app has no wake-ups).
+/// How long the loop sleeps: until the earliest of `timers`, or with none, until an event arrives
+/// (`NFR-PERF-06`: an idle app has no wake-ups).
 fn control_flow(timers: impl Iterator<Item = Instant>) -> ControlFlow {
     timers.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
 }
 
 impl App {
+    /// The wake-ups armed: the cursor blink (only while the cursor blinks in a focused window), a
+    /// test script's pacing, the sidebar tooltip's delay, a frame waiting for a free buffer, the
+    /// window's animation step and a selection drag's auto-scroll step.
+    fn timers(&self) -> impl Iterator<Item = Instant> {
+        let script = self.script.as_ref().and_then(|script| script.resume_at);
+        let retry = self.window.as_ref().and_then(|window| window.retry.deadline());
+        // A spare buffer still read after a frame (a bounded tail, never at rest).
+        let release = self.window.as_ref().and_then(|window| window.release.deadline());
+        let Pending { tooltip_at, animation_at, auto_scroll_at, .. } = &self.pending;
+        let window = [self.next_blink, *tooltip_at, retry, *animation_at, *auto_scroll_at];
+        window.into_iter().chain([release, script]).flatten()
+    }
+
     /// Creates the window (after the script's `BeforeWindow` sample, when a script runs).
     pub(super) fn open_window(&mut self, event_loop: &ActiveEventLoop) {
         let keymap = Keymap::new(Platform::current(), &self.keybindings);
@@ -186,6 +206,7 @@ impl App {
         (self.link, self.focused) = (None, None);
         self.protocol_minor = None;
         self.pending.reset();
+        self.clipboard_disconnected();
         if self.extras.refused.is_none() {
             self.daemon_pid = None; // a refusing daemon's pid stays, for its restart
         }
@@ -207,11 +228,12 @@ impl App {
                 let sidebar = self.window_state.sidebar_width.map(|width| u32::from(width.get()));
                 self.window_state = WindowState::new(size, position, sidebar);
             }
-            WindowChange::Dropped { path, at } => {
-                if let Some(window) = &mut self.window {
-                    window.view.drop_paths(&[path], at, &mut self.actions);
-                    window.window.request_redraw();
-                }
+            // The paths of one drop arrive one event each: they are taken together once the
+            // events of this turn are handled (`about_to_wait`), so a pane gets them pasted
+            // as one line separated by spaces (`docs/09` §5).
+            WindowChange::Dropped(path) => {
+                let window = self.window.as_ref();
+                self.clip.drop_path(path, || window?.drop_point());
             }
             WindowChange::None => {}
         }

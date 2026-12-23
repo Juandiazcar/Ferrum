@@ -48,6 +48,7 @@ fn outcome_after(message: &DaemonMessage, before: Outcome) -> Outcome {
 pub(super) struct Worker<E> {
     connector: Box<dyn Connector>,
     picker: Box<dyn Picker>,
+    desk: super::desk::Desk,
     meter_setting: MeterSetting,
     requests: Arc<Requests>,
     events: E,
@@ -61,16 +62,18 @@ pub(super) struct Worker<E> {
 
 impl<E: Events> Worker<E> {
     pub(super) fn new(
-        (connector, picker): (Box<dyn Connector>, Box<dyn Picker>),
+        (connector, picker, clipboard): super::Services,
         meter_setting: MeterSetting,
         requests: Arc<Requests>,
         events: E,
     ) -> Self {
         let (meter, backoff, recorder) = (Meter::default(), Backoff::new(), Recorder::default());
         let (daemon_pid, sending) = (None, Vec::new());
+        let desk = super::desk::Desk::new(clipboard);
         Self {
             connector,
             picker,
+            desk,
             meter_setting,
             requests,
             events,
@@ -110,7 +113,7 @@ impl<E: Events> Worker<E> {
         self.script_chores(); // the files of a script that ended with `quit`
     }
 
-    /// Runs the chores until `until` (the next connection attempt), or
+    /// Runs the chores and serves the clipboard until `until` (the next connection attempt), or
     /// without it until the user restarts the daemon; returns at once when stopping.
     fn pause(&mut self, until: Option<Instant>) {
         loop {
@@ -132,10 +135,11 @@ impl<E: Events> Worker<E> {
         }
     }
 
-    /// What ends a wait besides the daemon and the main thread: the folder picker's
-    /// helper, served by [`Self::chores`].
+    /// What ends a wait besides the daemon and the main thread: the folder picker's helper and
+    /// the clipboard, both served by [`Self::chores`].
     fn until(&self) -> Until<'_> {
-        Until { watches: [self.picker.watch(), None], deadline: None }
+        let clipboard = &self.desk.clipboard;
+        Until { watches: [self.picker.watch(), clipboard.watch()], deadline: clipboard.deadline() }
     }
 
     /// Connects and sends `Hello` (`docs/05` §8: a span around the IPC handshake).
@@ -220,7 +224,22 @@ impl<E: Events> Worker<E> {
             let _gone = self.events.send(UserEvent::Branch { dir, branch });
         }
         self.project_chores();
+        self.desk_chores();
         self.sample_memory();
+    }
+
+    /// WP-11: the clipboard, clip and launch chores, in the order asked; then the clipboard is
+    /// served (it is before every wait, `ferrum_platform::clipboard::Clipboard::advance`).
+    fn desk_chores(&mut self) {
+        let chores = std::mem::take(&mut *lock(&self.requests.desk));
+        for chore in chores {
+            if let Some(event) = self.desk.run(chore) {
+                let _gone = self.events.send(event);
+            }
+        }
+        for event in self.desk.advance() {
+            let _gone = self.events.send(event); // exiting: no one waits
+        }
     }
 
     /// WP-09: the folder pickers asked for start while connected (the read watches the one

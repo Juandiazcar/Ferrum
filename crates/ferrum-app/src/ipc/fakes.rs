@@ -8,6 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
+use ferrum_platform::clipboard::{Board, Content, Images};
 use ferrum_platform::ipc::{Readout, Until, Waker, Watch, wait};
 use ferrum_proto::{DaemonMessage, encode_frame};
 
@@ -169,7 +170,80 @@ pub(crate) fn start(wires: &[Arc<FakeWire>], meter: MeterSetting) -> (Ipc, Recei
     let queue = wires.iter().cloned().collect();
     let connector = FakeConnector { wires: Arc::new(Mutex::new(queue)) };
     let picker = Box::new(FakePicker::default());
-    let ipc =
-        Ipc::start((Box::new(connector), picker), meter, Channel(Mutex::new(sender))).unwrap();
+    let services: super::Services =
+        (Box::new(connector), picker, Box::new(FakeClipboard::default()));
+    let ipc = Ipc::start(services, meter, Channel(Mutex::new(sender))).unwrap();
     (ipc, receiver)
+}
+
+/// A clipboard in memory that answers at once: what was written to it.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct FakeClipboard {
+    pub(crate) written: Arc<Mutex<Vec<(Board, String)>>>,
+}
+
+impl ferrum_platform::clipboard::Clipboard for FakeClipboard {
+    fn read(&mut self, _token: u64, _board: Board, _images: Images) -> Option<Content> {
+        Some(Content::Text("pasted".into()))
+    }
+
+    fn write(&mut self, board: Board, text: &str) -> bool {
+        self.written.lock().unwrap().push((board, text.to_owned()));
+        true
+    }
+}
+
+/// A clipboard served by events, as on Linux: a socket stands for its connection. Each byte on it
+/// is one paste request of another program; a read is never answered, and fails at its deadline.
+#[cfg(unix)]
+pub(crate) struct ServedClipboard {
+    pub(crate) connection: std::os::unix::net::UnixStream,
+    /// How long a read waits.
+    pub(crate) patience: Duration,
+    /// Reads waiting: the token and the deadline.
+    pub(crate) reads: Vec<(u64, std::time::Instant)>,
+}
+
+#[cfg(unix)]
+impl ServedClipboard {
+    /// The clipboard and the other program's end of its connection.
+    pub(crate) fn new(patience: Duration) -> (Self, std::os::unix::net::UnixStream) {
+        let (connection, program) = std::os::unix::net::UnixStream::pair().unwrap();
+        connection.set_nonblocking(true).unwrap();
+        program.set_read_timeout(Some(DEADLINE)).unwrap();
+        (Self { connection, patience, reads: Vec::new() }, program)
+    }
+}
+
+#[cfg(unix)]
+impl ferrum_platform::clipboard::Clipboard for ServedClipboard {
+    fn read(&mut self, token: u64, _board: Board, _images: Images) -> Option<Content> {
+        self.reads.push((token, std::time::Instant::now() + self.patience));
+        None
+    }
+
+    fn write(&mut self, _board: Board, _text: &str) -> bool {
+        true
+    }
+
+    fn watch(&self) -> Option<Watch<'_>> {
+        use std::os::fd::AsFd as _;
+        Some(self.connection.as_fd())
+    }
+
+    fn deadline(&self) -> Option<std::time::Instant> {
+        self.reads.iter().map(|(_, deadline)| *deadline).min()
+    }
+
+    /// Answers each request with its byte.
+    fn advance(&mut self) -> Vec<ferrum_platform::clipboard::Finished> {
+        use std::io::{Read as _, Write as _};
+        let mut request = [0; 8];
+        while let Ok(count @ 1..) = self.connection.read(&mut request) {
+            self.connection.write_all(&request[..count]).unwrap();
+        }
+        let now = std::time::Instant::now();
+        let over = self.reads.extract_if(.., |(_, deadline)| *deadline <= now);
+        over.map(|(token, _)| (token, Content::Failed)).collect()
+    }
 }

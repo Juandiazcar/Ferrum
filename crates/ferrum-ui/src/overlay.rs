@@ -313,16 +313,20 @@ pub(crate) fn anchored(area: Rect, size: (u32, u32), anchor: Point) -> Rect {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::LazyLock;
+
     use super::*;
+
+    /// The text of every [`frame`]: a static, because Miri reports a leaked box.
+    static TEXT: LazyLock<UiText> = LazyLock::new(UiText::default);
 
     /// A frame for a window `height` px tall (1440 wide), at scale 1 with the default chrome.
     pub(crate) fn frame(height: u32) -> Frame<'static> {
-        let text: &'static UiText = Box::leak(Box::default());
         Frame {
             area: Rect::new(0, 0, 1440, height),
             scale: Scale::new(1.0).unwrap(),
             row: 36,
-            text,
+            text: &TEXT,
             metrics: Chrome::default(),
             swatches: [Rgb::BLACK; SWATCHES],
         }

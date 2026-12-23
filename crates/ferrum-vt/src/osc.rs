@@ -26,6 +26,7 @@ pub(crate) mod command {
     pub(crate) const RESET_BACKGROUND: u16 = 111;
     pub(crate) const RESET_CURSOR_COLOR: u16 = 112;
     pub(crate) const SHELL_MARKS: u16 = 133;
+    pub(crate) const ITERM: u16 = 1337;
 }
 
 /// Splits `payload` at its first `;` into the numeric command and the rest.
@@ -59,6 +60,7 @@ impl<S: EventSink> Core<S> {
                 self.reset_dynamic_color(command);
             }
             command::SHELL_MARKS => self.osc_shell_mark(rest),
+            command::ITERM => self.osc_iterm(rest),
             command::PROGRESS => self.osc_progress(rest),
             _ => {}
         }

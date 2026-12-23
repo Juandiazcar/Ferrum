@@ -4,7 +4,7 @@
 use super::kitty::Command;
 use super::placement::{Area, Fate, Placement, Scrolled};
 use super::{Ground, Hold, ImageJob, ImageRoom, ImageSource, NoRoom, Records, Reserved};
-use crate::images::Transfer;
+use crate::images::{InlineImage, Transfer};
 use crate::limits::{MAX_IMAGE_WORK, MAX_IMAGES, MAX_PLACEMENTS};
 
 /// An image whose pixels the owner of the terminal keeps.
@@ -25,6 +25,8 @@ pub(crate) struct Image {
 pub(crate) enum Request {
     /// What this command of the kitty graphics protocol says.
     Kitty(Box<Command>),
+    /// Show an inline image of iTerm2.
+    Inline(InlineImage),
     /// Show sixel data.
     Sixel(Ground),
 }

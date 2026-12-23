@@ -1,19 +1,19 @@
 //! Receiving the data of an image: base64 in one string or in several (the chunks of the kitty
-//! graphics protocol). It is decoded as it comes, so what is held is the data itself, out of the
-//! room of the images.
+//! graphics protocol, the parts of iTerm2's `MultipartFile`). It is decoded as it comes, so what is
+//! held is the data itself, out of the room of the images.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::GeneralPurpose;
 use base64::engine::{DecodePaddingMode, GeneralPurposeConfig};
 
-use super::Problem;
 use super::kitty::Command;
+use super::{InlineImage, Problem};
 use crate::core::Core;
 use crate::dcs::Dcs;
 use crate::events::EventSink;
 use crate::image::{ImageBytes, ImageRoom, NoRoom};
 
-/// Base64 with or without its padding: the protocol asks for it, not every program sends it.
+/// Base64 with or without its padding: the protocols ask for it, not every program sends it.
 const BASE64: GeneralPurpose = GeneralPurpose::new(
     &base64::alphabet::STANDARD,
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
@@ -24,21 +24,29 @@ const GROUP_BYTES: usize = 3;
 /// Characters decoded at a time.
 const PART: usize = 256 * GROUP;
 
+/// What a program sends an image for.
+#[derive(Debug, Clone)]
+pub(crate) enum Purpose {
+    /// What the first of its commands says.
+    Kitty(Box<Command>),
+    /// To show it at the cursor (iTerm2).
+    Inline(InlineImage),
+}
+
 /// Whether an image that is being sent can still be shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TransferState {
     Good,
     /// It was given up, which the program is told when it sends more.
     Abandoned,
-    /// The program was told: the rest is dropped.
+    /// The program was told, or cannot be: the rest is dropped.
     Refused,
 }
 
 /// An image being sent.
 #[derive(Debug)]
 pub(crate) struct Transfer {
-    /// The first of its commands.
-    pub(crate) command: Box<Command>,
+    pub(crate) purpose: Purpose,
     pub(crate) state: TransferState,
     pub(crate) bytes: ImageBytes,
     /// Characters of a group that is not complete.
@@ -48,10 +56,9 @@ pub(crate) struct Transfer {
 }
 
 impl Transfer {
-    pub(super) fn new(command: Box<Command>, room: &ImageRoom) -> Self {
+    pub(super) fn new(purpose: Purpose, state: TransferState, room: &ImageRoom) -> Self {
         let bytes = ImageBytes::new(room);
-        let state = TransferState::Good;
-        Self { command, state, bytes, group: Vec::with_capacity(GROUP), is_padded: false }
+        Self { purpose, state, bytes, group: Vec::with_capacity(GROUP), is_padded: false }
     }
 
     /// Gives the image up and its memory back.
@@ -141,19 +148,21 @@ impl<S: EventSink> Core<S> {
         self.images.as_deref_mut()?.transfer.as_mut()
     }
 
-    /// Drops the image being sent, and tells the program.
+    /// Drops the image being sent, and tells the program when its protocol has an answer.
     pub(super) fn refuse_transfer(&mut self, problem: Problem) {
         let room = self.image_room.clone();
         let Some(transfer) = self.transfer() else { return };
         transfer.end(TransferState::Refused, &room);
-        let command = transfer.command.clone();
-        self.refuse(&command, problem);
+        let purpose = transfer.purpose.clone();
+        self.refuse(&purpose, problem);
     }
 
-    /// Tells the program why what it sends with `command` is dropped.
-    pub(super) fn refuse(&mut self, command: &Command, problem: Problem) {
+    /// Tells the program why what it sends for `purpose` is dropped.
+    pub(super) fn refuse(&mut self, purpose: &Purpose, problem: Problem) {
         tracing::debug!(reason = problem.text(), "an image being sent was refused");
-        self.answer(command, 0, Err(problem));
+        if let Purpose::Kitty(command) = purpose {
+            self.answer(command, 0, Err(problem));
+        }
     }
 
     /// Gives up the image being sent: its next part never came, or came broken.

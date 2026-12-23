@@ -9,7 +9,11 @@ use super::sequence::{CAN, ESC, SUB};
 const BEL: u8 = 0x07;
 /// First byte of the only APC string with a meaning here: a kitty graphics command.
 const GRAPHICS: u8 = b'G';
-/// Most bytes of what comes before the data of an image: its keys.
+
+/// How a string starts that carries an image of iTerm2, or a part of one.
+const FILE: &[u8] = b"1337;File=";
+const PART: &[u8] = b"1337;FilePart=";
+/// Most bytes of what comes before the data of an image: keys, and the name of a file.
 const MAX_IMAGE_HEAD_BYTES: usize = 4 * 1_024;
 
 /// Whether the ESC that opens a string was already fed to `vte`.
@@ -38,7 +42,7 @@ enum State {
     Idle,
     /// Its first bytes, which say what it is.
     Start,
-    /// What comes before the data of an image, up to a `;`.
+    /// What comes before the data of an image, up to a separator.
     Head,
     /// The data of an image, handed on as it comes.
     Image,
@@ -135,8 +139,12 @@ impl Strings {
                 usize::from(is_graphics)
             }
             (State::Start, Family::Osc) => {
-                self.state = State::Text;
-                0
+                let names = [FILE, PART].into_iter().filter(|name| name.starts_with(&self.buffer));
+                let missing = names.map(|name| name.len() - self.buffer.len()).min().unwrap_or(0);
+                let start = payload.get(..missing).unwrap_or(payload);
+                self.buffer.extend_from_slice(start);
+                self.state = self.kind(core);
+                start.len()
             }
             (State::Head, _) => self.take_head(core, payload),
             (State::Image, _) => {
@@ -150,9 +158,23 @@ impl Strings {
         }
     }
 
+    /// What an OSC is, by its start.
+    fn kind<S: EventSink>(&self, core: &Core<S>) -> State {
+        if self.buffer == FILE {
+            if core.shows_images() { State::Head } else { State::Discarding }
+        } else if self.buffer == PART {
+            if core.expects_inline_part() { State::Image } else { State::Discarding }
+        } else if FILE.starts_with(&self.buffer) || PART.starts_with(&self.buffer) {
+            State::Start
+        } else {
+            State::Text
+        }
+    }
+
     /// Takes the head of an image up to its separator.
     fn take_head<S: EventSink>(&mut self, core: &mut Core<S>, payload: &[u8]) -> usize {
-        let end = memchr::memchr(b';', payload);
+        let separator = if self.family == Family::Apc { b';' } else { b':' };
+        let end = memchr::memchr(separator, payload);
         let head = payload.get(..end.unwrap_or(payload.len())).unwrap_or_default();
         if self.buffer.len().saturating_add(head.len()) > MAX_IMAGE_HEAD_BYTES {
             tracing::debug!("an image with too long a head was discarded");
@@ -162,15 +184,23 @@ impl Strings {
         self.buffer.extend_from_slice(head);
         let Some(end) = end else { return payload.len() };
         self.state = State::Image;
-        core.kitty_begins(&self.buffer);
+        if self.family == Family::Apc {
+            core.kitty_begins(&self.buffer);
+        } else if !core.inline_begins(self.buffer.get(FILE.len()..).unwrap_or_default()) {
+            self.state = State::Discarding;
+        }
         end + 1
     }
 
     /// The string ended with a terminator.
     fn finish<S: EventSink>(&mut self, core: &mut Core<S>) {
         match (self.state, self.family) {
-            (State::Image | State::LostImage, _) => core.kitty_ends(&self.buffer),
-            (State::Head, _) => {
+            (State::Image | State::LostImage, Family::Osc) if self.buffer == PART => {
+                core.image_string_ends();
+            }
+            (State::Image | State::LostImage, Family::Osc) => core.inline_ends(),
+            (State::Image | State::LostImage, Family::Apc) => core.kitty_ends(&self.buffer),
+            (State::Head, Family::Apc) => {
                 core.kitty_begins(&self.buffer);
                 core.kitty_ends(&self.buffer);
             }

@@ -7,7 +7,8 @@
 //! `docs/10` §3), animation, Unicode placeholders and relative placements. The answers are fixed
 //! text and the ids the program sent, as numbers (`docs/10` §3 item 3).
 
-use super::receive::{Transfer, TransferState};
+use super::in_proportion;
+use super::receive::{Purpose, Transfer, TransferState};
 use super::show::{Motion, Spot};
 use crate::core::Core;
 use crate::events::EventSink;
@@ -108,25 +109,21 @@ fn source_of(command: &Command, bytes: ImageBytes) -> ImageSource {
     ImageSource::Raw { format, size, packing, bytes }
 }
 
-/// `length` of a side scaled as the other one was, `from` to `to`.
-fn in_proportion(length: u32, from: u32, to: u32) -> u32 {
-    let scaled = u64::from(length) * u64::from(to) / u64::from(from.max(1));
-    u32::try_from(scaled).unwrap_or(MAX_IMAGE_SIDE).clamp(1, MAX_IMAGE_SIDE)
-}
-
 impl<S: EventSink> Core<S> {
     /// A command starts: `control` is its control data. An image that comes with it, or a part of
     /// one, is taken from then on ([`Core::image_text`]).
     pub(crate) fn kitty_begins(&mut self, control: &[u8]) {
         let Some(command) = Command::parse(control) else { return };
         let open = self.images.as_deref_mut().and_then(|images| images.transfer.take());
+        let is_kitty = |transfer: &Transfer| matches!(transfer.purpose, Purpose::Kitty(_));
         let mut result = Ok(());
-        let transfer = match open.filter(|_| command.is_part()) {
+        let transfer = match open.filter(|open| command.is_part() && is_kitty(open)) {
             Some(open) => open,
             None if command.is_image() => {
                 result = check(&command);
                 self.image_starts();
-                Transfer::new(Box::new(command), &self.image_room)
+                let purpose = Purpose::Kitty(Box::new(command));
+                Transfer::new(purpose, TransferState::Good, &self.image_room)
             }
             None => return,
         };
@@ -135,7 +132,7 @@ impl<S: EventSink> Core<S> {
         }
         match self.started_images() {
             Ok(images) => images.transfer = Some(transfer),
-            Err(NoRoom) => return self.refuse(&transfer.command, Problem::TOO_MUCH),
+            Err(NoRoom) => return self.refuse(&transfer.purpose, Problem::TOO_MUCH),
         }
         if let Err(problem) = result {
             self.refuse_transfer(problem);
@@ -171,7 +168,8 @@ impl<S: EventSink> Core<S> {
     fn kitty_received(&mut self, part: &Command) {
         self.image_string_ends();
         let Some(images) = self.images.as_deref_mut().filter(|_| !part.has_more()) else { return };
-        if let Some(Transfer { command, state, bytes, .. }) = images.transfer.take()
+        if let Some(Transfer { purpose: Purpose::Kitty(command), state, bytes, .. }) =
+            images.transfer.take()
             && state == TransferState::Good
         {
             let command = command.finished_by(part);

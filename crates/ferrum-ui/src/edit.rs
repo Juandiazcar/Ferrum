@@ -12,6 +12,8 @@ use ferrum_render::Rgb;
 
 use crate::InputId;
 
+pub mod settings;
+
 /// A change to one project, from its header's menu, the color/icon picker or a rename.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -88,6 +90,12 @@ pub enum PickPurpose {
     ImportArchive(InputId),
     /// Where a folder of the archive is on this computer, for this input.
     ImportRoot(InputId),
+    /// A theme file to import, for this input.
+    ThemeFile(InputId),
+    /// A shortcuts file to import, for this input.
+    KeysFile(InputId),
+    /// The folder the shortcuts are written to, for this input.
+    KeysFolder(InputId),
 }
 
 /// What the export and import dialogs ask for ([`Action::Transfer`](crate::Action::Transfer));

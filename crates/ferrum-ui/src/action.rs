@@ -13,6 +13,7 @@ use ferrum_proto::{
 };
 use ferrum_render::Rect;
 
+use crate::edit::settings::SettingsRequest;
 use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit, TransferRequest};
 use crate::geometry::Point;
 use crate::layout::ResizeEdge;
@@ -36,7 +37,7 @@ pub use host::{CursorIcon, Wake};
 pub use table::COMMANDS;
 
 /// What a widget asks `ferrum-app` to do.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Action {
     /// Run a command.
@@ -126,6 +127,8 @@ pub enum Action {
     PickFolders(PickPurpose),
     /// Export or import (`FR-DATA-002`, `FR-DATA-003`: a helper process).
     Transfer(TransferRequest),
+    /// The settings pages ask for something (`docs/09` §8).
+    Settings(SettingsRequest),
     /// Check what these paths name and read their branches; the answers come back through
     /// [`WindowView::paths_inspected`](crate::WindowView::paths_inspected).
     InspectPaths(Vec<std::path::PathBuf>),

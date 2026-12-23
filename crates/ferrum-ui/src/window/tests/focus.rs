@@ -51,12 +51,15 @@ fn the_keyboard_walks_the_chrome_in_tab_order_with_a_focus_ring() {
         FocusStop::Row(SidebarRow::Session(0, 0)),
         FocusStop::Row(SidebarRow::Session(0, 1)),
         FocusStop::Row(SidebarRow::NewProject),
+        FocusStop::Row(SidebarRow::Settings),
         FocusStop::Title(TitleHit::Search),
     ];
     for stop in order {
         press(&mut view, tab);
         assert_eq!(view.chrome_focus(), Some(stop), "docs/09 §10: a logical Tab order");
     }
+    press(&mut view, back);
+    assert_eq!(view.chrome_focus(), Some(FocusStop::Row(SidebarRow::Settings)));
     press(&mut view, back);
     assert_eq!(view.chrome_focus(), Some(FocusStop::Row(SidebarRow::NewProject)));
     assert_eq!(press(&mut view, enter), [Action::Command(Command::NewProject), Action::Redraw]);

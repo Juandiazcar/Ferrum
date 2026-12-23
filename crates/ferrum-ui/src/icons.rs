@@ -1,5 +1,5 @@
 //! The UI glyph set, drawn in code on the pixel grid (`assets/icons/README.md`): window controls,
-//! disclosure arrows and the app mark. Drawing them from rectangles keeps them crisp at every
+//! disclosure arrows, the settings and the app mark. Drawing them from rectangles keeps them crisp at every
 //! scale and needs no glyph outside the embedded font's subset (a missing glyph would start a
 //! system font scan, `docs/07` §5).
 
@@ -116,6 +116,23 @@ pub fn disclosure(target: &mut Target<'_>, around: Rect, state: Disclosure, colo
     }
 }
 
+/// Draws the settings glyph centered in `around`: three sliders, each a line with its knob.
+pub fn settings(target: &mut Target<'_>, around: Rect, color: Rgb, pen: Pen) {
+    let side = pen.side.min(around.width).min(around.height).max(MIN_CONTROL_SIDE);
+    let line = pen.line.clamp(1, side);
+    let square = centered(around, side);
+    let third = side / 3;
+    let knob = line.saturating_mul(3).min(third.max(1));
+    for (row, knob_at) in (0..3).zip([2, 1, 2]) {
+        let middle = third.saturating_mul(row).saturating_add(third / 2);
+        let slot = Rect::new(square.x, square.y.saturating_add(middle), side, line);
+        target.fill(slot, color);
+        let x = square.x.saturating_add(side.saturating_mul(knob_at) / 4);
+        let y = slot.y.saturating_sub(knob.saturating_sub(line) / 2).max(square.y);
+        target.fill(Rect::new(x, y, line, knob), color);
+    }
+}
+
 /// A step arrow (the search bar's).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Arrow {
@@ -195,6 +212,8 @@ mod tests {
                 let pixels = draw(|t| control(t, Rect::new(0, 0, 32, 32), glyph, white, pen));
                 assert!(lit(&pixels) > 0, "{glyph:?} at {factor}");
             }
+            let pixels = draw(|t| settings(t, Rect::new(0, 0, 32, 32), white, pen));
+            assert!(lit(&pixels) > 0, "settings at {factor}");
             for state in [Disclosure::Expanded, Disclosure::Collapsed] {
                 let pixels =
                     draw(|t| disclosure(t, Rect::new(0, 0, 32, 32), state, white, scale.px(8)));

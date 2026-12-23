@@ -26,7 +26,7 @@ use crate::color::Rgb;
 use crate::font::CellMetrics;
 use crate::glyph::Glyphs;
 use crate::target::{Rect, Target};
-use history::{History, MAX_BUFFER_AGE};
+use history::History;
 
 /// Where the grid of one pane goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -144,7 +144,8 @@ impl Painter {
         &self.damage
     }
 
-    /// Starts a frame: a new layout or an unusable buffer age means a full repaint.
+    /// Starts a frame: a new layout, or a buffer that holds no frame of this layout, means a full
+    /// repaint.
     fn prepare<R: Rows + ?Sized>(
         &mut self,
         target: &Target<'_>,
@@ -152,12 +153,11 @@ impl Painter {
         glyphs: u64,
     ) -> bool {
         let layout = Layout { grid: frame.grid, target: (target.width(), target.height()), glyphs };
-        let changed = self.layout != Some(layout);
-        if changed {
+        if self.layout != Some(layout) {
             self.layout = Some(layout);
             self.history.reset(usize::from(frame.grid.rows));
         }
-        changed || frame.buffer_age == 0 || frame.buffer_age > MAX_BUFFER_AGE
+        self.history.frame(frame.buffer_age).is_none()
     }
 }
 

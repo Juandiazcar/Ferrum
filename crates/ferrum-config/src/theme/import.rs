@@ -1,4 +1,5 @@
-//! Themes of other terminals (`FR-UI-008`): Alacritty (`TOML`) and Kitty (`.conf`).
+//! Themes of other terminals (`FR-UI-008`): Alacritty (`TOML`, and its older `YAML`), Kitty
+//! (`.conf`) and base16 (`YAML`).
 //!
 //! The parsers read only what theme files use, not whole languages, so none needs a dependency.
 //! A theme file comes from the internet: its size ([`MAX_THEME_BYTES`]), nesting and number of
@@ -10,7 +11,9 @@ use crate::store;
 use crate::value::Rgb;
 
 mod alacritty;
+mod base16;
 mod kitty;
+mod yaml;
 
 /// Largest theme file read: 256 KiB. Reason: theme files are 1 to 20 KiB, and one full of
 /// color schemes stays below 100 KiB.
@@ -76,6 +79,10 @@ pub fn import_themes(file_name: &str, bytes: &[u8]) -> Result<Vec<Theme>, ThemeI
             }
             vec![alacritty::from_toml(text)?]
         }
+        "yml" | "yaml" => {
+            let yaml = yaml::parse(text)?;
+            vec![base16::from_yaml(&yaml).unwrap_or_else(|| alacritty::from_yaml(&yaml))]
+        }
         "conf" => vec![kitty::parse(text)],
         _ => return Err(ThemeImportError::Unsupported),
     };
@@ -98,7 +105,7 @@ fn own(text: &str, stem: &str) -> Result<Option<Theme>, ThemeImportError> {
 }
 
 /// Extensions [`import_themes`] knows, for a file picker.
-pub const THEME_EXTENSIONS: [&str; 2] = ["toml", "conf"];
+pub const THEME_EXTENSIONS: [&str; 4] = ["toml", "yml", "yaml", "conf"];
 
 fn build(named: Vec<Named>, stem: &str) -> Result<Vec<Theme>, ThemeImportError> {
     let mut reason = ThemeImportError::MissingColors;

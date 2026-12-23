@@ -3,9 +3,12 @@ use proptest::prelude::*;
 use super::*;
 use crate::contrast;
 
-const FILES: [(&str, &str); 2] = [
+const FILES: [(&str, &str); 5] = [
     ("fixture.toml", include_str!("../../../../../fixtures/themes/alacritty.toml")),
+    ("fixture.yml", include_str!("../../../../../fixtures/themes/alacritty.yml")),
     ("kitty.conf", include_str!("../../../../../fixtures/themes/kitty.conf")),
+    ("base16.yaml", include_str!("../../../../../fixtures/themes/base16.yaml")),
+    ("tinted.YAML", include_str!("../../../../../fixtures/themes/base16-tinted.yaml")),
 ];
 
 fn hex(text: &str) -> Rgb {
@@ -25,7 +28,7 @@ fn every_format_gives_the_colors_of_the_fixture() {
     assert_eq!(alacritty.background, hex("#14181c"));
     assert_eq!((alacritty.ansi[1], alacritty.ansi[15]), (hex("#e0565b"), hex("#eef1f5")));
     assert_eq!((alacritty.cursor, alacritty.selection_bg), (hex("#e0b050"), hex("#2f3b47")));
-    for (file, text) in &FILES[1..] {
+    for (file, text) in &FILES[1..3] {
         let colors = one(file, text).colors;
         assert_eq!(colors.ansi, alacritty.ansi, "{file}");
         assert_eq!(colors.foreground, alacritty.foreground, "{file}");
@@ -36,9 +39,21 @@ fn every_format_gives_the_colors_of_the_fixture() {
 }
 
 #[test]
+fn base16_colors_go_where_its_shell_template_puts_them() {
+    let first = one(FILES[3].0, FILES[3].1);
+    assert_eq!(first, one(FILES[4].0, FILES[4].1), "both formats");
+    assert_eq!(first.meta.author.as_deref(), Some("Ferrum"));
+    let colors = first.colors;
+    assert_eq!(colors.background, hex("#14181c"), "base00");
+    assert_eq!(colors.foreground, hex("#d0d5db"), "base05");
+    assert_eq!(colors.ansi[2], hex("#5fbf7f"), "base0B");
+    assert_eq!(colors.ansi[8], hex("#6f7883"), "base03");
+}
+
+#[test]
 fn the_name_is_the_files_own_or_the_file_name() {
     let names = FILES.map(|(file, text)| one(file, text).meta.name);
-    assert_eq!(names, ["fixture", "Fixture"]);
+    assert_eq!(names, ["fixture", "fixture", "Fixture", "Fixture", "Fixture"]);
     assert_eq!(clean_name(" a\n\tb\u{7} ", "x"), "a b");
     assert_eq!(clean_name("\n", "file"), "file");
     assert_eq!(clean_name(&"é".repeat(99), "x").chars().count(), MAX_THEME_NAME_CHARS);
@@ -69,13 +84,22 @@ fn unusable_files_say_why() {
     assert_eq!(import("theme.txt", ""), ThemeImportError::Unsupported);
     assert_eq!(import("theme", ""), ThemeImportError::Unsupported);
     assert_eq!(import("a.toml", "[colors"), ThemeImportError::Syntax);
-    for (file, text) in [("a.toml", ""), ("a.conf", "foreground #fff")] {
+    assert_eq!(import("a.yml", "just text"), ThemeImportError::Syntax);
+    for (file, text) in [("a.toml", ""), ("a.conf", "foreground #fff"), ("a.yml", "")] {
         assert_eq!(import(file, text), ThemeImportError::MissingColors, "{file}");
     }
-    let light = FILES[1].1.replace("#14181c", "#ffffff");
+    let light = FILES[2].1.replace("#14181c", "#ffffff");
     assert_eq!(import("kitty.conf", &light), ThemeImportError::Light);
     let big = " ".repeat(MAX_THEME_BYTES + 1);
     assert_eq!(import("a.toml", &big), ThemeImportError::TooLarge);
+}
+
+#[test]
+fn hostile_nesting_and_counts_are_refused() {
+    let nested = (0..200).map(|n| " ".repeat(n)).collect::<Vec<_>>().join("a:\n");
+    assert_eq!(import_themes("a.yml", nested.as_bytes()), Err(ThemeImportError::Syntax));
+    let many = "a: b\n".repeat(50_000);
+    assert_eq!(import_themes("a.yaml", many.as_bytes()), Err(ThemeImportError::Syntax));
 }
 
 proptest! {

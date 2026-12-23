@@ -1,7 +1,9 @@
-//! Alacritty: `[colors.primary]`, `[colors.normal]`, … in `TOML` (0.13 and later).
+//! Alacritty: `[colors.primary]`, `[colors.normal]`, … in `TOML` (0.13 and later) or the same
+//! names in `YAML` (before 0.13).
 
 use toml::{Table, Value};
 
+use super::yaml::Yaml;
 use super::{Named, ThemeImportError, color};
 use crate::value::Rgb;
 
@@ -12,6 +14,10 @@ pub(super) fn from_toml(text: &str) -> Result<Named, ThemeImportError> {
     let table: Table = text.parse().map_err(|_| ThemeImportError::Syntax)?;
     let colors = table.get("colors").and_then(Value::as_table);
     Ok(named(|group, name| colors?.get(group)?.get(name)?.as_str().and_then(color)))
+}
+
+pub(super) fn from_yaml(yaml: &Yaml<'_>) -> Named {
+    named(|group, name| yaml.get(&["colors", group, name]).and_then(color))
 }
 
 /// A value such as `CellBackground` is no color: the cursor and the selection then follow the

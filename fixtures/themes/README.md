@@ -7,4 +7,7 @@ format's documentation; no file is taken from a published theme.
 | File | Format |
 |---|---|
 | `alacritty.toml` | Alacritty 0.13 and later |
+| `alacritty.yml` | Alacritty before 0.13, with several schemes, an anchor and an alias |
 | `kitty.conf` | Kitty |
+| `base16.yaml` | base16, first format |
+| `base16-tinted.yaml` | base16, tinted-theming format |

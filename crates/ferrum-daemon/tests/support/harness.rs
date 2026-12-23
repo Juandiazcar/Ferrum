@@ -121,8 +121,9 @@ impl Home {
     pub fn connect_at(run_dir: &Path, version: ProtocolVersion) -> Client {
         let start = Instant::now();
         loop {
-            if let Ok(nonce) = ferrum_platform::instance::read_nonce(run_dir)
-                && let Ok(stream) = ferrum_platform::ipc::connect(run_dir)
+            // In this order: a killed daemon's nonce stays until the next one is about to listen.
+            if let Ok(stream) = ferrum_platform::ipc::connect(run_dir)
+                && let Ok(nonce) = ferrum_platform::instance::read_nonce(run_dir)
             {
                 return Client::handshake(stream, nonce, version);
             }

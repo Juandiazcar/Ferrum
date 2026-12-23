@@ -50,7 +50,7 @@ pub(crate) trait Connector: Send {
     /// Connects; returns the connection and the nonce to greet it with.
     ///
     /// # Errors
-    /// The I/O error (nobody listens, no nonce yet, another user's server).
+    /// The I/O error (nobody listens, no readable nonce, another user's server).
     fn connect(&mut self) -> io::Result<Greeting>;
 
     /// Starts the daemon unless the one started before still runs.
@@ -69,8 +69,9 @@ pub(crate) struct DaemonConnector {
 
 impl Connector for DaemonConnector {
     fn connect(&mut self) -> io::Result<Greeting> {
-        let nonce = ferrum_platform::instance::read_nonce(&self.runtime)?;
         let stream = open(&ipc::endpoint(&self.runtime)?)?;
+        // Only now: a killed daemon's nonce stays until the next one is about to listen.
+        let nonce = ferrum_platform::instance::read_nonce(&self.runtime)?;
         let daemon_pid = server_pid(&stream)?;
         Ok((Arc::new(Socket { stream, waker: Waker::new()?, daemon_pid }), nonce))
     }

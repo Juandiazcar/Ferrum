@@ -240,3 +240,18 @@ fn the_meter_samples_at_most_every_two_seconds_while_visible() {
 #[cfg(unix)]
 #[path = "clipboard_tests.rs"]
 mod clipboard;
+
+/// A killed daemon's nonce stays until the next one is about to listen: read before connecting,
+/// it could be the old one (`FR-SESS-008`). Unix only: the Windows pipe is one per user, which
+/// tests running at the same time would share.
+#[cfg(unix)]
+#[test]
+fn the_nonce_is_read_after_connecting() {
+    let dir = ferrum_testkit::temp::TempDir::new("nonce").unwrap();
+    let runtime = dir.join("run");
+    ferrum_platform::prepare_private_dir(&runtime).unwrap();
+    let mut listener = ferrum_platform::ipc::listen(&runtime).unwrap();
+    let mut connector = DaemonConnector { runtime, daemon: "unused".into(), started: None };
+    assert!(connector.connect().is_err(), "there is no nonce to read");
+    assert!(listener.accept().unwrap().is_some(), "it gave up before connecting");
+}

@@ -34,8 +34,8 @@ enum Outcome {
 fn outcome_after(message: &DaemonMessage, before: Outcome) -> Outcome {
     match message {
         DaemonMessage::Welcome { .. } => Outcome::Welcomed,
-        // Only another protocol version waits for the user (`docs/02` §4); a refused nonce (the
-        // daemon restarted after it was read) is read again after a backoff (`docs/02` §10).
+        // Only another protocol version waits for the user (`docs/02` §4); a refused nonce is
+        // read again after a backoff (`docs/02` §10).
         DaemonMessage::Refused(Refusal { reason: RefusalReason::VersionMismatch, .. }) => {
             Outcome::Refused
         }

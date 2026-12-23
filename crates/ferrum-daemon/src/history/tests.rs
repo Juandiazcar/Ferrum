@@ -126,3 +126,57 @@ fn only_text_and_colors_of_a_file_reach_the_terminal() {
     cleaner.clean(&endless, &mut Vec::new());
     assert!(cleaner.sgr.len() <= MAX_SGR_BYTES);
 }
+
+/// Images are not part of an export: neither their sequences nor the marks of their cells.
+#[test]
+fn an_image_is_left_out_of_an_export() {
+    let dir = TempDir::new("history-image").unwrap();
+    let mut from = term(Size::new(20, 5));
+    from.set_image_room(&ferrum_vt::ImageRoom::new(256 * 1_024));
+    from.set_cell_size((10, 20));
+    let image = "\x1bPq#1!30~-!30~-!30~-!30~\x1b\\";
+    let output = format!("before\r\n{image}\r\nbetween\r\n{image}\r\nafter");
+    let mut rest = output.as_bytes();
+    while !rest.is_empty() {
+        let (used, _) = from.parse_step(rest);
+        rest = &rest[used..];
+        if let Some(mut job) = from.take_image_job() {
+            from.image_decoded(std::iter::repeat_with(|| job.step()).flatten().next().unwrap());
+        }
+    }
+    assert_eq!((from.image_placements().len(), from.scrollback().len()), (2, 2));
+    let path = dir.join("1.vt");
+    dump(&from, path.clone());
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(clean(text.as_bytes()), text.replace('\n', "\r\n").as_bytes(), "text and SGR only");
+    let back = replay(Size::new(20, 5), path);
+    let is_marked = |style: &Style| CellStyle::from_style(style).attrs.contains(Attrs::IMAGE);
+    let lines = lines(&back);
+    assert!(!lines.iter().any(|line| line.1.iter().any(is_marked)));
+    let words: Vec<_> = lines.iter().map(|line| line.0.trim()).filter(|t| !t.is_empty()).collect();
+    assert_eq!(words, ["before", "between", "after"]);
+}
+
+/// The sequence of an image in an archive, whole or cut, is text: it decodes and keeps nothing.
+#[test]
+fn an_import_shows_no_image() {
+    let dir = TempDir::new("history-hostile").unwrap();
+    for (name, sequence) in [
+        ("sixel", "\x1bPq!30~\x1b\\"),
+        ("kitty", "\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\"),
+        ("iterm", "\x1b]1337;File=inline=1:AAAA\x07"),
+        ("c1", "\u{90}q!30~\u{9c}"),
+        ("cut", "\x1b_Ga=T,f=24,s=1,v=1,m=1;AA"),
+    ] {
+        let path = dir.join(name);
+        std::fs::write(&path, format!("before {sequence}\nafter\n")).unwrap();
+        let mut lent = term(Size::new(40, 5));
+        lent.set_image_room(&ferrum_vt::ImageRoom::new(256 * 1_024));
+        lent.set_cell_size((10, 20));
+        let mut replay = Replay::new(SessionId(1), lent, path);
+        while !replay.advance(&mut ChunkSealer::new()).unwrap() {}
+        assert!(replay.term.take_image_job().is_none(), "{name}");
+        assert_eq!(replay.term.image_version(), 0, "{name}: there never was one");
+        assert_eq!(lines(&replay.term)[1].0, "after", "{name}");
+    }
+}

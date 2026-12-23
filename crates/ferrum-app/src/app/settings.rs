@@ -10,6 +10,7 @@ use ferrum_proto::{ClientMessage, SETTINGS_MINOR};
 use ferrum_render::Antialias;
 use ferrum_ui::edit::settings::{SettingsNews, SettingsRequest};
 use ferrum_ui::{Notice, SettingsChange, Theme};
+use winit::event_loop::ActiveEventLoop;
 
 use super::{App, MIB, panes};
 use crate::ipc::{DeskChore, Files, MeterSetting, SettingsAnswer, SettingsChore};
@@ -43,6 +44,8 @@ impl Places {
 pub(super) struct Settling {
     /// The daemon has to read the settings once it is connected.
     owes_daemon: bool,
+    /// The titlebar's style changed: the window is made again.
+    needs_window: bool,
     /// Chores under way that answer with the files.
     pub(super) pending: u32,
     /// What the files held at the last answer while chores are under way.
@@ -236,6 +239,7 @@ impl App {
             let width = u32::from(after.appearance.sidebar_width.get());
             self.window_state = ferrum_config::WindowState::new(size, state.position, Some(width));
         }
+        self.settling.needs_window |= before.window.titlebar != after.window.titlebar;
         self.apply_to_window(&before);
     }
 
@@ -263,6 +267,21 @@ impl App {
             tracing::warn!(%error, "the window cannot be laid out");
         }
         window.window.request_redraw();
+        self.refresh_model();
+    }
+
+    /// Makes the window again when the titlebar's style changed: a window's frame cannot change
+    /// on every platform. The new one takes over what is open and the sizes of the old one.
+    pub(super) fn settle_window(&mut self, event_loop: &ActiveEventLoop) {
+        if !std::mem::take(&mut self.settling.needs_window) || self.options.native_titlebar {
+            return;
+        }
+        let Some(mut old) = self.window.take() else { return };
+        self.open_window(event_loop);
+        if let Some(new) = &mut self.window {
+            new.view.take_over(&mut old.view);
+            new.window.focus_window();
+        }
         self.refresh_model();
     }
 }

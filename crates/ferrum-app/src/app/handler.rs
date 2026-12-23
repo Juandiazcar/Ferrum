@@ -107,8 +107,9 @@ impl ApplicationHandler<UserEvent> for App {
         self.run_script(event_loop);
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        let Some(window) = &mut self.window else { return };
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // The events of a window made again (`settle_window`) are over.
+        let Some(window) = self.window.as_mut().filter(|w| w.window.id() == id) else { return };
         if let WindowEvent::RedrawRequested = event {
             self.paint();
         } else {

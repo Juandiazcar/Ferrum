@@ -23,6 +23,7 @@ impl App {
                 }
             }
         }
+        self.settle_window(event_loop);
         self.refresh_model();
     }
 

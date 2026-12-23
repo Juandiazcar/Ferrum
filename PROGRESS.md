@@ -2,6 +2,169 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-15 Advanced protocols (stacked PRs: vt sync → daemon sync → ui keyboard → vt decoders → vt sixel → vt reflow → vt reports → vt strings → vt kitty → vt deletion → vt iTerm2 → proto → pty → daemon moves → daemon → daemon tests → render → ui → render fix → tests → build → docs)
+
+Found in place: the kitty keyboard stack and flags, undercurl and colored underlines (parse, protocol,
+drawing) and a first form of synchronized output. Added: the lock modifiers, media, Hyper, Meta and
+`AltGr` keys of the kitty keyboard protocol; synchronized updates that never show half of one when a
+program sends them back to back, with the hold as a setting (`performance.sync_hold_ms`); sixel, the
+kitty graphics subset and iTerm2's `File=` and `MultipartFile=` with PNG data, in one bounded cache;
+protocol 1.6 (`Images`, `GetImage`/`ImageData`, `CellSize`, `Attrs::IMAGE`; the 1.0–1.5 bytes unchanged).
+
+`ferrum-vt` holds where images are, never their pixels: the parser pauses at an image, its owner decodes
+it (`ImageJob`, at most 64 KiB of data a step) and hands the picture back. All that images take in the
+daemon is reserved in one `ImageRoom` of all sessions before it is allocated: data being sent, sources
+that wait, decoder buffers, pictures, and the records of images and placements (72 bytes a placement,
+under half a kilobyte a picture; 32 KiB of the room are kept for the lists a command or a reflow makes
+for a moment). The window counts pixels, placements (at most 72 bytes) and records (at most 64) in its
+half, and leaves out the lowest placements when they alone would fill it. Not counted: protocol messages
+on their way, bounded by the limits of a client's buffers. `ferrum-daemon` decodes on the worker, 4 ms at a time in turn with
+the other jobs, keeps the pixels of all sessions in half of `performance.image_cache_mib` and sends them
+in pieces of 64 KiB, only to a client that asks and whose output drains. `ferrum-ui` keeps the other
+half. `ferrum-render` blends the strips of images each row has, under or over the text.
+
+Exit clauses of `docs/12` WP-15:
+
+| Clause | Covered by |
+|---|---|
+| Kitty keyboard protocol, full (`FR-TERM-008`) | `ferrum-ui` `input` tests `kitty_locks_are_sent_with_keys_without_text_or_under_flag_8`, `kitty_modifier_lock_and_media_keys`; `ferrum-app` `keys/held.rs`; `fixtures/vt/keyboard/kitty_*`; manual MV-08-9, MV-15-7 |
+| Kitty graphics subset (`FR-TERM-012`) | `ferrum-vt` `tests/kitty_graphics.rs`, `fixtures/vt/images/kitty__*`; manual MV-15-1 |
+| Sixel (`FR-TERM-013`) | `ferrum-vt` `tests/images.rs`, `src/image/tests.rs`, `fixtures/vt/images/sixel*`; manual MV-15-2 |
+| iTerm2 inline images (`FR-TERM-009`) | `fixtures/vt/osc/osc1337_file__*`, `ferrum-vt` `tests/image_transfers.rs` `an_inline_image_comes_whole_or_in_parts`; manual MV-15-3 |
+| Bounded image cache (`FR-TERM-012`, `FR-TERM-013`, `docs/03` §2) | `ferrum-vt` `tests/alloc_images.rs` `images_take_no_more_than_their_room` (`dhat`: 18 kinds of images, the unfinished and refused ones included, beside sessions whose lists are full on both screens), `a_session_sends_one_image_at_a_time`; `ferrum-daemon` `an_image_nobody_sends_to_its_end_is_given_up`, `an_image_that_comes_a_byte_at_a_time_is_given_up_too`, `server/tests/images.rs` `the_images_of_all_sessions_share_one_budget`, `pixels_are_freed_with_the_image`; `ferrum-ui` `panes/images/tests.rs` `all_panes_share_one_budget`, `the_places_of_images_are_part_of_the_budget`; `ferrum-vt` `the_number_of_images_is_bounded` |
+| Hostile images (`docs/10` §3 items 3, 8, 9, 11) | `ferrum-vt` `tests/image_limits.rs` (not a unit test: Miri runs those, and these decode megabytes) `a_decompression_bomb_is_inflated_only_as_far_as_the_image_goes`, `hostile_sixel_data_is_bounded`, `a_step_reads_a_little_of_the_data_whatever_it_says`; `tests/image_work.rs` (work of a parser step, counted; a transparent image over many, and room made among many pictures, cost what they do among few); `ferrum-ui` `terminal/images/tests.rs` `a_row_is_covered_a_bounded_number_of_times`; `src/image/tests.rs` `a_png_file_that_declares_more_than_it_has_costs_nothing`; `tests/fuzz_seeds.rs`, `tests/chunking.rs` and the fuzz target `parse` with images on |
+| Images stay with their text while the console repaints after a resize (Windows holds rows back) | `ferrum-vt` `tests/repaint.rs` `images_stay_with_their_text_wherever_the_repaint_starts`, `images_on_the_first_lines_survive_a_repaint`, `an_image_shown_before_the_repaint_stays_with_its_text` and two more; manual MV-15-8 |
+| Undercurl and colored underlines | `ferrum-render` `tests/golden.rs`, `ferrum-proto` `tests/golden.rs`; manual MV-15-6 |
+| Synchronized output tuned (`FR-TERM-007`) | `ferrum-vt` `the_end_of_an_update_stops_the_step`; `ferrum-daemon` `an_update_followed_by_another_is_shown_whole_and_alone`, `an_update_that_never_ends_is_shown_after_the_hold`; manual MV-15-5 |
+| Another session never waits (`NFR-PERF-04`) | `ferrum-daemon` `output_after_an_image_waits_for_it_and_other_sessions_do_not` |
+| Images, resizes, a search and a transfer all go on | `ferrum-daemon` `worker/tests/mixed.rs` `searches_images_resizes_and_transfers_all_go_on` |
+| Export and import | `ferrum-daemon` `history/tests.rs` `an_image_is_left_out_of_an_export`, `an_import_shows_no_image`; `server/tests/images.rs` `an_import_that_replaces_a_session_frees_its_images` |
+| A renewed X11 surface shows them again | `ferrum-render` `paint/image/tests.rs` `a_new_buffer_gets_the_image_again` |
+| Older peers | `ferrum-daemon` `an_older_client_gets_neither_images_nor_marks`; `ferrum-ui` `an_older_daemon_is_told_nothing_and_neither_with_images_off`; `fixtures/proto/` |
+| Memory unaffected when unused (`NFR-MEM-01`) | `Cell` still 16 bytes (`const` assert, `cell.rs`), measured below |
+
+Measured on the maintainer's Mac (Apple M2) on 2026-12-22 and 23, on WP-14 but where a row
+names `wp12-tip`. **The rows of memory, binary sizes, flood latency and waits are of `wp15-r2`: they
+were not measured again after the fixes of its verification** (open item below):
+
+| Measurement | Result |
+|---|---|
+| Reference scenario, no image shown (`AC-MEM-01`), release, `phys_footprint`, 3 runs (load 4.0 to 5.2) | UI 23.64 / 28.87 / 28.84 MB, daemon 12.34 / 12.50 / 12.55 MB, combined 35.98 / 41.37 / 41.39 MB; gate 50 MB |
+| The same on `wp12-tip` (load 5.1 to 7.3) | combined 40.65 / 40.90 / 35.93 MB (the UI of the third run read 23.09 MB, the others 28.05 and 28.38), daemon 12.60 / 12.52 / 12.85 MB |
+| Allocations in steady state with images on and shown (`dhat`: `ferrum-vt` `alloc_parse`, `ferrum-daemon` `alloc_frame`, `ferrum-render` `alloc_paint`, `ferrum-ui` `alloc_frame`) | 0 |
+| Release binaries, macOS arm64 (`wp14-q`: 5 498 528 / 3 091 744) | `ferrum` 5 515 056 bytes, `ferrumd` 3 356 400 bytes |
+| The same with the size profile of the WP-14 follow-up (`build: compile the release for size outside the hot crates`) on top | `ferrum` 4 443 760 bytes, `ferrumd` 2 729 904 bytes |
+| Flood latency (`NFR-PERF-04`) alone, 6 runs in turn with 6 of `wp14-u` (load 5.7 to 7.5) | p99 0.38 to 9.25 ms, median 0.86 ms; `wp14-u` 0.43 to 5.97 ms, median 0.81 ms; limit 10 ms. One run before them, as other builds began, read 10.11 ms and failed |
+| The same in a Linux container, 4 runs alternating with `wp12-tip` | p99 0.86 to 2.30 ms; `wp12-tip` 0.95 to 1.42 ms |
+| Waits of the reflows beside a search, images and transfers without a pause (`mixed.rs`), in a Linux container with 4 CPUs beside the import test and the other daemon tests, 6 runs each in turn (4 000 to 7 700 waits) | median p99 77 ms on WP-14 without images; 106 ms with images (worst wait 516 ms); 64 ms (worst 100 ms) since the queue has a turn between an image and a search; p50 47 / 54 / 44 ms. Search and image share the time for it, so each takes about twice as long while both run and sessions are resized all the time |
+| `cargo +nightly fuzz run parse`, images on, 15 minutes | 398 157 runs, no crash, no timeout |
+| The same after the audit fixes, 10 minutes; `decode` of `ferrum-proto`, 2 minutes | 243 773 runs; no crash, no timeout in either |
+| `parse` after the fixes of the verification, 10 minutes | 222 250 runs, no crash, no timeout |
+
+The hostile inputs of the audit, 64 KiB of commands in one parser read or one image (Apple M2,
+release build, load 10):
+
+| Input | Before | Now |
+|---|---|---|
+| kitty placements with `r=9999` | 854 ms in one step | 97 steps, the longest 0.55 ms |
+| `a=d,d=c` with 255 sixels and 1 024 placements | 279 ms in one step | 54 steps, the longest 0.63 ms |
+| Newlines in a scroll region with 1 024 placements | 108 to 129 ms | 3.8 ms (3.7 ms without an image) |
+| Up and down in that region | 37 to 64 ms in one step | 86 steps, the longest 0.57 ms |
+| Window of 1440 x 900 under 1 024 translucent images | 2 150 to 2 200 ms a frame | 8.3 to 8.4 ms a frame |
+| PNG of 16 MB of empty `IDAT` chunks | a step of 449 to 931 ms, peak 37.8 MB | refused while it is sent, peak 1.05 MB |
+| The same of 0.96 MB | a step of 25.4 ms, peak 2.36 MB | longest step 0.08 ms, peak 1.00 MB |
+| PNG of 16 MB of unknown chunks | a step of 27 to 121 ms | refused while it is sent, peak 1.05 MB |
+| zlib stream of 16 MB of empty blocks | a step of 31 to 89 ms | refused while it is sent, peak 1.05 MB |
+| Interlaced PNG 2000 x 2000 | a step of 16 ms, peak 17.9 MB | refused, peak 0.17 MB |
+| PNG 2000 x 2000 | peak 2.03 MB | peak 1.51 MB (cap 1.57 MB) |
+| 15 MB of an image that never ends | 12.6 MB held for good, peak 18.9 MB | refused at 1 MiB, 0.01 MB held, peak 1.06 MB |
+
+Those of the verification that followed (the same program on the code before and after the fixes, one
+after the other, load 15 to 26; best of 3 to 5):
+
+| Input | Before | Now |
+|---|---|---|
+| A transparent sixel of 30 bytes over 250 images, 80 x 24 cells | 0.50 ms in one call | under 0.01 ms; 0.23 ms with cells erased in every row |
+| The same, 180 x 50 | 2.4 ms | 0.01 ms; 0.31 ms |
+| The same, 400 x 120 | 12.1 ms | 0.06 ms; 0.35 ms |
+| 220 kB of an image that needs room, with 4 sessions of 250 pictures each | 2.0 ms in one call | 0.14 ms |
+| The same with 10 sessions | 12.1 ms | 0.14 ms |
+| The same with 20 / 40 sessions | 48 / 191 ms | 0.14 / 0.14 ms |
+| Placements of ten sessions, both screens full (20 480) | not counted | 1 497 520 bytes, all inside the 1 572 864 of the daemon's half |
+| A kitty transfer of 1 MiB and an unfinished sixel of 0.5 MB in one session | both held | the first is given up: 0.51 MB held |
+| A byte of an image now and then | 1 MiB held for good | given up after 60 s in all |
+| One look at all 256 images and 1 024 placements, as after each output | 0.013 ms | 0.013 ms |
+
+PROVISIONAL:
+- Caps Lock and Num Lock are inferred from the keys typed: `winit` 0.30 reports neither. The Mac's
+  keypad has no Num Lock, and Hyper and Meta are sent as keys but not as held modifiers.
+- The hold of a synchronized update is a setting, 150 ms by default as before (`docs/14` Q-30).
+- The image cache is split half to the daemon and half to the UI, since `docs/03` §2 caps both
+  together; what a picture gets is what its data and decoder leave of the half, at least 1/32 of it. A
+  larger one is averaged down while it is decoded; past the half the images used longest ago go, over
+  all sessions. A picture is refused when even that is not free.
+- One image may send two thirds of the daemon's half, so 1 MiB by default, and the hard cap of
+  `docs/03` §2 refuses real pictures (measured with PNG files of macOS's desktop pictures, noise-rich
+  photos, square; the picture kept is in brackets):
+
+  | Picture | Bytes | Result |
+  |---|---|---|
+  | photo 480 x 480 | 0.20 / 0.23 / 0.33 MB | shown (468 / 464 / 432 px a side) |
+  | photo 640 x 640 | 0.34 / 0.40 / 0.55 MB | shown (432 / 412 / 365) |
+  | photo 800 x 800 | 0.53 / 0.64 / 0.83 MB | shown (370 / 329 / 253) |
+  | photo 1024 x 1024 | 0.90 / 1.11 / 1.34 MB | the first shown (217), the others **refused** |
+  | photo 1280 x 1280 | 1.45 / 1.82 / 2.07 MB | **refused** |
+  | photo 1920 x 1920 | 3.50 / 4.45 / 4.78 MB | **refused** |
+  | flat 2000 x 2000 (a drawing) | 0.02 MB | shown (515) |
+  | raw RGBA 512 x 512 | 1.05 MB | shown (346) |
+  | raw RGBA over 512 x 512 | over 1.05 MB | **refused**: also a program that sends the raw pixels of a full window |
+  | interlaced PNG 600 x 600 RGBA | 0.002 MB | **refused**: its frame does not fit |
+
+  So most photos from a camera or a full-screen screenshot need `performance.image_cache_mib` raised
+  (one image may send a third of it) or to be made smaller. The alternative is a larger cap in `docs/03`.
+- An image of which nothing comes for 5 s, or that is not whole after 60 s, is given up (`ETIMEDOUT`).
+  A session sends one image at a time: another one, of any protocol, gives the first up.
+- A transparent image takes from the sixel and iTerm2 images below it only the cells they lost. When
+  those are over 256 separate areas, or the pieces would not fit the limits, the image below stays whole.
+- Of the images on a row of cells the topmost ones are blended, up to four times the row's width.
+- An export leaves images out: blanks stand for the cells of a sixel or iTerm2 image, and an import
+  reads the sequence of an image in a file as text. Imported settings change the daemon's half at
+  once; the window's changes when Ferrum starts again, as its other settings do.
+- Limits: 10 000 px a side (kitty's), 64 megapixels, 256 images and 1 024 placements per session, 4 s
+  to decode one, 16 384 units of work with images in a parser step (a line scrolled, 16 placements).
+- Images are on, and announced in DA1, only once a client says how large its cells are; without one
+  there is no way to size them.
+- After a sixel image the cursor is at the image's first column, on its last row.
+- `png` (in the lock file) with `flate2` (in it through `png`) instead of the `image` crate; so iTerm2
+  images are PNG only.
+- An image of iTerm2 given both sides keeps its proportions without being centered.
+- The part of a sixel or iTerm2 image past a narrower screen is cut and does not come back.
+- The UI shows an image once it has all of it, and scales it to the nearest pixel when painting.
+- The selection, highlights and a block cursor cover images under the text and on cells; a cell whose
+  explicit background is the default color shows images below `i32::MIN / 2`, like the default one.
+
+Found on the way: `ferrum-render` painted only the damage into a buffer that still held a frame of
+another layout, so old pixels stayed below the grid after a window lost rows. It repaints now.
+
+Open items / not verified:
+- **Not measured since the fixes of the verification (`wp15-r3`)**: the reference memory scenario
+  (`AC-MEM-01`), the sizes of the binaries (`NFR-SIZE-01`), the flood latency against `wp14-u`
+  (`NFR-PERF-04`) and the waits of `mixed.rs`. Left for the optimization phase; they are not passed.
+- **`ferrumd` alone is over the 3 MB of `NFR-SIZE-01`**, as it is without WP-15 since WP-14; with the
+  size profile that is a change of its own it is under it on macOS. Its size on Linux and Windows
+  with both was not measured.
+- Real programs (`kitten icat`, `img2sixel`, `chafa`, `imgcat`) were not run: MV-15-1 to MV-15-4. On
+  macOS a script of hand-made streams was looked at in the real window (sixel, kitty PNG over and
+  under text, iTerm2, underlines, zoom, resize, `clear`). Nothing ran on Windows; on Linux the tests ran
+  in a container (arm64), without looking at a window.
+- `imgcat`'s `MultipartFile` was written from iTerm2's documentation and tested with a made-up stream.
+- In that container the flood test failed once, during the whole suite and beside a fuzzer; alone it
+  passed 4 of 4.
+- ConPTY has no field for the size of a terminal in pixels: on Windows a program has to ask with
+  `CSI 14 t` or `CSI 16 t`. Whether ConPTY passes sixel, APC and OSC 1337 on was not tested.
+
+Next: WP-13 settings UI, themes, keybindings.
+
 ## WP-14 Export/import and migrations in the UI (stacked PRs: config → project → proto → daemon → ui → app → docs)
 
 Done: *Export to a file* and *Import from a file* (two commands with default chords; no settings

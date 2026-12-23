@@ -212,6 +212,41 @@ Open items / not verified:
 
 Next: WP-11 selection, clipboard, drag and drop, images.
 
+## Fix: nightly soak and Miri jobs (branch `fix/nightly-soak-miri`)
+
+The nightly soak, `ferrum-ui` Miri and `ferrum-render` Miri jobs failed on every run since WP-08
+merged (2026-12-15).
+
+- **Soak (`AC-MEM-05`)**: `softbuffer` 0.4.8 leaks 8 bytes per frame presented on X11 (a dropped
+  `x11rb` cookie). The X11 presenter renews its context every 8 192 frames.
+- **Soak coverage**: the UI's script stopped in its second round, because a session left and shown
+  again before the next layout was attached and then detached. Detachments now go out first.
+- **Miri `ferrum-ui`**: all 62 leaks came from one test helper; six tests that draw `tiny-skia`
+  tiles are skipped under Miri, as in `ferrum-render`. 156 passed, 6 ignored
+  in 44 minutes (nightly run 51232409177). Three earlier runs were cancelled at the 60-minute
+  limit, and with WP-11's tests it was again (run 51243069497). The job now runs the tests
+  with nextest, one process each on every core, the three longest first; one test of the real clock
+  is skipped under Miri. 235 passed, 7 skipped in 45 minutes (run 51252811894, before the order).
+- **Miri `ferrum-render`**: one more test on mapped fonts is skipped. 95 passed, 15 ignored.
+
+Measured in a Linux container (arm64, Debian 12, Xvfb 1920×1080, Docker on an Apple M2 shared with
+other agents), growth of the anonymous memory, swapped pages included:
+
+| Run | UI | Daemon |
+|---|---|---|
+| Before, 7 minutes, from 60 s (the test fails) | 10.6 MB/h | -0.4 MB/h |
+| After, 60 minutes, from 600 s | 0.11 MB/h | 0.43 MB/h |
+
+The test's own result for the 60 minutes is -0.53 MB/h, limit 1 MB/h. It is too good: the host was
+short of memory, so file pages and up to 0.7 MB of anonymous pages left the PSS during the run.
+With the UI's shared window buffer (0.19 MB/h, its size is random) the sum is 0.73 MB/h.
+
+On x86-64 in CI the test passed with 0.67 MB/h over its 60 minutes (nightly run 51232409177, every
+job green, on a4fbe4ee: before the audit's fixes to the renewal's failure and hidden-window cases).
+
+Open: the daemon's 0.43 MB/h was not traced to one store (`heaptrack` shows only the sessions'
+bounded histories and grids growing); `softbuffer`'s leak is not reported upstream.
+
 ## Memory work item (Q-38, Q-47, Q-48, Q-42; stacked PRs #144 → #145 → #146 and this record)
 
 Done: the window presenter behind `ferrum-platform`'s `WindowPresenter` trait (`present`, ADR

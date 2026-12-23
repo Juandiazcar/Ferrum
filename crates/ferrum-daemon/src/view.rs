@@ -73,12 +73,26 @@ pub struct View {
     pub(crate) history: Option<std::ops::Range<u32>>,
     /// How the owed history rows go out.
     pub(crate) history_form: crate::frame::HistoryReply,
+    /// The client's selection of the session (protocol 1.4).
+    pub(crate) selection: Option<crate::selection::Selected>,
+    /// The selection cells the client last got.
+    pub(crate) sent_selection: Option<ferrum_proto::SelectionSpan>,
+    /// The walk along a long logical line that the worker does for the selection.
+    pub(crate) walk: Option<crate::selection::Walk>,
+    /// The numbering and the stable line of the top screen row the client last got
+    /// (`ScreenTop`); `None` until its first frame, and after a renumbering until the next one.
+    pub(crate) screen_top: Option<(u32, u64)>,
 }
 
 impl View {
     /// A view that owes a snapshot with `history` history rows.
     pub fn attached(history: u16) -> Self {
         Self { snapshot: Some(history), ..Self::default() }
+    }
+
+    /// Ends the selection: its lines were renumbered, or the client cleared it.
+    pub(crate) fn end_selection(&mut self) {
+        (self.selection, self.walk) = (None, None);
     }
 
     /// Adds a frame's damage of a screen of `rows` rows.

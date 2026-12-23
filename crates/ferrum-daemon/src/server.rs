@@ -2,12 +2,14 @@
 //! client, every PTY and the exit watcher with `mio`, and does all session work inline except
 //! what goes to the worker. It sleeps without a timeout when nothing is pending (NFR-PERF-06: no
 //! timer fires while idle); the only timers are the next damage frame of a visible session, a
-//! handshake deadline and the idle exit (FR-SESS-003). When the loop is about to sleep with
-//! nothing pending, freed memory goes back to the OS (`docs/03` §3 rule 7), at most once per
-//! [`MEMORY_RELEASE_INTERVAL`].
+//! handshake deadline and the idle exit (FR-SESS-003). When
+//! the loop is about to sleep with nothing pending, freed memory goes back to the OS (`docs/03`
+//! §3 rule 7), at most once per [`MEMORY_RELEASE_INTERVAL`].
 
 mod backlog;
 mod clients;
+mod clipboard;
+pub(crate) mod copy;
 mod frames;
 mod lend;
 mod lifecycle;
@@ -15,11 +17,11 @@ mod mutations;
 mod opening;
 mod output;
 mod requests;
+mod select;
 mod state;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
-use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
 use ferrum_platform::ipc::Listener;
@@ -30,7 +32,7 @@ use ferrum_scrollback::SpillStore;
 use mio::{Events, Interest, Poll, Token, Waker};
 
 use crate::bus::{EventBus, EventSubscriber};
-use crate::client::Client;
+use crate::client::{Client, Totals};
 use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::error::DaemonError;
@@ -107,8 +109,10 @@ pub struct Daemon {
     /// Reused lists of sessions and clients to visit in a turn (no allocation per turn).
     scratch_ids: Vec<SessionId>,
     scratch_clients: Vec<u64>,
-    /// Bytes queued for all clients together (`client.rs`).
-    outbox_total: Arc<AtomicUsize>,
+    /// What is queued for all clients (`client/outputs.rs`).
+    outputs: Arc<Totals>,
+    /// The number of the last OSC 52 read, unique in this daemon.
+    last_read: u64,
     /// When the daemon became idle (no session, no client).
     idle_since: Option<Instant>,
     /// When freed memory was last given back, and whether work happened since.
@@ -153,7 +157,8 @@ impl Daemon {
             encoder,
             scratch_ids: Vec::new(),
             scratch_clients: Vec::new(),
-            outbox_total: Arc::new(AtomicUsize::new(0)),
+            outputs: Arc::default(),
+            last_read: 0,
             idle_since: None,
             released_at: None,
             accept_ready: true,
@@ -178,10 +183,11 @@ impl Daemon {
     pub fn run(mut self) -> Result<(), DaemonError> {
         let mut events = Events::with_capacity(EVENTS_PER_POLL);
         loop {
-            let timeout = self.timeout();
-            if timeout.is_none() {
+            let deadline = self.deadline();
+            if deadline.is_none() {
                 self.release_memory();
             }
+            let timeout = deadline.map(|at| at.saturating_duration_since(self.ports.clock.now()));
             match self.poll.poll(&mut events, timeout) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -247,25 +253,25 @@ impl Daemon {
         self.deliver_events();
         self.deliver_replies();
         self.flush_clients();
+        self.start_copies(); // the one before may just have been written out
         self.send_backlog();
         self.update_idle();
     }
 
-    /// How long the poller may sleep: not at all while output or frames are pending, until the
+    /// Until when the poller may sleep: not at all while output or frames are pending, until the
     /// next frame, handshake or idle deadline otherwise, and forever when there is nothing to do.
-    fn timeout(&self) -> Option<Duration> {
+    fn deadline(&self) -> Option<Instant> {
         let busy =
             self.sessions.values().any(|s| s.readable && s.term.is_some() && s.pty.is_some())
                 || self.sessions.values().any(|s| s.writable)
                 || self.clients.values().any(|client| client.readable)
                 || !self.backlog.is_empty();
         if busy {
-            return Some(Duration::ZERO);
+            return Some(self.ports.clock.now());
         }
         let idle_end = self.idle_since.map(|since| since + self.config.exit_grace());
         let frames = self.sessions.values().filter_map(|session| session.frame_due);
-        let deadline = frames.chain(idle_end).chain(self.next_handshake_deadline()).min()?;
-        Some(deadline.saturating_duration_since(self.ports.clock.now()))
+        frames.chain(idle_end).chain(self.next_handshake_deadline()).min()
     }
 
     /// Gives freed memory back before a sleep with nothing pending, unless that was done less
@@ -371,3 +377,6 @@ fn default_cursor(settings: &ferrum_config::Settings) -> crate::frame::DefaultCu
     };
     crate::frame::DefaultCursor { shape, blink }
 }
+
+#[cfg(test)]
+mod tests;

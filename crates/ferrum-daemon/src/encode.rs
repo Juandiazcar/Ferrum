@@ -9,7 +9,7 @@ use ferrum_proto::{
     Attrs, CellRef, CellWidth, Color, Cursor, CursorShape, Modes, ProtoError, RowBlock, Style,
     TerminalModes,
 };
-use ferrum_scrollback::{DecodedLine, Style as Words, StyleTable};
+use ferrum_scrollback::{DecodedLine, LineFlags, Style as Words, StyleTable};
 use ferrum_vt::{CellFlags, CellStyle, ColorKind, EventSink, ExtraId, Extras, Mode, Terminal};
 
 use crate::frame::{Blink, DefaultCursor};
@@ -30,11 +30,23 @@ struct Slot {
     style: Words,
 }
 
-/// Reusable buffers for encoding rows.
+/// Whether the rows say that they are soft-wrapped into the next one, which only a client at
+/// protocol 1.4 decodes.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WrapMarks {
+    /// Left out: the bytes of 1.0 to 1.3.
+    #[default]
+    Omitted,
+    /// Sent (protocol 1.4).
+    Sent,
+}
+
+/// Reusable buffers for encoding rows, and what the client they are for understands.
 #[derive(Debug, Default)]
 pub(crate) struct RowScratch {
     text: String,
     slots: Vec<Slot>,
+    pub(crate) marks: WrapMarks,
 }
 
 impl RowScratch {
@@ -47,6 +59,21 @@ impl RowScratch {
         let start = self.text.len();
         self.text.push_str(text);
         self.slots.push(Slot { start, end: self.text.len(), width, style });
+    }
+
+    /// Appends the row held to `block`, as row `y`.
+    fn write(
+        &self,
+        block: &mut RowBlock,
+        (y, is_wrapped): (u16, bool),
+        cols: u16,
+        extras: &Extras,
+    ) -> Result<(), ProtoError> {
+        if is_wrapped && self.marks == WrapMarks::Sent {
+            block.push_wrapped_row(y, cols, self.cells(extras))
+        } else {
+            block.push_row(y, cols, self.cells(extras))
+        }
     }
 
     fn cells<'a>(&'a self, extras: &'a Extras) -> impl Iterator<Item = CellRef<'a>> + 'a {
@@ -97,7 +124,9 @@ pub(crate) fn push_screen_row<S: EventSink>(
     let grid = term.grid();
     scratch.clear();
     let mut utf8 = [0; UTF8_MAX_BYTES];
+    let mut is_wrapped = false;
     if let Some(row) = grid.row(y) {
+        is_wrapped = row.is_wrapped();
         for cell in row.cells().iter().take(row.used_len()) {
             if cell.flags().contains(CellFlags::SPACER) {
                 continue;
@@ -109,7 +138,7 @@ pub(crate) fn push_screen_row<S: EventSink>(
         }
     }
     let cols = clamp_u16(grid.cols());
-    block.push_row(clamp_u16(y), cols, scratch.cells(term.extras()))
+    scratch.write(block, (clamp_u16(y), is_wrapped), cols, term.extras())
 }
 
 /// A history line and where it goes: row `y` (0 is the row just above the screen).
@@ -130,7 +159,8 @@ pub(crate) fn push_history_row<S: EventSink>(
 ) -> Result<(), ProtoError> {
     let cols = term.grid().cols();
     fill_history(scratch, row.line, term.scrollback().styles(), cols);
-    block.push_row(row.y, clamp_u16(cols), scratch.cells(term.extras()))
+    let is_wrapped = row.line.flags.contains(LineFlags::WRAPPED);
+    scratch.write(block, (row.y, is_wrapped), clamp_u16(cols), term.extras())
 }
 
 /// The cells of a history line: its grapheme clusters, each with the style of its first scalar.

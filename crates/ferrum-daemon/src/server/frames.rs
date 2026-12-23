@@ -6,13 +6,13 @@
 
 use std::time::Duration;
 
-use ferrum_proto::{DaemonMessage, SessionId};
+use ferrum_proto::{CLIPBOARD_MINOR, DaemonMessage, SessionId};
 use ferrum_vt::Mode;
 
 use super::Daemon;
 use crate::client::Client;
 use crate::encode::Term;
-use crate::frame::{FrameEncoder, HistoryForm, HistoryReply, Tail};
+use crate::frame::{FrameEncoder, HistoryForm, HistoryReply, Tail, WrapMarks, screen_top};
 use crate::view::View;
 
 /// Longest time synchronized output holds damage back; a program that never ends its update
@@ -87,7 +87,8 @@ impl Daemon {
 
     /// Sends each view of session `id` what it owes: a snapshot, history rows, or damage.
     fn send_views(&mut self, id: SessionId) {
-        let Some(term) = self.sessions.get(&id).and_then(|s| s.term.as_deref()) else { return };
+        let Some(session) = self.sessions.get(&id) else { return };
+        let Some(term) = session.term.as_deref() else { return };
         let encoder = &mut self.encoder;
         let mut failed = false;
         for client in self.clients.values_mut() {
@@ -100,13 +101,20 @@ impl Daemon {
                 continue;
             }
             let Some(mut view) = client.views.remove(&id) else { continue };
+            encoder.mark_wraps(wrap_marks(client));
             let outcome = crate::session::guarded(|| {
+                if client.speaks(CLIPBOARD_MINOR) {
+                    // Before the rows it numbers, so the client never has one without the other.
+                    let top = &mut |message: &DaemonMessage| client.send(message);
+                    screen_top(term, (id, session.numbering), &mut view, top);
+                }
                 let mut send = |message: &DaemonMessage| client.send(message);
                 if let Some(history) = view.snapshot.take() {
                     encoder.snapshot(term, (id, history), &mut view, &mut send);
                 }
                 encoder.damage(term, id, &mut view, &mut send);
                 send_history(client, (encoder, term), id, &mut view);
+                super::select::send_selection(client, term, id, &mut view);
             });
             // A panic while reading the terminal fails the session (`docs/02` §10); the view
             // gets a fresh snapshot of the blank failed screen.
@@ -120,6 +128,11 @@ impl Daemon {
             self.fail_session(id, FAILED_IN_FRAME);
         }
     }
+}
+
+/// Whether `client` decodes the mark of a soft-wrapped row.
+fn wrap_marks(client: &Client) -> WrapMarks {
+    if client.speaks(CLIPBOARD_MINOR) { WrapMarks::Sent } else { WrapMarks::Omitted }
 }
 
 /// Sends the history rows `view` owes, [`HISTORY_STEP_ROWS`] at a time, until they are all sent

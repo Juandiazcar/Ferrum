@@ -9,8 +9,7 @@
 `Daemon` owns every session, project and client on one I/O thread polled with `mio`
 (`docs/02` §5); one `daemon-worker` thread takes the heavy work. Platform behavior is injected
 through `Ports` as traits (ADR 0023): the `PtyBackend` and `ExitWatch` of `ferrum-pty`, the IPC
-`Listener` and `MemoryRelease` of `ferrum-platform`, a `SpillFactory` and a `Clock`. Only
-`src/main.rs` names the real implementations (spill files in the run directory included).
+`Listener` and `MemoryRelease` of `ferrum-platform`, a `SpillFactory` and a `Clock`. Only `src/main.rs` names the real implementations (spill files in the run directory included).
 `echo_pty::EchoBackend` is the fake PTY echo of the latency measurement (`docs/03` §4): every
 byte written comes back as output in the daemon's process, no terminal and no child; `ferrumd`
 uses it only when `FERRUM_TEST_ECHO_PTY` is set at startup, which only `tests/latency.rs` does.
@@ -18,11 +17,13 @@ uses it only when `FERRUM_TEST_ECHO_PTY` is set at startup, which only `tests/la
 | Module | What it does |
 |---|---|
 | `server` | the loop: accept clients, check the peer's user after its first bytes, the handshake within 5 s, per-client mutation rate limit, PTY output read in 64 KiB chunks into one shared buffer with a fairness quantum of 64 KiB and at most 8 reads per session per turn, input written without blocking when the PTY has room, damage frames, a bounded worker backlog (writes of a file coalesce), freed memory returned to the OS when idle (at most every 30 s), idle exit (FR-SESS-003) |
+| `client` | one client: its outbox with the slow-client limits (`docs/03` §2), and the messages sent whole once it drained (`client/whole.rs`: copies and OSC 52 requests; counted in the 2 MiB of all clients and refused, without disconnecting anybody, when they do not fit) |
 | `session` | one session: its `ferrum_vt::Terminal`, PTY parts, a bounded input buffer written on the loop (`docs/11` §5), status (`Failed` with its error after an isolated panic), `catch_unwind` around every use of its terminal state (`docs/02` §10) |
-| `worker` | LZ4 seal of full history chunks (Q-21/Q-26), reflow of a lent terminal that yields after a 16 ms budget (doubled at each resume) so the session's output is read, and stops at a chunk boundary for a newer size, search over a history snapshot while the session runs, closing sessions, atomic project writes; bounded channels both ways |
+| `worker` | LZ4 seal of full history chunks (Q-21/Q-26), reflow of a lent terminal that yields after a 16 ms budget (doubled at each resume) so the session's output is read, and stops at a chunk boundary for a newer size, search over a history snapshot while the session runs, the text of a copy and the ends of a long logical line (both stop once their client is gone), closing sessions, atomic project writes; bounded channels both ways |
 | `bus` | the internal `EventBus` (`docs/02` §9): session events, to Phase 2 subscribers and the clients |
-| `view`, `frame`, `encode` | per-client views with their own dirty rows and row hashes; `Snapshot`, `Rows` and `Damage` (with `scroll_delta`: rows a scroll brings are not resent), at most one frame per frame interval (`max_fps`) and session, leading edge, input included, a congested client gets the latest state; no allocation per frame (`tests/alloc_frame.rs`) |
+| `view`, `frame`, `encode` | per-client views with their own dirty rows and row hashes; `Snapshot`, `Rows` and `Damage` (with `scroll_delta`: rows a scroll brings are not resent), a soft-wrapped row marked for 1.4 clients, at most one frame per frame interval (`max_fps`) and session, leading edge, input included, a congested client gets the latest state; no allocation per frame (`tests/alloc_frame.rs`) |
 | `search` | literal or regular-expression search (Unicode case folding, compiled on the worker with bounded sizes) over history and screen, soft-wrapped rows joined into logical lines matched in bounded windows that keep their left context |
+| `selection` | each client's selection of a session (protocol 1.4, `FR-TERM-014`) in the terminal's stable line numbers: words by `terminal.word_characters`, logical lines, rectangles, extended by whole words or lines; its cells go to the client after each frame that moved them (`Selection`), its text on `CopySelection` (read on the worker from a copy source, one chunk read each; cut at 1 MB; one copy per client at a time and 64 waiting, each answered, a refused one empty and cut). A client names lines by their stable numbers (`Start`, `Extend`), counted from the number of its screen's top row (`ScreenTop`, sent before the frame it belongs to when it changed) and held to the lines there are; points of another numbering are ignored, and a resize, which renumbers the lines, or a change of screen ends the selection. A logical line of more than 1 000 rows is walked on the worker (`server/select.rs`). OSC 52 requests go to 1.4 clients (`Clipboard`; `c` names the clipboard, `p` the primary selection, both when both are named), a numbered read waits for the user's `ClipboardReply` to that number (`docs/10` §3 item 4, kept while the terminal is lent), whose answer of up to 1 MB of base64 goes to the session's input queue past the cap on query replies |
 | `projects`, `layout` | the authoritative project store (`data_dir/ferrum/projects/<id>.toml`, sidebar order in `project-order.toml`), layout conversion (`layout`, public: `ferrum-app` reads and writes the wire form with it); every `SaveLayout` is answered with a `LayoutEvent` (announced when stored, sent back to its sender with the stored layout when refused or dropped by the rate limit); a mutation is echoed only after its file is written; files set aside at start are reported to every client (`FileSetAside`) |
 | `logging` | `ferrumd.log` in the state directory, 1 MB x 3, no content, paths or environment values; `RotatingFile::open_named` gives the UI its own `ferrum.log` the same way |
 
@@ -40,14 +41,16 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
 
 ## Tests and benches
 
-`tests/` runs a real `ferrumd` with real PTYs; the session child and the UI processes are the
+`src/server/tests/` runs the loop turn by turn in the test's thread, with a clock the test moves
+and connections in memory. `tests/` runs a real `ferrumd` with real PTYs; the session child and the UI processes are the
 test executable itself (`tests/support/`), so no installed shell is needed. `sessions.rs`:
 AC-SESS-01/02 and the idle exit (never with a client connected, after the grace);
 `flood.rs`: the 20-session scenario (hidden sessions get events only) and flood isolation
 (NFR-PERF-04, p99 at most 10 ms, in the ordinary run; `cargo xtask flood --against <rev>`
 compares with an earlier daemon, `docs/08` §8); `views.rs`: reflow on the worker that yields (output read meanwhile) and gives way to a newer size,
 search across rewrapped rows, and the `ConPTY` resize repaint kept out of the history (ADR 0026
-W6); `alloc_frame.rs`: damage frames allocate nothing (`dhat`); `memcheck.rs`: the reference
+W6); `alloc_frame.rs`: damage frames and the screen's top number allocate nothing (`dhat`);
+`clipboard.rs`: selections, copies and OSC 52; `memcheck.rs`: the reference
 scenario run by `cargo xtask memcheck --daemon-only`; `memcheck_ui.rs`: the same scenario with the
 real `ferrum` showing a session, on the three OS with their own metric (`cargo xtask memcheck`,
 `AC-MEM-01`), and the UI's process base without the window surface and the glyph cache

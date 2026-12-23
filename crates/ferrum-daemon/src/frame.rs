@@ -15,6 +15,7 @@ use ferrum_proto::{
 use ferrum_scrollback::LineCursor;
 use ferrum_vt::{CellFlags, EventSink, Terminal};
 
+pub use crate::encode::WrapMarks;
 use crate::encode::{self, HistoryRow, RowScratch, clamp_u16};
 use crate::view::{View, best_shift, predicted};
 
@@ -117,10 +118,29 @@ pub enum Tail {
 type PushRow<'a> =
     &'a mut dyn FnMut(&mut RowBlock, &mut RowScratch, &mut LineCursor) -> Result<(), ProtoError>;
 
+/// Sends the stable line of the top screen row and the numbering it belongs to, when the client of
+/// `view` has another one (`ScreenTop`, protocol 1.4): just before the rows of the frame.
+pub fn screen_top<S: EventSink>(
+    term: &Terminal<S>,
+    (id, numbering): (SessionId, u32),
+    view: &mut View,
+    send: Outbox<'_>,
+) {
+    let line = term.screen_line(0);
+    if view.screen_top.replace((numbering, line)) != Some((numbering, line)) {
+        send(&DaemonMessage::ScreenTop { session_id: id, numbering, line });
+    }
+}
+
 impl FrameEncoder {
     /// An encoder that sends `default_cursor` while a program sets no cursor style.
     pub fn new(default_cursor: DefaultCursor) -> Self {
         Self { default_cursor, ..Self::default() }
+    }
+
+    /// Whether the next rows say that they are soft-wrapped: set before the rows of each client.
+    pub fn mark_wraps(&mut self, marks: WrapMarks) {
+        self.scratch.marks = marks;
     }
 
     /// Sends the block as `out` (`has_more` when rows follow) and takes its buffer back. Only

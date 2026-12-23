@@ -151,6 +151,10 @@ impl AddDirectory {
                 ctx.out.push(Action::CopyText(text));
                 Reply::Keep
             }
+            TextOutcome::PasteRequested(input) => {
+                ctx.out.push(Action::PasteText(input));
+                Reply::Keep
+            }
             _ => Reply::Keep,
         }
     }

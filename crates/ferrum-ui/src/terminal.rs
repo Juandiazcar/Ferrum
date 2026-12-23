@@ -4,10 +4,14 @@
 mod colors;
 mod encoded;
 mod grid;
+mod link_rows;
+mod links;
 mod preedit;
+mod row_uris;
 mod view;
 mod viewport;
 
 pub use colors::{BoldIsBright, Resolver, ScreenVideo};
-pub use view::{TerminalView, Update, WindowFocus};
+pub use links::{Found, Link, Place};
+pub use view::{Edge, LinkModifier, TerminalView, Update, WindowFocus};
 pub use viewport::{FrameState, ViewportCache, WindowHeader};

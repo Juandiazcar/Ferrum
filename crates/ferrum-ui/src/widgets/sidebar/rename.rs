@@ -86,6 +86,7 @@ impl Sidebar {
         match &outcome {
             TextOutcome::Submit => self.finish_rename(out),
             TextOutcome::Cancel => self.rename = None,
+            TextOutcome::PasteRequested(input) => out.push(Action::PasteText(*input)),
             TextOutcome::Copy(text) => out.push(Action::CopyText(text.clone())),
             _ => {}
         }

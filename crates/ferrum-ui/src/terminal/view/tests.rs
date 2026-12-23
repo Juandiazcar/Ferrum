@@ -14,8 +14,10 @@ use crate::terminal::colors::BoldIsBright;
 use ferrum_proto::HISTORY_WINDOW_MINOR;
 
 const SESSION: SessionId = SessionId(3);
+/// The stable number of the top row of [`view`].
+pub(super) const TOP: u64 = 100;
 
-fn view(modes: Modes) -> (TerminalView, Glyphs) {
+pub(super) fn view(modes: Modes) -> (TerminalView, Glyphs) {
     let resolver = Resolver::new(Theme::ferrum_dark().unwrap().terminal, BoldIsBright::Off);
     let mut view = TerminalView::new(resolver, KittyKeyboard::Enabled);
     let fonts = Fonts::new(Family::Embedded, None).unwrap();
@@ -47,6 +49,8 @@ fn view(modes: Modes) -> (TerminalView, Glyphs) {
         has_more: false,
         history_rows: 0,
     };
+    let top = DaemonMessage::ScreenTop { session_id: SESSION, numbering: 0, line: TOP };
+    assert_eq!(view.apply(&top).unwrap(), Update::None);
     assert_eq!(view.apply(&DaemonMessage::Snapshot(snapshot)).unwrap(), Update::Redraw);
     (view, Glyphs::new(fonts, 3 << 20))
 }
@@ -223,4 +227,63 @@ fn a_daemon_before_protocol_1_2_keeps_the_live_screen() {
     view.set_protocol_minor(HISTORY_WINDOW_MINOR);
     view.page(ScrollDirection::Up, &mut out);
     assert!(matches!(out[..], [Action::Scroll { offset, .. }] if offset > 0), "1.2 scrolls");
+}
+
+/// `FR-TERM-016`, `docs/09` §5: the OSC 8 link and the URL under the pointer, underlined while
+/// Ctrl/Cmd is held.
+#[test]
+fn the_link_under_the_pointer_is_found_and_underlined_with_the_key_held() {
+    use crate::terminal::{Link, LinkModifier};
+    let (mut view, _) = view(Modes::default());
+    let cols = view.grid_size().unwrap().cols;
+    let mut rows = RowBlock::new();
+    let linked = Style { link: Some("https://osc8.test/"), ..Style::default() };
+    let cell = |text, style| CellRef { text, width: CellWidth::Single, style };
+    rows.push_row(1, cols, [cell("o", linked), cell("k", linked)]).unwrap();
+    let url = "see https://x.test/a";
+    let found: Vec<_> = url.char_indices().map(|(at, _)| &url[at..=at]).collect();
+    rows.push_row(2, cols, found.iter().map(|t| cell(t, Style::default()))).unwrap();
+    let message =
+        DaemonMessage::Rows { session_id: SESSION, region: ferrum_proto::RowRegion::Screen, rows };
+    view.apply(&message).unwrap();
+    let cursor = view.ime_area().unwrap(); // column 2 of row 0
+    let at = |col: u32, row: u32| {
+        let x = cursor.x - 2 * cursor.width + col * cursor.width + 1;
+        Point::new(x, cursor.y + row * cursor.height + 1)
+    };
+    assert!(view.hover(at(1, 1)));
+    assert_eq!(view.hovered_target(), Some("https://osc8.test/"));
+    assert!(!view.hover(at(1, 1)), "the same cell");
+    assert!(view.hover(at(8, 2)));
+    assert_eq!(view.hovered_link(), Some(&Link::Url("https://x.test/a".into())));
+    assert_eq!(view.underlined(), None, "not underlined without the key");
+    assert!(view.set_link_modifier(LinkModifier::Held));
+    assert_eq!(view.underlined(), Some(((2, 4), (2, 19))));
+    assert_eq!(view.link_under(at(0, 2)), None, "`see` is no link");
+    // B-4: output elsewhere keeps the hovered link, its target and its underline.
+    let damage = |rows: RowBlock| {
+        DaemonMessage::Damage(ferrum_proto::Damage {
+            session_id: SESSION,
+            rows,
+            cursor: ProtoCursor {
+                col: 2,
+                row: 0,
+                shape: ProtoShape::Bar,
+                is_blinking: false,
+                is_visible: true,
+            },
+            scroll_delta: 0,
+            modes: None,
+            has_more: false,
+        })
+    };
+    let mut clock = RowBlock::new();
+    clock.push_row(0, cols, [cell("1", Style::default())]).unwrap();
+    view.apply(&damage(clock)).unwrap();
+    assert_eq!(view.hovered_target(), Some("https://x.test/a"), "still shown");
+    assert_eq!(view.underlined(), Some(((2, 4), (2, 19))), "still underlined");
+    let mut gone = RowBlock::new();
+    gone.push_row(2, cols, [cell("x", Style::default())]).unwrap();
+    assert_eq!(view.apply(&damage(gone)).unwrap(), Update::Redraw);
+    assert_eq!((view.hovered_target(), view.underlined()), (None, None), "its text changed");
 }

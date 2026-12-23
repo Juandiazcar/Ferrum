@@ -7,15 +7,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use super::links::{LinkCharacters, UrlSchemes};
 use crate::value::bounded;
 
 /// Characters that count as part of a word for double-click selection, besides letters and
 /// digits (`FR-TERM-014`). Default `-_.~/:@`: keeps paths, URLs, `user@host` and `a-b_c.d`
 /// identifiers in one word.
 pub const DEFAULT_WORD_CHARACTERS: &str = "-_.~/:@";
-
-/// URL schemes that open on Ctrl/Cmd+click by default (`docs/10` §3 item 6).
-pub const DEFAULT_URL_SCHEMES: [&str; 4] = ["http", "https", "mailto", "file"];
 
 /// Placeholder of [`EditorCommand`] replaced by the value of `$EDITOR`.
 pub const EDITOR_PLACEHOLDER: &str = "{editor}";
@@ -45,6 +43,41 @@ bounded!(
     max = 20,
     default = 3
 );
+
+bounded!(
+    /// Milliseconds between two lines of auto-scroll while a selection is dragged past the top
+    /// or bottom of a pane (`FR-TERM-014`). Default 50: 20 lines a second, slow enough to stop
+    /// on the line wanted. Bounds: 10 ms (100 lines a second) to 500 ms (two a second).
+    AutoScrollMs(u16),
+    min = 10,
+    max = 500,
+    default = 50
+);
+
+bounded!(
+    /// The largest paste sent, in MB (10^6 bytes); a larger one is refused with its size and this
+    /// limit (a paste over 1 MB asks first, `docs/09` §12). Default and upper bound 3: a paste
+    /// goes to the daemon as one `Input` frame (at most 4 MiB, `ferrum_proto::MAX_FRAME_LEN`)
+    /// into a session input queue of 4 MiB, and 3 MB leaves room for the frame header and for keys
+    /// typed meanwhile. Lower bound 1: the size above which a paste asks.
+    PasteLimitMb(u8),
+    min = 1,
+    max = 3,
+    default = 3
+);
+
+/// What a right-click on a terminal does on Windows (`docs/11` §4 *Defaults*, §5: the right-click
+/// behavior is a Windows clipboard extra; other systems report the click to the program).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum RightClick {
+    /// Copies when a selection exists, else pastes (the Windows Terminal default).
+    #[default]
+    CopyOrPaste,
+    /// Reported to the program like the other buttons.
+    Report,
+}
 
 /// Bell behavior (`FR-TERM-018`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -160,11 +193,14 @@ pub struct Terminal {
     /// Copy the selection as soon as it is made (`FR-UI-009`: an option). Default off: the
     /// clipboard only changes on an explicit copy.
     pub copy_on_select: bool,
-    /// Ctrl+C copies when a selection exists, else sends SIGINT (`docs/09` §5: configurable).
-    /// Default off: Ctrl+C always reaches the program, as in every terminal.
+    /// Smart copy (`docs/09` §5): Ctrl+C copies when a selection exists, else sends SIGINT. The
+    /// same on every OS, default off, so Ctrl stays with the terminal. Ctrl+V is not part of it:
+    /// it pastes on Windows only, whatever this says (maintainer decision Q-51, `docs/14` §2).
     pub smart_copy: bool,
     /// Confirm multi-line pastes into programs without bracketed paste (`docs/09` §5: on).
     pub paste_confirmation: bool,
+    /// The largest paste sent.
+    pub paste_limit_mb: PasteLimitMb,
     /// Honor bracketed paste mode 2004 (`FR-TERM-006`; default on, it is the safe mode).
     pub bracketed_paste: bool,
     /// Name a session after the title its program sets (OSC 0/2) when the user gave it no name
@@ -173,7 +209,9 @@ pub struct Terminal {
     /// Extra word characters for double-click selection.
     pub word_characters: String,
     /// URL schemes allowed to open on click.
-    pub url_schemes: Vec<String>,
+    pub url_schemes: UrlSchemes,
+    /// How links are cut out of the text.
+    pub link_characters: LinkCharacters,
     /// Editor command template for detected file paths.
     pub editor_command: EditorCommand,
     /// Bell behavior.
@@ -199,6 +237,10 @@ pub struct Terminal {
     pub paste_images: bool,
     /// Directory for pasted images; `None` uses `runtime_dir/clips` (`docs/09` §5).
     pub clips_dir: Option<PathBuf>,
+    /// Auto-scroll pace while dragging a selection.
+    pub auto_scroll_ms: AutoScrollMs,
+    /// Right-click on Windows.
+    pub right_click: RightClick,
 }
 
 impl Default for Terminal {
@@ -209,10 +251,12 @@ impl Default for Terminal {
             copy_on_select: false,
             smart_copy: false,
             paste_confirmation: true,
+            paste_limit_mb: PasteLimitMb::default(),
             bracketed_paste: true,
             use_program_title: true,
             word_characters: DEFAULT_WORD_CHARACTERS.to_owned(),
-            url_schemes: DEFAULT_URL_SCHEMES.map(str::to_owned).to_vec(),
+            url_schemes: UrlSchemes::default(),
+            link_characters: LinkCharacters::default(),
             editor_command: EditorCommand::default(),
             bell: Bell::default(),
             bell_urgency_hint: false,
@@ -223,6 +267,8 @@ impl Default for Terminal {
             images: true,
             paste_images: true,
             clips_dir: None,
+            auto_scroll_ms: AutoScrollMs::default(),
+            right_click: RightClick::default(),
         }
     }
 }
@@ -236,6 +282,20 @@ mod tests {
         assert_eq!(Terminal::default().title_reporting, TitleReporting::Off);
         assert!(toml::from_str::<Terminal>("title_reporting = \"off\"").is_ok());
         assert!(toml::from_str::<Terminal>("title_reporting = \"on\"").is_err());
+    }
+
+    #[test]
+    fn auto_scroll_is_bounded_and_right_click_is_named() {
+        let parsed: Terminal =
+            toml::from_str("auto_scroll_ms = 10\nright_click = \"report\"").unwrap();
+        assert_eq!((parsed.auto_scroll_ms.get(), parsed.right_click), (10, RightClick::Report));
+        assert_eq!(Terminal::default().right_click, RightClick::CopyOrPaste);
+        assert_eq!(Terminal::default().auto_scroll_ms.get(), 50);
+        assert!(toml::from_str::<Terminal>("auto_scroll_ms = 9").is_err());
+        assert!(toml::from_str::<Terminal>("auto_scroll_ms = 501").is_err());
+        assert_eq!(Terminal::default().paste_limit_mb.get(), 3);
+        assert!(toml::from_str::<Terminal>("paste_limit_mb = 0").is_err());
+        assert!(toml::from_str::<Terminal>("paste_limit_mb = 4").is_err());
     }
 
     #[test]

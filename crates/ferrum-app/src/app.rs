@@ -23,6 +23,7 @@ use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::{Action, Theme, WindowStyle};
 use winit::event_loop::{ControlFlow, EventLoop};
 
+mod clipboard;
 mod commands;
 mod handler;
 mod panes;
@@ -80,6 +81,17 @@ pub(crate) enum UserEvent {
         /// The answer.
         picked: crate::pick::Picked,
     },
+    /// A clipboard was read (`ipc::DeskChore::Read`).
+    Pasted {
+        /// The token of the read.
+        token: u64,
+        /// What it gave.
+        pasted: crate::ipc::Pasted,
+    },
+    /// The clipboard could not be written.
+    ClipboardFailed,
+    /// The program that opens a link did not start.
+    LaunchFailed,
 }
 
 /// Runs the UI until its window closes.
@@ -101,7 +113,9 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     };
     let exe = std::env::current_exe().context("the ferrum executable is unknown")?;
     let picker = HelperPicker::new(exe);
-    let ipc = Ipc::start((Box::new(connector), Box::new(picker)), meter, event_loop.create_proxy())
+    let clipboard = Box::new(ferrum_platform::clipboard::SystemClipboard::default());
+    let services: crate::ipc::Services = (Box::new(connector), Box::new(picker), clipboard);
+    let ipc = Ipc::start(services, meter, event_loop.create_proxy())
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
     let result = event_loop.run_app(&mut app).context("the event loop failed");
@@ -146,11 +160,20 @@ struct App {
     /// once it is, so each sample sees the app as it was at its stage (no frame or view change
     /// between the stage and the sample).
     held: Vec<DaemonMessage>,
+    /// Copies and clipboard reads waiting for answers (WP-11).
+    clip: clipboard::Clip,
+    /// Where pasted images are saved (`terminal.clips_dir`, else `runtime_dir/clips`).
+    clips_dir: PathBuf,
+    /// The login shell's program, the shell of sessions without a profile.
+    default_shell: String,
+    /// This machine's host name, for `file:` links (`docs/10` §3 item 6).
+    host: String,
 }
 
 impl App {
     fn new(startup: Startup, ipc: Ipc) -> anyhow::Result<Self> {
-        let Startup { options, settings, keybindings, window_state, naming, script } = startup;
+        let Startup { options, settings, keybindings, window_state, naming, script, desk } =
+            startup;
         let fonts = Fonts::new(Family::Embedded, None).context("the embedded font is unusable")?;
         let cache = usize::from(settings.performance.glyph_cache_mib.get()).saturating_mul(MIB);
         let mut glyphs = Glyphs::new(fonts, cache);
@@ -186,6 +209,10 @@ impl App {
             next_blink: None,
             script,
             held: Vec::new(),
+            clip: clipboard::Clip::default(),
+            clips_dir: desk.clips_dir,
+            default_shell: desk.default_shell,
+            host: desk.host,
         })
     }
 
@@ -232,6 +259,7 @@ impl App {
             }
         }
         self.apply_to_view(message);
+        self.clipboard_message(message);
         if self.state.is_synced {
             self.ensure_session();
             if crate::state::changes_dirs(message) {

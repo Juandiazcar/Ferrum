@@ -9,7 +9,7 @@ use ferrum_testkit::temp::TempDir;
 
 use super::*;
 use crate::client::{Client, Phase};
-use crate::{DaemonConfig, Ports, SpillFactory, SystemClock};
+use crate::{ClipSweep, DaemonConfig, Ports, SpillFactory, SystemClock};
 
 /// A connection that takes every byte.
 struct Sink(Arc<Mutex<Vec<u8>>>);
@@ -56,6 +56,14 @@ impl SpillFactory for NoSpill {
     }
 }
 
+struct NoClips;
+
+impl ClipSweep for NoClips {
+    fn sweep(&self, _: std::time::SystemTime) -> Option<std::time::SystemTime> {
+        None
+    }
+}
+
 /// A daemon without sessions on the directories of `home`.
 fn daemon(home: &TempDir) -> Daemon {
     let (data_dir, runtime_dir) = (home.join("data"), home.join("run"));
@@ -68,6 +76,8 @@ fn daemon(home: &TempDir) -> Daemon {
         spill: Box::new(NoSpill),
         memory: Box::new(ferrum_platform::memory::SystemMemory),
         clock: Box::new(SystemClock),
+        clips: Arc::new(NoClips),
+        timer: ferrum_platform::wake_timer::wake_timer().unwrap(),
     };
     let config = DaemonConfig {
         data_dir,
@@ -87,7 +97,7 @@ fn a_project_event_follows_the_session_events_announced_before_it() {
     let mut daemon = daemon(&home);
     let written = Arc::new(Mutex::new(Vec::new()));
     let sink = Box::new(Sink(Arc::clone(&written)));
-    let mut client = Client::new(sink, Instant::now(), Arc::clone(&daemon.outbox_total));
+    let mut client = Client::new(sink, Instant::now(), Arc::clone(&daemon.outputs));
     client.phase = Phase::Ready(ferrum_proto::PROTOCOL_VERSION);
     daemon.clients.insert(0, client);
     let closed =

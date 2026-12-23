@@ -6,8 +6,10 @@
 //!   not linked), in points of the global display space (origin at the top left of the main
 //!   display).
 //! - Windows: `GetCursorPos`, in physical pixels (the UI is per-monitor DPI aware).
-//! - Linux: none (X11 would need Xlib, which Ferrum loads only through `winit`; Wayland gives a
-//!   client no global pointer position); the caller treats it as unknown.
+//! - Linux X11: `XQueryPointer` on the window's own display connection ([`pointer_in_window`],
+//!   `docs/14` Q-46 option A), in physical pixels of the window; Xlib is the library `winit`
+//!   already loaded, opened through `x11-dl`. Wayland gives a client no pointer position outside
+//!   its events (and `winit` delivers no drop there, `docs/11` §5).
 
 /// The unit of a [`PointerPosition`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,9 +31,65 @@ pub struct PointerPosition {
     pub unit: PointerUnit,
 }
 
-/// The pointer's position on the desktop, when the platform tells it.
+/// The pointer's position on the desktop, when the platform tells it (macOS, Windows).
 pub fn pointer_position() -> Option<PointerPosition> {
     imp::position()
+}
+
+/// The pointer's place in `window` in physical pixels, asked of the X server (X11 only;
+/// `None` elsewhere, see [`pointer_position`]).
+pub fn pointer_in_window(
+    display: raw_window_handle::RawDisplayHandle,
+    window: raw_window_handle::RawWindowHandle,
+) -> Option<(i32, i32)> {
+    x11::in_window(display, window)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+#[allow(unsafe_code, reason = "docs/05 §4: one Xlib call with SAFETY")]
+mod x11 {
+    use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+    use x11_dl::xlib::{Display, Xlib};
+
+    pub(super) fn in_window(
+        display: RawDisplayHandle,
+        window: RawWindowHandle,
+    ) -> Option<(i32, i32)> {
+        let (RawDisplayHandle::Xlib(display), RawWindowHandle::Xlib(window)) = (display, window)
+        else {
+            return None; // Wayland, or an XCB window `winit` does not create
+        };
+        let display = display.display?.as_ptr().cast::<Display>();
+        let xlib = Xlib::open().ok()?;
+        let (mut root, mut child, mut mask) = (0, 0, 0);
+        let (mut root_x, mut root_y, mut x, mut y) = (0, 0, 0, 0);
+        // SAFETY: `display` is the live Xlib connection `winit` owns for this window (the handle
+        // is borrowed from the window during the call), `window.window` is its X window id, and
+        // every out pointer is a valid local of the type Xlib writes.
+        let same_screen = unsafe {
+            (xlib.XQueryPointer)(
+                display,
+                window.window,
+                &raw mut root,
+                &raw mut child,
+                &raw mut root_x,
+                &raw mut root_y,
+                &raw mut x,
+                &raw mut y,
+                &raw mut mask,
+            )
+        };
+        (same_screen != 0).then_some((x, y))
+    }
+}
+
+#[cfg(not(all(unix, not(target_os = "macos"))))]
+mod x11 {
+    use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+
+    pub(super) fn in_window(_: RawDisplayHandle, _: RawWindowHandle) -> Option<(i32, i32)> {
+        None
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -140,6 +198,48 @@ mod tests {
         } else {
             assert!(position.is_none());
         }
+    }
+
+    /// The real `XQueryPointer`: a window placed at a known offset of the root sees the pointer that
+    /// much further up and to the left. Skipped without `DISPLAY` (CI sets it with `xvfb-run`); with
+    /// it, a server that does not answer is a failure, so the test is never skipped unseen.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    #[allow(unsafe_code, reason = "test: opens an X display and a window of its own")]
+    fn the_pointer_is_found_in_a_window_on_x11() {
+        use std::ptr::NonNull;
+
+        use raw_window_handle::{XlibDisplayHandle, XlibWindowHandle};
+        use x11_dl::xlib::Xlib;
+
+        const PLACE: (i32, i32) = (7, 11);
+        if std::env::var_os("DISPLAY").is_none_or(|display| display.is_empty()) {
+            return;
+        }
+        let xlib = Xlib::open().expect("libX11");
+        // SAFETY: a null name opens the display of `DISPLAY`; the result is checked for null.
+        let display = unsafe { (xlib.XOpenDisplay)(std::ptr::null()) };
+        let handle = NonNull::new(display).expect("the X server of DISPLAY");
+        // SAFETY: `display` is open until `XCloseDisplay` below, on this thread only; the window
+        // is a child of its root, never mapped, and goes with the connection.
+        let (root, window) = unsafe {
+            let root = (xlib.XDefaultRootWindow)(display);
+            let (x, y) = PLACE;
+            (root, (xlib.XCreateSimpleWindow)(display, root, x, y, 50, 50, 0, 0, 0))
+        };
+        let pointer = |window| {
+            let display = XlibDisplayHandle::new(Some(handle.cast()), 0);
+            pointer_in_window(display.into(), XlibWindowHandle::new(window).into())
+        };
+        // The user may be moving the mouse: compare two readings of the root around the window's.
+        let found = (0..100).find_map(|_| {
+            let (before, inside, after) = (pointer(root)?, pointer(window)?, pointer(root)?);
+            (before == after).then_some((before, inside))
+        });
+        // SAFETY: opened above and not used after this.
+        unsafe { (xlib.XCloseDisplay)(display) };
+        let (on_root, inside) = found.expect("the server tells the pointer's place");
+        assert_eq!(inside, (on_root.0 - PLACE.0, on_root.1 - PLACE.1));
     }
 
     /// With Core Graphics loaded (as `AppKit` loads it in the UI), the pointer is found.

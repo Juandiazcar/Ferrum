@@ -2,12 +2,13 @@
 //! archive or scrollback, are readable by their owner only).
 //!
 //! On Unix new directories get mode 0700 and new files 0600, set at creation (no window where
-//! they are more open). On Windows a new directory gets an access list for the user and `SYSTEM`
-//! only, which the files created inside inherit. The signatures use `std` types only, so pure
+//! they are more open). On Windows both get an access list for the user and `SYSTEM` only, a
+//! directory's passing to what is created inside; a file has its own, whatever directory it is
+//! in. The signatures use `std` types only, so pure
 //! crates (`ferrum_config::archive::StagingFs`) receive these as function pointers from the
 //! composition roots without depending on this crate.
 
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io;
 use std::path::Path;
 
@@ -42,11 +43,17 @@ pub fn create_private_dir(path: &Path) -> io::Result<()> {
 /// # Errors
 /// The I/O error of creating it.
 pub fn create_private_file(path: &Path) -> io::Result<File> {
-    let mut options = OpenOptions::new();
-    let _same = options.write(true).create_new(true);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, PRIVATE_FILE_MODE);
-    options.open(path)
+    {
+        let mut options = std::fs::OpenOptions::new();
+        let _same = options.write(true).create_new(true);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, PRIVATE_FILE_MODE);
+        options.open(path)
+    }
+    #[cfg(windows)]
+    {
+        crate::win32::create_private_file(path)
+    }
 }
 
 #[cfg(test)]
@@ -69,6 +76,23 @@ mod tests {
             assert_eq!(mode(&root), PRIVATE_DIR_MODE);
             assert_eq!(mode(&file), PRIVATE_FILE_MODE);
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A clip in a directory the user chose must not take that directory's access list.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_in_an_ordinary_directory_is_the_owners_only() {
+        use std::io::Write as _;
+        let root = std::env::temp_dir().join(format!("ferrum-open-dir-{}", std::process::id()));
+        let _stale = std::fs::remove_dir_all(&root);
+        std::fs::create_dir(&root).unwrap();
+        let path = root.join("1.png");
+        let mut file = create_private_file(&path).unwrap();
+        file.write_all(b"x").unwrap();
+        drop(file);
+        assert!(crate::win32::is_private(&path).unwrap());
+        assert_eq!(std::fs::read(&path).unwrap(), b"x", "its owner reads it");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

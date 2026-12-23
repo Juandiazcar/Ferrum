@@ -4,6 +4,9 @@
 //! block := links:table | rows: { y:u16 | row_len:u32 | row }*     little-endian
 //! ```
 //!
+//! The top bit of `row_len` marks a row soft-wrapped into the next one (protocol 1.4,
+//! [`RowBlock::push_wrapped_row`]; never set for an older client).
+//!
 //! `table` is the block's [`LinkTable`]; `row` is as in `encode_row`. A block never grows past
 //! [`MAX_ROW_BLOCK_BYTES`], so the message that carries it always fits one frame: when a row
 //! does not fit, [`RowBlock::push_row`] says so and the daemon sends the block and starts the
@@ -35,6 +38,8 @@ pub const MAX_ROW_BLOCK_BYTES: usize = MAX_FRAME_LEN - ROW_BLOCK_HEADROOM;
 /// Bytes of the `y` and `row_len` fields of an entry.
 const Y_LEN: usize = 2;
 const ROW_LEN_LEN: usize = 4;
+/// The bit of `row_len` that marks a soft-wrapped row: a row is never near 2 GiB long.
+const WRAPPED: u32 = 1 << 31;
 
 /// Encoded rows, each with the row it belongs to, and their link table.
 ///
@@ -80,9 +85,29 @@ impl RowBlock {
     where
         I: IntoIterator<Item = CellRef<'a>>,
     {
+        self.push_entry(y, 0, (cols, cells))
+    }
+
+    /// As [`push_row`](Self::push_row), for a row soft-wrapped into the next one: its text goes on
+    /// there with no line end (protocol 1.4; an older client does not decode it).
+    ///
+    /// # Errors
+    ///
+    /// As [`push_row`](Self::push_row).
+    pub fn push_wrapped_row<'a, I>(&mut self, y: u16, cols: u16, cells: I) -> Result<(), ProtoError>
+    where
+        I: IntoIterator<Item = CellRef<'a>>,
+    {
+        self.push_entry(y, WRAPPED, (cols, cells))
+    }
+
+    fn push_entry<'a, I>(&mut self, y: u16, flag: u32, row: (u16, I)) -> Result<(), ProtoError>
+    where
+        I: IntoIterator<Item = CellRef<'a>>,
+    {
         let start = self.rows.len();
         let mark = self.links.mark();
-        let result = self.encode_entry(y, cols, cells);
+        let result = self.encode_entry(y, flag, row);
         if result.is_err() || self.len_bytes() > MAX_ROW_BLOCK_BYTES {
             self.rows.truncate(start);
             self.links.rollback(mark);
@@ -91,7 +116,12 @@ impl RowBlock {
         Ok(())
     }
 
-    fn encode_entry<'a, I>(&mut self, y: u16, cols: u16, cells: I) -> Result<(), ProtoError>
+    fn encode_entry<'a, I>(
+        &mut self,
+        y: u16,
+        flag: u32,
+        (cols, cells): (u16, I),
+    ) -> Result<(), ProtoError>
     where
         I: IntoIterator<Item = CellRef<'a>>,
     {
@@ -100,7 +130,7 @@ impl RowBlock {
         self.rows.extend_from_slice(&[0; ROW_LEN_LEN]);
         encode_row(cols, cells, &mut self.rows, &mut self.links)?;
         let row_len = self.rows.len() - len_at - ROW_LEN_LEN;
-        let row_len = u32::try_from(row_len).map_err(|_| ProtoError::RowTooLong(row_len))?;
+        let row_len = u32::try_from(row_len).map_err(|_| ProtoError::RowTooLong(row_len))? | flag;
         // INVARIANT: the placeholder was pushed above, so the range exists.
         if let Some(slot) = self.rows.get_mut(len_at..len_at + ROW_LEN_LEN) {
             slot.copy_from_slice(&row_len.to_le_bytes());
@@ -118,7 +148,10 @@ impl RowBlock {
             }
             let entry = next_entry(rest);
             rest = entry.as_ref().map_or(&[], |entry| entry.rest);
-            Some(entry.and_then(|entry| Ok((entry.y, decode_row(entry.row, &self.links)?))))
+            Some(entry.and_then(|entry| {
+                let cells = decode_row(entry.row, &self.links)?;
+                Ok((entry.y, if entry.is_wrapped { cells.wrapped() } else { cells }))
+            }))
         })
     }
 }
@@ -146,6 +179,7 @@ impl<'de> Deserialize<'de> for RowBlock {
 /// One entry of a block and the bytes after it.
 struct Entry<'a> {
     y: u16,
+    is_wrapped: bool,
     row: &'a [u8],
     rest: &'a [u8],
 }
@@ -155,9 +189,11 @@ fn next_entry(bytes: &[u8]) -> Result<Entry<'_>, ProtoError> {
     let truncated = ProtoError::MalformedRow("truncated row block");
     let Some((y, rest)) = bytes.split_first_chunk::<Y_LEN>() else { return Err(truncated) };
     let Some((len, rest)) = rest.split_first_chunk::<ROW_LEN_LEN>() else { return Err(truncated) };
-    let len = usize::try_from(u32::from_le_bytes(*len)).unwrap_or(usize::MAX);
+    let len = u32::from_le_bytes(*len);
+    let is_wrapped = len & WRAPPED != 0;
+    let len = usize::try_from(len & !WRAPPED).unwrap_or(usize::MAX);
     let (row, rest) = rest.split_at_checked(len).ok_or(truncated)?;
-    Ok(Entry { y: u16::from_le_bytes(*y), row, rest })
+    Ok(Entry { y: u16::from_le_bytes(*y), is_wrapped, row, rest })
 }
 
 #[cfg(test)]
@@ -181,6 +217,22 @@ mod tests {
             .unwrap();
         assert_eq!(rows, [(3, style.link), (7, style.link)]);
         assert_eq!(block.links.len(), 1);
+    }
+
+    #[test]
+    fn a_wrapped_row_says_so_and_only_its_length_differs() {
+        let cell = CellRef { text: "z", width: CellWidth::Single, style: Style::default() };
+        let (mut plain, mut wrapped) = (RowBlock::new(), RowBlock::new());
+        plain.push_row(1, 1, [cell]).unwrap();
+        wrapped.push_wrapped_row(1, 1, [cell]).unwrap();
+        let read = |block: &RowBlock| {
+            let (y, mut cells) = block.rows().next().unwrap().unwrap();
+            (y, cells.is_wrapped(), cells.next().unwrap().unwrap().text.to_owned())
+        };
+        assert_eq!(read(&plain), (1, false, "z".into()));
+        assert_eq!(read(&wrapped), (1, true, "z".into()));
+        let differ = plain.rows.iter().zip(&wrapped.rows).filter(|(a, b)| a != b).count();
+        assert_eq!((differ, plain.rows.len()), (1, wrapped.rows.len()));
     }
 
     #[test]

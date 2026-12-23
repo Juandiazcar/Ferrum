@@ -1,5 +1,5 @@
 //! Scrolling the history (`docs/09` §5: wheel, Shift+PageUp/Down) and what the daemon's protocol
-//! version allows of it.
+//! version allows of it; a paste, like a key, comes back to the live screen.
 
 use ferrum_proto::{HISTORY_WINDOW_MINOR, Modes};
 
@@ -76,7 +76,7 @@ impl TerminalView {
     }
 
     /// Scrolls the history by `lines` (positive: back) when the daemon bounds it.
-    fn scroll_history(&mut self, lines: i64, out: &mut Vec<Action>) {
+    pub(super) fn scroll_history(&mut self, lines: i64, out: &mut Vec<Action>) {
         let Some(cache) = self.cache.as_mut() else { return };
         if self.history == HistoryReplies::Rows {
             return;
@@ -92,6 +92,36 @@ impl TerminalView {
         };
         if offset != before {
             out.push(Action::Scroll { session: cache.session(), offset });
+            self.picked = None;
+            let _changed = self.look_again(); // other text there; every scroll repaints
+        }
+    }
+
+    /// Sends pasted bytes (already encoded for the modes, `crate::paste`); like a key, a paste
+    /// brings the view back to the live screen.
+    pub fn send_paste(&mut self, bytes: Vec<u8>, out: &mut Vec<Action>) {
+        let Some(session) = self.session() else { return };
+        self.back_to_live(out);
+        out.push(Action::Input { session, bytes });
+    }
+
+    /// The program's modes, once attached.
+    pub fn modes(&self) -> Option<ferrum_proto::TerminalModes> {
+        self.cache.as_ref().map(super::ViewportCache::modes)
+    }
+
+    /// Scrolls back to the live screen when the view is scrolled.
+    pub(super) fn back_to_live(&mut self, out: &mut Vec<Action>) {
+        let Some(cache) = self.cache.as_mut() else { return };
+        if cache.offset() > 0 {
+            if let Err(error) = cache.scroll_by(i64::MIN, &self.resolver) {
+                // The rows are this cache's own encoding; a failure leaves that row incomplete.
+                tracing::warn!(%error, "a screen row did not decode");
+            }
+            out.push(Action::Scroll { session: cache.session(), offset: 0 });
+            if self.picked.take().is_some() | self.look_again() {
+                out.push(Action::Redraw); // the status bar's target too
+            }
         }
     }
 }

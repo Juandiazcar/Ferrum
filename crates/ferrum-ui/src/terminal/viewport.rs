@@ -22,6 +22,7 @@ use ferrum_render::{Row, Rows};
 use super::colors::{Resolver, ScreenVideo};
 use super::encoded::EncodedRows;
 use super::grid::RowGrid;
+use super::links::WrappedRows;
 
 /// The visible screen of one session.
 #[derive(Debug)]
@@ -216,6 +217,11 @@ impl ViewportCache {
         })
     }
 
+    /// The OSC 8 hyperlink at column `col` of view row `y`: its URI, first and last columns.
+    pub(crate) fn link(&self, y: u16, col: u16) -> Option<(&str, u16, u16)> {
+        self.view.link(y, col)
+    }
+
     /// Heap bytes the cache holds (`docs/03` §2 viewport caches).
     pub fn heap_bytes(&self) -> usize {
         self.screen.heap_bytes() + self.view.heap_bytes()
@@ -357,6 +363,12 @@ impl ViewportCache {
             Some(view_row) => self.view.write(view_row, cells, resolver),
             None => Ok(()),
         }
+    }
+}
+
+impl WrappedRows for ViewportCache {
+    fn is_wrapped(&self, y: u16) -> bool {
+        self.view.is_wrapped(y)
     }
 }
 

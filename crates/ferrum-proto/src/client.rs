@@ -11,7 +11,8 @@ use crate::handshake::Hello;
 use crate::list::List;
 use crate::redact::{Bytes, Text};
 use crate::types::{
-    Layout, Point, ProjectId, Rgb, SearchOptions, SelectionKind, SessionId, SessionKind, Viewport,
+    Layout, Point, ProjectId, Rgb, SearchOptions, SelectionKind, SessionId, SessionKind,
+    StablePoint, Viewport,
 };
 
 /// A message from the UI to the daemon.
@@ -55,12 +56,12 @@ pub enum ClientMessage {
         /// Lines above the live screen.
         offset: u32,
     },
-    /// Change the selection.
+    /// Change the selection by the rows of the screen. No daemon acts on it: `SelectStable` does.
     Select {
         /// The session.
         session_id: SessionId,
         /// What to do.
-        action: SelectAction,
+        action: ScreenSelectAction,
     },
     /// Search the session's scrollback; the search runs in the daemon (`FR-TERM-015`).
     Search {
@@ -182,6 +183,32 @@ pub enum ClientMessage {
         /// The client's number for this request, echoed in `Answered`.
         request: u64,
     },
+    /// Send the text of the session's selection (set with `SelectStable`) to copy it (protocol 1.4,
+    /// `FR-UI-009`). Answered with `SelectionText`.
+    CopySelection {
+        /// The session.
+        session_id: SessionId,
+        /// The client's number for this request, echoed in `SelectionText`.
+        request: u64,
+    },
+    /// The clipboard text a program asked for with OSC 52 and the user allowed it to read
+    /// (protocol 1.4, `docs/10` §3 item 4). Ignored unless `request` is a pending read of the
+    /// session (the latest one of each clipboard), so an approval never answers another read than the one the user saw.
+    ClipboardReply {
+        /// The session.
+        session_id: SessionId,
+        /// The number of the `ClipboardRequest::Load` approved.
+        request: u64,
+        /// The clipboard text.
+        text: Text,
+    },
+    /// Change the selection by stable lines (protocol 1.4, `FR-TERM-014`).
+    SelectStable {
+        /// The session.
+        session_id: SessionId,
+        /// What to do.
+        action: SelectAction,
+    },
 }
 
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.
@@ -233,10 +260,10 @@ pub enum Arrangement {
     SideBySide,
 }
 
-/// A selection change (`FR-TERM-014`).
+/// A selection change of `Select` (protocol 1.0), by the rows of the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
-pub enum SelectAction {
+pub enum ScreenSelectAction {
     /// Start a selection at a point.
     Start {
         /// Where.
@@ -246,6 +273,23 @@ pub enum SelectAction {
     },
     /// Move the selection's end to a point.
     Extend(Point),
+    /// Remove the selection.
+    Clear,
+}
+
+/// A selection change of `SelectStable` (protocol 1.4, `FR-TERM-014`), by stable lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SelectAction {
+    /// Start a selection at a point.
+    Start {
+        /// Where.
+        point: StablePoint,
+        /// How it grows.
+        kind: SelectionKind,
+    },
+    /// Move the selection's end to a point.
+    Extend(StablePoint),
     /// Remove the selection.
     Clear,
 }

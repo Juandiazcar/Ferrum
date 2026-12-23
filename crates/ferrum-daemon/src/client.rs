@@ -5,14 +5,17 @@
 //! Incoming bytes are kept until a whole frame is there (at most one frame plus one read).
 //! Outgoing frames are appended to one buffer; above [`CONGESTED_BYTES`] the client gets no damage
 //! until the buffer drains (damage is coalesced to the latest state instead of queued), and a
-//! client whose buffer would pass [`MAX_OUTBOX_BYTES`], or whose backlog would push all clients'
-//! output past [`TOTAL_OUTBOX_BYTES`], is disconnected. Together these keep client buffers within
-//! the daemon's 2 MB reserve (`docs/03` §2), plus at most one message per client.
+//! client whose buffer would pass [`MAX_OUTBOX_BYTES`] is disconnected. All clients' output
+//! together stays within the daemon's 2 MB reserve (`docs/03` §2): `client/outputs.rs` says who
+//! gives up room when it is full. The text of a copy and a program's OSC 52 request may be large
+//! and must not cost a client its connection (A-03): they go out whole ([`Client::send_whole`]),
+//! as far as the rest leaves room.
+
+mod outputs;
 
 use std::collections::HashMap;
-use std::io::{ErrorKind, Read, Write};
+use std::io::{ErrorKind, Read};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use ferrum_platform::ipc::Connection;
@@ -21,7 +24,9 @@ use ferrum_proto::{
     decode_message, encode_frame, split_frame,
 };
 
+use crate::server::copy::Copies;
 use crate::view::View;
+pub(crate) use outputs::{Outputs, Whole, refused_copy};
 
 /// Bytes read from a client per read call.
 const READ_BYTES: usize = 64 * 1_024;
@@ -33,9 +38,8 @@ const KEEP_INBOX_BYTES: usize = 2 * READ_BYTES;
 /// (`frame::BLOCK_FLUSH_BYTES`, 128 KiB), more than a full screen of damage at 200×55.
 pub(crate) const CONGESTED_BYTES: usize = 256 * 1_024;
 /// Pending output above which one client is dropped: a client this far behind is not reading.
-const MAX_OUTBOX_BYTES: usize = 1_024 * 1_024;
-/// Pending output of all clients together above which the client being written to is dropped:
-/// the daemon's reserve (`docs/03` §2: 2 MB of the 18 MB allowance).
+pub(crate) const MAX_OUTBOX_BYTES: usize = 1_024 * 1_024;
+/// Most pending output of all clients together: the daemon's reserve (`docs/03` §2: 2 MB of the 18 MB allowance).
 const TOTAL_OUTBOX_BYTES: usize = 2 * 1_024 * 1_024;
 /// Frames handled per client per loop turn, so one client cannot monopolize the loop.
 pub(crate) const FRAMES_PER_TURN: usize = 64;
@@ -95,17 +99,20 @@ pub(crate) struct Client {
     pub(crate) peer: Peer,
     /// Frames were skipped while the client was congested.
     pub(crate) skipped_frames: bool,
+    /// The copies this client asked for and has no answer to yet.
+    pub(crate) copies: Copies,
     mutations: Bucket,
     inbox: Vec<u8>,
-    outbox: Vec<u8>,
-    sent: usize,
     encode: Vec<u8>,
-    total: Arc<AtomicUsize>,
+    /// The output of all clients, and the number of this one's queue there.
+    outputs: Arc<Outputs>,
+    queue: u64,
 }
 
 impl Client {
-    /// A client accepted at `now`; `total` counts the pending output of every client.
-    pub(crate) fn new(conn: Box<dyn Connection>, now: Instant, total: Arc<AtomicUsize>) -> Self {
+    /// A client accepted at `now`; `outputs` holds the pending output of every client.
+    pub(crate) fn new(conn: Box<dyn Connection>, now: Instant, outputs: Arc<Outputs>) -> Self {
+        let queue = outputs.lock().open();
         Self {
             conn,
             phase: Phase::Handshake(now + HANDSHAKE_TIMEOUT),
@@ -113,12 +120,12 @@ impl Client {
             readable: true,
             peer: Peer::default(),
             skipped_frames: false,
+            copies: Copies::default(),
             mutations: Bucket { tokens: MUTATION_BURST, since: now },
             inbox: Vec::new(),
-            outbox: Vec::new(),
-            sent: 0,
             encode: Vec::new(),
-            total,
+            outputs,
+            queue,
         }
     }
 
@@ -183,55 +190,59 @@ impl Client {
             tracing::error!(%error, "a message could not be encoded");
             return;
         }
-        let len = self.encode.len();
-        let pending = self.pending();
-        let total = self.total.load(Ordering::Relaxed);
-        if pending > 0 && (pending + len > MAX_OUTBOX_BYTES || total + len > TOTAL_OUTBOX_BYTES) {
+        if !self.outputs.lock().push(self.queue, &self.encode) {
             tracing::warn!("a client stopped reading; it is disconnected");
             self.phase = Phase::Closing;
-            return;
         }
-        self.outbox.extend_from_slice(&self.encode);
-        self.total.fetch_add(len, Ordering::Relaxed);
     }
 
-    /// Writes queued output until the socket is full.
+    /// Queues `message` whole; false when it was refused because the reserve of all clients is
+    /// full (or the connection is closing).
+    #[must_use]
+    pub(crate) fn send_whole(&mut self, message: &DaemonMessage, kind: Whole) -> bool {
+        if self.phase == Phase::Closing {
+            return false;
+        }
+        let mut frame = Vec::new();
+        if let Err(error) = encode_frame(message, &mut frame) {
+            tracing::error!(%error, "a message could not be encoded");
+            return false;
+        }
+        frame.shrink_to_fit(); // what is counted is what is held
+        self.outputs.lock().push_whole(self.queue, kind, frame)
+    }
+
+    /// Whether the text of a copy still waits here, or is not written to its end: the client's
+    /// next copy starts after it, so a client holds one at a time.
+    pub(crate) fn holds_copy(&self) -> bool {
+        self.outputs.lock().get(self.queue).is_some_and(|queue| queue.holds_copy())
+    }
+
+    /// Writes queued output until the socket is full; `Gone` too when the output gave its room to
+    /// other clients.
     pub(crate) fn flush(&mut self) -> Received {
-        let before = self.sent;
-        let mut result = Received::Open;
-        while self.sent < self.outbox.len() {
-            match self.conn.write(self.outbox.get(self.sent..).unwrap_or_default()) {
-                Ok(0) => result = Received::Gone,
-                Ok(written) => self.sent += written,
-                Err(error) if error.kind() == ErrorKind::WouldBlock => break,
-                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-                Err(_) => result = Received::Gone,
-            }
-            if result == Received::Gone {
-                break;
-            }
+        if self.encode.capacity() > KEEP_OUTBOX_BYTES {
+            self.encode.clear();
+            self.encode.shrink_to(KEEP_OUTBOX_BYTES); // docs/03 §3 rule 7
         }
-        self.total.fetch_sub(self.sent - before, Ordering::Relaxed);
-        if self.sent == self.outbox.len() {
-            self.outbox.clear();
-            self.sent = 0;
-            if self.outbox.capacity() > KEEP_OUTBOX_BYTES {
-                // docs/03 §3 rule 7: a snapshot burst does not keep its buffer.
-                self.outbox.shrink_to(KEEP_OUTBOX_BYTES);
-                self.encode.shrink_to(KEEP_OUTBOX_BYTES);
-            }
-        }
-        result
+        let mut outputs = self.outputs.lock();
+        let Some(queue) = outputs.get(self.queue) else { return Received::Gone };
+        queue.flush(&mut self.conn)
     }
 
     /// Bytes queued and not yet written.
     pub(crate) fn pending(&self) -> usize {
-        self.outbox.len() - self.sent
+        self.outputs.lock().get(self.queue).map_or(0, |queue| queue.pending())
     }
 
     /// Too far behind to get more damage now.
     pub(crate) fn is_congested(&self) -> bool {
         self.pending() > CONGESTED_BYTES
+    }
+
+    /// Whether the client was accepted at minor version `minor` or later.
+    pub(crate) fn speaks(&self, minor: u16) -> bool {
+        self.version().is_some_and(|version| version.minor >= minor)
     }
 
     /// The negotiated version, once accepted.
@@ -245,6 +256,9 @@ impl Client {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        self.total.fetch_sub(self.pending(), Ordering::Relaxed);
+        self.outputs.lock().close(self.queue);
     }
 }
+
+#[cfg(test)]
+mod tests;

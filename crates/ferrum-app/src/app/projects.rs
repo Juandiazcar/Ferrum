@@ -57,12 +57,15 @@ pub(crate) struct Pending {
     /// When the window's animation (the refused-split shake) takes its next step
     /// (`Action::Animate`; one wake-up a step, none once it ends).
     pub(crate) animation_at: Option<Instant>,
+    /// When a selection drag's next auto-scroll step is due (`Action::AutoScroll`; only while
+    /// the drag is past a pane's edge).
+    pub(crate) auto_scroll_at: Option<Instant>,
 }
 
 impl Pending {
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
-    /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation keeps
-    /// its next step.
+    /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation and
+    /// auto-scroll keep their next step.
     pub(crate) fn reset(&mut self) {
         *self = Self {
             pick: self.pick,
@@ -70,6 +73,8 @@ impl Pending {
             last_request: self.last_request,
             // The window's shake is the window's, not the connection's: it ends by its steps.
             animation_at: self.animation_at,
+            // So is the selection drag: the view waits for the step it asked for.
+            auto_scroll_at: self.auto_scroll_at,
             ..Self::default()
         };
     }

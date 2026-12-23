@@ -11,28 +11,23 @@ use std::time::Instant;
 use ferrum_config::{OptionAsAlt, Settings, WindowState as SavedWindow};
 use ferrum_platform::present::{PresentError, Presented};
 use ferrum_render::Glyphs;
-use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle, WindowState};
+use ferrum_ui::layout::WindowState;
 use ferrum_ui::terminal::WindowFocus;
 use ferrum_ui::widgets::{Click, PointerButton};
-use ferrum_ui::{
-    Action, ButtonState, CursorIcon, Keymap, Point, UiEvent, WheelDelta, WindowStyle, WindowView,
-};
+use ferrum_ui::{Action, ButtonState, Keymap, Point, UiEvent, WheelDelta, WindowStyle, WindowView};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{
-    CursorIcon as WinitCursor, Fullscreen, ResizeDirection, Window, WindowAttributes,
-};
+use winit::window::{Fullscreen, Window};
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
 use crate::paint::{FrameRetry, Presenter, ReleaseCheck};
 
+mod convert;
 mod placement;
+use convert::{attributes, cursor, direction};
 use placement::placed;
-
-/// The app name in the platform's window list.
-const TITLE: &str = "Ferrum";
 
 /// What a window event changed that the application follows.
 #[derive(Debug, Clone, PartialEq)]
@@ -46,13 +41,8 @@ pub(crate) enum WindowChange {
     /// The window got the keyboard focus.
     Focused,
     /// A file or folder was dropped on the window (`FR-PROJ-002`: folders dropped on the
-    /// sidebar create a project), with where, when the platform tells it.
-    Dropped {
-        /// What was dropped.
-        path: std::path::PathBuf,
-        /// Where, in physical pixels of the window.
-        at: Option<Point>,
-    },
+    /// sidebar create a project); [`AppWindow::drop_point`] tells where.
+    Dropped(std::path::PathBuf),
     /// A normal (not maximized) window moved or was resized: logical size, outer position.
     Placed {
         /// Inner size in logical pixels.
@@ -200,8 +190,7 @@ impl AppWindow {
                 return self.occlusion(seen, glyphs, out);
             }
             WindowEvent::DroppedFile(path) => {
-                let at = drop_point(&self.window);
-                return WindowChange::Dropped { path: path.clone(), at };
+                return WindowChange::Dropped(path.clone());
             }
             WindowEvent::Focused(focused) => {
                 if *focused && self.retry.woken() {
@@ -327,6 +316,34 @@ impl AppWindow {
         None
     }
 
+    /// Where a drop that just arrived happened, in physical pixels of the window: `winit` reports
+    /// a drop without its place, so the pointer's is asked (`ferrum_platform::pointer`, `docs/14`
+    /// Q-46). X11's server tells it in the window; macOS and Windows tell it on the desktop, and
+    /// the window's inner origin is taken off. `None` where the platform does not tell (Wayland)
+    /// or the pointer is outside the window.
+    pub(crate) fn drop_point(&self) -> Option<Point> {
+        use ferrum_platform::pointer::{PointerUnit, pointer_in_window, pointer_position};
+        use winit::raw_window_handle::{HasDisplayHandle as _, HasWindowHandle as _};
+        let window = &self.window;
+        if let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle())
+            && let Some((x, y)) = pointer_in_window(display.as_raw(), handle.as_raw())
+        {
+            return Some(Point::new(u32::try_from(x).ok()?, u32::try_from(y).ok()?));
+        }
+        let pointer = pointer_position()?;
+        let origin = window.inner_position().ok()?;
+        let scale = match pointer.unit {
+            PointerUnit::Points => window.scale_factor(),
+            PointerUnit::Pixels => 1.0,
+        };
+        let x = pointer.x.mul_add(scale, -f64::from(origin.x));
+        let y = pointer.y.mul_add(scale, -f64::from(origin.y));
+        let inside = |value: f64| (0.0..f64::from(u32::MAX)).contains(&value);
+        // INVARIANT: both are in `0..u32::MAX` (checked), so the casts keep them.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "range checked")]
+        (inside(x) && inside(y)).then(|| Point::new(x as u32, y as u32))
+    }
+
     /// Enters or leaves borderless fullscreen (`docs/09` §7).
     pub(crate) fn toggle_fullscreen(&self) {
         let next = if self.window.fullscreen().is_some() {
@@ -342,78 +359,4 @@ fn log_drag(result: Result<(), winit::error::ExternalError>) {
     if let Err(error) = result {
         tracing::debug!(%error, "the window manager refused a client-side move or resize");
     }
-}
-
-fn attributes(style: WindowStyle) -> WindowAttributes {
-    let attributes = Window::default_attributes().with_title(TITLE);
-    match (style.titlebar, style.platform) {
-        (TitlebarStyle::Native, _) => attributes,
-        (TitlebarStyle::Custom, Platform::Mac) => mac_titlebar(attributes),
-        (TitlebarStyle::Custom, Platform::Other) => attributes.with_decorations(false),
-    }
-}
-
-/// macOS keeps the native traffic lights over a transparent titlebar and a full-size content
-/// view (`docs/11` §4.1).
-#[cfg(target_os = "macos")]
-fn mac_titlebar(attributes: WindowAttributes) -> WindowAttributes {
-    use winit::platform::macos::WindowAttributesExtMacOS as _;
-    attributes
-        .with_titlebar_transparent(true)
-        .with_fullsize_content_view(true)
-        .with_title_hidden(true)
-}
-
-#[cfg(not(target_os = "macos"))]
-fn mac_titlebar(attributes: WindowAttributes) -> WindowAttributes {
-    attributes
-}
-
-fn direction(edge: ResizeEdge) -> ResizeDirection {
-    match edge {
-        ResizeEdge::North => ResizeDirection::North,
-        ResizeEdge::South => ResizeDirection::South,
-        ResizeEdge::East => ResizeDirection::East,
-        ResizeEdge::West => ResizeDirection::West,
-        ResizeEdge::NorthEast => ResizeDirection::NorthEast,
-        ResizeEdge::NorthWest => ResizeDirection::NorthWest,
-        ResizeEdge::SouthEast => ResizeDirection::SouthEast,
-        ResizeEdge::SouthWest => ResizeDirection::SouthWest,
-    }
-}
-
-fn cursor(icon: CursorIcon) -> WinitCursor {
-    match icon {
-        CursorIcon::Default => WinitCursor::Default,
-        CursorIcon::Text => WinitCursor::Text,
-        CursorIcon::Pointer => WinitCursor::Pointer,
-        CursorIcon::Resize(ResizeEdge::North) => WinitCursor::NResize,
-        CursorIcon::Resize(ResizeEdge::South) => WinitCursor::SResize,
-        CursorIcon::Resize(ResizeEdge::East) => WinitCursor::EResize,
-        CursorIcon::Resize(ResizeEdge::West) => WinitCursor::WResize,
-        CursorIcon::Resize(ResizeEdge::NorthEast) => WinitCursor::NeResize,
-        CursorIcon::Resize(ResizeEdge::NorthWest) => WinitCursor::NwResize,
-        CursorIcon::Resize(ResizeEdge::SouthEast) => WinitCursor::SeResize,
-        CursorIcon::Resize(ResizeEdge::SouthWest) => WinitCursor::SwResize,
-    }
-}
-
-/// Where a drop happened in `window`, in physical pixels: `winit` reports a drop without its
-/// place, so the pointer's place on the desktop is asked when the drop arrives
-/// (`ferrum_platform::pointer`, `docs/14` Q-46) and the window's inner origin taken off. `None`
-/// where the platform does not tell (Linux) or the pointer is outside the window.
-fn drop_point(window: &Window) -> Option<Point> {
-    use ferrum_platform::pointer::{PointerUnit, pointer_position};
-    let pointer = pointer_position()?;
-    let origin = window.inner_position().ok()?;
-    let scale = match pointer.unit {
-        PointerUnit::Points => window.scale_factor(),
-        PointerUnit::Pixels => 1.0,
-    };
-    let x = pointer.x.mul_add(scale, -f64::from(origin.x));
-    let y = pointer.y.mul_add(scale, -f64::from(origin.y));
-    let inside = |value: f64| (0.0..f64::from(u32::MAX)).contains(&value);
-    // INVARIANT: both are in `0..u32::MAX` (checked), so the casts keep them.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "range checked")]
-    (inside(x) && inside(y)).then(|| Point::new(x as u32, y as u32))
 }

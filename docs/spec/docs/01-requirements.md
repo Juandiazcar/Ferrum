@@ -73,7 +73,7 @@ Every requirement has an ID. Tests and PRs reference IDs (e.g. `Refs: FR-TERM-01
 | FR-UI-011 | M | Paste an **image** from the clipboard: saved to a temp file under the Ferrum run dir and its path inserted; configurable |
 | FR-UI-012 | M | **Custom (client-drawn) titlebar** on all OSes: drag region, double-click to maximize, minimize/maximize/close controls, edge and corner resize; macOS keeps the native traffic lights. Setting "Use native titlebar" is the fallback (`docs/09` §1.1, `docs/11` §4.1) |
 | FR-UI-013 | M | HiDPI: per-monitor scale factors, crisp text, fractional scaling |
-| FR-UI-014 | M | Keyboard-first: every UI action has a rebindable shortcut; full mouse support too |
+| FR-UI-014 | M | Keyboard-first: every UI action has a rebindable shortcut; full mouse support too. Exception: selecting terminal text is mouse-only (`FR-TERM-014`; `docs/14` Q-54) |
 | FR-UI-015 | S | Pane/tab activity and bell indicators in the sidebar; "process running" spinner dot |
 | FR-UI-016 | M | IME support (preedit rendering) on all platforms |
 | FR-UI-017 | C | Accessibility via AccessKit |

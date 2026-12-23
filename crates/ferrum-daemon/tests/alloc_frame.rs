@@ -1,7 +1,8 @@
 //! Damage frames are a hot path (`docs/03` §3 rule 8): once the buffers have grown, encoding a
 //! frame of a scrolling screen into the client's frame buffer allocates nothing. The terminal
 //! scrolls (so frames carry `scroll_delta` and only the new rows), the cursor moves, and every
-//! frame is encoded into one reused buffer as `Client::send` does. One test per binary: `dhat`
+//! frame is encoded into one reused buffer as `Client::send` does, after the number of the
+//! screen's top row (protocol 1.4), which changes at every frame here. One test per binary: `dhat`
 //! profiles the whole process.
 
 #![allow(clippy::expect_used, reason = "test code: a failed expectation is a failed test")]
@@ -9,7 +10,7 @@
 use std::io::Write as _;
 
 use ferrum_daemon::View;
-use ferrum_daemon::frame::FrameEncoder;
+use ferrum_daemon::frame::{FrameEncoder, WrapMarks, screen_top};
 use ferrum_proto::{DaemonMessage, SessionId, encode_frame};
 use ferrum_scrollback::{Scrollback, ScrollbackConfig};
 use ferrum_vt::{NullSink, Size, Terminal};
@@ -42,6 +43,8 @@ fn output(n: usize, out: &mut Vec<u8>) {
         write!(out, "\x1b[32mframe {n:06}\x1b[0m line {line} of ordinary output\r\n")
             .expect("a Vec takes the bytes");
     }
+    // A line soft-wrapped into the next row, with the mark protocol 1.4 has for it.
+    write!(out, "{n:0width$}\r\n", width = usize::from(COLS) + 1).expect("a Vec takes the bytes");
 }
 
 fn frames_allocate_nothing_in_steady_state() {
@@ -50,6 +53,7 @@ fn frames_allocate_nothing_in_steady_state() {
     let mut term = Terminal::new(Size::new(COLS, ROWS), history, NullSink);
     term.parse(SCROLL_REGION);
     let (mut encoder, mut view) = (FrameEncoder::default(), View::attached(0));
+    encoder.mark_wraps(WrapMarks::Sent);
     let mut buffer = Vec::new();
     let mut send = |message: &DaemonMessage| {
         buffer.clear();
@@ -64,6 +68,9 @@ fn frames_allocate_nothing_in_steady_state() {
             term.parse(&bytes);
             view.merge(term.damage(), usize::from(ROWS));
             term.take_damage();
+            // No line goes to the history here, so another numbering makes the top row change.
+            let numbering = u32::try_from(n).expect("few frames");
+            screen_top(term, (id, numbering), &mut view, &mut *send);
             encoder.damage(term, id, &mut view, send);
         };
     for n in 0..WARM_UP_FRAMES {

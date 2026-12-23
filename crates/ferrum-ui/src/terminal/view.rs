@@ -5,13 +5,15 @@
 //! wheel, shows the IME composition at the cursor (`FR-UI-016`), and paints through the
 //! process's [`Glyphs`] with a [`Painter`] that repaints only changed rows.
 
-use ferrum_proto::{DaemonMessage, ProtoError, SessionId, Viewport};
+use ferrum_proto::{DaemonMessage, ProtoError, SessionId, Snapshot, Viewport};
 use ferrum_render::font::CellMetrics;
 use ferrum_render::{Cell, Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
 
 use self::cursor::BlinkPhase;
 use self::scroll::HistoryReplies;
 use super::colors::Resolver;
+use super::link_rows::LinkRows;
+use super::links::{self, Found};
 use super::preedit::PreeditRows;
 use super::viewport::{FrameState, ViewportCache, WindowHeader};
 use crate::action::Action;
@@ -55,7 +57,7 @@ pub struct TerminalView {
     metrics: Option<CellMetrics>,
     padding: (u32, u32),
     focus: WindowFocus,
-    preedit: String,
+    pub(crate) preedit: String,
     /// Cells of the cursor row with the composition written over them.
     preedit_row: Vec<Cell>,
     /// The cell the pointer is on and the button held, for motion reports.
@@ -65,6 +67,21 @@ pub struct TerminalView {
     scratch: Vec<u8>,
     /// Whether a blinking cursor is in its shown or hidden half.
     blink: BlinkPhase,
+    /// The selection shown and the mouse gesture making one.
+    select: select::Selecting,
+    /// The link under the pointer, and the cell it was looked for at.
+    hovered: Option<Found>,
+    hover_cell: Option<(u16, u16)>,
+    /// The hovered link's target, as the status bar shows it.
+    hover_target: String,
+    /// The link picked by keyboard (*Open link*), and its target.
+    picked: Option<Found>,
+    picked_target: String,
+    link_scratch: links::Scratch,
+    /// Whether Ctrl/Cmd is held (the hovered link is underlined).
+    link_modifier: LinkModifier,
+    /// Cells of the underlined link's rows.
+    link_rows: Vec<Cell>,
 }
 
 impl TerminalView {
@@ -86,6 +103,15 @@ impl TerminalView {
             kitty,
             scratch: Vec::new(),
             blink: BlinkPhase::Shown,
+            select: select::Selecting::default(),
+            hovered: None,
+            hover_cell: None,
+            hover_target: String::new(),
+            picked: None,
+            picked_target: String::new(),
+            link_scratch: links::Scratch::default(),
+            link_modifier: LinkModifier::Up,
+            link_rows: Vec::new(),
         }
     }
 
@@ -126,6 +152,7 @@ impl TerminalView {
     /// Sets the window focus; returns the focus report for the program, if it asked for one.
     pub fn set_focus(&mut self, focus: WindowFocus) -> Option<Action> {
         self.focus = focus;
+        self.picked = None;
         let cache = self.cache.as_ref()?;
         self.scratch.clear();
         let report = match focus {
@@ -138,8 +165,10 @@ impl TerminalView {
 
     /// Detaches from the session shown.
     pub fn clear(&mut self) {
+        (self.hovered, self.hover_cell, self.picked) = (None, None, None);
         self.cache = None;
         self.painter = Painter::new();
+        self.select = select::Selecting::default();
     }
 
     /// Applies a daemon message for this view's session (or a snapshot that attaches it).
@@ -147,50 +176,71 @@ impl TerminalView {
     /// # Errors
     /// [`ProtoError`] for a malformed row.
     pub fn apply(&mut self, message: &DaemonMessage) -> Result<Update, ProtoError> {
-        let state = match message {
-            DaemonMessage::Snapshot(snapshot) => match &mut self.cache {
-                Some(cache) if cache.session() == snapshot.session_id => {
-                    cache.apply_snapshot(snapshot, &mut self.resolver)?
-                }
-                _ => {
-                    let cache = ViewportCache::from_snapshot(snapshot, &mut self.resolver)?;
-                    let partial = cache.is_partial();
-                    self.cache = Some(cache);
-                    if partial { FrameState::Partial } else { FrameState::Complete }
-                }
-            },
-            DaemonMessage::Damage(damage) => match &mut self.cache {
-                Some(cache) if cache.session() == damage.session_id => {
-                    cache.apply_damage(damage, &mut self.resolver)?
-                }
-                _ => return Ok(Update::None),
-            },
-            DaemonMessage::Rows { session_id, region, rows } => match &mut self.cache {
-                Some(cache) if cache.session() == *session_id => {
-                    cache.apply_rows(*region, rows, &self.resolver)?
-                }
-                _ => return Ok(Update::None),
-            },
-            DaemonMessage::HistoryWindow { session_id, start, total, rows, has_more } => {
-                match &mut self.cache {
-                    Some(cache) if cache.session() == *session_id => {
-                        let header =
-                            WindowHeader { start: *start, total: *total, has_more: *has_more };
-                        cache.apply_window(header, rows, &self.resolver)?
-                    }
-                    _ => return Ok(Update::None),
-                }
+        if let DaemonMessage::Selection { session_id, span } = message {
+            if self.session() != Some(*session_id) {
+                return Ok(Update::None);
             }
-            _ => return Ok(Update::None),
-        };
-        Ok(match state {
-            FrameState::Complete => Update::Redraw,
-            FrameState::Partial => Update::None,
-            FrameState::Stale => Update::Reattach,
-            FrameState::Refetch => {
+            self.select.span = *span;
+            return Ok(Update::Redraw);
+        }
+        let state = self.apply_rows(message)?;
+        self.number_lines(message);
+        let update = match state {
+            None | Some(FrameState::Partial) => return Ok(Update::None),
+            Some(FrameState::Complete) => Update::Redraw,
+            Some(FrameState::Stale) => Update::Reattach,
+            Some(FrameState::Refetch) => {
                 Update::Rescroll(self.cache.as_ref().map_or(0, ViewportCache::offset))
             }
-        })
+        };
+        // The rows may have changed under the pointer: its link is looked for again, and kept
+        // while it is the same (`docs/10` §3 item 6: shown on hover). Not before the frame is
+        // whole: a changed link repaints with it.
+        let _changed = self.look_again();
+        Ok(update)
+    }
+
+    /// Applies a message with rows to the cache; `None` when it is not for this view.
+    fn apply_rows(&mut self, message: &DaemonMessage) -> Result<Option<FrameState>, ProtoError> {
+        if let DaemonMessage::Snapshot(snapshot) = message {
+            return self.apply_snapshot(snapshot).map(Some);
+        }
+        let Some(cache) = self.cache.as_mut() else { return Ok(None) };
+        let session = cache.session();
+        let state = match message {
+            DaemonMessage::Damage(damage) if damage.session_id == session => {
+                cache.apply_damage(damage, &mut self.resolver)?
+            }
+            DaemonMessage::Rows { session_id, region, rows } if *session_id == session => {
+                cache.apply_rows(*region, rows, &self.resolver)?
+            }
+            DaemonMessage::HistoryWindow { session_id, start, total, rows, has_more }
+                if *session_id == session =>
+            {
+                let header = WindowHeader { start: *start, total: *total, has_more: *has_more };
+                cache.apply_window(header, rows, &self.resolver)?
+            }
+            _ => return Ok(None),
+        };
+        if changes_rows(message) {
+            self.picked = None;
+        }
+        Ok(Some(state))
+    }
+
+    /// A snapshot replaces the rows, and the session shown when it is another's. The daemon's
+    /// view behind it is new or resized, with no selection: the highlight ends (it says so only
+    /// for a selection it had sent).
+    fn apply_snapshot(&mut self, snapshot: &Snapshot) -> Result<FrameState, ProtoError> {
+        (self.select.span, self.picked) = (None, None);
+        if let Some(cache) = self.cache.as_mut().filter(|c| c.session() == snapshot.session_id) {
+            return cache.apply_snapshot(snapshot, &mut self.resolver);
+        }
+        self.select.end(); // another session's gesture
+        let cache = ViewportCache::from_snapshot(snapshot, &mut self.resolver)?;
+        let partial = cache.is_partial();
+        self.cache = Some(cache);
+        Ok(if partial { FrameState::Partial } else { FrameState::Complete })
     }
 
     /// Encodes a key for the program (after the keymap found no command): an input action,
@@ -202,13 +252,7 @@ impl TerminalView {
         if self.scratch.is_empty() {
             return;
         }
-        if cache.offset() > 0 {
-            if let Err(error) = cache.scroll_by(i64::MIN, &self.resolver) {
-                // The rows are this cache's own encoding; a failure leaves that row incomplete.
-                tracing::warn!(%error, "a screen row did not decode");
-            }
-            out.push(Action::Scroll { session: cache.session(), offset: 0 });
-        }
+        self.back_to_live(out);
         self.blink = BlinkPhase::Shown;
         out.extend(self.input_action());
     }
@@ -313,11 +357,18 @@ impl TerminalView {
             self.painter = Painter::new();
             return std::slice::from_ref(&self.pane);
         };
-        let overlay = Overlay { cursor: self.cursor(cache), selection: None };
+        let overlay = Overlay { cursor: self.cursor(cache), selection: self.painted_selection() };
+        let underlined = self.underlined();
         let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
+        let rows = LinkRows::new(&rows, underlined, &mut self.link_rows);
         let frame = Frame { grid, rows: &rows, overlay, buffer_age };
         self.painter.paint(glyphs, target, &frame)
     }
+}
+
+/// Whether `message` may change the rows shown: not a frame that only moves the cursor.
+fn changes_rows(message: &DaemonMessage) -> bool {
+    !matches!(message, DaemonMessage::Damage(d) if d.rows.is_empty() && d.scroll_delta == 0)
 }
 
 /// The cell rectangle of `grid` at (`col`, `row`).
@@ -338,6 +389,16 @@ impl CellRect for Grid {
 }
 
 mod cursor;
+mod hover;
+mod pick;
 mod scroll;
+mod select;
+
+pub use hover::LinkModifier;
+pub use select::Edge;
+#[cfg(test)]
+mod hover_tests;
+#[cfg(test)]
+mod select_tests;
 #[cfg(test)]
 mod tests;

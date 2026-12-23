@@ -57,6 +57,8 @@ pub(crate) struct Panes {
     zoomed: Option<SessionId>,
     resolver: Resolver,
     kitty: KittyKeyboard,
+    /// `terminal.link_characters`, for every pane.
+    links: ferrum_config::LinkCharacters,
     minor: Option<u16>,
     /// Sessions whose pane went away while attached: `Detach` goes out with the next layout.
     detached: Vec<SessionId>,
@@ -74,10 +76,17 @@ impl Panes {
             zoomed: None,
             resolver,
             kitty,
+            links: ferrum_config::LinkCharacters::default(),
             minor: None,
             detached: Vec::new(),
             look: 0,
         }
+    }
+
+    /// Panes cut links out of the text with `links` (`terminal.link_characters`).
+    pub(crate) fn with_links(mut self, links: ferrum_config::LinkCharacters) -> Self {
+        self.links = links;
+        self
     }
 
     /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).
@@ -132,6 +141,7 @@ impl Panes {
     fn pane(&self, session: SessionId) -> Pane {
         let mut view = TerminalView::new(self.resolver.clone(), self.kitty);
         let _no_report = view.set_focus(WindowFocus::Unfocused); // nothing attached yet
+        view.set_link_characters(self.links.clone());
         if let Some(minor) = self.minor {
             view.set_protocol_minor(minor);
         }
@@ -227,6 +237,11 @@ impl Panes {
         self.list.iter_mut().find(|pane| pane.session == session).map(|pane| &mut pane.view)
     }
 
+    /// Every pane's session and view.
+    pub(crate) fn views_mut(&mut self) -> impl Iterator<Item = (SessionId, &mut TerminalView)> {
+        self.list.iter_mut().map(|pane| (pane.session, &mut pane.view))
+    }
+
     /// Applies a daemon message to its session's pane: `true` when a frame is needed. A pane
     /// whose cache went stale is attached again with the next layout; a history that moved is
     /// asked for again (`Action::Scroll`).
@@ -277,7 +292,9 @@ fn session_of(message: &DaemonMessage) -> Option<SessionId> {
         DaemonMessage::Snapshot(snapshot) => Some(snapshot.session_id),
         DaemonMessage::Damage(damage) => Some(damage.session_id),
         DaemonMessage::Rows { session_id, .. }
-        | DaemonMessage::HistoryWindow { session_id, .. } => Some(*session_id),
+        | DaemonMessage::HistoryWindow { session_id, .. }
+        | DaemonMessage::Selection { session_id, .. }
+        | DaemonMessage::ScreenTop { session_id, .. } => Some(*session_id),
         _ => None,
     }
 }

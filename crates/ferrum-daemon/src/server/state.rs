@@ -10,8 +10,8 @@
 
 use ferrum_project::Project;
 use ferrum_proto::{
-    DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
-    ProtocolVersion, Rgb, SessionEvent, SessionId, SessionInfo, SessionStatus, Text,
+    CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
+    ProjectInfo, ProtocolVersion, Rgb, SessionEvent, SessionId, SessionInfo, SessionStatus, Text,
 };
 
 use super::Daemon;
@@ -210,6 +210,14 @@ fn downgrade(message: &DaemonMessage, version: ProtocolVersion) -> Option<Daemon
             None
         }
         _ if version.minor < PROJECTS_MINOR && is_projects_message(message) => None,
+        DaemonMessage::Selection { .. }
+        | DaemonMessage::SelectionText { .. }
+        | DaemonMessage::Clipboard { .. }
+        | DaemonMessage::ScreenTop { .. }
+            if version.minor < CLIPBOARD_MINOR =>
+        {
+            None
+        }
         other => Some(other.clone()),
     }
 }

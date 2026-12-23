@@ -6,13 +6,15 @@
 
 #![allow(unsafe_code, reason = "docs/05 §4: overlapped pipe I/O and events, each with SAFETY")]
 
+use std::cmp::Ordering;
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::sync::Arc;
+use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{
     ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_OPERATION_ABORTED, ERROR_PIPE_NOT_CONNECTED, HANDLE,
-    WAIT_OBJECT_0,
+    WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows_sys::Win32::Storage::FileSystem::{ReadFile, WriteFile};
 use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
@@ -20,7 +22,7 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects,
 };
 
-use crate::ipc::Readout;
+use crate::ipc::{Readout, Until};
 
 /// One direction of an overlapped pipe handle shared by both directions.
 pub(super) struct Half {
@@ -137,7 +139,7 @@ impl Waker {
 /// One overlapped read of `pipe` into `buffer`, ended early by a wake (see `ipc::waker`).
 pub(in crate::ipc) fn read_or_wake(
     pipe: &impl AsRawHandle,
-    (waker, watch): (&Waker, Option<crate::ipc::Watch<'_>>),
+    (waker, until): (&Waker, Until<'_>),
     buffer: &mut [u8],
 ) -> io::Result<Readout> {
     let handle = pipe.as_raw_handle();
@@ -156,7 +158,7 @@ pub(in crate::ipc) fn read_or_wake(
         if error.raw_os_error() != i32::try_from(ERROR_IO_PENDING).ok() {
             return ended(error).map(Readout::Bytes);
         }
-        ended_by = wait_read_or_wake(handle, (waker, watch), &overlapped);
+        ended_by = wait_read_or_wake(handle, (waker, until), &overlapped);
     }
     let woken = ended_by != Ended::Read;
     let mut done = 0;
@@ -184,31 +186,64 @@ enum Ended {
     Read,
     /// A wake (or a failed wait, reported as one).
     Woken,
-    /// The watched handle was signaled.
+    /// A watched handle was signaled or the deadline passed.
     Watched,
 }
 
-/// The index of the watched handle in the waited events.
-const WATCH_INDEX: u32 = 2;
+/// Waits for `read` (if any), a wake or `until`; the read comes first when several are ready.
+fn wait_first(read: Option<HANDLE>, waker: &Waker, until: Until<'_>) -> io::Result<Ended> {
+    let wake = waker.wake.as_raw_handle();
+    let watches = until.watches.iter().flatten().map(AsRawHandle::as_raw_handle);
+    let mut events = [wake; 4];
+    let mut count = 0;
+    for (slot, event) in events.iter_mut().zip(read.into_iter().chain([wake]).chain(watches)) {
+        *slot = event;
+        count += 1;
+    }
+    let which = loop {
+        let timeout = until.deadline.map_or(INFINITE, |at| {
+            let left = at.saturating_duration_since(Instant::now());
+            u32::try_from(left.as_micros().div_ceil(1_000)).unwrap_or(INFINITE).min(INFINITE - 1)
+        });
+        // SAFETY: the first `count` entries of `events` are open handles (the events owned by
+        // `waker`, and the borrowed watched handles, alive for this call); any one ends the wait.
+        let which = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, timeout) };
+        // Windows counts the time in clock ticks, so a wait may end before its deadline.
+        let is_early = until.deadline.is_some_and(|at| Instant::now() < at);
+        if which != WAIT_TIMEOUT || !is_early {
+            break which;
+        }
+    };
+    if which == WAIT_FAILED {
+        return Err(io::Error::last_os_error());
+    }
+    let index = which.wrapping_sub(WAIT_OBJECT_0);
+    let wake_index = u32::from(read.is_some());
+    Ok(match index.cmp(&wake_index) {
+        Ordering::Less => Ended::Read,
+        Ordering::Equal => Ended::Woken,
+        Ordering::Greater => Ended::Watched, // a watch, or `WAIT_TIMEOUT`
+    })
+}
 
-/// Waits for the read, a wake or the watched handle; on anything but the read the read is
-/// cancelled.
+/// Waits for a wake or `until` (see `ipc::waker`).
+pub(in crate::ipc) fn wait(waker: &Waker, until: Until<'_>) -> io::Result<Readout> {
+    let ended = wait_first(None, waker, until)?;
+    Ok(if ended == Ended::Watched { Readout::Watched } else { Readout::Woken })
+}
+
+/// Waits for the read, a wake or `until`; on anything but the read the read is cancelled.
 fn wait_read_or_wake(
     handle: HANDLE,
-    (waker, watch): (&Waker, Option<crate::ipc::Watch<'_>>),
+    (waker, until): (&Waker, Until<'_>),
     overlapped: &OVERLAPPED,
 ) -> Ended {
-    let read = waker.read.as_raw_handle();
-    let watched = watch.map_or(read, |watch| watch.as_raw_handle());
-    let events = [read, waker.wake.as_raw_handle(), watched];
-    let count = if watch.is_some() { WATCH_INDEX + 1 } else { WATCH_INDEX };
-    // SAFETY: the first `count` entries of `events` are open handles (the events owned by
-    // `waker`, and the borrowed watched handle, alive for this call); any one ends the wait.
-    let which = unsafe { WaitForMultipleObjects(count, events.as_ptr(), 0, INFINITE) };
-    if which == WAIT_OBJECT_0 {
-        return Ended::Read;
+    // A failed wait is reported as a wake: the caller cancels the read either way.
+    let read = Some(waker.read.as_raw_handle());
+    let ended = wait_first(read, waker, until).unwrap_or(Ended::Woken);
+    if ended == Ended::Read {
+        return ended;
     }
-    let ended = if which == WAIT_OBJECT_0 + WATCH_INDEX { Ended::Watched } else { Ended::Woken };
     // SAFETY: `overlapped` is the pending read's structure on `handle`; cancelling only that
     // request. A failure means it already completed, which the caller's wait then reports.
     let _cancelled = unsafe { CancelIoEx(handle, overlapped) };

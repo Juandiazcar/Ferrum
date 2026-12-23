@@ -175,11 +175,15 @@ impl Daemon {
         let Some(mut old) = self.sessions.remove(&id) else { return };
         self.drop_pty(&mut old);
         let mut fresh = self.start_session(&start);
+        fresh.numbering = old.numbering;
         // The screen and history stay: the new shell continues below the old output.
-        if !old.has_failed() {
-            fresh.term = old.term.take().or(fresh.term);
-        }
+        let kept = old.term.take().filter(|_| !old.has_failed());
+        let is_new = kept.is_none();
+        fresh.term = kept.or(fresh.term);
         self.sessions.insert(id, fresh);
+        if is_new {
+            self.renumbered(id);
+        }
         if let Some(info) = self.session_info(id) {
             self.announce(DaemonMessage::SessionEvent {
                 session_id: id,

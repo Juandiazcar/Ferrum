@@ -7,6 +7,8 @@
 
 mod cap;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 pub use cap::Cap;
 
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
@@ -19,6 +21,18 @@ pub struct Preedit {
     pub text: String,
     /// The input method's cursor inside it (byte range), if it reports one.
     pub cursor: Option<(usize, usize)>,
+}
+
+/// Which text input: unique in this process, so the clipboard, which can come seconds later, goes
+/// to the input that asked for it and to no other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct InputId(u64);
+
+impl InputId {
+    fn next() -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        Self(LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
+    }
 }
 
 /// What a key did to the input.
@@ -35,13 +49,14 @@ pub enum TextOutcome {
     Cancel,
     /// Copy or cut: put this text on the clipboard.
     Copy(String),
-    /// Paste: call [`TextInput::paste`] with the clipboard text.
-    PasteRequested,
+    /// Paste: call [`TextInput::paste`] of this input with the clipboard text.
+    PasteRequested(InputId),
 }
 
 /// A one-line editable text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct TextInput {
+    id: InputId,
     text: String,
     /// Byte offset of the cursor (a character boundary).
     cursor: usize,
@@ -64,7 +79,12 @@ impl TextInput {
     pub fn with_cap(text: &str, cap: Cap) -> Self {
         let clean: String = text.chars().filter(|ch| !ch.is_control()).collect();
         let text = cap.fitting("", &clean).to_owned();
-        Self { cursor: text.len(), text, cap, ..Self::default() }
+        Self { id: InputId::next(), cursor: text.len(), text, cap, ..Self::default() }
+    }
+
+    /// Which input it is.
+    pub fn id(&self) -> InputId {
+        self.id
     }
 
     /// The text.
@@ -140,7 +160,7 @@ impl TextInput {
                 }
                 None => TextOutcome::Ignored,
             },
-            'v' => TextOutcome::PasteRequested,
+            'v' => TextOutcome::PasteRequested(self.id),
             'z' => {
                 if let Some((text, cursor)) = self.undo.take() {
                     (self.text, self.cursor, self.anchor) = (text, cursor, None);
@@ -337,7 +357,8 @@ mod tests {
         assert_eq!(shortcut(&mut input, 'c', Platform::Other), TextOutcome::Copy("two".into()));
         assert_eq!(shortcut(&mut input, 'x', Platform::Mac), TextOutcome::Copy("two".into()));
         assert_eq!(input.text(), "one ");
-        assert_eq!(shortcut(&mut input, 'v', Platform::Other), TextOutcome::PasteRequested);
+        let paste = TextOutcome::PasteRequested(input.id());
+        assert_eq!(shortcut(&mut input, 'v', Platform::Other), paste);
         input.paste("a\nb");
         assert_eq!(input.text(), "one a b");
         shortcut(&mut input, 'z', Platform::Other);

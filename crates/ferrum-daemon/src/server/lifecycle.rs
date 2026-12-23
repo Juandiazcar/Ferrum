@@ -13,11 +13,11 @@ use ferrum_scrollback::Scrollback;
 use ferrum_vt::{Size, Terminal};
 use mio::Interest;
 
-use super::{Daemon, EXITS, SESSION_BIT, session_token};
+use super::{Daemon, EXITS, SESSION_BIT, TIMER, session_token};
 use crate::encode::Term;
 use crate::error::DaemonError;
 use crate::os_source::{self, Slot};
-use crate::session::sink::Sink;
+use crate::session::sink::{PerClipboard, Sink};
 use crate::session::spawn::{Launch, spawn_spec};
 use crate::session::{Parts, Pty, Session, SessionKind, failed_status};
 use crate::worker::Job;
@@ -48,6 +48,12 @@ impl Daemon {
             self.exits_ready = true;
         }
         Ok(())
+    }
+
+    /// Has the poller end its wait when the timer fires.
+    pub(super) fn watch_timer(&self) -> Result<(), DaemonError> {
+        os_source::register_timer(self.poll.registry(), &*self.ports.timer, TIMER)
+            .map_err(DaemonError::poll("register the timer"))
     }
 
     /// Writes the shell integration scripts.
@@ -262,7 +268,10 @@ impl Daemon {
         self.drop_pty(&mut session);
         session.term = Some(term);
         session.status = failed_status(error);
+        session.pending_reads = PerClipboard::default(); // its program ended
+        session.pending_answers = PerClipboard::default();
         self.sessions.insert(id, session);
+        self.renumbered(id);
         self.publish(id, SessionEvent::Failed { error: Text::new(error) });
     }
 }

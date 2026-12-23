@@ -4,8 +4,10 @@
 use std::time::Instant;
 
 use ferrum_proto::SessionId;
+use ferrum_render::font::CellMetrics;
 
-use crate::layout::panes::Sizes;
+use super::WindowView;
+use crate::layout::panes::{self as pane_geometry, Sizes};
 use crate::panes::{CellLayout, Placement};
 
 /// How the focused pane answers a refused split (`docs/09` §4).
@@ -35,4 +37,30 @@ pub(crate) struct PaneState {
     pub(super) resizing: bool,
     /// The sizes and cell layout of the last [`WindowView::prepare`].
     pub(super) laid_out: Option<(Sizes, CellLayout)>,
+}
+
+impl WindowView {
+    /// How a grid sits in a pane at the current scale.
+    pub(super) fn cell_layout(&self, metrics: CellMetrics) -> CellLayout {
+        let scale = self.spec.scale;
+        let padding = (scale.px(self.settings.padding.0), scale.px(self.settings.padding.1));
+        let border = scale.line(u32::from(self.settings.chrome.focus_border.get()));
+        CellLayout { metrics, padding, border }
+    }
+
+    /// The divider line and the smallest pane (`docs/09` §4: 10 × 3 cells) in physical pixels.
+    pub(super) fn pane_sizes(&self, cell: CellLayout) -> Sizes {
+        let frame = |cells: u32, cell_px: u32, pad: u32| {
+            let edges = pad.saturating_add(cell.border).saturating_mul(2);
+            cells.saturating_mul(cell_px).saturating_add(edges)
+        };
+        let metrics = cell.metrics;
+        Sizes {
+            line: self.spec.scale.line(pane_geometry::DIVIDER_LINE),
+            least: (
+                frame(pane_geometry::MIN_PANE_COLS, metrics.width, cell.padding.0),
+                frame(pane_geometry::MIN_PANE_ROWS, metrics.height, cell.padding.1),
+            ),
+        }
+    }
 }

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferrum_proto::{
-    ClientMessage, DaemonMessage, HISTORY_WINDOW_MINOR, List, SearchOptions, SessionId, Text,
-    Viewport,
+    CLIPBOARD_MINOR, ClientMessage, DaemonMessage, HISTORY_WINDOW_MINOR, List, SearchOptions,
+    SessionId, Text, Viewport,
 };
 use ferrum_vt::Size;
 
@@ -41,9 +41,22 @@ impl Daemon {
             ClientMessage::Search { session_id, query, options } => {
                 self.search(client, session_id, &query, options);
             }
-            // Selection belongs to WP-11 (selection and clipboard, `docs/12`): the request is
-            // accepted and has no effect until then.
+            // Its rows may have scrolled since the client saw them: 1.4 selects by stable line.
             ClientMessage::Select { .. } => {}
+            // A client that negotiated less than 1.4 does not know their answers.
+            ClientMessage::SelectStable { .. }
+            | ClientMessage::CopySelection { .. }
+            | ClientMessage::ClipboardReply { .. }
+                if !self.clients.get(&client).is_some_and(|c| c.speaks(CLIPBOARD_MINOR)) => {}
+            ClientMessage::SelectStable { session_id, action } => {
+                self.select(client, session_id, action);
+            }
+            ClientMessage::CopySelection { session_id, request } => {
+                self.copy_selection(client, session_id, request);
+            }
+            ClientMessage::ClipboardReply { session_id, request, text } => {
+                self.clipboard_reply(session_id, request, text);
+            }
             ClientMessage::Hello(_) => {
                 tracing::warn!("a client sent a second hello; it is disconnected");
                 if let Some(c) = self.clients.get_mut(&client) {
@@ -103,6 +116,7 @@ impl Daemon {
         if current != Some(size) || session.pending_size.is_some() {
             session.pending_size = Some(size);
             session.reflow_cancel.store(true, Ordering::Release);
+            self.end_selections(id); // a reflow renumbers the lines
         }
     }
 

@@ -3,8 +3,8 @@
 **Responsibility:** minimal widget toolkit, layout engine, sidebar/titlebar/status bar, the
 terminal pane, input mapping and theme application (`docs/02` §7).
 
-**Status:** WP-08 core and WP-09 projects and sidebar. Settings panels, the palette, splits,
-file drops onto the terminal and the clipboard arrive with WP-10 to WP-13.
+**Status:** WP-08 core, WP-09 projects and sidebar, WP-10 splits, WP-11 selection, clipboard,
+drops and links. Settings panels and the palette arrive with WP-13.
 
 | | |
 |---|---|
@@ -50,7 +50,7 @@ pattern) and gives `WindowView::paint` the window buffer.
   an unknown key is logged and left unbound). Lookup falls back to the shifted symbol and to the
   US-layout key, so shortcuts work on other layouts.
 - **Text input** (`TextInput`): one line with selection, clipboard (copy and cut return the text,
-  paste asks the caller), single-level undo and IME preedit.
+  paste asks the caller: `Action::CopyText`, `Action::PasteText` and `WindowView::paste_text`), single-level undo and IME preedit.
 - **Terminal pane** (`terminal`): the viewport cache (the screen rows kept in the protocol's row
   encoding and only the rows on view decoded into render cells, live or scrolled back, about
   369 KB per 200×55 session against the 375 KB share of `docs/03` §2; history rows on view
@@ -63,7 +63,46 @@ pattern) and gives `WindowView::paint` the window buffer.
   while the window is focused), and the
   `TerminalView` widget (grid from the pane and the padding settings, key/mouse/wheel/focus/IME,
   hollow cursor when unfocused, the IME composition drawn over the cursor row, damage-limited
-  painting through `ferrum-render`'s `Painter`).
+  painting through `ferrum-render`'s `Painter`). Links (`terminal::links`, WP-11,
+  `FR-TERM-016`): the OSC 8 hyperlinks of the rows (kept with each row's encoding and as runs of
+  columns per decoded row, made only for rows that have links; each distinct URI of a row once, at
+  most 16 KiB of them, `terminal::row_uris`), and the URLs and
+  `path:line[:col]` written in the text (over the rows the daemon marks as soft-wrapped too, at
+  most 32: one link, underlined on each), found under the pointer with buffers reused (no
+  allocation until a link is found); the view keeps the hovered link and its target for the
+  status bar, and underlines it while Ctrl (Cmd on macOS) is held; output that leaves the link
+  under the pointer alone keeps it (compared in place, no allocation). *Open link*
+  (`terminal::view::pick`, Q-54) picks the visible links by keyboard, from the last one back;
+  `Enter` opens the one picked, and other keys, a click, the focus or new rows end the picking. The characters that cut a
+  link out of the text are `terminal.link_characters`. Selection
+  (`terminal::view::select`, WP-11, `FR-TERM-014`): the daemon holds it (protocol 1.4); the view
+  sends where the mouse is (`Action::Select`: a start by cells, a word after two quick clicks on
+  a cell, a line after three, a rectangle with Alt; Shift extends; a click that does not move
+  clears) and paints the cells the daemon sends back (`DaemonMessage::Selection`) on the rows in
+  view, clipped, scrolled with the history. It names the lines by their stable numbers, counted
+  from the top row of the frame it shows (`DaemonMessage::ScreenTop`), so a click under fast
+  output means the text under it. A drag past the top or bottom edge auto-scrolls one
+  line a step (`Action::AutoScroll`, one wake-up at a time, `terminal.auto_scroll_ms`, none once
+  the drag ends). Mouse reporting wins unless Shift is held.
+- **Copy and paste** (`paste`, `quote`, `window::clipboard`, WP-11, `FR-UI-009` to
+  `FR-UI-011`): *Copy* and *Paste*, smart copy (`terminal.smart_copy`: Ctrl+C copies a
+  selection), Ctrl+V on Windows off the alternate screen (`docs/14` Q-51), copy-on-select, the primary
+  selection on Linux (a mouse selection goes to it, the middle button pastes it), the Windows
+  right-click (`terminal.right_click`), `ClipboardExtras` (`docs/11` §5). A paste is sent as
+  `paste` decides: bracketed and sanitized (`docs/10` §3 item 2), or plain after a confirmation
+  dialog for more than one line (`terminal.paste_confirmation`), a confirmation with the size
+  over 1 MB (`docs/09` §12) (either encoded once confirmed, and closed with its session; no key but `Esc` counts until the keyboard was quiet, `overlay::confirm`; a paste that arrives while an overlay, a rename or a picking is open is not done, with a notice), refused over `terminal.paste_limit_mb` with the size and the limit.
+  Paths are quoted per shell; cmd gets `%` and `!` outside its double quotes, caret-escaped (it
+  expands variables inside them) and the backslashes before a quote doubled. Files dropped on a pane become
+  `Action::DropOnPane`, which `ferrum-app` quotes per shell (`quote`, `docs/10` §3 item 5) and
+  pastes. OSC 52 requests follow `terminal.osc52` (`docs/10` §3 item 4): writes with a notice
+  unless denied, reads only under `ask` after the user allows them (*Cancel* has the keyboard; a
+  newer read of the same clipboard takes the place of the one asked about, and a read never
+  replaces an overlay or a rename: it stays denied). The status bar shows a notice until the next
+  key or click, else the picked or hovered link's target; Ctrl/Cmd+click opens a link
+  (`Action::OpenLink`). `tests/alloc_selection.rs`: a selection drag with its painting and the
+  pointer moving over text, output while the pointer rests on a link, and a picked link allocate
+  nothing per frame.
 - **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
   drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
   new-project button, the rail), the status bar (project, branch, cwd, session count, extension

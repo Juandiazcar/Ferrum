@@ -14,8 +14,9 @@
 //! grace period with no session and no client (FR-SESS-003).
 //!
 //! Platform behavior arrives through [`Ports`]: the PTY backend and exit watcher of `ferrum-pty`,
-//! the IPC endpoint and memory release of `ferrum-platform`, the spill stores and a [`Clock`],
-//! all as traits; the real implementations are wired only in `src/main.rs` (ADR 0023).
+//! the IPC endpoint and memory release of `ferrum-platform`, the spill stores, a [`ClipSweep`]
+//! and a [`Clock`], all as traits; the real implementations are wired only in `src/main.rs`
+//! (ADR 0023).
 //! [`echo_pty`] is the fake PTY echo of the latency measurement (`docs/03` §4).
 //!
 //! Allowed internal dependencies: ferrum-vt, ferrum-scrollback, ferrum-proto, ferrum-config, ferrum-project, ferrum-pty, ferrum-platform (traits only in the library; real implementations are wired only in `src/main.rs`, ADR 0023).
@@ -25,6 +26,7 @@
 
 mod bus;
 mod client;
+mod clip_sweep;
 mod clock;
 mod config;
 pub mod cwd;
@@ -37,12 +39,16 @@ pub mod logging;
 mod os_source;
 mod projects;
 pub mod search;
+mod selection;
 mod server;
 mod session;
+#[cfg(test)]
+mod test_wire;
 mod view;
 mod worker;
 
 pub use bus::{EventBus, EventSubscriber};
+pub use clip_sweep::ClipSweep;
 pub use clock::{Clock, SystemClock};
 pub use config::DaemonConfig;
 pub use error::DaemonError;

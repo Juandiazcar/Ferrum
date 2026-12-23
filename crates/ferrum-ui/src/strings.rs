@@ -41,6 +41,58 @@ pub const DAEMON_REFUSED: &str =
 /// Command title.
 pub const RESTART_DAEMON: &str = "Restart daemon";
 
+/// Paste confirmation title (`docs/09` §5); [`COUNT`] stands for the lines.
+pub const PASTE_LINES: &str = "Paste {n} lines?";
+/// Why the paste of [`PASTE_LINES`] asks.
+pub const PASTE_LINES_WHY: &str =
+    "The program did not ask for bracketed paste: each line runs as it arrives.";
+/// Large paste confirmation title (`docs/09` §12); [`COUNT`] stands for the size in MB.
+pub const PASTE_LARGE: &str = "Paste {n} MB of text?";
+/// Why the paste of [`PASTE_LARGE`] asks.
+pub const PASTE_LARGE_WHY: &str = "A paste this large can take the program a while to read.";
+/// Status bar: a paste over the limit was not sent; [`COUNT`] stands for its size in MB and
+/// [`LIMIT`] for the limit (`terminal.paste_limit_mb`).
+pub const PASTE_TOO_LARGE: &str =
+    "Paste not sent: {n} MB is over the {limit} MB limit (Settings, Terminal, paste limit).";
+/// Stands for the limit in [`PASTE_TOO_LARGE`].
+pub const LIMIT: &str = "{limit}";
+/// Status bar: a dropped or pasted path is not valid text in this system's encoding, so it
+/// cannot be quoted for the shell without changing it (`docs/11` §4: never lossy).
+pub const PATH_NOT_TEXT: &str = "Not pasted: a file name is not valid text and cannot be quoted.";
+/// Status bar: a paste that asks for a confirmation came while a dialog, a menu, a rename or the
+/// picking of a link had the keyboard.
+pub const PASTE_BUSY: &str =
+    "Not pasted: it needs your confirmation, and you were busy. Paste again.";
+/// Status bar: a program wrote the clipboard (OSC 52, `docs/10` §3 item 4); [`COUNT`] stands
+/// for the session's name.
+pub const CLIPBOARD_SET: &str = "{n} set the clipboard.";
+/// OSC 52 read confirmation title (`docs/10` §3 item 4: the `ask` policy).
+pub const CLIPBOARD_READ: &str = "Allow a clipboard read?";
+/// Why [`CLIPBOARD_READ`] asks; [`COUNT`] stands for the session's name.
+pub const CLIPBOARD_READ_WHY: &str = "{n} asks to read the clipboard.";
+/// The button that allows it.
+pub const ALLOW: &str = "Allow";
+/// Status bar: a copy was cut at the limit (`ferrum_proto::MAX_SELECTION_TEXT_BYTES`).
+pub const COPY_TRUNCATED: &str = "Copied the first 1 MB of the selection.";
+/// Status bar: the user allowed a program to read the clipboard, which holds more than an answer
+/// carries (`docs/10` §3 item 4: 1 MB of payload); the program got an empty one.
+pub const ANSWER_TOO_LARGE: &str = "The clipboard is too large for the program: it got nothing.";
+/// Status bar: a link whose scheme may not open (`docs/10` §3 item 6); [`COUNT`] stands for the
+/// scheme.
+pub const LINK_REFUSED: &str = "{n} links do not open (Settings, Terminal, URL schemes).";
+/// Status bar: a `file:` link names another computer (`docs/10` §3 item 6).
+pub const FILE_ELSEWHERE: &str = "Not opened: the link names a file on another computer.";
+/// Status bar: a relative path was clicked and the session's directory is not known.
+pub const DIRECTORY_UNKNOWN: &str = "Not opened: the session's current directory is not known.";
+/// Status bar: the editor command uses `$EDITOR` and it is not set.
+pub const EDITOR_UNSET: &str = "Not opened: $EDITOR is not set (Settings, Terminal, editor).";
+/// Status bar: the program that opens a link or the editor did not start.
+pub const OPEN_FAILED: &str = "Not opened: the program for this link did not start.";
+/// Status bar: *Open link* found none in the focused pane.
+pub const NO_LINK: &str = "No link in this pane.";
+/// Status bar: the clipboard could not be read or written.
+pub const CLIPBOARD_FAILED: &str = "The clipboard is not available.";
+
 /// Command titles (`docs/09` §6: the palette lists every command).
 pub const NEW_SESSION: &str = "New session";
 /// Command title.
@@ -121,6 +173,8 @@ pub const FIND: &str = "Find in scrollback";
 pub const COPY: &str = "Copy";
 /// Command title.
 pub const PASTE: &str = "Paste";
+/// Command title.
+pub const OPEN_LINK: &str = "Open link";
 /// Command title.
 pub const FONT_BIGGER: &str = "Font bigger";
 /// Command title.
@@ -315,5 +369,12 @@ mod tests {
         assert_eq!(out, "ferrum 38 MB");
         fill(SESSIONS_ONE, 1, &mut out);
         assert_eq!(out, "1 session");
+    }
+
+    /// Finding 30: the notice says the cap the daemon cuts at.
+    #[test]
+    fn the_cut_copy_notice_says_the_real_cap() {
+        assert_eq!(ferrum_proto::MAX_SELECTION_TEXT_BYTES, 1_000_000);
+        assert!(COPY_TRUNCATED.contains(" 1 MB "));
     }
 }

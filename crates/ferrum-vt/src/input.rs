@@ -137,12 +137,13 @@ impl Input {
         }
     }
 
-    /// Parses `bytes`, calling the handlers of `core`.
-    pub(crate) fn advance<S: EventSink>(&mut self, core: &mut Core<S>, bytes: &[u8]) {
+    /// Parses `bytes`, calling the handlers of `core`, up to their end or to the sequence that
+    /// sets `core.pause`; returns the bytes consumed.
+    pub(crate) fn advance<S: EventSink>(&mut self, core: &mut Core<S>, bytes: &[u8]) -> usize {
         let mut pos = 0;
         let mut osc_at = self.next_osc(bytes, pos);
         let mut stalled = 0;
-        while pos < bytes.len() {
+        while pos < bytes.len() && core.pause.is_none() {
             if self.osc != OscState::Idle {
                 pos += self.collect_osc(core, bytes.get(pos..).unwrap_or_default());
                 osc_at = self.next_osc(bytes, pos);
@@ -161,6 +162,7 @@ impl Input {
             stalled = if used == 0 { stalled + 1 } else { 0 };
             pos += if stalled > MAX_STALLED_STEPS { 1 } else { used };
         }
+        pos
     }
 
     fn next_osc(&self, bytes: &[u8], from: usize) -> Option<usize> {

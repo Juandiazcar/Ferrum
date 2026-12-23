@@ -27,6 +27,14 @@ pub(crate) struct Scratch {
     pub(crate) bytes: Vec<u8>,
 }
 
+/// Why [`Terminal::parse_step`](crate::Terminal::parse_step) stopped before the end of its bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Pause {
+    /// The program ended a synchronized update (`CSI ? 2026 l`): the screen is a whole frame.
+    UpdateEnd,
+}
+
 /// Everything except the byte-stream front end.
 pub(crate) struct Core<S> {
     pub(crate) sink: S,
@@ -59,6 +67,8 @@ pub(crate) struct Core<S> {
     pub(crate) cursor_style: Option<CursorStyle>,
     /// The DCS string in progress.
     pub(crate) dcs: Dcs,
+    /// Why parsing stops after the sequence just handled (`Terminal::parse_step`).
+    pub(crate) pause: Option<Pause>,
     /// A resize waiting for the PTY's repaint (`repaint.rs`).
     pub(crate) repaint: Option<Box<crate::repaint::Repaint>>,
 }
@@ -84,6 +94,7 @@ impl<S: EventSink> Core<S> {
             dcs_end: false,
             cursor_style: None,
             dcs: Dcs::Ignore,
+            pause: None,
             repaint: None,
         }
     }

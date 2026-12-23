@@ -2,7 +2,7 @@
 //! alternate screen (FR-TERM-004, FR-TERM-005, FR-TERM-006, FR-TERM-007).
 
 use crate::args::Args;
-use crate::core::Core;
+use crate::core::{Core, Pause};
 use crate::events::EventSink;
 use crate::modes::{Mode, Scope, Switch};
 use crate::reply::{self, Reply};
@@ -116,9 +116,15 @@ impl<S: EventSink> Core<S> {
                 self.set_alt_screen(switch, CursorHandling::SaveAndRestore);
             }
             _ => {
+                if code == number::SYNC_UPDATE && self.modes.contains(Mode::SYNC_UPDATE) {
+                    self.pause = (!switch.is_set()).then_some(Pause::UpdateEnd);
+                }
                 if let Some(flag) = private_flag(code) {
                     self.modes.set(flag, switch.is_set());
-                    self.screen_mut().grid.damage_mut().mark_all();
+                    if flag != Mode::SYNC_UPDATE {
+                        // Holding frames back changes no row.
+                        self.screen_mut().grid.damage_mut().mark_all();
+                    }
                 }
                 if code == number::CURSOR_VISIBLE && switch.is_set() {
                     self.repaint_cursor_shown();

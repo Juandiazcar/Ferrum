@@ -1,6 +1,7 @@
 //! Painting is a hot path (`docs/05` §6, `docs/08` §2): once the glyphs on screen are
 //! cached, painting frames (full and incremental, highlights, cursor and selection moving, clusters, box
-//! drawing, decorations) allocates nothing. One test per binary: `dhat` profiles the process.
+//! drawing, decorations) allocates nothing. One test per binary: `dhat`
+//! profiles the process.
 
 #![allow(clippy::unwrap_used, reason = "test code: a failed expectation is a failed test")]
 

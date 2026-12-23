@@ -81,7 +81,7 @@ pub(super) const WINDOW: Group = Group {
         set(
             "window.open_project_in",
             "Open projects in",
-            "Kept, but this version has one window, so projects open in it.",
+            "Where a project opens when this window shows another one. A window that shows it already comes to the front.",
             Choice(&[("current_window", "This window"), ("new_window", "New window")]),
         ),
         set(

@@ -10,7 +10,6 @@ use ferrum_proto::{ClientMessage, SETTINGS_MINOR};
 use ferrum_render::Antialias;
 use ferrum_ui::edit::settings::{Act, RecipeEdit, SettingsNews, SettingsRequest};
 use ferrum_ui::{Notice, SettingsChange, Theme};
-use winit::event_loop::ActiveEventLoop;
 
 use super::{App, MIB, panes, startup};
 use crate::ipc::{DeskChore, Files, MeterSetting, SettingsAnswer, SettingsChore, Shown};
@@ -55,7 +54,7 @@ pub(super) struct Settling {
     /// The daemon has to read the settings once it is connected.
     owes_daemon: bool,
     /// The titlebar's style changed: the window is made again.
-    needs_window: bool,
+    pub(super) needs_window: bool,
     /// Chores under way that answer with the files.
     pub(super) pending: u32,
     /// What the files held at the last answer while chores are under way.
@@ -133,7 +132,7 @@ impl App {
     fn recipe_request(&mut self, message: &ClientMessage) {
         match self.protocol_minor {
             Some(minor) if minor >= SETTINGS_MINOR => self.send(message),
-            Some(_) => self.settings_news(SettingsNews::DaemonTooOld),
+            Some(_) => self.settings_news(&SettingsNews::DaemonTooOld),
             None => {}
         }
     }
@@ -146,7 +145,7 @@ impl App {
                 }
             }
             // The page checks every value first; the file must never get one that is refused.
-            Err(_) => self.taken_back(SettingsNews::NotSaved),
+            Err(_) => self.taken_back(&SettingsNews::NotSaved),
         }
     }
 
@@ -157,7 +156,7 @@ impl App {
                     self.put_in_force(self.settings.clone(), bindings);
                 }
             }
-            Err(_) => self.taken_back(SettingsNews::NotSaved),
+            Err(_) => self.taken_back(&SettingsNews::NotSaved),
         }
     }
 
@@ -166,7 +165,7 @@ impl App {
     fn settings_chore(&mut self, chore: SettingsChore) -> bool {
         let has_files = chore.has_files();
         if !self.ipc.desk(DeskChore::Settings(self.places.config.clone(), chore)) {
-            self.taken_back(SettingsNews::NotSaved);
+            self.taken_back(&SettingsNews::NotSaved);
             return false;
         }
         if has_files {
@@ -180,10 +179,12 @@ impl App {
     }
 
     /// A change is not in force; the page showed it already.
-    fn taken_back(&mut self, news: SettingsNews) {
-        if let Some(window) = &mut self.window {
-            window.view.refresh_settings(&self.settings, &self.keybindings);
-        }
+    fn taken_back(&mut self, news: &SettingsNews) {
+        self.each_window(&mut |app| {
+            if let Some(window) = &mut app.window {
+                window.view.refresh_settings(&app.settings, &app.keybindings);
+            }
+        });
         self.settings_news(news);
     }
 
@@ -228,7 +229,7 @@ impl App {
     /// The IPC thread did a chore of the settings.
     pub(super) fn settings_answer(&mut self, answer: SettingsAnswer) {
         match answer {
-            SettingsAnswer::News(news) => self.settings_news(news),
+            SettingsAnswer::News(news) => self.settings_news(&news),
             SettingsAnswer::Files(files) => self.settle(*files),
             // Another one may have been chosen meanwhile.
             SettingsAnswer::Theme(file) if file.meta.name == self.settings.appearance.theme => {
@@ -240,17 +241,20 @@ impl App {
         }
     }
 
-    pub(super) fn settings_news(&mut self, news: SettingsNews) {
+    /// Tells the settings, in whichever window they are open.
+    pub(super) fn settings_news(&mut self, news: &SettingsNews) {
         // Also with the settings closed.
         match news {
             SettingsNews::NotSaved => self.notify(&Notice::SettingsNotSaved),
             SettingsNews::ChangedElsewhere => self.notify(&Notice::SettingsChangedElsewhere),
             _ => {}
         }
-        if let Some(window) = &mut self.window {
-            window.view.settings_news(news);
-            window.window.request_redraw();
-        }
+        self.each_window(&mut |app| {
+            if let Some(window) = &mut app.window {
+                window.view.settings_news(news.clone());
+                window.window.request_redraw();
+            }
+        });
     }
 
     /// The daemon reads the settings again: now, or when it is connected (`Welcome`).
@@ -269,7 +273,7 @@ impl App {
     }
 
     /// Goes on with `settings` and `bindings`: the fonts, the glyph cache, the names of
-    /// sessions, the meter and the window follow.
+    /// sessions, the meter and the windows follow.
     fn put_in_force(&mut self, settings: Settings, bindings: Keybindings) {
         let before = std::mem::replace(&mut self.settings, settings);
         self.keybindings = bindings;
@@ -294,14 +298,8 @@ impl App {
         if !after.window.status_bar.memory {
             self.extras.memory = None;
         }
-        if before.appearance.sidebar_width != after.appearance.sidebar_width {
-            let state = &self.window_state;
-            let size = (f64::from(state.width.get()), f64::from(state.height.get()));
-            let width = u32::from(after.appearance.sidebar_width.get());
-            self.window_state = ferrum_config::WindowState::new(size, state.position, Some(width));
-        }
         self.settling.needs_window |= before.window.titlebar != after.window.titlebar;
-        self.apply_to_window(&before);
+        self.each_window(&mut |app| app.apply_to_window(&before));
         if before.projects.recent_projects != self.settings.projects.recent_projects {
             self.tell_recent();
         }
@@ -323,6 +321,10 @@ impl App {
     }
 
     fn apply_to_window(&mut self, before: &Settings) {
+        let width = self.settings.appearance.sidebar_width;
+        if before.appearance.sidebar_width != width {
+            self.keep_sidebar(u32::from(width.get()));
+        }
         let Some(window) = &mut self.window else { return };
         let (after, bindings) = (&self.settings, &self.keybindings);
         window.view.apply_settings(SettingsChange { before, after, bindings }, self.theme.clone());
@@ -331,21 +333,6 @@ impl App {
             tracing::warn!(%error, "the window cannot be laid out");
         }
         window.window.request_redraw();
-        self.refresh_model();
-    }
-
-    /// Makes the window again when the titlebar's style changed: a window's frame cannot change
-    /// on every platform. The new one takes over what is open and the sizes of the old one.
-    pub(super) fn settle_window(&mut self, event_loop: &ActiveEventLoop) {
-        if !std::mem::take(&mut self.settling.needs_window) || self.options.native_titlebar {
-            return;
-        }
-        let Some(mut old) = self.window.take() else { return };
-        self.open_window(event_loop);
-        if let Some(new) = &mut self.window {
-            new.view.take_over(&mut old.view);
-            new.window.focus_window();
-        }
         self.refresh_model();
     }
 
@@ -371,7 +358,7 @@ impl App {
         } else {
             return;
         };
-        self.settings_news(news);
+        self.settings_news(&news);
     }
 
     /// What a problem report needs: versions and counts, no path, name or content (`docs/10`

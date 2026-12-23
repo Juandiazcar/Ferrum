@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use ferrum_project::transfer::TransferOutcome;
 use ferrum_proto::{
     Arrangement, ClientMessage, List, NewProject, ProjectChange, ProjectId, RecipeEntry,
     RecipeSpec, Rgb, Text,
@@ -138,7 +139,7 @@ impl App {
                 }
             }
             ProjectEdit::Remove if newer => self.send(&ClientMessage::RemoveProject { project_id }),
-            ProjectEdit::Show => self.show_project(project_id),
+            ProjectEdit::Show => self.go_to(project_id, |app| app.show_project(project_id)),
             _ => tracing::warn!("the running daemon is too old for this action (protocol 1.3)"),
         }
     }
@@ -203,21 +204,28 @@ impl App {
 
     /// The helper answered (or could not).
     pub(in crate::app) fn picked(&mut self, token: u64, picked: Picked) {
-        if self.transfer_answered(token, &picked) {
-            return;
-        }
         if let Picked::Installed(installed) = picked {
-            return self.settings_news(SettingsNews::Installed(installed));
+            return self.settings_news(&SettingsNews::Installed(installed));
         }
-        let Some((known, purpose)) = self.pending.pick else { return };
-        if known != token {
-            return;
+        let mut is_asked = false;
+        self.each_window(&mut |app| {
+            is_asked |= app.transfer_answered(token, &picked) || app.picked_here(token, &picked);
+        });
+        // The window that imported them is closed.
+        if !is_asked && matches!(picked, Picked::Transferred(TransferOutcome::Imported { .. })) {
+            self.reload_settings();
         }
-        self.pending.pick = None;
+    }
+
+    /// The picker of the window in hand answered; `false` when `token` is not its picker's.
+    fn picked_here(&mut self, token: u64, picked: &Picked) -> bool {
+        let Some((_, purpose)) = self.pending.pick.take_if(|(known, _)| *known == token) else {
+            return false;
+        };
         match picked {
             Picked::Paths(paths) => {
                 if let Some(window) = &mut self.window {
-                    window.view.folders_picked(purpose, &paths, &mut self.actions);
+                    window.view.folders_picked(purpose, paths, &mut self.actions);
                     window.window.request_redraw();
                 }
             }
@@ -225,6 +233,7 @@ impl App {
                 self.picker_failed(purpose);
             }
         }
+        true
     }
 
     fn picker_failed(&mut self, purpose: PickPurpose) {

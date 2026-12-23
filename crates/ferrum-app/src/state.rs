@@ -245,11 +245,6 @@ impl ClientState {
         }
     }
 
-    /// The first project, if any.
-    pub(crate) fn first_project(&self) -> Option<ProjectId> {
-        self.projects.first().map(|p| p.id)
-    }
-
     /// The projects in sidebar order.
     pub(crate) fn project_ids(&self) -> impl Iterator<Item = ProjectId> + '_ {
         self.projects.iter().map(|p| p.id)

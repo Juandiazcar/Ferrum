@@ -15,7 +15,6 @@ use ferrum_proto::{
 };
 use ferrum_ui::Wake;
 use ferrum_ui::edit::PickPurpose;
-use ferrum_ui::edit::settings::SettingsNews;
 
 use super::App;
 
@@ -71,6 +70,11 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
+    /// Of a window opened by the user: what the startup opens is done.
+    pub(super) fn of_new_window() -> Self {
+        Self { opened_at_startup: true, ..Self::default() }
+    }
+
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
     /// (the IPC thread ends it and reports it), and the window's animation and auto-scroll keep
     /// their next step.
@@ -128,15 +132,11 @@ impl App {
         match message {
             DaemonMessage::Answered { request, session } => self.answered(*request, *session),
             DaemonMessage::Synced => self.pending.awaiting = None,
-            DaemonMessage::Recipe { project_id, recipe } => {
-                self.settings_news(SettingsNews::Recipe(*project_id, recipe.clone()));
-            }
             DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(info) }
                 if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
             {
                 self.pending.awaiting = None;
-                self.shown = Some(info.project_id);
-                self.focus(*session_id);
+                self.go_to_session(*session_id);
             }
             DaemonMessage::ProjectEvent(ProjectEvent::Created(info)) => {
                 let awaited = matches!(&self.pending.awaiting,
@@ -162,9 +162,9 @@ impl App {
             return; // an older request, or another window's
         }
         self.pending.awaiting = None;
-        let Some(session) = session.filter(|s| self.state.has_session(*s)) else { return };
-        self.shown = self.state.project_of(session).or(self.shown);
-        self.focus(session);
+        if let Some(session) = session.filter(|s| self.state.has_session(*s)) {
+            self.go_to_session(session);
+        }
     }
 
     /// An older daemon created the project a 1.0 `CreateProject` asked for: it gets its color
@@ -182,21 +182,30 @@ impl App {
         if let Some(icon) = icon {
             self.send(&change(ProjectChange::SetIcon(Some(Text::new(icon)))));
         }
-        self.show_project(project_id);
+        self.go_to(project_id, |app| app.show_project(project_id));
     }
 
     /// Keeps a shown project and a focused session that exist: a session that went away gives
     /// way to another of the project, else the project stays shown with none (the user closed
-    /// them: nothing starts, `docs/09` §2 *Close all sessions*). With no project, the empty
-    /// state. At startup with no session at all, the first project opens (`FR-PROJ-007`).
+    /// them: nothing starts, `docs/09` §2 *Close all sessions*). A session that moved to the
+    /// project of another window is that one's. With no project, the empty state. At startup with
+    /// no session at all, the first project opens (`FR-PROJ-007`).
     pub(super) fn ensure_session(&mut self) {
-        if self.focused.is_some_and(|session| self.state.has_session(session)) {
+        let is_here = |session| {
+            self.state.project_of(session).is_some_and(|project| {
+                self.shown == Some(project) || self.parked_with(project).is_none()
+            })
+        };
+        if self.focused.is_some_and(is_here) {
             self.pending.opened_at_startup = true;
             return;
         }
         self.focused = None;
         let shown = self.shown.filter(|project| self.state.has_project(*project));
-        let Some(project) = shown.or_else(|| self.state.first_project()) else {
+        // One of several windows that is empty on purpose waits for the user's choice.
+        let is_choosing = self.shown.is_none() && !self.others.is_empty();
+        let is_free = |project: &ProjectId| !is_choosing && self.parked_with(*project).is_none();
+        let Some(project) = shown.or_else(|| self.state.project_ids().find(is_free)) else {
             // No project at startup: the empty state; a project made later opens by its own
             // request, not as the startup's.
             self.shown = None;
@@ -250,9 +259,10 @@ impl App {
         cwd.and_then(|cwd| root_index(self.state.roots_of(project), cwd)).unwrap_or(0)
     }
 
-    /// Next or previous project (`docs/09` §7), wrapping around.
+    /// Next or previous project (`docs/09` §7) that no other window shows, wrapping around.
     pub(super) fn cycle_project(&mut self, forward: Direction) {
-        let ids: Vec<ProjectId> = self.state.project_ids().collect();
+        let is_free = |project: &ProjectId| self.parked_with(*project).is_none();
+        let ids: Vec<ProjectId> = self.state.project_ids().filter(is_free).collect();
         let count = ids.len().max(1);
         let current = self.shown.and_then(|id| ids.iter().position(|p| *p == id)).unwrap_or(0);
         let next = match forward {

@@ -14,20 +14,30 @@ impl App {
     pub(super) fn run_actions(&mut self, event_loop: &ActiveEventLoop) {
         // An action can produce others (a drop is pasted as input): they run now too, not with
         // the next event.
-        while !self.actions.is_empty() {
-            for action in std::mem::take(&mut self.actions) {
-                let Some(window) = &mut self.window else { break };
-                let Some(action) = window.act(action) else { continue };
-                if let Some(Action::CloseWindow) = self.dispatch(action) {
-                    event_loop.exit();
-                }
-            }
+        let has_run = self.has_actions();
+        while self.has_actions() {
+            self.each_window(&mut Self::run_own_actions);
         }
         if self.has_left() {
             event_loop.exit();
         }
-        self.settle_window(event_loop);
-        self.refresh_model();
+        self.settle_windows(event_loop);
+        if has_run {
+            self.each_window(&mut Self::refresh_model); // what one did shows in all
+        } else {
+            self.refresh_model();
+        }
+    }
+
+    /// Runs the actions of the window in hand.
+    pub(super) fn run_own_actions(&mut self) {
+        for action in std::mem::take(&mut self.actions) {
+            let Some(window) = &mut self.window else { return };
+            let Some(action) = window.act(action) else { continue };
+            if let Some(Action::CloseWindow) = self.dispatch(action) {
+                self.is_closed = true;
+            }
+        }
     }
 
     /// Runs one action of the window that is not the window's own (`AppWindow::act`); returns
@@ -50,23 +60,28 @@ impl App {
             Action::ResizeSession { session, viewport } => {
                 self.send(&ClientMessage::Resize { session_id: session, viewport });
             }
-            Action::FocusSession(session) => self.focus(session),
+            Action::FocusSession(session) => self.go_to_session(session),
             Action::AttachSession { session, viewport } => self.attach(session, viewport),
             Action::Images(message) => self.send(&message),
+            // It went to another window, which attached it already.
+            Action::DetachSession(session) if self.is_in_other_pane(session) => {}
             Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),
             Action::Animate(delay) => self.animate_after(delay),
             Action::Command(command) => self.command(command),
             Action::Settings(request) => self.settings_request(request),
-            Action::SidebarResized(width) => {
-                let state = &self.window_state;
-                let size = (f64::from(state.width.get()), f64::from(state.height.get()));
-                self.window_state = WindowState::new(size, state.position, Some(width));
-            }
+            Action::SidebarResized(width) => self.keep_sidebar(width),
             Action::CloseWindow if self.close() => return Some(Action::CloseWindow),
             Action::Leave(leaving) if self.leave(leaving) => return Some(Action::CloseWindow),
             _ => {}
         }
         None
+    }
+
+    /// The sidebar's `width` goes to the window's state.
+    pub(super) fn keep_sidebar(&mut self, width: u32) {
+        let state = &self.window_state;
+        let size = (f64::from(state.width.get()), f64::from(state.height.get()));
+        self.window_state = WindowState::new(size, state.position, Some(width));
     }
 
     /// Arms the window's animation step (the refused-split shake): one wake-up after `delay`,
@@ -109,6 +124,7 @@ impl App {
                     });
                 }
             }
+            Command::NewWindow => self.new_window(),
             Command::CloseSession => {
                 if let Some(session_id) = self.focused.take() {
                     self.send(&ClientMessage::CloseSession { session_id });
@@ -197,9 +213,11 @@ impl App {
         });
         if let Ok(fonts) = fonts {
             self.glyphs.set_fonts(fonts);
-            if let Some(window) = &self.window {
-                window.window.request_redraw();
-            }
+            self.each_window(&mut |app| {
+                if let Some(window) = &app.window {
+                    window.window.request_redraw();
+                }
+            });
         }
     }
 }

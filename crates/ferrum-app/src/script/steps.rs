@@ -34,7 +34,13 @@ pub(crate) enum Step {
     Restore,
     /// Wait until a character the embedded font lacks is drawn with the system fonts.
     WaitFonts,
-    /// Close the window.
+    /// The steps after it are for this window (1: the first one opened), once it is there.
+    Window(u32),
+    /// Wait until this many windows are open.
+    Windows(usize),
+    /// Close the window, as its button does.
+    CloseWindow,
+    /// End the app.
     Quit,
     /// Start a quick terminal (the empty state's button, `docs/09` §2), once the daemon's state
     /// arrived.
@@ -68,6 +74,9 @@ impl Step {
             "minimize" => Self::Minimize,
             "restore" => Self::Restore,
             "wait-fonts" => Self::WaitFonts,
+            "window" => Self::Window(rest.parse().ok()?),
+            "windows" => Self::Windows(rest.parse().ok()?),
+            "close-window" => Self::CloseWindow,
             "quit" => Self::Quit,
             "quick-terminal" => Self::QuickTerminal,
             _ => {
@@ -94,6 +103,9 @@ mod tests {
         assert_eq!(Step::parse("dance"), None);
         assert_eq!(Step::parse("minimize"), Some(Step::Minimize));
         assert_eq!(Step::parse("restore"), Some(Step::Restore));
+        assert_eq!(Step::parse("window 2"), Some(Step::Window(2)));
+        assert_eq!(Step::parse("windows 1"), Some(Step::Windows(1)));
+        assert_eq!(Step::parse("close-window"), Some(Step::CloseWindow));
         assert_eq!(Step::parse("quit"), Some(Step::Quit));
         assert_eq!(Step::parse("wait-fonts"), Some(Step::WaitFonts));
         assert_eq!(Step::parse("quick-terminal"), Some(Step::QuickTerminal));

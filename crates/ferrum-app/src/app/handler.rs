@@ -1,5 +1,5 @@
-//! The event loop's callbacks: the window is created on resume, the IPC thread's events and the
-//! window's events are handled, the actions they produce are run, and the loop's deadlines are
+//! The event loop's callbacks: the first window is created on resume, the IPC thread's events and
+//! the windows' events are handled, the actions they produce are run, and the loop's deadlines are
 //! those of [`App::timers`], each armed only while something waits for it (`NFR-PERF-06`).
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -20,44 +20,20 @@ impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, event_loop: &ActiveEventLoop, cause: StartCause) {
         let StartCause::ResumeTimeReached { .. } = cause else { return };
         let now = Instant::now();
-        self.show_due_tooltip(now);
-        let view = self.window.as_mut().map(|window| &mut window.view);
-        if super::commands::step_animation(&mut self.pending, view, now, &mut self.actions) {
-            self.run_actions(event_loop);
-        }
-        if self.next_blink.is_some_and(|at| at <= now) {
-            self.next_blink = None;
-            if let Some(window) = &mut self.window
-                && window.view.blink()
-            {
-                window.window.request_redraw();
-            }
-        }
-        if self.pending.auto_scroll_at.is_some_and(|at| at <= now) {
-            self.pending.auto_scroll_at = None;
-            if let Some(window) = &mut self.window {
-                window.view.auto_scroll(&mut self.actions);
-            }
-            self.run_actions(event_loop);
-        }
-        let view = self.window.as_mut().map(|window| &mut window.view);
-        if super::search::wake_window(&mut self.pending, view, now, &mut self.actions) {
-            self.run_actions(event_loop);
-        }
-        if self.window.as_mut().is_some_and(|window| window.retry.due(now)) {
-            self.paint(); // the frame that waited for a free buffer
-        }
-        if let Some(window) = &mut self.window
-            && window.release.due(now)
-        {
-            window.check_release(); // a spare buffer the compositor still read
-        }
+        self.each_window(&mut |app| app.wake_up(now));
+        self.run_actions(event_loop);
         self.run_script(event_loop);
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {
             return;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            use winit::platform::macos::ActiveEventLoopExtMacOS as _;
+            // Two projects are two windows (`FR-UI-018`), also in fullscreen, never tabs.
+            event_loop.set_allows_automatic_window_tabbing(false);
         }
         self.script_stage(Stage::BeforeWindow);
         if !self.sampling() {
@@ -75,27 +51,27 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Disconnected => self.disconnected(),
             UserEvent::Memory(bytes) => {
                 self.extras.memory = Some(bytes);
-                self.refresh_model();
+                self.each_window(&mut Self::refresh_model);
             }
-            UserEvent::Branch { dir, branch } => {
+            UserEvent::Branch { dir, branch } => self.each_window(&mut |app| {
                 // A reply for a session no longer focused is stale.
-                let current = self.focused.and_then(|session| self.state.branch_dir(session));
+                let current = app.focused.and_then(|session| app.state.branch_dir(session));
                 if current.is_some_and(|current| current == dir) {
-                    self.extras.branch = branch;
-                    self.refresh_model();
+                    app.extras.branch.clone_from(&branch);
+                    app.refresh_model();
                 }
-            }
+            }),
             UserEvent::Fonts(system) => self.system_fonts(*system),
             UserEvent::Sampled(stage) => self.sampled(stage, event_loop),
-            UserEvent::Inspected(results) => {
-                if let Some(window) = &mut self.window {
+            UserEvent::Inspected(results) => self.each_window(&mut |app| {
+                if let Some(window) = &mut app.window {
                     window.view.paths_inspected(&results);
                     window.window.request_redraw();
                 }
-            }
+            }),
             UserEvent::Branches(read) => {
                 self.state.set_branches(read);
-                self.refresh_model();
+                self.each_window(&mut Self::refresh_model);
             }
             UserEvent::Picked { token, picked } => self.picked(token, picked),
             UserEvent::Pasted { token, pasted } => self.pasted(token, pasted),
@@ -108,32 +84,32 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        // The events of a window made again (`settle_window`) are over.
-        let Some(window) = self.window.as_mut().filter(|w| w.window.id() == id) else { return };
-        if let WindowEvent::RedrawRequested = event {
-            self.paint();
+        if super::windows::is_window(self.window.as_ref(), id) {
+            self.own_event(&event);
+        } else if let Some(index) = self.parked_by_id(id) {
+            if event == WindowEvent::Focused(true) {
+                self.trade(index); // the window with the keyboard is the one in hand
+                self.own_event(&event);
+            } else {
+                self.with_parked(index, |app| app.own_event(&event));
+            }
         } else {
-            let change = window.event(&event, &self.glyphs, &mut self.actions);
-            self.window_changed(change);
+            return; // the events of a window that closed or was made again are over
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some((paths, at)) = self.clip.take_drops()
-            && let Some(window) = &mut self.window
-        {
-            window.view.drop_paths(&paths, at, &mut self.actions);
-            window.window.request_redraw();
+        self.each_window(&mut Self::take_drops);
+        if self.has_actions() {
             self.run_actions(event_loop);
         }
-        let interval = self.window.as_ref().and_then(|window| window.view.cursor_blink());
-        if let Some(interval) = interval {
-            self.next_blink.get_or_insert_with(|| Instant::now() + interval);
-        } else {
-            self.next_blink = None;
-        }
+        self.each_window(&mut |app| {
+            let interval = app.window.as_ref().and_then(|window| window.view.cursor_blink());
+            app.next_blink =
+                interval.map(|after| app.next_blink.unwrap_or_else(|| Instant::now() + after));
+        });
         event_loop.set_control_flow(control_flow(self.timers()));
     }
 }
@@ -145,6 +121,34 @@ fn control_flow(timers: impl Iterator<Item = Instant>) -> ControlFlow {
 }
 
 impl App {
+    /// Does what is due at `now` in the window in hand.
+    fn wake_up(&mut self, now: Instant) {
+        self.show_due_tooltip(now);
+        let view = self.window.as_mut().map(|window| &mut window.view);
+        super::commands::step_animation(&mut self.pending, view, now, &mut self.actions);
+        if self.next_blink.take_if(|at| *at <= now).is_some()
+            && let Some(window) = &mut self.window
+            && window.view.blink()
+        {
+            window.window.request_redraw();
+        }
+        if self.pending.auto_scroll_at.take_if(|at| *at <= now).is_some()
+            && let Some(window) = &mut self.window
+        {
+            window.view.auto_scroll(&mut self.actions);
+        }
+        let view = self.window.as_mut().map(|window| &mut window.view);
+        super::search::wake_window(&mut self.pending, view, now, &mut self.actions);
+        if self.window.as_mut().is_some_and(|window| window.retry.due(now)) {
+            self.paint(); // the frame that waited for a free buffer
+        }
+        if let Some(window) = &mut self.window
+            && window.release.due(now)
+        {
+            window.check_release(); // a spare buffer the compositor still read
+        }
+    }
+
     fn show_due_tooltip(&mut self, now: Instant) {
         if self.pending.tooltip_at.take_if(|at| *at <= now).is_none() {
             return;
@@ -157,31 +161,27 @@ impl App {
         }
     }
 
-    /// The wake-ups armed: the cursor blink (only while the cursor blinks in a focused window), a
-    /// test script's pacing, the sidebar tooltip's delay, a frame waiting for a free buffer, the
-    /// window's animation step, a selection drag's auto-scroll step, an open search's refresh and
-    /// the scrollbars' marks and end, and the visual bell's end.
-    fn timers(&self) -> impl Iterator<Item = Instant> {
-        let script = self.script.as_ref().and_then(|script| script.resume_at);
-        let retry = self.window.as_ref().and_then(|window| window.retry.deadline());
-        // A spare buffer still read after a frame (a bounded tail, never at rest).
-        let release = self.window.as_ref().and_then(|window| window.release.deadline());
-        let pending = &self.pending;
-        let window = [
-            self.next_blink,
-            pending.tooltip_at,
-            retry,
-            pending.animation_at,
-            pending.auto_scroll_at,
-            pending.search_at,
-            pending.marks_at,
-            pending.scrollbar_at,
-            pending.bell_at,
-        ];
-        window.into_iter().chain([release, script]).flatten()
+    /// An event of the window in hand.
+    fn own_event(&mut self, event: &WindowEvent) {
+        if let WindowEvent::RedrawRequested = event {
+            return self.paint();
+        }
+        let Some(window) = &mut self.window else { return };
+        let change = window.event(event, &self.glyphs, &mut self.actions);
+        self.window_changed(change);
     }
 
-    /// Creates the window (after the script's `BeforeWindow` sample, when a script runs).
+    /// Hands the window in hand the paths dropped on it in this turn.
+    fn take_drops(&mut self) {
+        if let Some((paths, at)) = self.clip.take_drops()
+            && let Some(window) = &mut self.window
+        {
+            window.view.drop_paths(&paths, at, &mut self.actions);
+            window.window.request_redraw();
+        }
+    }
+
+    /// Creates the window in hand (after the script's `BeforeWindow` sample, when a script runs).
     pub(super) fn open_window(&mut self, event_loop: &ActiveEventLoop) {
         let keymap = Keymap::new(Platform::current(), &self.keybindings);
         let mut view =
@@ -201,7 +201,10 @@ impl App {
             }
             Err(error) => {
                 tracing::error!(%error, "the window could not be created");
-                event_loop.exit();
+                self.is_closed = true;
+                if self.is_last_window() {
+                    event_loop.exit();
+                }
             }
         }
         self.refresh_model();
@@ -224,14 +227,16 @@ impl App {
     pub(super) fn disconnected(&mut self) {
         self.held.clear(); // messages of the connection that ended
         self.state.clear();
-        (self.link, self.focused) = (None, None);
-        self.protocol_minor = None;
-        self.pending.reset();
-        self.clipboard_disconnected();
+        (self.link, self.protocol_minor) = (None, None);
         if self.extras.refused.is_none() {
             self.daemon_pid = None; // a refusing daemon's pid stays, for its restart
         }
-        self.refresh_model(); // no session focused: the panes go
+        self.each_window(&mut |app| {
+            app.focused = None;
+            app.pending.reset();
+            app.clipboard_disconnected();
+            app.refresh_model(); // no session focused: the panes go
+        });
     }
 
     /// Follows what happened to the window: closing, visibility (the meter), focus (the branch
@@ -239,7 +244,7 @@ impl App {
     fn window_changed(&mut self, change: WindowChange) {
         match change {
             WindowChange::Close => self.actions.push(Action::CloseWindow), // run next
-            WindowChange::Visibility(visibility) => self.ipc.set_visibility(visibility),
+            WindowChange::Visibility(_) => self.tell_visibility(),
             WindowChange::Focused => {
                 self.refresh_cwd();
                 self.request_branch();

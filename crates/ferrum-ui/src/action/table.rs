@@ -35,10 +35,13 @@ const fn info(
 /// (`Ctrl+Shift+F3`/`F2`, on the key other programs find with; `Cmd+G`/`Cmd+Shift+G`), `find_case`
 /// and `find_regex` (`Ctrl+Shift+A`/`R`, `Cmd+Opt+C`/`R`), and that of the *Scroll to bottom* chip,
 /// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled back.
+/// So is that of `new_window` (`FR-UI-018`): `Cmd+N`, the platform's chord, and `Ctrl+Shift+S`
+/// ("show another"), as `Ctrl+Shift+N` is *New project*.
 /// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
+    info(Command::NewWindow, "new_window", strings::NEW_WINDOW, ("Ctrl+Shift+S", "Cmd+N")),
     info(Command::CloseSession, "close_session", strings::CLOSE_SESSION, ("Ctrl+Shift+W", "Cmd+W")),
     info(Command::NextSession, "next_session", strings::NEXT_SESSION, ("Ctrl+Tab", "Ctrl+Tab")),
     info(

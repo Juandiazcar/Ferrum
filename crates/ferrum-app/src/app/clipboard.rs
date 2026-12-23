@@ -164,11 +164,17 @@ impl App {
         }
     }
 
-    /// The IPC thread read a clipboard for request `token`.
+    /// The IPC thread read a clipboard for request `token`, of whichever window.
     pub(super) fn pasted(&mut self, token: u64, pasted: Pasted) {
-        let Some(at) = self.clip.reads.iter().position(|(t, _)| *t == token) else { return };
-        let (_, purpose) = self.clip.reads.remove(at);
-        self.finish_read(purpose, pasted);
+        let mut pasted = Some(pasted);
+        self.each_window(&mut |app| {
+            if let Some(at) = app.clip.reads.iter().position(|(t, _)| *t == token)
+                && let Some(pasted) = pasted.take()
+            {
+                let (_, purpose) = app.clip.reads.remove(at);
+                app.finish_read(purpose, pasted);
+            }
+        });
     }
 
     /// Hands what a read gave to who asked for it.

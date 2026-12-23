@@ -93,7 +93,11 @@ impl App {
             Action::PlacePane { session, target, placement } => {
                 self.place(session, target, placement);
             }
-            Action::OpenInSplit(session) => self.open_in_split(session),
+            Action::OpenInSplit(session) => {
+                if let Some(project) = self.state.project_of(session) {
+                    self.go_to(project, |app| app.open_in_split(session));
+                }
+            }
             other => return Some(other),
         }
         None

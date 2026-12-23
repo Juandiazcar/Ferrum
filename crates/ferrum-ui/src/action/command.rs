@@ -10,6 +10,8 @@ pub enum Command {
     NewSession,
     /// New project.
     NewProject,
+    /// New window, with a project that no other window shows (`FR-UI-018`).
+    NewWindow,
     /// Close the focused session.
     CloseSession,
     /// Focus the next session.

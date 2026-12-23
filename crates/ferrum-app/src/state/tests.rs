@@ -59,7 +59,7 @@ fn the_state_after_welcome_builds_the_model() {
         state.apply(&message);
     }
     assert!(state.is_synced);
-    assert_eq!(state.first_project(), Some(PROJECT));
+    assert_eq!(state.project_ids().next(), Some(PROJECT));
     assert_eq!(state.sessions_of(PROJECT), [SessionId(1), SessionId(2)]);
     let model = state.model(
         (Some(PROJECT), Some(SessionId(2))),
@@ -102,7 +102,7 @@ fn session_events_update_names_states_and_cwd() {
     assert_eq!(model.projects[0].name, "renamed");
     assert_eq!(model.projects[0].sessions.len(), 0);
     state.clear();
-    assert!(!state.is_synced && state.first_project().is_none());
+    assert!(!state.is_synced && state.project_ids().next().is_none());
 }
 
 #[test]

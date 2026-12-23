@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use ferrum_config::Chord;
 use ferrum_ui::input::{KeyEvent, Modifiers};
-use ferrum_ui::{UiEvent, press_of};
+use ferrum_ui::{Action, UiEvent, press_of};
 use winit::dpi::LogicalSize;
 use winit::event_loop::ActiveEventLoop;
 
@@ -17,7 +17,12 @@ impl App {
     /// Runs script steps until one has to wait.
     pub(super) fn run_script(&mut self, event_loop: &ActiveEventLoop) {
         while let Some(step) = self.script.as_ref().and_then(|s| s.current()).cloned() {
-            let done = self.script_step(&step, event_loop);
+            let wanted = self.script.as_ref().and_then(|script| script.window);
+            let parked = |number| self.others.iter().position(|other| other.number == number);
+            let done = match wanted.and_then(parked) {
+                Some(index) => self.with_parked(index, |app| app.script_step(&step, event_loop)),
+                None => self.script_step(&step, event_loop),
+            };
             self.run_actions(event_loop);
             if !done {
                 return;
@@ -82,9 +87,28 @@ impl App {
                 }
                 window.window.request_redraw();
             }
+            Step::Window(number) => return self.choose_window(*number),
+            Step::Windows(count) => return self.window_numbers().count() == *count,
+            Step::CloseWindow => self.actions.push(Action::CloseWindow),
             Step::Quit => event_loop.exit(),
         }
         true
+    }
+
+    /// The next steps are for window `number`, once it is open.
+    fn choose_window(&mut self, number: u32) -> bool {
+        let is_open = self.window_numbers().any(|open| open == number);
+        if let Some(script) = self.script.as_mut().filter(|_| is_open) {
+            script.window = Some(number);
+        }
+        is_open
+    }
+
+    /// The numbers of the windows that are open.
+    fn window_numbers(&self) -> impl Iterator<Item = u32> {
+        let own = self.window.is_some().then_some(self.number);
+        let parked = self.others.iter().filter(|other| other.window.is_some());
+        own.into_iter().chain(parked.map(|other| other.number))
     }
 
     fn snapshot(&mut self, path: &std::path::Path) -> bool {

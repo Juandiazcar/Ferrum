@@ -325,6 +325,25 @@ impl AppWindow {
         None
     }
 
+    /// Brings the window to the front, out of the Dock or taskbar if it is there.
+    pub(crate) fn raise(&self) {
+        if self.window.is_minimized() == Some(true) {
+            self.window.set_minimized(false);
+        }
+        self.window.focus_window();
+        #[cfg(target_os = "linux")]
+        {
+            use winit::raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
+            // Wayland gives no window the focus because it asks: the compositor is asked to show
+            // that this one wants it.
+            if let Ok(display) = self.window.display_handle()
+                && matches!(display.as_raw(), RawDisplayHandle::Wayland(_))
+            {
+                self.window.request_user_attention(Some(UserAttentionType::Informational));
+            }
+        }
+    }
+
     /// The sound and the call for attention of a bell, as `terminal` asks for them.
     pub(crate) fn ring(&self, terminal: &ferrum_config::Terminal) {
         use winit::raw_window_handle::HasDisplayHandle as _;

@@ -40,6 +40,13 @@ impl App {
     /// Starts what a dialog asks for.
     pub(super) fn transfer(&mut self, request: TransferRequest) {
         let is_importing = self.transfer.running.is_some_and(|r| r.kind == Kind::Import);
+        // One at a time in the process: a job of another window is not ended by this one.
+        if self.others.iter().any(|other| other.transfer.running.is_some()) {
+            if request != TransferRequest::Cancel {
+                self.transfer_done(&TransferOutcome::Failed(TransferFailure::Busy));
+            }
+            return;
+        }
         let (kind, job) = match request {
             TransferRequest::Cancel if is_importing => return,
             TransferRequest::Cancel => {

@@ -17,7 +17,10 @@
 //! | `minimize` | minimizes the window; once it is hidden (its surface released), samples the memory (`Minimized`) |
 //! | `restore` | restores the window; once a frame is presented again, samples the memory (`Restored`) |
 //! | `wait-fonts` | until a character the embedded font lacks is drawn with the system fonts |
-//! | `quit` | closes the window |
+//! | `window N` | the steps after it are for window `N` (1: the first one opened), once it is open; without it they are for the one with the keyboard |
+//! | `windows N` | until `N` windows are open |
+//! | `close-window` | closes the window, as its button does |
+//! | `quit` | ends the app |
 //! | `quick-terminal` | a quick terminal (the empty state's button), once the daemon's state arrived |
 //!
 //! `minimize` and `restore` give up after [`WINDOW_WAIT`] when the window manager does not act
@@ -77,6 +80,8 @@ pub(crate) struct Script {
     pub(crate) latencies: Vec<u64>,
     /// The next timed keystroke waits until then; `minimize` and `restore` give up then.
     pub(crate) resume_at: Option<Instant>,
+    /// The window the steps are for; `None`: the one with the keyboard.
+    pub(crate) window: Option<u32>,
 }
 
 impl Script {
@@ -99,6 +104,7 @@ impl Script {
             keystroke: None,
             latencies: Vec::new(),
             resume_at: None,
+            window: None,
         })
     }
 

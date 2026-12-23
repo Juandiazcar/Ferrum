@@ -127,6 +127,8 @@ pub const NEW_SESSION: &str = "New session";
 /// Command title.
 pub const NEW_PROJECT: &str = "New project";
 /// Command title.
+pub const NEW_WINDOW: &str = "New window";
+/// Command title.
 pub const CLOSE_SESSION: &str = "Close session";
 /// Command title.
 pub const NEXT_SESSION: &str = "Next session";

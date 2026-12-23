@@ -1,7 +1,8 @@
-//! Closing the window (`window.keep_sessions_on_close`): the sessions go on in the daemon, end
+//! Closing the last window (`window.keep_sessions_on_close`): the sessions go on in the daemon, end
 //! with the window, or the user is asked. When they end, the window goes once the daemon has
 //! closed them, so none is left behind by a message that was still on its way; without a
-//! connection it waits for one, and a second request leaves the sessions as they are.
+//! connection it waits for one, and a second request leaves the sessions as they are. A window
+//! that is not the last one just goes: its sessions stay with the windows that are left.
 
 use ferrum_config::KeepSessions;
 use ferrum_proto::{ClientMessage, DaemonMessage};
@@ -21,6 +22,9 @@ pub(super) enum Closing {
 impl App {
     /// The window was asked to close; `true` when it goes now.
     pub(super) fn close(&mut self) -> bool {
+        if !self.is_last_window() {
+            return true;
+        }
         if self.is_leaving {
             return true; // asked again while the sessions end: it waits no longer
         }

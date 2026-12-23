@@ -150,6 +150,12 @@ impl Glyphs {
         self.generation = next_generation();
     }
 
+    /// Bounds the cache at `cache_bytes` from now on: it starts empty.
+    pub fn set_cache_bytes(&mut self, cache_bytes: usize) {
+        self.cache = GlyphCache::new(cache_bytes);
+        self.ascii = AsciiSlots::new();
+    }
+
     /// Identifies what the glyphs look like: it changes with the fonts and the antialiasing, so
     /// a painter knows to repaint cells whose content did not change. Unique in the process.
     pub fn generation(&self) -> u64 {

@@ -176,6 +176,16 @@ impl WindowView {
     }
 }
 
+impl WindowView {
+    /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
+    pub fn take_over(&mut self, old: &mut Self) {
+        self.layers.overlay = old.layers.overlay.take();
+        self.set_home(std::mem::take(&mut old.home));
+        self.set_font_size(old.font_size());
+        self.layout_overlay();
+    }
+}
+
 /// How the panes resolve the colors of `theme`.
 pub(super) fn resolver_of(settings: &Settings, theme: &Theme) -> Resolver {
     let appearance = &settings.appearance;

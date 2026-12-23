@@ -62,6 +62,8 @@ pub enum Notice {
     EditorUnset,
     /// The program that opens a link did not start.
     OpenFailed,
+    /// Changed settings could not be stored, so they are as before.
+    SettingsNotSaved,
     /// *Open link* with no link in the pane.
     NoLink,
     /// *Find* with a daemon that cannot search for this window (before protocol 1.5).
@@ -89,6 +91,7 @@ impl WindowView {
     /// Shows `notice` in the status bar until the next key or click.
     pub fn notify(&mut self, notice: &Notice) {
         self.notice = Some(match notice {
+            Notice::SettingsNotSaved => strings::settings::NOT_SAVED.to_owned(),
             Notice::CopyTruncated => strings::COPY_TRUNCATED.to_owned(),
             Notice::ClipboardFailed => strings::CLIPBOARD_FAILED.to_owned(),
             Notice::AnswerTooLarge => strings::ANSWER_TOO_LARGE.to_owned(),

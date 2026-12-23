@@ -28,7 +28,9 @@ use crate::value::Rgb;
 mod derive;
 mod import;
 
-pub use import::{MAX_THEME_BYTES, THEME_EXTENSIONS, ThemeImportError, import_themes};
+pub use import::{
+    MAX_THEME_BYTES, MAX_THEMES_PER_FILE, THEME_EXTENSIONS, ThemeImportError, import_themes,
+};
 
 /// Directory of user themes inside the per-user config directory (`docs/02` §8).
 pub const THEMES_DIR: &str = "themes";

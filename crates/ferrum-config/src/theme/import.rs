@@ -1,5 +1,5 @@
-//! Themes of other terminals (`FR-UI-008`): Alacritty (`TOML`, and its older `YAML`), Kitty
-//! (`.conf`) and base16 (`YAML`).
+//! Themes of other terminals (`FR-UI-008`): Alacritty (`TOML`, and its older `YAML`), iTerm2
+//! (`.itermcolors`), Windows Terminal (`JSON`), Kitty (`.conf`) and base16 (`YAML`).
 //!
 //! The parsers read only what theme files use, not whole languages, so none needs a dependency.
 //! A theme file comes from the internet: its size ([`MAX_THEME_BYTES`]), nesting and number of
@@ -12,12 +12,19 @@ use crate::value::Rgb;
 
 mod alacritty;
 mod base16;
+mod iterm;
+mod json;
 mod kitty;
+mod windows_terminal;
 mod yaml;
 
-/// Largest theme file read: 256 KiB. Reason: theme files are 1 to 20 KiB, and one full of
-/// color schemes stays below 100 KiB.
+/// Largest theme file read: 256 KiB. Reason: theme files are 1 to 20 KiB, and a Windows Terminal
+/// `settings.json` full of color schemes stays below 100 KiB.
 pub const MAX_THEME_BYTES: usize = 256 * 1_024;
+
+/// Most themes taken from one file (a Windows Terminal `settings.json` holds several). Reason:
+/// the settings ship ten; 64 leaves room and bounds what one import adds to the list.
+pub const MAX_THEMES_PER_FILE: usize = 64;
 
 /// Longest theme name kept, in characters: what fits a row of the theme list.
 const MAX_THEME_NAME_CHARS: usize = 48;
@@ -60,11 +67,11 @@ struct Named {
     found: Found,
 }
 
-/// The theme in `bytes`, the content of a file called `file_name`; its extension says the
+/// The themes in `bytes`, the content of a file called `file_name`; its extension says the
 /// format. A Ferrum theme (`docs/09` §9) is taken as it is.
 ///
 /// # Errors
-/// [`ThemeImportError`].
+/// [`ThemeImportError`]. Of a file with several themes the usable ones are returned.
 pub fn import_themes(file_name: &str, bytes: &[u8]) -> Result<Vec<Theme>, ThemeImportError> {
     if bytes.len() > MAX_THEME_BYTES {
         return Err(ThemeImportError::TooLarge);
@@ -83,6 +90,8 @@ pub fn import_themes(file_name: &str, bytes: &[u8]) -> Result<Vec<Theme>, ThemeI
             let yaml = yaml::parse(text)?;
             vec![base16::from_yaml(&yaml).unwrap_or_else(|| alacritty::from_yaml(&yaml))]
         }
+        "itermcolors" => vec![iterm::parse(text)?],
+        "json" | "jsonc" => windows_terminal::parse(text)?,
         "conf" => vec![kitty::parse(text)],
         _ => return Err(ThemeImportError::Unsupported),
     };
@@ -105,12 +114,13 @@ fn own(text: &str, stem: &str) -> Result<Option<Theme>, ThemeImportError> {
 }
 
 /// Extensions [`import_themes`] knows, for a file picker.
-pub const THEME_EXTENSIONS: [&str; 4] = ["toml", "yml", "yaml", "conf"];
+pub const THEME_EXTENSIONS: [&str; 7] =
+    ["toml", "yml", "yaml", "itermcolors", "json", "jsonc", "conf"];
 
 fn build(named: Vec<Named>, stem: &str) -> Result<Vec<Theme>, ThemeImportError> {
     let mut reason = ThemeImportError::MissingColors;
     let mut themes = Vec::new();
-    for Named { name, author, found } in named {
+    for Named { name, author, found } in named.into_iter().take(MAX_THEMES_PER_FILE) {
         let name = clean_name(name.as_deref().unwrap_or(stem), stem);
         match found.theme(name, author.map(|author| clean_name(&author, ""))) {
             Ok(theme) => themes.push(theme),

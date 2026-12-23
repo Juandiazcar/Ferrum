@@ -8,6 +8,7 @@
 //! rectangles for `present_with_damage`.
 
 mod clipboard;
+mod empty_state;
 mod events;
 mod focus;
 mod incoming;
@@ -25,6 +26,7 @@ mod search;
 mod settings;
 mod sidebar_events;
 mod terminal_mouse;
+mod tooltips;
 mod transfer;
 mod typing;
 

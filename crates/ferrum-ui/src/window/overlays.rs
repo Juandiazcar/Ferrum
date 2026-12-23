@@ -16,15 +16,14 @@ use crate::edit::{DirInfo, PickPurpose};
 use crate::geometry::Point;
 use crate::input::{KeyEvent, KeyState};
 use crate::overlay::{Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES};
-use crate::widgets::empty::{self, Card, EmptyButton};
+use crate::widgets::empty::{self, Card};
 use crate::widgets::sidebar::{Place, SidebarRow};
-use crate::widgets::tooltip::Tooltip;
 
 /// The theme colors offered as project colors: ANSI 1–6 and 9–14 ([`SWATCHES`]).
 const SWATCH_INDICES: [usize; SWATCHES] = [1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14];
 
 impl WindowView {
-    fn overlay_frame(&self) -> Frame<'_> {
+    pub(super) fn overlay_frame(&self) -> Frame<'_> {
         let palette = &self.theme.terminal.palette;
         let swatches = SWATCH_INDICES.map(|i| palette.get(i).copied().unwrap_or(Rgb::BLACK));
         let area = Rect {
@@ -278,96 +277,6 @@ impl WindowView {
             }
             Reply::Keep
         });
-    }
-
-    /// The timer of [`Action::StartTimer`] fired, `now` being seconds since the Unix epoch:
-    /// shows the tooltip of the session the pointer still rests on; `true` when a frame is
-    /// needed.
-    pub fn timer(&mut self, now: u64) -> bool {
-        let Some(session) = self.layers.tooltip_pending.take() else { return false };
-        let Some(SidebarRow::Session(project, index)) = self.sidebar.hovered() else {
-            return false;
-        };
-        let Some(entry) = self.model.projects.get(project).and_then(|p| p.sessions.get(index))
-        else {
-            return false;
-        };
-        if entry.id != session || self.layers.overlay.is_some() {
-            return false;
-        }
-        let place = self.sidebar_place();
-        let Some(row) =
-            self.sidebar.rect_of(&self.model, place, SidebarRow::Session(project, index))
-        else {
-            return false;
-        };
-        let tooltip = Tooltip::new(entry, Point::new(row.right(), row.y), now);
-        let rect = tooltip.rect(self.overlay_frame().area, self.spec.scale, &self.text);
-        self.layers.tooltip = Some((tooltip, rect));
-        true
-    }
-
-    /// The hovered sidebar row changed: the tooltip goes, and a session item arms its delay.
-    pub(super) fn hover_tooltip(&mut self, row: Option<SidebarRow>, out: &mut Vec<Action>) {
-        self.hide_tooltip();
-        let session = match row {
-            Some(SidebarRow::Session(project, index)) => {
-                self.model.projects.get(project).and_then(|p| p.sessions.get(index)).map(|s| s.id)
-            }
-            _ => None,
-        };
-        self.layers.tooltip_pending = session;
-        if session.is_some() {
-            out.push(Action::StartTimer(self.settings.tooltip_delay));
-        }
-    }
-
-    pub(super) fn hide_tooltip(&mut self) {
-        self.layers.tooltip_pending = None;
-        if self.layers.tooltip.take().is_some() {
-            self.layers.repaint_all = true;
-        }
-    }
-
-    /// The empty state's card and buttons, while there is no project (`docs/09` §2).
-    pub(super) fn empty_card(&self) -> Option<Card> {
-        (self.model.is_connected && self.model.projects.is_empty()).then(|| {
-            empty::layout(self.layout.terminal, self.spec.scale, &self.text, self.row_height())
-        })
-    }
-
-    /// A press on the empty state's card; `false` when it is not there.
-    pub(super) fn empty_press(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
-        let Some((_, buttons)) = self.empty_card() else { return false };
-        let Some(button) = empty::hit(&buttons, point) else { return false };
-        self.layers.empty.pressed = Some(button);
-        self.empty_activate(button, out);
-        true
-    }
-
-    /// A click (or `Enter`/`Space`) on an empty state's button.
-    pub(super) fn empty_activate(&mut self, button: EmptyButton, out: &mut Vec<Action>) {
-        match button {
-            EmptyButton::ChooseFolders => {
-                self.open_new_project();
-                let _open = self.with_overlay(out, |overlay, ctx| {
-                    if let Overlay::NewProject(dialog) = overlay {
-                        dialog.choose_folders(ctx);
-                    }
-                    Reply::Keep
-                });
-            }
-            EmptyButton::QuickTerminal => out.push(Action::QuickTerminal),
-        }
-    }
-
-    /// The pointer moved over the empty state's card.
-    pub(super) fn hover_empty(&mut self, point: Point, out: &mut Vec<Action>) {
-        let hovered = self.empty_card().and_then(|(_, buttons)| empty::hit(&buttons, point));
-        if hovered != self.layers.empty.hovered {
-            self.layers.empty.hovered = hovered;
-            out.push(Action::Redraw);
-        }
     }
 }
 

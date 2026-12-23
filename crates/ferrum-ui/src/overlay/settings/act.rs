@@ -2,13 +2,14 @@
 
 use super::lines::Cell;
 use super::{Ctx, Id, Page, Reply, SettingsPanel};
+use crate::edit::settings::Act;
 use crate::strings::settings::Section;
 use crate::widgets::form::ButtonLook;
 
 impl SettingsPanel {
     /// A click on `id`, or `Enter` or `Space` on it.
     pub(super) fn act(&mut self, id: Id, ctx: &mut Ctx<'_>) -> Reply {
-        let is_sure = self.armed.take() == Some(id) || !Self::discards(id);
+        let is_sure = self.armed.take() == Some(id) || !self.discards(id);
         self.news = None;
         if !is_sure {
             self.armed = Some(id);
@@ -29,6 +30,8 @@ impl SettingsPanel {
                 self.open_list = if self.open_list == Some(place) { None } else { Some(place) };
             }
             Id::Toggle(_) | Id::Step(..) | Id::Choice(..) | Id::Pick(..) => self.adjust(id, ctx),
+            Id::Browse(place) => self.browse(place, ctx),
+            Id::Button(place) => return self.button(place, ctx),
             Id::EditProfile(_) | Id::RemoveProfile(_) | Id::AddProfile | Id::AddShell(_) => {
                 self.profile_act(id, ctx);
             }
@@ -37,8 +40,16 @@ impl SettingsPanel {
     }
 
     /// Whether `id` takes away what the user made, with no way back: it asks for a second press.
-    pub(super) fn discards(id: Id) -> bool {
-        matches!(id, Id::ResetSection | Id::ResetAll | Id::RemoveProfile(_))
+    pub(super) fn discards(&self, id: Id) -> bool {
+        match id {
+            Id::ResetSection | Id::ResetAll | Id::RemoveProfile(_) => true,
+            Id::Button(place) => match Self::act_of(place) {
+                Some(Act::ResetKeys) => true,
+                Some(Act::ImportKeys) => self.path_of(place).is_absolute(),
+                _ => false,
+            },
+            _ => false,
+        }
     }
 
     /// `label`, or `sure` once `id` was pressed and waits for the second press.

@@ -41,6 +41,9 @@ pub(super) enum Id {
     Pick(Place, usize),
     /// Opens or closes the row's list.
     List(Place),
+    /// The file picker of the row.
+    Browse(Place),
+    Button(Place),
     EditProfile(usize),
     RemoveProfile(usize),
     AddProfile,

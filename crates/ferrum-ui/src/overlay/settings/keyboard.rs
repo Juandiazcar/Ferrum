@@ -6,6 +6,7 @@ use crate::action::Action;
 use crate::input::{Key, KeyEvent, KeyState, NamedKey};
 use crate::overlay::controls::KeyUse;
 use crate::overlay::{Ctx, Reply};
+use crate::strings::settings::Kind;
 use crate::text_input::{TextInput, TextOutcome};
 use crate::widgets::form::{self, Step};
 
@@ -155,10 +156,15 @@ impl SettingsPanel {
         }
     }
 
-    /// Enter in a field: its text is taken.
+    /// Enter in a field: its text is taken, and a path is used at once.
     fn submit(&mut self, ctx: &mut Ctx<'_>) {
         let Some(Id::Field(place)) = self.controls.ui.focused else { return };
-        if self.commit(ctx) {
+        if !self.commit(ctx) {
+            return;
+        }
+        if let Some(Kind::File(..)) = Self::setting(place).map(|setting| setting.kind) {
+            let _keep = self.button(place, ctx);
+        } else {
             self.edit(place);
         }
     }

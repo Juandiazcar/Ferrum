@@ -6,6 +6,7 @@
 
 mod act;
 mod change;
+mod files;
 mod ids;
 mod keyboard;
 mod layout;
@@ -24,7 +25,7 @@ use super::{Ctx, Reply};
 use crate::action::Action;
 use crate::edit::settings::{Installed, SettingsNews, SettingsRequest, ThemeChoice};
 use crate::geometry::Point;
-use crate::strings::settings::{self as text, Section, Setting};
+use crate::strings::settings::{self as text, Kind, Section, Setting};
 use crate::text_input::{Cap, TextInput};
 use crate::widgets::form::ButtonLook;
 use ids::{Id, Page, Place};
@@ -59,6 +60,8 @@ pub(crate) struct SettingsPanel {
     page: Page,
     search: TextInput,
     editing: Option<Editing>,
+    /// Paths typed or picked for the file rows.
+    paths: Vec<(Place, String)>,
     /// The row whose list is open.
     open_list: Option<Place>,
     /// The reset or removal pressed once.
@@ -91,6 +94,7 @@ impl SettingsPanel {
             page: Page::Section(Section::Appearance),
             search: TextInput::new("", SEARCH_CHARS),
             editing: None,
+            paths: Vec::new(),
             open_list: None,
             armed: None,
             refused: None,
@@ -227,7 +231,13 @@ impl SettingsPanel {
 
     /// The text of the field `place` while it is not edited.
     fn shown(&self, place: Place) -> String {
-        values::shown(self.value(place).as_ref())
+        match Self::setting(place).map(|setting| setting.kind) {
+            Some(Kind::File(..)) => {
+                let known = self.paths.iter().find(|(known, _)| *known == place);
+                known.map(|(_, path)| path.clone()).unwrap_or_default()
+            }
+            _ => values::shown(self.value(place).as_ref()),
+        }
     }
 
     /// Gives the field `place` the keyboard, its text selected.
@@ -246,7 +256,10 @@ impl SettingsPanel {
         let Some(editing) = &self.editing else { return true };
         let (place, typed) = (editing.place, editing.input.text().to_owned());
         let Some(setting) = Self::setting(place) else { return true };
-        if typed != editing.before {
+        if let Kind::File(..) = setting.kind {
+            self.paths.retain(|(known, _)| *known != place);
+            self.paths.push((place, typed));
+        } else if typed != editing.before {
             let value = values::parsed(setting.kind, &typed)
                 .and_then(|value| values::checked(setting.key, value.as_ref()).map(|()| value))
                 .and_then(|value| self.changes(place, value));

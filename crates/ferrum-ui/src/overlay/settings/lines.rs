@@ -7,6 +7,7 @@ use ferrum_render::font::EMBEDDED_FAMILY;
 
 use crate::edit::settings::{Installed, SettingsNews, THEME_PREVIEW};
 use crate::strings::settings::{self as text, Group, Kind, Setting};
+use crate::strings::transfer;
 use crate::widgets::form::ButtonLook;
 
 use super::{Id, Page, Place, SettingsPanel};
@@ -202,9 +203,15 @@ impl SettingsPanel {
                 vec![field()]
             }
             Kind::Font | Kind::DefaultProfile => vec![self.list_button(place)],
-            Kind::Theme | Kind::Profiles | Kind::Fixed(_) | Kind::Button(_) | Kind::File(..) => {
-                Vec::new()
+            Kind::Theme | Kind::Profiles | Kind::Fixed(_) => Vec::new(),
+            Kind::Button(act) => {
+                vec![self.sure_button(Id::Button(place), text::button_of(act), text::RESET_SURE)]
             }
+            Kind::File(_, label) => vec![
+                field(),
+                Cell::button(Id::Browse(place), transfer::BROWSE, ButtonLook::Plain),
+                self.sure_button(Id::Button(place), label, text::IMPORT_SURE),
+            ],
         }
     }
 

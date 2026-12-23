@@ -101,6 +101,10 @@ impl WindowView {
                 self.close_overlay();
                 self.send_text(session, &text, out);
             }
+            Reply::Run(command) => {
+                self.close_overlay();
+                self.command(command, out);
+            }
             Reply::RenameProject(project) => {
                 self.close_overlay();
                 let index = self.model.projects.iter().position(|p| p.id == project);

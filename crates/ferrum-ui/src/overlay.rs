@@ -95,6 +95,8 @@ pub(crate) enum Reply {
         /// The text.
         text: String,
     },
+    /// Close it and run this command.
+    Run(crate::action::Command),
     /// Close it and rename the project in place (the menu's *Rename*).
     RenameProject(ferrum_proto::ProjectId),
 }
@@ -301,6 +303,12 @@ impl Overlay {
                 Self::Import(dialog),
                 PickPurpose::ImportArchive(input) | PickPurpose::ImportRoot(input),
             ) => dialog.picked(input, paths, ctx),
+            (
+                Self::Settings(panel),
+                PickPurpose::ThemeFile(input)
+                | PickPurpose::KeysFile(input)
+                | PickPurpose::KeysFolder(input),
+            ) => panel.picked(input, paths),
             _ => {}
         }
     }
@@ -321,6 +329,12 @@ impl Overlay {
                 Self::Import(dialog),
                 PickPurpose::ImportArchive(input) | PickPurpose::ImportRoot(input),
             ) => dialog.picker_failed(input),
+            (
+                Self::Settings(panel),
+                PickPurpose::ThemeFile(input)
+                | PickPurpose::KeysFile(input)
+                | PickPurpose::KeysFolder(input),
+            ) => panel.picker_failed(input),
             _ => {}
         }
     }

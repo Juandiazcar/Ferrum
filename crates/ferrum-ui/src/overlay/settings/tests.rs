@@ -1,13 +1,15 @@
 //! The settings used as a person does: with the keyboard, looking at what they show.
 
+use std::path::PathBuf;
+
 use ferrum_config::Profile;
 
 use super::*;
-use crate::edit::settings::{SettingsNews, ShellChoice};
+use crate::edit::PickPurpose;
+use crate::edit::settings::{Act, SettingsNews, ShellChoice};
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use crate::layout::Platform;
 use crate::overlay::tests::frame;
-use crate::strings::settings::Kind;
 use crate::widgets::form::Element;
 
 mod view;
@@ -90,6 +92,16 @@ fn place(key: &str) -> Place {
     panic!("{key} is no setting")
 }
 
+fn button(act: Act) -> Place {
+    for (at, group) in text::GROUPS.iter().enumerate() {
+        let is_act = |s: &Setting| matches!(s.kind, Kind::Button(a) | Kind::File(a, _) if a == act);
+        if let Some(row) = group.settings.iter().position(is_act) {
+            return Place::Setting(at, row);
+        }
+    }
+    panic!("{act:?} has no button")
+}
+
 fn place_of(id: Id) -> Option<Place> {
     match id {
         Id::Toggle(place)
@@ -97,7 +109,9 @@ fn place_of(id: Id) -> Option<Place> {
         | Id::Field(place)
         | Id::Choice(place, _)
         | Id::Pick(place, _)
-        | Id::List(place) => Some(place),
+        | Id::List(place)
+        | Id::Browse(place)
+        | Id::Button(place) => Some(place),
         _ => None,
     }
 }
@@ -131,7 +145,7 @@ fn the_keyboard_reaches_every_setting() {
                 for (row, setting) in group.settings.iter().enumerate() {
                     let place = Place::Setting(at, row);
                     let is_reached = match setting.kind {
-                        Kind::Fixed(_) | Kind::Button(_) | Kind::File(..) => true,
+                        Kind::Fixed(_) => true,
                         Kind::Profiles => reached.contains(&Id::AddProfile),
                         _ => reached.iter().any(|id| place_of(*id) == Some(place)),
                     };
@@ -295,6 +309,25 @@ fn a_refused_text_keeps_the_settings_open() {
     let point = Point { x: done.x + 1, y: done.y + 1 };
     assert!(matches!(user.panel.click(point, &mut ctx), Reply::Keep));
     assert!(user.says("Use a number from "));
+}
+
+#[test]
+fn a_picked_path_fills_the_field_that_asked() {
+    let file = PathBuf::from(if cfg!(windows) { r"C:\t\a.toml" } else { "/t/a.toml" });
+    let mut user = User::new(&Settings::default());
+    user.section(Section::Transfer);
+    let row = button(Act::ImportTheme);
+    let _keep = user.act(Id::Button(row));
+    assert!(user.says(text::NOT_ABSOLUTE), "no path yet");
+    let _keep = user.act(Id::Browse(row));
+    let Some(Action::PickFolders(PickPurpose::ThemeFile(id))) = user.out.pop() else { panic!() };
+    let _keep = user.act(Id::Browse(row));
+    user.panel.picked(id, std::slice::from_ref(&file));
+    assert_eq!(user.panel.focused_input().unwrap().text(), "", "the first picker's answer is late");
+    let Some(Action::PickFolders(PickPurpose::ThemeFile(id))) = user.out.pop() else { panic!() };
+    user.panel.picked(id, std::slice::from_ref(&file));
+    let _keep = user.press(ENTER);
+    assert_eq!(user.requests(), [SettingsRequest::ImportTheme(file)]);
 }
 
 /// `docs/09` §8: "with live RAM estimate"; the numbers of `docs/03` §2 for 10 000 lines.

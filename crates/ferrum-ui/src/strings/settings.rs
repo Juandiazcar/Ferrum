@@ -1,12 +1,18 @@
 //! The table of the settings pages (`docs/09` §8): every setting of `ferrum-config`'s model with
 //! its label, its one-line description, how it is edited and its bounds, by section. The pages
-//! are generated from it.
+//! are generated from it; a test fails when a setting of the model is missing.
 
 use crate::edit::settings::Act;
 
+mod about;
 mod appearance;
+mod keys;
+mod performance;
 mod shells;
 mod terminal;
+mod window;
+
+pub use keys::*;
 
 /// A page of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -132,6 +138,10 @@ const fn set(key: &'static str, label: &'static str, help: &'static str, kind: K
     Setting { key, label, help, kind }
 }
 
+const fn act(label: &'static str, help: &'static str, kind: Kind) -> Setting {
+    Setting { key: "", label, help, kind }
+}
+
 /// Bounds of a whole-number type of the model.
 macro_rules! whole {
     ($type:ident, $step:expr) => {
@@ -161,6 +171,20 @@ pub const GROUPS: &[Group] = &[
     terminal::IMAGES,
     shells::DEFAULT,
     shells::PROFILES,
+    window::PROJECTS,
+    window::LIMITS,
+    FILES,
+    window::WINDOW,
+    window::STATUS_BAR,
+    window::POINTER,
+    performance::DRAWING,
+    performance::MEMORY,
+    performance::DIAGNOSTICS,
+    about::TRANSFER,
+    about::ARCHIVES,
+    about::ADVANCED,
+    about::UPDATES,
+    about::ABOUT,
 ];
 
 /// The place of the group with the list of profiles in [`GROUPS`] (a test checks it).

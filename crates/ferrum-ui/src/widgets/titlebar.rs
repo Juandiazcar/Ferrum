@@ -72,6 +72,11 @@ impl Parts {
 }
 
 impl Titlebar {
+    /// See [`Self::new`].
+    pub fn set_button_height(&mut self, button_height: u32) {
+        self.button_height = button_height;
+    }
+
     /// A titlebar for `platform` whose palette button is `button_height` logical pixels tall.
     pub fn new(platform: Platform, button_height: u32) -> Self {
         Self {

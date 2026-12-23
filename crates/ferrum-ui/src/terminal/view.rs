@@ -137,6 +137,17 @@ impl TerminalView {
         self.chrome = chrome;
     }
 
+    /// Encodes keys with `kitty` allowed or not (`terminal.kitty_keyboard`).
+    pub(crate) fn set_kitty(&mut self, kitty: KittyKeyboard) {
+        self.kitty = kitty;
+    }
+
+    /// Resolves colors with `resolver` from now on: the cells shown keep theirs until the session
+    /// is attached again.
+    pub(crate) fn set_resolver(&mut self, resolver: Resolver) {
+        self.resolver = resolver;
+    }
+
     /// The session shown, if any.
     pub fn session(&self) -> Option<SessionId> {
         self.cache.as_ref().map(ViewportCache::session)

@@ -1,5 +1,5 @@
 //! The kitty graphics protocol, the subset of FR-TERM-012: images sent in the escape code itself as
-//! PNG, RGB or RGBA, and shown. Specification:
+//! PNG, RGB or RGBA, shown, and deleted. Specification:
 //! <https://sw.kovidgoyal.net/kitty/graphics-protocol/>.
 //!
 //! What is not in the subset is answered as an error, which is how the protocol lets a program find
@@ -17,6 +17,8 @@ use crate::image::{
 };
 use crate::limits::MAX_IMAGE_SIDE;
 use crate::reply::{Reply, ST};
+
+mod delete;
 
 pub(crate) use crate::image::Command;
 
@@ -160,9 +162,8 @@ impl<S: EventSink> Core<S> {
                 };
                 self.answer(&command, image.map_or(0, |image| image.id), result);
             }
-            Action::Delete | Action::Unsupported => {
-                self.answer(&command, 0, Err(Problem::UNSUPPORTED));
-            }
+            Action::Delete => self.kitty_delete(&command),
+            Action::Unsupported => self.answer(&command, 0, Err(Problem::UNSUPPORTED)),
         }
     }
 

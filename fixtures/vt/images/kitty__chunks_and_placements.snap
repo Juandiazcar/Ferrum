@@ -1,0 +1,18 @@
+---
+source: crates/ferrum-vt/tests/fixtures.rs
+---
+size 20x6 primary
+cursor row=3 col=5 wrap_pending=false
+modes AUTOWRAP|CURSOR_VISIBLE
+00 |                    |
+01 |                    |
+02 |                    |
+03 |                    |
+04 |                    |
+05 |                    |
+image 1 line 3 col 4 1x1 skip (0, 0) px 2x2 at (0, 0) of [0, 0, 2, 2] z -1 on line
+history 0
+events
+  Reply \x1b_Gi=7;OK\x1b\\
+  Reply \x1b_Gi=7,p=1;OK\x1b\\
+  Reply \x1b_Gi=7,p=2;OK\x1b\\

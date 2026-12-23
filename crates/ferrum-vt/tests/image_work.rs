@@ -69,6 +69,18 @@ fn a_placement_covers_no_more_than_the_largest_image() {
 }
 
 #[test]
+fn commands_that_go_through_every_placement_are_counted_as_work() {
+    let mut term = terminal();
+    let sixel = |n| format!("\x1b[2;{}H\x1bPq~\x1b\\", 1 + n % 80);
+    let sixels = (0..250).map(sixel).collect::<Vec<_>>().concat();
+    term.parse(placements(MAX_PLACEMENTS).as_bytes());
+    term.parse(sixels.as_bytes());
+    assert_eq!(term.image_placements().len(), MAX_PLACEMENTS);
+    let steps = lines_by_step(&mut term, &read_of("\x1b_Ga=d,d=c\x1b\\")).len();
+    assert!(steps > 20, "{steps} steps");
+}
+
+#[test]
 fn rows_that_scroll_one_by_one_move_the_images_once() {
     let mut term = terminal();
     term.parse(placements(MAX_PLACEMENTS).as_bytes());

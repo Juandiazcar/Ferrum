@@ -1,5 +1,5 @@
-//! The kitty graphics protocol subset (FR-TERM-012): transmission, answers, placement and
-//! what hostile input gets.
+//! The kitty graphics protocol subset (FR-TERM-012): transmission, answers, placement, deletion,
+//! and what hostile input gets.
 
 #![allow(clippy::unwrap_used, reason = "test code: a failed expectation is a failed test")]
 
@@ -8,7 +8,9 @@ use std::io::Write as _;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ferrum_scrollback::{Scrollback, ScrollbackConfig};
-use ferrum_vt::{DEFAULT_IMAGE_BYTES, Event, EventSink, ImageRoom, MAX_OSC_BYTES, Size, Terminal};
+use ferrum_vt::{
+    DEFAULT_IMAGE_BYTES, Event, EventSink, ImageRoom, MAX_OSC_BYTES, Pause, Size, Terminal,
+};
 
 #[derive(Default)]
 struct Replies(String);
@@ -46,6 +48,11 @@ fn command(control: &str, bytes: &[u8]) -> String {
 fn image(control: &str, width: usize, height: usize) -> String {
     let control = format!("a=T,s={width},v={height},{control}");
     command(&control, &vec![200; width * height * 4])
+}
+
+fn delete(term: &mut Terminal<Replies>, control: &str) -> usize {
+    assert_eq!(answers(term, &format!("\x1b_Ga=d,{control}\x1b\\")), [""; 0]);
+    term.image_placements().len()
 }
 
 /// Row on the screen, column, columns and rows of every placement.
@@ -212,6 +219,14 @@ fn a_program_cannot_send_more_than_the_limit() {
     assert!(term.dump().contains("|end"));
 }
 
+#[test]
+fn deleting_gives_an_unfinished_image_up() {
+    let mut term = terminal();
+    term.parse(b"\x1b_Ga=T,i=1,s=1,v=1,m=1;AAAA\x1b\\");
+    delete(&mut term, "d=a");
+    assert_eq!(term.parse_step(b"\x1b_Gm=0;AAA=\x1b\\").1, Some(Pause::Image), "a new image");
+}
+
 /// Three images of one cell: `(id, placement, row, column, z)`.
 fn three() -> Terminal<Replies> {
     let mut term = terminal();
@@ -220,6 +235,42 @@ fn three() -> Terminal<Replies> {
         term.parse(format!("\x1b[{row};{col}H{show}").as_bytes());
     }
     term
+}
+
+#[test]
+fn placements_are_deleted_by_every_criterion() {
+    let cases = [
+        ("d=a", 0),
+        ("d=i,i=2", 2),
+        ("d=i,i=2,p=9", 3),
+        ("d=i,i=2,p=5", 2),
+        ("d=i", 3),
+        ("d=n,I=1", 3),
+        ("d=c", 2),
+        ("d=p,x=2,y=2", 2),
+        ("d=q,x=2,y=2,z=0", 3),
+        ("d=q,x=2,y=2,z=-1", 2),
+        ("d=r,x=1,y=2", 1),
+        ("d=x,x=1", 2),
+        ("d=y,y=2", 1),
+        ("d=z,z=7", 2),
+        ("d=f", 3),
+    ];
+    for (control, left) in cases {
+        assert_eq!(delete(&mut three(), control), left, "{control}");
+    }
+}
+
+#[test]
+fn a_capital_letter_frees_the_image_too() {
+    let show = "\x1b_Ga=p,i=2\x1b\\";
+    let mut term = three();
+    delete(&mut term, "d=i,i=2");
+    assert_eq!(answers(&mut term, show), ["i=2;OK"]);
+    delete(&mut term, "d=I,i=2");
+    assert!(answers(&mut term, show)[0].contains("ENOENT"));
+    delete(&mut term, "d=A");
+    assert!(answers(&mut term, "\x1b_Ga=p,i=1\x1b\\")[0].contains("ENOENT"));
 }
 
 #[test]

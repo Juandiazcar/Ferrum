@@ -166,6 +166,21 @@ impl Placement {
         }
     }
 
+    /// Whether it covers column `col` of line `line`.
+    pub(crate) fn covers(&self, line: u64, col: u64) -> bool {
+        self.covers_line(line) && self.covers_col(col)
+    }
+
+    /// Whether it covers a part of line `line`.
+    pub(crate) fn covers_line(&self, line: u64) -> bool {
+        (self.line..self.end()).contains(&line)
+    }
+
+    /// Whether it covers a part of column `col`.
+    pub(crate) fn covers_col(&self, col: u64) -> bool {
+        (u64::from(self.col)..u64::from(self.col) + u64::from(self.cols)).contains(&col)
+    }
+
     /// Whether it hangs on cells, some of them in `area`.
     pub(crate) fn is_on_cells(&self, area: &Area) -> bool {
         self.hold == Hold::Cells && !self.area().overlap(area).is_empty()

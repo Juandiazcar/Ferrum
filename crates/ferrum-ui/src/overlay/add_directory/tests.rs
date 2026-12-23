@@ -14,7 +14,7 @@ use crate::widgets::form::Rows;
 use ferrum_proto::Uuid;
 
 fn dialog() -> AddDirectory {
-    AddDirectory::new(ProjectId(Uuid::from_u128(5)), vec!["/w/a".into()])
+    AddDirectory::new(ProjectId(Uuid::from_u128(5)))
 }
 
 fn key(dialog: &mut AddDirectory, key: Key, modifiers: Modifiers, out: &mut Vec<Action>) -> Reply {

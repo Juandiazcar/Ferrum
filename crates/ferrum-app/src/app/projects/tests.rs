@@ -245,6 +245,25 @@ fn one_folder_picker_at_a_time_with_unique_tokens() {
     assert!(started.windows(2).all(|w| w[0].0 < w[1].0), "tokens grow: {started:?}");
 }
 
+/// Another window gave the project a root while the dialog was open: it stays.
+#[test]
+fn added_directories_go_after_the_roots_the_project_has_now() {
+    let mut h = harness(PROJECTS_MINOR);
+    h.daemon(&[project(1, "work"), DaemonMessage::Synced]);
+    let project_id = ProjectId(Uuid::from_u128(1));
+    let roots = |paths: &[&str]| {
+        let texts = paths.iter().map(|path| Text::new(*path)).collect();
+        ProjectChange::SetRoots(List::new(texts).unwrap())
+    };
+    let change = roots(&["/a", "/b"]);
+    h.daemon(&[DaemonMessage::ProjectEvent(ProjectEvent::Updated { project_id, change })]);
+    let _earlier = h.sent();
+    let added = ProjectEdit::AddRoots(vec!["/b".into(), "/c".into()]);
+    h.act(Action::EditProject(project_id, added));
+    let change = roots(&["/a", "/b", "/c"]);
+    assert_eq!(h.sent(), [ClientMessage::UpdateProject { project_id, change }]);
+}
+
 use ferrum_ui::strings;
 
 #[test]

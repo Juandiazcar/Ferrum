@@ -23,10 +23,7 @@ fn every_text_input_copies_cuts_and_pastes_one_line() {
         ("quick switch", |view, _| view.open_quick_switch()),
         ("new project", |view, _| view.open_new_project()),
         ("add directory", |view, project| {
-            view.open(Overlay::AddDirectory(Box::new(AddDirectory::new(
-                project.id,
-                project.roots.clone(),
-            ))));
+            view.open(Overlay::AddDirectory(Box::new(AddDirectory::new(project.id))));
         }),
         ("picker", |view, project| {
             view.open(Overlay::Picker(Box::new(Picker::new(project, Point::new(0, 0)))));

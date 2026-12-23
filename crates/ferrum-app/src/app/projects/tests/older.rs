@@ -66,7 +66,7 @@ fn a_1_2_daemon_gets_only_what_it_can_do() {
                     _,
                     ProjectEdit::Remove
                         | ProjectEdit::DuplicateLayout(_)
-                        | ProjectEdit::SetRoots(_)
+                        | ProjectEdit::AddRoots(_)
                 )
             ),
             "disabled: {action:?}"
@@ -76,7 +76,7 @@ fn a_1_2_daemon_gets_only_what_it_can_do() {
     for edit in [
         ProjectEdit::Remove,
         ProjectEdit::DuplicateLayout("c".into()),
-        ProjectEdit::SetRoots(vec!["/x".into()]),
+        ProjectEdit::AddRoots(vec!["/x".into()]),
     ] {
         h.act(Action::EditProject(id, edit));
     }

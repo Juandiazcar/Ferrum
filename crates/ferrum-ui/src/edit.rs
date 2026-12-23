@@ -24,8 +24,8 @@ pub enum ProjectEdit {
     Recolor(Rgb),
     /// New icon glyph, or none.
     SetIcon(Option<String>),
-    /// New root directories (*Add directory*).
-    SetRoots(Vec<PathBuf>),
+    /// Directories to add after the roots the project has then (*Add directory*).
+    AddRoots(Vec<PathBuf>),
     /// A new session in root `n` (*Open directories in new session*, `FR-PROJ-003`).
     NewSessionIn(u16),
     /// *Duplicate layout*, the copy named so.

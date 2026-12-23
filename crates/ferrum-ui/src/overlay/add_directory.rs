@@ -1,7 +1,5 @@
 //! The *Add directory* dialog of a project's menu (`docs/09` §2): the directory list of
-//! `dirs.rs` and *Add*, which asks for the project's roots with the new directories after them.
-
-use std::path::PathBuf;
+//! `dirs.rs` and *Add*, which asks for the new directories after the roots of the project.
 
 use ferrum_proto::ProjectId;
 use ferrum_render::Rect;
@@ -36,7 +34,6 @@ fn is_input(id: Id) -> bool {
 #[derive(Debug)]
 pub(crate) struct AddDirectory {
     project: ProjectId,
-    roots: Vec<String>,
     pub(super) dirs: DirList,
     pub(super) rect: Rect,
     controls: Controls<Id>,
@@ -44,13 +41,12 @@ pub(crate) struct AddDirectory {
 }
 
 impl AddDirectory {
-    /// The dialog of `project`, whose roots are `roots`; the path field has the keyboard.
-    pub(crate) fn new(project: ProjectId, roots: Vec<String>) -> Self {
+    /// The dialog of `project`; the path field has the keyboard.
+    pub(crate) fn new(project: ProjectId) -> Self {
         let mut controls = Controls::default();
         controls.ui.focused = Some(Id::Dir(DirId::Path));
         Self {
             project,
-            roots,
             dirs: DirList::default(),
             rect: Rect::default(),
             controls,
@@ -120,11 +116,8 @@ impl AddDirectory {
         if !self.dirs.is_ready() {
             return Reply::Keep;
         }
-        let mut roots: Vec<PathBuf> = self.roots.iter().map(PathBuf::from).collect();
-        let new: Vec<PathBuf> =
-            self.dirs.paths().into_iter().filter(|p| !roots.contains(p)).collect();
-        roots.extend(new);
-        ctx.out.push(Action::EditProject(self.project, ProjectEdit::SetRoots(roots)));
+        let edit = ProjectEdit::AddRoots(self.dirs.paths());
+        ctx.out.push(Action::EditProject(self.project, edit));
         Reply::Close
     }
 

@@ -48,7 +48,7 @@ struct Shaped {
 
 /// The shaping context and the memo.
 pub(crate) struct Shaper {
-    context: ShapeContext,
+    pub(super) context: ShapeContext,
     memo: FxHashMap<u64, Shaped>,
     /// The glyphs of the last cluster too long for the memo.
     scratch: Vec<Positioned>,

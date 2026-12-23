@@ -165,6 +165,11 @@ impl Fonts {
         self.emoji_fallbacks.iter().any(|&id| self.face(id).is_some_and(Face::is_color))
     }
 
+    /// The name of the primary family.
+    pub(crate) fn family(&self) -> &str {
+        self.family.as_deref().unwrap_or(EMBEDDED_FAMILY)
+    }
+
     pub(crate) fn system(&self) -> Option<&SystemFonts> {
         self.system.as_ref()
     }

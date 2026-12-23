@@ -56,14 +56,20 @@ const LCD: Look = Look { scale: 1.0, antialias: Antialias::Lcd };
 /// Paints `rows` on a grid of `cols` columns with the embedded font at 13 px (the default font
 /// size, Q-36) × the look's scale.
 fn paint(rows: &[Row<'_>], cols: u16, overlay: Overlay, look: Look) -> Image {
-    let fonts = Fonts::new(Family::Embedded, None).unwrap();
-    let spec = FontSpec {
-        size_px: 13.0,
-        scale_factor: look.scale,
-        line_height: 1.0,
-        letter_spacing_px: 0.0,
-    };
-    let metrics = fonts.cell_metrics(&spec).unwrap();
+    let mut glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 3 << 20);
+    glyphs.set_antialias(look.antialias);
+    paint_with(&mut glyphs, (rows, cols), overlay, look.scale)
+}
+
+fn paint_with(
+    glyphs: &mut Glyphs,
+    (rows, cols): (&[Row<'_>], u16),
+    overlay: Overlay,
+    scale: f32,
+) -> Image {
+    let spec =
+        FontSpec { size_px: 13.0, scale_factor: scale, line_height: 1.0, letter_spacing_px: 0.0 };
+    let metrics = glyphs.fonts().cell_metrics(&spec).unwrap();
     let rows_count = u16::try_from(rows.len()).unwrap();
     let width = u32::from(cols) * metrics.width + 2 * PADDING;
     let height = u32::from(rows_count) * metrics.height + 2 * PADDING;
@@ -78,10 +84,8 @@ fn paint(rows: &[Row<'_>], cols: u16, overlay: Overlay, look: Look) -> Image {
     };
     let mut pixels = vec![0; usize::try_from(width * height).unwrap()];
     let mut target = Target::new(&mut pixels, width, height).unwrap();
-    let mut glyphs = Glyphs::new(fonts, 3 << 20);
-    glyphs.set_antialias(look.antialias);
     let frame = Frame { grid, rows, overlay, buffer_age: 0 };
-    let _damage = Painter::new().paint(&mut glyphs, &mut target, &frame);
+    let _damage = Painter::new().paint(glyphs, &mut target, &frame);
     Image { width, height, pixels }
 }
 
@@ -246,6 +250,22 @@ fn cursor_shapes() {
         let overlay = Overlay { cursor: Some(cursor), selection: None };
         check(&format!("cursor_{name}"), &paint(&rows, 22, overlay, ONE_X));
     }
+}
+
+/// `FR-TERM-019`: the signs of the embedded font in every style, over a selection, and the
+/// character under the cursor.
+#[test]
+fn text_with_ligatures() {
+    let mut lines = styled_rows();
+    lines.truncate(4);
+    lines.push(text("-> => != == >= <= |> :: www ->", FG, TextStyle::REGULAR));
+    let (_, overlay) = text_scene();
+    let cursor = overlay.cursor.map(|cursor| Cursor { col: 28, row: 4, ..cursor });
+    let mut glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 3 << 20);
+    glyphs.set_ligatures(&["JetBrains Mono".to_owned()]);
+    let rows = cluster_rows(&lines);
+    let image = paint_with(&mut glyphs, (&rows, 32), Overlay { cursor, ..overlay }, 1.0);
+    check("text_ligatures", &image);
 }
 
 fn box_rows() -> Vec<Vec<Cell>> {

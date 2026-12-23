@@ -30,6 +30,11 @@
   character, two for a wide glyph, none for a combining mark). `Glyphs::set_fonts` and
   `Glyphs::set_antialias` change what glyphs look like; `Glyphs::generation` changes with them,
   so painters repaint.
+- `Glyphs::set_ligatures(families)` (`FR-TERM-019`, off by default): when the font in use is one of
+  them, `paint::ligature` shapes runs of printable ASCII in one style and one pair of colors, up to
+  64 cells. Every cell keeps its column and the cursor's cell shows its own character; letter
+  spacing turns them off. What runs became is kept in a table of 1 024 places (200 KiB) taken from
+  the glyph cache's cap; with ligatures off the table does not exist.
 - `Painter::paint(&mut Glyphs, &mut Target, &Frame) -> &[Rect]`: paints one pane's `Grid` of
   `Row`s of `Cell`s (text or grapheme cluster, resolved colors, weight and slant, underline
   style and color, strikeout, overline, wide cells) with the `Overlay` (cursor: block,
@@ -83,12 +88,13 @@ check every kernel against the scalar one bit for bit.
   also cannot be built there (`tiny-skia` compares function pointers, which Miri makes
   unequal); their nine-slicing has tests with tiles of plain pixels that pass under Miri when
   run locally (the nightly job does not reach this crate yet).
-- `tests/alloc_paint.rs` (`dhat`, `harness = false`): 0 allocations over 100 steady-state frames.
+- `tests/alloc_paint.rs` (`dhat`, `harness = false`): 0 allocations over 100 steady-state frames,
+  with ligatures off and on.
 - `tests/glyph_cache_memory.rs` (`dhat`, `harness = false`): the heap stays within the glyph
   cache cap.
 - `benches/repaint.rs`: `render_repaint/dense_200x60`, `typical_200x60` (NFR-PERF-03, 13 px at
-  scale 1, gated at 5 ms by `cargo xtask bench`), `dense_200x60_2x` (scale 2) and
-  `damage_4_rows` (four changed rows).
+  scale 1, gated at 5 ms by `cargo xtask bench`), `dense_ligatures_200x60` (the same with
+  ligatures on), `dense_200x60_2x` (scale 2) and `damage_4_rows` (four changed rows).
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

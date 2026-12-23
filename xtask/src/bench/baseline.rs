@@ -39,6 +39,7 @@ pub(crate) const CEILINGS_NS: &[(&str, f64)] = &[
     // maintainer decision Q-19) and on the typical mix, so the ceiling is 5 ms (13 px, scale 1).
     ("render_repaint/dense_200x60", 5_000_000.0),
     ("render_repaint/typical_200x60", 5_000_000.0),
+    ("render_repaint/dense_ligatures_200x60", 5_000_000.0),
 ];
 
 /// `benches/baselines/{os}.json`: median time per bench id, measured on one runner class.

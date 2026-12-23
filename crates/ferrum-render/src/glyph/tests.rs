@@ -254,3 +254,23 @@ fn a_character_the_embedded_font_lacks_asks_for_the_system_fonts() {
     draw(&mut scanned, metrics, "Ж", TextStyle::REGULAR);
     assert!(!scanned.wants_system_fonts(), "with system fonts there is nothing more to scan");
 }
+
+/// The table of the runs is part of the cache's budget, and gives it back when the font that had
+/// ligatures goes, also when another one with them comes.
+#[test]
+fn the_cache_has_its_whole_room_when_the_font_with_ligatures_goes() {
+    const CAP: usize = 1 << 20;
+    let embedded = || Fonts::new(Family::Embedded, None).unwrap();
+    let family = embedded().family().to_owned();
+    let mut glyphs = Glyphs::new(embedded(), CAP);
+    let with_runs = CAP - ligature::Runs::BYTES;
+    assert_eq!(glyphs.cache.capacity_bytes(), CAP);
+    glyphs.set_ligatures(&[family]);
+    assert_eq!(glyphs.cache.capacity_bytes(), with_runs);
+    glyphs.set_fonts(embedded());
+    assert_eq!(glyphs.cache.capacity_bytes(), with_runs, "they are on for this one too");
+    glyphs.ligature_fonts = vec!["Other".into()]; // as if the next font were another one
+    glyphs.set_fonts(embedded());
+    assert!(glyphs.runs.is_none());
+    assert_eq!(glyphs.cache.capacity_bytes(), CAP);
+}

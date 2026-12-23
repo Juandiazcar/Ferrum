@@ -6,7 +6,7 @@ use ferrum_render::Rgb;
 use ferrum_render::font::EMBEDDED_FAMILY;
 
 use crate::edit::settings::{Installed, SettingsNews, THEME_PREVIEW};
-use crate::strings::settings::{self as text, Group, Kind, Setting};
+use crate::strings::settings::{self as text, Group, Kind, Section, Setting};
 use crate::strings::transfer;
 use crate::widgets::form::ButtonLook;
 
@@ -89,6 +89,11 @@ impl SettingsPanel {
             Page::Profile(index) => return self.profile_page(index),
         };
         let mut lines = Vec::new();
+        if section == Section::Keybindings {
+            lines.push(Line::Heading(text::SHORTCUTS.to_owned()));
+            lines.push(Line::Note(text::SHORTCUTS_HELP.to_owned()));
+            lines.extend(self.shortcut_lines(|_| true));
+        }
         for (at, group) in text::GROUPS.iter().enumerate().filter(|(_, g)| g.section == section) {
             lines.push(Line::Heading(group.title.to_owned()));
             self.group_lines(at, group, |_| true, &mut lines);
@@ -111,6 +116,13 @@ impl SettingsPanel {
             if lines.len() == before + 1 {
                 lines.truncate(before);
             }
+        }
+        let title = Section::Keybindings.title();
+        let shortcuts = self.shortcut_lines(|name| matches(query, &[title, name]));
+        if !shortcuts.is_empty() {
+            let heading = text::PLACE.replace(text::A, title).replace(text::B, text::SHORTCUTS);
+            lines.push(Line::Heading(heading));
+            lines.extend(shortcuts);
         }
         if lines.is_empty() {
             lines.push(Line::Note(text::NO_MATCH.to_owned()));

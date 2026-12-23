@@ -115,6 +115,9 @@ pub const PRESS_KEYS_HELP: &str = "Esc cancels. Backspace leaves it without a sh
 pub const NEEDS_MODIFIER: &str = "Hold Ctrl, Alt or Cmd with the key, or use a function key.";
 /// A chord in use: the keys and the action that has them.
 pub const CONFLICT: &str = "{a} is used by \"{b}\".";
+/// A chord the programs in the terminal use.
+pub const CONTROL_KEYS: &str =
+    "Programs in the terminal use {a} (Ctrl+C stops one). They would no longer get it.";
 /// Takes the chord from the other action.
 pub const USE_HERE: &str = "Use it here";
 /// Leaves both as they are.

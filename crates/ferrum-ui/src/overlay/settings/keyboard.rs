@@ -15,6 +15,10 @@ use super::{Id, Page, SettingsPanel};
 impl SettingsPanel {
     /// A key.
     pub(in crate::overlay) fn key(&mut self, event: &KeyEvent<'_>, ctx: &mut Ctx<'_>) -> Reply {
+        if self.is_capturing() {
+            self.capture(event, ctx);
+            return Reply::Keep;
+        }
         if event.state == KeyState::Released {
             return Reply::Keep;
         }

@@ -1,5 +1,6 @@
 //! What a click or a key on a control of the settings does, and which controls ask twice.
 
+use super::keys;
 use super::lines::Cell;
 use super::{Ctx, Id, Page, Reply, SettingsPanel};
 use crate::edit::settings::Act;
@@ -12,11 +13,16 @@ impl SettingsPanel {
         let is_sure = self.armed.take() == Some(id) || !self.discards(id);
         self.news = None;
         if !is_sure {
-            self.armed = Some(id);
+            (self.armed, self.shortcut) = (Some(id), keys::Edit::None);
             return Reply::Keep;
         }
+        if matches!(id, Id::Shortcut(_) | Id::ResetShortcut(_) | Id::UseHere | Id::KeepOther) {
+            self.shortcut_act(id, ctx);
+            return Reply::Keep;
+        }
+        self.shortcut = keys::Edit::None;
         match id {
-            Id::Search => {}
+            Id::Search | Id::Shortcut(_) | Id::ResetShortcut(_) | Id::UseHere | Id::KeepOther => {}
             Id::Section(section) => self.show(Page::Section(section)),
             Id::Back => {
                 self.show(Page::Section(Section::Shells));
@@ -42,7 +48,7 @@ impl SettingsPanel {
     /// Whether `id` takes away what the user made, with no way back: it asks for a second press.
     pub(super) fn discards(&self, id: Id) -> bool {
         match id {
-            Id::ResetSection | Id::ResetAll | Id::RemoveProfile(_) => true,
+            Id::ResetSection | Id::ResetAll | Id::RemoveProfile(_) | Id::ResetShortcut(_) => true,
             Id::Button(place) => match Self::act_of(place) {
                 Some(Act::ResetKeys) => true,
                 Some(Act::ImportKeys) => self.path_of(place).is_absolute(),

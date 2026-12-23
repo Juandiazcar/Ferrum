@@ -1,7 +1,6 @@
 //! The defaults of every platform, the entries of the user and other layouts.
 
 use super::*;
-use crate::action::CommandInfo;
 use ferrum_config::{ActionName, Binding as UserBinding};
 
 fn press(key: Key, mods: Modifiers) -> KeyEvent<'static> {
@@ -104,6 +103,33 @@ fn a_chord_has_one_action() {
     assert!(chords.claim(&binding("copy", "Ctrl+Alt+Return")));
     assert!(!chords.claim(&binding("paste", "Ctrl+Alt+Enter")), "one that was just added");
     assert!(chords.claim(&binding("paste", "")), "unbound");
+}
+
+#[test]
+fn a_file_of_shortcuts_gives_no_keys_twice() {
+    let binding = |action: &str, keys: &str| {
+        UserBinding::new(ActionName::try_from(action.to_owned()).unwrap(), Chord::parse(keys))
+    };
+    let mut file = Keybindings::default();
+    file.bindings = vec![
+        binding("zoom_pane", "Ctrl+Shift+T"), // the default of New session
+        binding("copy", "Ctrl+Alt+1"),
+        binding("copy", "Ctrl+Alt+Y"), // the last one counts
+        binding("paste", "Alt+Ctrl+y"),
+        binding("find", "Ctrl+Shift+C"), // free: copy has another one now
+        binding("from_the_future", "Ctrl+Alt+Y"),
+    ];
+    let (kept, left_out) = without_conflicts(Platform::Other, &file);
+    assert_eq!(left_out, 2);
+    let names: Vec<_> = kept.bindings.iter().map(|b| b.action.as_str()).collect();
+    assert_eq!(names, ["from_the_future", "copy", "find"], "the others have their default");
+    file.bindings.push(binding("toggle_sidebar", "Ctrl+Shift+V")); // the default of paste
+    let (kept, _) = without_conflicts(Platform::Other, &file);
+    assert!(kept.bindings.contains(&binding("paste", "")), "no keys are left for it");
+    let keymap = Keymap::new(Platform::Other, &kept);
+    for info in COMMANDS {
+        assert_eq!(keymap.runs_instead(info.command), None, "{}", info.name);
+    }
 }
 
 /// Every action's default, so an import leaves out a binding that would take one of them.

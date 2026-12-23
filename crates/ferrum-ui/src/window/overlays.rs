@@ -215,7 +215,7 @@ impl WindowView {
         bindings: &ferrum_config::Keybindings,
         out: &mut Vec<Action>,
     ) {
-        if let Some(panel) = SettingsPanel::new(settings, bindings) {
+        if let Some(panel) = SettingsPanel::new(self.platform, settings, bindings) {
             self.open(Overlay::Settings(Box::new(panel)));
             out.push(Action::Settings(SettingsRequest::Catalog));
             out.push(Action::Redraw);
@@ -246,6 +246,12 @@ impl WindowView {
     /// Whether the settings are open.
     pub fn is_in_settings(&self) -> bool {
         matches!(self.layers.overlay, Some(Overlay::Settings(_)))
+    }
+
+    /// Whether the next keys are a new shortcut: they come as they are then, also the ones a
+    /// setting would turn into characters (`terminal.option_as_alt`).
+    pub fn is_capturing_keys(&self) -> bool {
+        matches!(&self.layers.overlay, Some(Overlay::Settings(panel)) if panel.is_capturing())
     }
 
     /// Opens project `index`'s menu at `anchor`.

@@ -9,6 +9,7 @@ mod change;
 mod files;
 mod ids;
 mod keyboard;
+mod keys;
 mod layout;
 mod lines;
 mod paint;
@@ -25,6 +26,8 @@ use super::{Ctx, Reply};
 use crate::action::Action;
 use crate::edit::settings::{Installed, SettingsNews, SettingsRequest, ThemeChoice};
 use crate::geometry::Point;
+use crate::keymap::Keymap;
+use crate::layout::Platform;
 use crate::strings::settings::{self as text, Kind, Section, Setting};
 use crate::text_input::{Cap, TextInput};
 use crate::widgets::form::ButtonLook;
@@ -50,9 +53,11 @@ struct Editing {
 #[derive(Debug)]
 pub(crate) struct SettingsPanel {
     pub(super) rect: Rect,
+    platform: Platform,
     settings: Settings,
     values: Values,
     bindings: Keybindings,
+    keymap: Keymap,
     /// The themes to choose from.
     themes: Vec<ThemeChoice>,
     /// The fonts and shells to choose from.
@@ -66,6 +71,7 @@ pub(crate) struct SettingsPanel {
     open_list: Option<Place>,
     /// The reset or removal pressed once.
     armed: Option<Id>,
+    shortcut: keys::Edit,
     /// What a row says about its last change.
     refused: Option<(Place, String)>,
     /// What came of the last request; an error or not.
@@ -80,14 +86,20 @@ pub(crate) struct SettingsPanel {
 
 impl SettingsPanel {
     /// The settings `settings` and shortcuts `bindings`, on the first page.
-    pub(crate) fn new(settings: &Settings, bindings: &Keybindings) -> Option<Self> {
+    pub(crate) fn new(
+        platform: Platform,
+        settings: &Settings,
+        bindings: &Keybindings,
+    ) -> Option<Self> {
         let mut controls = Controls::default();
         controls.ui.focused = Some(Id::Search);
         Some(Self {
             rect: Rect::default(),
+            platform,
             // Fails only for a model that cannot be written as TOML, which a test excludes.
             values: Values::of(settings).ok()?,
             settings: settings.clone(),
+            keymap: Keymap::new(platform, bindings),
             bindings: bindings.clone(),
             themes: Vec::new(),
             installed: Installed::default(),
@@ -97,6 +109,7 @@ impl SettingsPanel {
             paths: Vec::new(),
             open_list: None,
             armed: None,
+            shortcut: keys::Edit::None,
             refused: None,
             news: None,
             controls,
@@ -137,6 +150,7 @@ impl SettingsPanel {
         self.settings = settings.clone();
         if self.bindings != *bindings {
             self.bindings = bindings.clone();
+            self.keymap = Keymap::new(self.platform, bindings);
         }
     }
 
@@ -153,10 +167,16 @@ impl SettingsPanel {
         self.controls.elements.clear(); // they stand for places in the old lists
     }
 
+    /// Whether the next keys are a new shortcut.
+    pub(crate) fn is_capturing(&self) -> bool {
+        matches!(self.shortcut, keys::Edit::Capturing { .. })
+    }
+
     fn show(&mut self, page: Page) {
         self.page = page;
         self.search = TextInput::new("", SEARCH_CHARS);
         (self.editing, self.refused, self.open_list) = (None, None, None);
+        self.shortcut = keys::Edit::None;
         self.scroll = Scroll::default();
     }
 

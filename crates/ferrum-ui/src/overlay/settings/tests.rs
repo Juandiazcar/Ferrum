@@ -2,16 +2,16 @@
 
 use std::path::PathBuf;
 
-use ferrum_config::Profile;
+use ferrum_config::{Profile, Rebind};
 
 use super::*;
 use crate::edit::PickPurpose;
 use crate::edit::settings::{Act, SettingsNews, ShellChoice};
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
-use crate::layout::Platform;
 use crate::overlay::tests::frame;
 use crate::widgets::form::Element;
 
+mod shortcuts;
 mod view;
 
 const TAB: Key = Key::Named(NamedKey::Tab);
@@ -28,7 +28,7 @@ struct User {
 
 impl User {
     fn new(settings: &Settings) -> Self {
-        let panel = SettingsPanel::new(settings, &Keybindings::default()).unwrap();
+        let panel = SettingsPanel::new(Platform::Other, settings, &Keybindings::default()).unwrap();
         let mut user = Self { panel, out: Vec::new(), height: HEIGHT };
         user.panel.layout(&frame(user.height));
         user
@@ -218,6 +218,7 @@ fn the_search_looks_in_every_section() {
         ("SCROLLBACK lines", "Scrollback lines"),
         ("osc", "Clipboard access"),
         ("fps", "Max FPS"),
+        ("ctrl+shift+t", "New session"),
         ("spill_disk", "Disk per session"),
     ] {
         user.typed(query);

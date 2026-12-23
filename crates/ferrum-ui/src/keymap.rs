@@ -6,9 +6,11 @@ use std::collections::HashMap;
 
 use ferrum_config::{Binding as UserBinding, Chord, Keybindings};
 
-use crate::action::{COMMANDS, Command};
+use crate::action::{COMMANDS, Command, CommandInfo};
 use crate::input::{Key, KeyEvent, KeyState, MAX_F, Modifiers, NamedKey};
 use crate::layout::Platform;
+
+pub(crate) mod chord;
 
 /// A chord in the form key events are compared with.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -36,16 +38,8 @@ impl Keymap {
     /// action wins; an entry without keys unbinds). Entries naming unknown actions or keys are
     /// skipped: a newer Ferrum's file must still load (`docs/02` §8, forward compatibility).
     pub fn new(platform: Platform, user: &Keybindings) -> Self {
-        let mut chords: Vec<(Command, Option<Chord>)> = COMMANDS
-            .iter()
-            .map(|info| {
-                let text = match platform {
-                    Platform::Mac => info.chord_mac,
-                    Platform::Other => info.chord,
-                };
-                (info.command, Chord::parse(text))
-            })
-            .collect();
+        let mut chords: Vec<(Command, Option<Chord>)> =
+            COMMANDS.iter().map(|info| (info.command, default_chord(info, platform))).collect();
         for binding in &user.bindings {
             let name = binding.action.as_str();
             let Some(info) = COMMANDS.iter().find(|info| info.name == name) else { continue };
@@ -83,11 +77,11 @@ impl Keymap {
         let held = event.modifiers;
         let unshifted = held.without(Modifiers::SHIFT);
         let key = match event.key {
-            Key::Char(ch) => BoundKey::Char(ch.to_ascii_lowercase()),
+            Key::Char(ch) => BoundKey::Char(fold(ch)),
             Key::Named(named) => BoundKey::Named(named),
         };
         let typed = event.printable_text().and_then(single_char).map(BoundKey::Char);
-        let base = event.base.map(|ch| BoundKey::Char(ch.to_ascii_lowercase()));
+        let base = event.base.map(|ch| BoundKey::Char(fold(ch)));
         let shifted_symbol = |key: BoundKey| {
             let symbol = matches!(key, BoundKey::Char(ch) if !ch.is_alphanumeric());
             (symbol && held.contains(Modifiers::SHIFT)).then_some((key, unshifted))
@@ -113,6 +107,42 @@ impl Keymap {
     pub fn is_bound(&self, command: Command) -> bool {
         self.bindings.iter().any(|binding| binding.command == command)
     }
+}
+
+/// The chord `docs/09` §7 gives `info` on `platform`.
+pub(crate) fn default_chord(info: &CommandInfo, platform: Platform) -> Option<Chord> {
+    Chord::parse(match platform {
+        Platform::Mac => info.chord_mac,
+        Platform::Other => info.chord,
+    })
+}
+
+/// `wanted` without the shortcuts whose keys another action has, there or by default, and how
+/// many those are. Their actions have their default instead, or nothing when that is taken too.
+pub fn without_conflicts(platform: Platform, wanted: &Keybindings) -> (Keybindings, usize) {
+    // The last entry of an action counts; one of a newer Ferrum stays as it is.
+    let (mut last, mut result) = (Vec::<&UserBinding>::new(), Keybindings::default());
+    for binding in &wanted.bindings {
+        if COMMANDS.iter().any(|info| info.name == binding.action.as_str()) {
+            last.retain(|known| known.action != binding.action);
+            last.push(binding);
+        } else {
+            result.bindings.push(binding.clone());
+        }
+    }
+    let mut others = Keybindings::default();
+    others.bindings.extend(last.iter().map(|b| UserBinding::new(b.action.clone(), None)));
+    let mut chords = Chords::new(platform, &others);
+    let (kept, refused): (Vec<_>, Vec<_>) = last.into_iter().partition(|b| chords.claim(b));
+    result.bindings.extend(kept.into_iter().cloned());
+    for binding in &refused {
+        let info = COMMANDS.iter().find(|info| info.name == binding.action.as_str());
+        let default = info.and_then(|info| default_chord(info, platform));
+        if !chords.claim(&UserBinding::new(binding.action.clone(), default)) {
+            result.bindings.push(UserBinding::new(binding.action.clone(), None));
+        }
+    }
+    (result, refused.len())
 }
 
 /// The chords in use, for bindings that join these (`docs/09` §8, conflict detection).
@@ -197,7 +227,17 @@ pub fn press_of(chord: &Chord) -> Option<KeyEvent<'static>> {
 fn single_char(text: &str) -> Option<char> {
     let mut chars = text.chars();
     let ch = chars.next()?;
-    chars.next().is_none().then_some(ch.to_ascii_lowercase())
+    chars.next().is_none().then_some(fold(ch))
+}
+
+/// The letter of a key whatever its case; a letter without a lower case of one character is
+/// itself.
+fn fold(ch: char) -> char {
+    let mut lower = ch.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(lower), None) => lower,
+        _ => ch,
+    }
 }
 
 fn bound_key(name: &str) -> Option<BoundKey> {
@@ -211,11 +251,7 @@ fn bound_key(name: &str) -> Option<BoundKey> {
     if let Some(number) = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
         return (1..=MAX_F).contains(&number).then_some(BoundKey::Named(NamedKey::F(number)));
     }
-    let mut chars = lower.chars();
-    match (chars.next(), chars.next()) {
-        (Some(ch), None) => Some(BoundKey::Char(ch)),
-        _ => None,
-    }
+    single_char(name).map(BoundKey::Char)
 }
 
 #[cfg(test)]

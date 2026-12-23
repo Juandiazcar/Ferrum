@@ -48,4 +48,8 @@ pub(super) enum Id {
     RemoveProfile(usize),
     AddProfile,
     AddShell(usize),
+    Shortcut(usize),
+    ResetShortcut(usize),
+    UseHere,
+    KeepOther,
 }

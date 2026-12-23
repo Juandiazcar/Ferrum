@@ -2,6 +2,39 @@
 
 use super::*;
 
+/// What a row says and the list it opens are in view with the control that has the keyboard,
+/// wherever on the page the row was.
+#[test]
+fn what_the_row_says_is_in_view_with_its_control() {
+    let shows =
+        |user: &User, part: &str| {
+            user.panel.controls.elements.iter().any(
+                |element| matches!(element, Element::Label { text, .. } if text.contains(part)),
+            )
+        };
+    let taken = KeyEvent::press(Key::Char('t'), Modifiers::CTRL.with(Modifiers::SHIFT));
+    let mut user = User::new(&Settings::default());
+    user.section(Section::Keybindings);
+    for at in 0..crate::COMMANDS.len() {
+        if crate::COMMANDS[at].name == "new_session" {
+            continue;
+        }
+        while user.focused() != Some(Id::Shortcut(at)) {
+            let _moved = user.press(TAB); // as the user comes to it: the row is at the edge
+        }
+        let _keep = user.press(ENTER);
+        assert!(shows(&user, "Esc cancels."), "{at}");
+        let _keep = user.press(Key::Char('x'));
+        assert!(shows(&user, "Hold Ctrl"), "{at}");
+        let _keep = user.event(&taken);
+        assert!(shows(&user, "is used by"), "{at}");
+        for id in [Id::UseHere, Id::KeepOther] {
+            assert!(user.panel.controls.rect_of(id).is_some(), "{at}: {id:?}");
+        }
+        let _keep = user.press(ENTER);
+    }
+}
+
 #[test]
 fn a_list_that_opens_is_in_view() {
     let fonts: Vec<String> = (0..40).map(|number| format!("Font {number}")).collect();

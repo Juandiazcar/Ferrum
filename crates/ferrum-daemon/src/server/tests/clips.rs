@@ -19,10 +19,10 @@ impl Rig {
         self.sweep.runs.load(Ordering::Relaxed)
     }
 
-    /// Runs turns until sweep number `count` ran and its result was taken.
+    /// Runs turns until sweep number `count` ran and its result was taken. Without a client the next
+    /// time is unset from the start of a sweep to its result.
     fn swept(&mut self, count: usize) {
         self.until("a sweep", |rig| rig.runs() == count);
-        self.daemon.clips_due = None;
         let left = *self.sweep.next.lock().unwrap();
         if left.is_some() {
             self.until("its result", |rig| rig.daemon.clips_due.is_some());

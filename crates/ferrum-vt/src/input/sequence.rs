@@ -20,7 +20,7 @@ pub(super) enum Seq {
     Csi,
     /// A device control string (DCS): its header or its data.
     Dcs,
-    /// SOS, PM or APC: a string `vte` discards.
+    /// SOS or PM: a string `vte` discards.
     Str,
 }
 
@@ -33,6 +33,8 @@ pub(super) const SUB: u8 = 0x1A;
 pub(super) const ST: u8 = 0x9C;
 /// `ESC ]` opens an OSC string, which the front end captures itself.
 pub(super) const OSC_INTRODUCER: u8 = b']';
+/// `ESC _` opens an APC string, captured in the same way.
+pub(super) const APC_INTRODUCER: u8 = b'_';
 /// Intermediate bytes of an escape sequence.
 const INTERMEDIATES: std::ops::RangeInclusive<u8> = 0x20..=0x2F;
 /// Final bytes of an escape sequence (after its intermediates).
@@ -51,7 +53,7 @@ impl Seq {
             Self::Escape => match byte {
                 b'P' => Some(Self::Dcs),
                 b'[' => Some(Self::Csi),
-                b'X' | b'^' | b'_' => Some(Self::Str),
+                b'X' | b'^' => Some(Self::Str),
                 b if INTERMEDIATES.contains(&b) => Some(Self::EscIntermediate),
                 b if ESC_FINALS.contains(&b) => None,
                 _ => Some(self),
@@ -93,8 +95,9 @@ pub(super) struct Scan {
 }
 
 /// Follows the sequence `seq` through `bytes`. Stops after the byte that ends it, after an ESC
-/// (a new sequence), before the `]` of an OSC (the front end captures it), and after an 8-bit ST
-/// in a DCS (whether it ended the string only `vte` knows: it calls `unhook`).
+/// (a new sequence), before the `]` of an OSC or the `_` of an APC (the front end captures them),
+/// and after an 8-bit ST in a DCS (whether it ended the string only `vte` knows: it calls
+/// `unhook`).
 pub(super) fn scan(mut seq: Seq, bytes: &[u8]) -> Scan {
     let mut used = 0;
     while let Some(rest) = bytes.get(used..).filter(|rest| !rest.is_empty()) {
@@ -103,7 +106,7 @@ pub(super) fn scan(mut seq: Seq, bytes: &[u8]) -> Scan {
             used += skip;
         }
         let Some(&byte) = bytes.get(used) else { break };
-        if seq == Seq::Escape && byte == OSC_INTRODUCER {
+        if seq == Seq::Escape && matches!(byte, OSC_INTRODUCER | APC_INTRODUCER) {
             break;
         }
         used += 1;

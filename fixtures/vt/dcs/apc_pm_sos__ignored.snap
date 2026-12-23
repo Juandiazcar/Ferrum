@@ -11,3 +11,5 @@ modes AUTOWRAP|CURSOR_VISIBLE
 04 |                    |
 05 |                    |
 history 0
+events
+  Reply \x1b_Gi=1;EINVAL:Failed to parse the image payload as base64\x1b\\

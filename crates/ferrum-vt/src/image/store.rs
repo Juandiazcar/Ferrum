@@ -1,8 +1,10 @@
 //! The images of a terminal and where they are shown. Nothing here exists until a program sends
 //! an image (`docs/03` §3 rule 11), and all of it is bounded.
 
+use super::kitty::Command;
 use super::placement::{Area, Fate, Placement, Scrolled};
 use super::{Ground, Hold, ImageJob, ImageRoom, ImageSource, NoRoom, Records, Reserved};
+use crate::images::Transfer;
 use crate::limits::{MAX_IMAGE_WORK, MAX_IMAGES, MAX_PLACEMENTS};
 
 /// An image whose pixels the owner of the terminal keeps.
@@ -21,6 +23,8 @@ pub(crate) struct Image {
 /// What a program wants done with the image being decoded.
 #[derive(Debug)]
 pub(crate) enum Request {
+    /// What this command of the kitty graphics protocol says.
+    Kitty(Box<Command>),
     /// Show sixel data.
     Sixel(Ground),
 }
@@ -39,9 +43,9 @@ impl Pending {
     }
 }
 
-/// What a terminal with images takes besides the lists of [`Images`]: itself, and the job its
-/// owner holds.
-const OWN_BYTES: usize = size_of::<Images>() + size_of::<ImageJob>();
+/// What a terminal with images takes besides the lists of [`Images`]: itself, the commands of the
+/// image being sent, of the one being decoded and of an answer, and the job its owner holds.
+const OWN_BYTES: usize = size_of::<Images>() + 3 * size_of::<Command>() + size_of::<ImageJob>();
 
 /// The images, their placements on both screens, and the one on its way.
 #[derive(Debug)]
@@ -51,6 +55,7 @@ pub(crate) struct Images {
     /// In drawing order: by stacking order, then by the program's id.
     pub(crate) primary: Records<Placement>,
     pub(crate) alt: Records<Placement>,
+    pub(crate) transfer: Option<Transfer>,
     /// The image being decoded.
     pub(crate) pending: Option<Pending>,
     /// Rows that scrolled and whose placements were not moved yet.
@@ -76,6 +81,7 @@ impl Images {
             list: Records::new(room),
             primary: Records::new(room),
             alt: Records::new(room),
+            transfer: None,
             pending: None,
             scrolled: None,
             serial: 0,
@@ -101,6 +107,24 @@ impl Images {
 
     pub(crate) fn by_key(&self, key: u32) -> Option<&Image> {
         self.list.iter().find(|image| image.key == key)
+    }
+
+    /// The image of the program's `id`, or else its newest one of `number`.
+    pub(crate) fn by_name(&self, id: u32, number: u32) -> Option<&Image> {
+        if id != 0 {
+            return self.list.iter().find(|image| image.id == id);
+        }
+        self.list.iter().rev().find(|image| number != 0 && image.number == number)
+    }
+
+    /// An id no image has, for an image that came with a number only.
+    pub(crate) fn free_id(&self) -> u32 {
+        let highest = self.list.iter().map(|image| image.id).max().unwrap_or(0);
+        // Every id cannot be taken: there are at most MAX_IMAGES.
+        let is_free = |id: &u32| *id != 0 && self.list.iter().all(|image| image.id != *id);
+        std::iter::successors(Some(highest.wrapping_add(1)), |id| Some(id.wrapping_add(1)))
+            .find(is_free)
+            .unwrap_or(1)
     }
 
     /// Images and placements on both screens.
@@ -264,7 +288,7 @@ impl Images {
 
     /// Whether there is nothing left to keep.
     pub(crate) fn is_empty(&self) -> bool {
-        self.list.is_empty() && self.pending.is_none()
+        self.list.is_empty() && self.pending.is_none() && self.transfer.is_none()
     }
 }
 

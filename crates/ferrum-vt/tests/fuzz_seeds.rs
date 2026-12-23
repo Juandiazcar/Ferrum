@@ -42,9 +42,48 @@ fn csi() -> impl Strategy<Value = Vec<u8>> {
     })
 }
 
+/// Kitty graphics commands and sixel data, right and wrong, around images small enough to be shown.
+fn image() -> impl Strategy<Value = Vec<u8>> {
+    let key = prop::sample::select(b"acdfhimnopqrstvwxyzCIPQUXY".to_vec());
+    let value = prop::sample::select(vec![
+        "0",
+        "1",
+        "2",
+        "3",
+        "24",
+        "100",
+        "-1",
+        "70000",
+        "4294967295",
+        "-2147483648",
+        "a",
+        "A",
+        "d",
+        "i",
+        "p",
+        "q",
+        "r",
+        "t",
+        "T",
+        "x",
+        "z",
+        "",
+    ]);
+    let pair = (key, value).prop_map(|(key, value)| format!("{}={value}", char::from(key)));
+    let keys = prop::collection::vec(pair, 0..6).prop_map(|pairs| pairs.join(","));
+    let start =
+        prop::sample::select(vec!["a=T,s=2,v=1,", "i=1,s=1,v=2,", "a=p,i=1,", "a=d,", "m=1,", ""]);
+    let kitty = (start, keys, prop::sample::select(vec!["", "AAAAAAAAAAA=", "AAAA", "!"]))
+        .prop_map(|(start, keys, bytes)| format!("\x1b_G{start}{keys};{bytes}\x1b\\"));
+    let sixel = ("[0-9;]{0,8}", "[?-~!#\"$0-9;-]{0,40}")
+        .prop_map(|(params, body)| format!("\x1bP{params}q{body}\x1b\\"));
+    prop_oneof![kitty, sixel].prop_map(String::into_bytes)
+}
+
 fn piece() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         5 => csi(),
+        3 => image(),
         3 => "[ -~]{1,40}".prop_map(String::into_bytes),
         1 => prop::sample::select(vec!["\r\n", "\n", "\t", "\u{8}", "\x1bM", "\x1bD", "\x1bE", "\x1b7", "\x1b8", "\x1bc", "\x1b#8", "漢字", "e\u{301}", "👨\u{200d}👩"])
             .prop_map(|s: &str| s.as_bytes().to_vec()),

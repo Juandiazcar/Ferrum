@@ -14,9 +14,13 @@ use crate::image::{
 use crate::limits::MAX_IMAGE_WORK;
 use crate::terminal::Terminal;
 
+mod kitty;
+mod receive;
 mod reflow;
 mod show;
 
+use kitty::Problem;
+pub(crate) use receive::Transfer;
 pub(crate) use reflow::{Anchors, cut_image};
 
 /// Images and placements a command looks at for the work of moving one row ([`Core::charge`]).
@@ -232,6 +236,7 @@ impl<S: EventSink> Core<S> {
         result: Result<Picture, ImageError>,
     ) -> Option<(u32, Picture)> {
         match (request, result) {
+            (Request::Kitty(command), result) => self.kitty_decoded(&command, result),
             (Request::Sixel(ground), Ok(picture)) => self.show_sixel(ground, picture),
             (Request::Sixel(_), Err(error)) => {
                 tracing::debug!(%error, "sixel image not shown");

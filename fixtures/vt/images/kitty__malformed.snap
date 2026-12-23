@@ -1,0 +1,16 @@
+---
+source: crates/ferrum-vt/tests/fixtures.rs
+---
+size 20x6 primary
+cursor row=0 col=4 wrap_pending=false
+modes AUTOWRAP|CURSOR_VISIBLE
+00 |abcd                |
+01 |                    |
+02 |                    |
+03 |                    |
+04 |                    |
+05 |                    |
+history 0
+events
+  Reply \x1b_Gi=1;EBADF:Failed to read image file\x1b\\
+  Reply \x1b_Gi=2;ENODATA:Insufficient image data\x1b\\

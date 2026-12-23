@@ -11,7 +11,7 @@ use std::path::Path;
 use ferrum_config::archive::Section;
 use ferrum_config::store::{parse, read_capped};
 use ferrum_config::{
-    Channel, Osc52Policy, Profile, SETTINGS_FILE, SETTINGS_SCHEMA, Settings, Shells, Terminal,
+    Channel, Osc52Policy, Profile, SETTINGS_FILE, SETTINGS_SCHEMA, Settings, Terminal,
     incoming_settings,
 };
 use ferrum_platform::Dirs;
@@ -81,8 +81,10 @@ fn of_settings(before: &Settings, after: &Settings, out: &mut Vec<Concern>) {
             out.push(concern(ConcernKind::ProfileDir, &profile.name, &dir.to_string_lossy()));
         }
     }
-    let default = default_profile(&after.shells);
-    if let Some(name) = default.filter(|_| default != default_profile(&before.shells)) {
+    let default = after.shells.default_profile.as_deref();
+    if let Some(name) =
+        default.filter(|_| after.shells.default_profile != before.shells.default_profile)
+    {
         out.push(concern(ConcernKind::DefaultProfile, "", name));
     }
     of_terminal(&before.terminal, &after.terminal, out);
@@ -128,12 +130,6 @@ fn channel(channel: Channel) -> &'static str {
         Channel::Beta => "beta",
         _ => "unknown", // one this version does not have cannot be loaded
     }
-}
-
-/// The profile of a session that names none, as the daemon chooses it.
-fn default_profile(shells: &Shells) -> Option<&str> {
-    let first = shells.profiles.first().map(|profile| profile.name.as_str());
-    shells.default_profile.as_deref().or(first)
 }
 
 /// The startup commands of `project` that the project here, if any, does not have.

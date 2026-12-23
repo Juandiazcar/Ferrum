@@ -2,9 +2,16 @@
 
 use std::time::Duration;
 
-use ferrum_config::{Chrome, Settings, StatusBar as StatusSettings};
+use ferrum_config::{Chrome, Settings, SidebarState, StatusBar as StatusSettings};
 use ferrum_render::font::FontSpec;
 
+use super::WindowStyle;
+use crate::geometry::Scale;
+use crate::input::KittyKeyboard;
+use crate::layout::{LayoutSpec, SidebarMode, WindowState};
+use crate::panes::Panes;
+use crate::terminal::{BoldIsBright, Resolver};
+use crate::theme::Theme;
 use crate::widgets::sidebar::RowDensity;
 
 /// The settings the window reads, taken from [`Settings`].
@@ -38,6 +45,41 @@ pub(super) struct WindowSettings {
     pub(super) terminal: ferrum_config::Terminal,
     /// The pace of auto-scroll while a selection is dragged (`terminal.auto_scroll_ms`).
     pub(super) auto_scroll: Duration,
+}
+
+/// The layout of a window drawn in `style` before it has a size.
+pub(super) fn first_layout(
+    style: WindowStyle,
+    settings: &Settings,
+    window: &WindowSettings,
+) -> LayoutSpec {
+    let sidebar = match settings.window.sidebar {
+        SidebarState::Collapsed => SidebarMode::Rail,
+        _ => SidebarMode::Expanded(window.sidebar_width),
+    };
+    LayoutSpec {
+        size: (0, 0),
+        scale: Scale::ONE,
+        platform: style.platform,
+        titlebar: style.titlebar,
+        sidebar,
+        state: WindowState::Normal,
+        status_height: u32::from(window.chrome.status_bar_height.get()),
+        sidebar_grip: u32::from(window.chrome.sidebar_grip.get()),
+    }
+}
+
+/// The panes, empty, as `settings` want their terminals.
+pub(super) fn panes_of(theme: &Theme, settings: &Settings, chrome: Chrome) -> Panes {
+    let (appearance, terminal) = (&settings.appearance, &settings.terminal);
+    let bold = if appearance.bold_is_bright { BoldIsBright::On } else { BoldIsBright::Off };
+    let resolver = Resolver::new(theme.terminal.clone(), bold).with_dim(appearance.dim_text.get());
+    let kitty =
+        if terminal.kitty_keyboard { KittyKeyboard::Enabled } else { KittyKeyboard::Disabled };
+    Panes::new(resolver, kitty)
+        .with_chrome(chrome)
+        .with_images(settings)
+        .with_links(terminal.link_characters.clone())
 }
 
 /// Whether transitions run (`docs/09` §10: "optional"; §11 reduced motion).

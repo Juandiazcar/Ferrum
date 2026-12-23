@@ -4,6 +4,7 @@
 mod colors;
 mod encoded;
 mod grid;
+pub(crate) mod images;
 mod link_rows;
 mod links;
 mod preedit;

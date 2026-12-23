@@ -1,0 +1,115 @@
+//! Getting the images of the panes (protocol 1.6): the daemon learns how large the cells are, says
+//! where images go, and sends their pixels a piece at a time, each when it is asked for: one
+//! request is under way in the window, so images never pile up before the text.
+
+use ferrum_proto::{ClientMessage, DaemonMessage, IMAGES_MINOR, SessionId};
+use ferrum_render::font::CellMetrics;
+
+use super::Panes;
+use crate::action::Action;
+use crate::terminal::images::{Piece, Progress};
+
+/// What the panes know of images.
+#[derive(Debug, Default)]
+pub(super) struct ImagePull {
+    /// Most bytes that images take in the panes together, their places included; 0: images are off.
+    room: usize,
+    /// The cell size the daemon was told.
+    told: Option<(u16, u16)>,
+    /// A request is under way.
+    is_waiting: bool,
+    /// Bytes the panes held at the last look.
+    taken: usize,
+}
+
+impl ImagePull {
+    /// A new connection: nothing was told or asked yet.
+    pub(super) fn restart(&mut self) {
+        (self.told, self.is_waiting) = (None, false);
+    }
+}
+
+impl Panes {
+    /// Holds images within the UI's half of `performance.image_cache_mib` (the daemon has the
+    /// other one, `docs/03` §2); none when `terminal.images` is off.
+    pub(crate) fn with_images(mut self, settings: &ferrum_config::Settings) -> Self {
+        let cache = u64::from(settings.performance.image_cache_mib.get()) << 20;
+        let room = if settings.terminal.images { cache / 2 } else { 0 };
+        self.images.room = usize::try_from(room).unwrap_or(usize::MAX);
+        self
+    }
+
+    /// Tells the daemon the size of the cells when it is another one: from the first time on, it
+    /// takes images from programs.
+    pub(super) fn tell_cells(&mut self, metrics: CellMetrics, out: &mut Vec<Action>) {
+        if self.images.room == 0 || self.minor.is_none_or(|minor| minor < IMAGES_MINOR) {
+            return;
+        }
+        let side = |length| u16::try_from(length).unwrap_or(u16::MAX);
+        let (width, height) = (side(metrics.width), side(metrics.height));
+        if self.images.told.replace((width, height)) != Some((width, height)) {
+            out.push(Action::Images(ClientMessage::CellSize { width, height }));
+        }
+    }
+
+    /// Takes the messages about images; `None` for the others, else whether a frame is needed.
+    /// Placements need none: the rows they belong to follow.
+    pub(super) fn image_message(
+        &mut self,
+        message: &DaemonMessage,
+        out: &mut Vec<Action>,
+    ) -> Option<bool> {
+        let mut progress = Progress::Incomplete;
+        match message {
+            DaemonMessage::Images { session_id, numbering, placements } => {
+                let free = self.images.room.saturating_sub(self.image_bytes());
+                let view = self.view_mut(*session_id)?;
+                let room = free.saturating_add(view.images.bytes());
+                view.images.place(*numbering, placements.as_slice(), room);
+            }
+            DaemonMessage::ImageData { session_id, image, size, original, offset, bytes } => {
+                self.images.is_waiting = false;
+                let (size, original) = (*size, *original);
+                let bytes = bytes.as_slice();
+                let piece = Piece { image: *image, size, original, offset: *offset, bytes };
+                progress = self.add_piece(*session_id, piece);
+            }
+            _ => return None,
+        }
+        self.ask_for_pixels(out);
+        Some(progress == Progress::Complete)
+    }
+
+    fn add_piece(&mut self, session: SessionId, piece: Piece<'_>) -> Progress {
+        let room = self.images.room.saturating_sub(self.image_bytes());
+        let view = self.view_mut(session); // `None`: the pane went away
+        view.map_or(Progress::Incomplete, |view| view.images.add(piece, room))
+    }
+
+    fn image_bytes(&self) -> usize {
+        self.list.iter().map(|pane| pane.view.images.bytes()).sum()
+    }
+
+    /// Asks for the next piece. When images went, whichever pane they were of, those refused for
+    /// lack of room have another chance.
+    pub(super) fn ask_for_pixels(&mut self, out: &mut Vec<Action>) {
+        let taken = self.image_bytes();
+        if taken < std::mem::replace(&mut self.images.taken, taken) {
+            self.list.iter_mut().for_each(|pane| pane.view.images.ask_again());
+        }
+        if self.images.is_waiting || self.images.room == 0 {
+            return;
+        }
+        let wanted = self.list.iter().find_map(|pane| {
+            let (image, offset) = pane.view.images.wanted()?;
+            Some(ClientMessage::GetImage { session_id: pane.session, image, offset })
+        });
+        if let Some(request) = wanted {
+            self.images.is_waiting = true;
+            out.push(Action::Images(request));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

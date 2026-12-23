@@ -1,5 +1,5 @@
 //! Where the grid lies in the pane, and painting it: the rows with the composition, the hovered
-//! link and the search matches over them.
+//! link, the search matches and the images over them.
 
 use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
 
@@ -7,6 +7,7 @@ use super::TerminalView;
 use super::find::{MatchRows, match_looks};
 use crate::geometry::{Point, inset};
 use crate::terminal::ViewportCache;
+use crate::terminal::images::ImageRows;
 use crate::terminal::link_rows::LinkRows;
 use crate::terminal::preedit::PreeditRows;
 
@@ -57,9 +58,11 @@ impl TerminalView {
         let underlined = self.underlined();
         let looks = match_looks(&self.resolver, self.chrome.match_tint.get());
         let marks = self.find.marks(self.select.top, cache.offset(), looks);
+        let (first, cell) = (self.view_start(), (grid.metrics.width, grid.metrics.height));
         let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
         let rows = LinkRows::new(&rows, underlined, &mut self.link_rows);
         let rows = MatchRows { inner: &rows, marks };
+        let rows = ImageRows { inner: &rows, images: &self.images, first, cell, cols: grid.cols };
         let frame = Frame { grid, rows: &rows, overlay, buffer_age };
         self.painter.paint(glyphs, target, &frame)
     }

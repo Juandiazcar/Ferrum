@@ -9,6 +9,7 @@ use super::png::{PngFile, PngRows};
 use super::raw::{RawFormat, RawRows};
 use super::room::{ImageRoom, Reserved};
 use super::scale::Scaler;
+use super::sixel::{Measure, SixelRows, SixelShape};
 use super::{ImageError, Picture};
 
 /// Bytes inflated ahead of the decoder.
@@ -45,6 +46,13 @@ pub enum ImageSource {
         /// The file.
         bytes: ImageBytes,
     },
+    /// Sixel data.
+    Sixel {
+        /// What the parameters of the sequence say.
+        shape: SixelShape,
+        /// The data after the `q`.
+        bytes: ImageBytes,
+    },
 }
 
 impl std::fmt::Debug for ImageSource {
@@ -52,6 +60,7 @@ impl std::fmt::Debug for ImageSource {
         let (name, bytes) = match self {
             Self::Raw { bytes, .. } => ("Raw", bytes),
             Self::Png { bytes, .. } => ("Png", bytes),
+            Self::Sixel { bytes, .. } => ("Sixel", bytes),
         };
         write!(f, "{name}({} bytes)", bytes.len())
     }
@@ -60,12 +69,15 @@ impl std::fmt::Debug for ImageSource {
 enum Rows {
     Raw(RawRows),
     Png(Box<PngRows>),
+    Sixel(SixelRows),
 }
 
 enum Stage {
     Start(ImageSource),
     /// A PNG file being read up to its pixels.
     Png(PngFile),
+    /// Sixel data being read for its size, which nothing declares.
+    Measure(Measure),
     Rows {
         rows: Rows,
         scaler: Scaler,
@@ -79,7 +91,7 @@ enum Step {
     Done(Picture),
 }
 
-/// Reads the next row of pixels or a part of it.
+/// Reads the next row of pixels (a sixel image: at most the next six), or a part of it.
 fn read_rows(mut rows: Rows, mut scaler: Scaler) -> Result<Step, ImageError> {
     match &mut rows {
         Rows::Raw(raw) => {
@@ -92,11 +104,16 @@ fn read_rows(mut rows: Rows, mut scaler: Scaler) -> Result<Step, ImageError> {
                 scaler.push(row);
             }
         }
+        Rows::Sixel(sixel) => sixel.step(&mut scaler),
     }
     if !scaler.is_complete() {
         return Ok(Step::More(Stage::Rows { rows, scaler }));
     }
-    Ok(Step::Done(scaler.finish()?))
+    let mut picture = scaler.finish()?;
+    if let Rows::Sixel(sixel) = rows {
+        (picture.shown, picture.end_y) = sixel.shown();
+    }
+    Ok(Step::Done(picture))
 }
 
 /// The decoding of one image, run with [`step`](Self::step) until it gives a result. Dropping it
@@ -154,6 +171,14 @@ impl ImageJob {
                 let size = rows.size();
                 self.rows(Rows::Png(Box::new(rows)), size)
             }
+            Stage::Measure(mut measure) => {
+                if !measure.step()? {
+                    return Ok(Step::More(Stage::Measure(measure)));
+                }
+                let rows = measure.finish(&self.room)?;
+                let size = rows.size();
+                self.rows(Rows::Sixel(rows), size)
+            }
             Stage::Rows { rows, scaler } => read_rows(rows, scaler),
             Stage::Done => Err(ImageError::Abandoned),
         }
@@ -176,6 +201,7 @@ impl ImageJob {
             ImageSource::Png { packing, bytes } => {
                 Ok(Stage::Png(PngFile::new(self.unpacked(packing, bytes)?)))
             }
+            ImageSource::Sixel { shape, bytes } => Ok(Stage::Measure(Measure::new(shape, bytes))),
         }
     }
 

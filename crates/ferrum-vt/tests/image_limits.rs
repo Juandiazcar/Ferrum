@@ -5,7 +5,7 @@
 
 use ferrum_vt::{
     ImageBytes, ImageError, ImageJob, ImageRoom, ImageSource, PIXEL_BYTES, Packing, Picture,
-    RawFormat,
+    RawFormat, SixelShape,
 };
 
 #[path = "support/png_file.rs"]
@@ -29,6 +29,11 @@ fn raw(format: RawFormat, size: (u32, u32), packing: Packing, bytes: &[u8]) -> I
 
 fn decode(source: ImageSource) -> Result<Picture, ImageError> {
     ImageJob::new(source, &ImageRoom::new(ROOM)).run()
+}
+
+fn sixel(bytes: &str) -> Result<Picture, ImageError> {
+    let shape = SixelShape::from_macro(9);
+    decode(ImageSource::Sixel { shape, bytes: held(bytes.as_bytes()) })
 }
 
 #[test]
@@ -64,6 +69,22 @@ fn a_decompression_bomb_is_inflated_only_as_far_as_the_image_goes() {
     assert_eq!(decode(source).err(), Some(ImageError::Invalid));
     let picture = decode(raw(RawFormat::Rgb, (2, 2), Packing::Zlib, &bomb)).unwrap();
     assert_eq!(picture.pixels.len(), 4 * PIXEL_BYTES);
+}
+
+#[test]
+fn hostile_sixel_data_is_bounded() {
+    assert_eq!(sixel("!4294967295~").err(), Some(ImageError::TooLarge));
+    assert_eq!(sixel("!99999999999999999999~").err(), Some(ImageError::TooLarge));
+    assert_eq!(sixel("\"1;1;4294967295;4294967295~").err(), Some(ImageError::TooLarge));
+    assert_eq!(sixel(&"-".repeat(1_000_000)).err(), Some(ImageError::Invalid), "nothing painted");
+    assert_eq!(sixel(&format!("{}~", "-".repeat(1_000_000))).err(), Some(ImageError::TooLarge));
+    assert_eq!(
+        sixel(&"!9999~$".repeat(140_000)).err(),
+        Some(ImageError::TooLarge),
+        "too much work"
+    );
+    assert_eq!(sixel("").err(), Some(ImageError::Invalid));
+    assert!(sixel("!!!#;;;;;;;\"~").is_ok());
 }
 
 /// Steps until the result, and the result.
@@ -109,9 +130,19 @@ fn a_step_makes_a_little_of_the_picture_whatever_the_format() {
         bytes: held(&black(700, Order::Interlaced, b"")),
     };
     let rows = raw(RawFormat::Rgba, (900, 700), Packing::Zlib, &zlib(&vec![7; 4 * 900 * 700]));
-    for (source, least) in [(interlaced, 2 * 700), (rows, 700)] {
+    let painted = ImageSource::Sixel {
+        shape: SixelShape::from_macro(0),
+        bytes: held(&b"!9999~$".repeat(2_000)),
+    };
+    for (source, least) in [(interlaced, 2 * 700), (rows, 700), (painted, 2_000 / 110)] {
         let (count, result) = steps(source);
         assert!(result.is_ok() && count >= least, "{count} steps, {least} expected: {result:?}");
+    }
+    // The longest sixel token there is, and one character after the other that says nothing.
+    for data in [format!("!{}~", "0".repeat(900_000)), "\n".repeat(900_000)] {
+        let shape = SixelShape::from_macro(0);
+        let (count, _) = steps(ImageSource::Sixel { shape, bytes: held(data.as_bytes()) });
+        assert!(count > 100, "{count} steps");
     }
 }
 

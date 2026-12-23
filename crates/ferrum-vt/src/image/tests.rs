@@ -38,6 +38,11 @@ fn decode(source: ImageSource) -> Result<Picture, ImageError> {
     ImageJob::new(source, &ImageRoom::new(ROOM)).run()
 }
 
+fn sixel(bytes: &str) -> Result<Picture, ImageError> {
+    let shape = SixelShape::from_macro(9);
+    decode(ImageSource::Sixel { shape, bytes: held(bytes.as_bytes()) })
+}
+
 fn pixel(picture: &Picture, x: usize, y: usize) -> [u8; 4] {
     let from = (y * picture.width as usize + x) * PIXEL_BYTES;
     picture.pixels[from..from + PIXEL_BYTES].try_into().unwrap()
@@ -104,4 +109,40 @@ fn a_png_file_that_declares_more_than_it_has_costs_nothing() {
     // The header declares 8 000 x 8 000 pixels: its checksum is wrong then, or its data short.
     file[16..24].copy_from_slice(&[0, 0, 0x1F, 0x40, 0, 0, 0x1F, 0x40]);
     assert!(decode(ImageSource::Png { packing: Packing::Plain, bytes: held(&file) }).is_err());
+}
+
+#[test]
+fn sixel_draws_bands_in_the_selected_color() {
+    // The manual's example, "HI" in one color and a second band.
+    let picture = sixel("#1;2;100;0;0#1~!2?~$#2;2;0;100;0?@-#1@").unwrap();
+    assert_eq!((picture.width, picture.height, picture.end_y), (4, 7, 6));
+    assert_eq!(pixel(&picture, 0, 0), [255, 0, 0, 255]);
+    assert_eq!(pixel(&picture, 1, 0), [0, 255, 0, 255], "drawn over from the start of the band");
+    assert_eq!(pixel(&picture, 1, 1), [0; 4], "nothing painted: transparent");
+    assert_eq!(pixel(&picture, 3, 5), [255, 0, 0, 255]);
+    assert_eq!(pixel(&picture, 0, 6), [255, 0, 0, 255]);
+}
+
+#[test]
+fn sixel_colors_start_as_the_vt340s_and_hue_0_is_blue() {
+    let color = |bytes: &str| pixel(&sixel(bytes).unwrap(), 0, 0);
+    assert_eq!(color("#1~"), [51, 51, 204, 255]);
+    assert_eq!(color("#9;1;0;50;100~"), [0, 0, 255, 255]);
+    assert_eq!(color("#9;1;120;50;100~"), [255, 0, 0, 255]);
+    assert_eq!(color("#9;1;240;50;100~"), [0, 255, 0, 255]);
+    assert_eq!(color("#9;2;0;0;0#265;2;100;100;100~"), [255; 4], "registers wrap around");
+}
+
+#[test]
+fn sixel_raster_attributes_give_the_shape_and_the_least_size() {
+    let picture = sixel("\"2;1;5;8#1@").unwrap();
+    assert_eq!((picture.original, picture.shown), ((5, 8), (5, 16)));
+    let shown = |parameter| {
+        let shape = SixelShape::from_macro(parameter);
+        decode(ImageSource::Sixel { shape, bytes: held(b"~") }).unwrap().shown
+    };
+    assert_eq!(
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(|p| shown(p).1),
+        [12, 12, 30, 18, 18, 12, 12, 6, 6, 6]
+    );
 }

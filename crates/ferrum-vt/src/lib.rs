@@ -86,7 +86,7 @@ pub use graphemes::GraphemeTable;
 pub use grid::Grid;
 pub use image::{
     Album, ImageBytes, ImageError, ImageJob, ImageRoom, ImageSource, PIXEL_BYTES, Packing, Picture,
-    RawFormat,
+    RawFormat, SixelShape,
 };
 pub use keyboard::{KeyboardFlags, KeyboardStack};
 pub use limits::*;

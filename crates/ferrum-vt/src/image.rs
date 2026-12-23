@@ -13,11 +13,13 @@ mod raw;
 mod records;
 mod room;
 mod scale;
+mod sixel;
 
 pub use bytes::ImageBytes;
 pub use job::{ImageJob, ImageSource, Packing};
 pub use raw::RawFormat;
 pub use room::{Album, ImageRoom};
+pub use sixel::SixelShape;
 
 pub(crate) use room::Reserved;
 

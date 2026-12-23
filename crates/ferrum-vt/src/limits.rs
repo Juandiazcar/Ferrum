@@ -96,3 +96,9 @@ pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 /// Most bytes the PNG decoder may allocate for the chunks of a file: a row of the widest image and
 /// its palette.
 pub const MAX_PNG_CHUNK_BYTES: usize = 64 * 1_024;
+/// Color registers of a sixel image, as many as xterm has. Data for a higher one is an error of the
+/// program: the number wraps around, as in the VT340.
+pub const SIXEL_COLORS: usize = 256;
+/// Most pixels a sixel image may paint, repeats and overwritten ones included: twice the largest
+/// image. `!9999~` costs six bytes and paints 60 000 pixels.
+pub const MAX_SIXEL_WORK: u64 = 2 * MAX_IMAGE_PIXELS;

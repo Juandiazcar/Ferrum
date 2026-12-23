@@ -28,6 +28,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+mod contrast;
 mod edit;
 mod error;
 mod incoming;
@@ -40,6 +41,7 @@ mod theme;
 mod value;
 mod window_state;
 
+pub use contrast::{contrast, readable};
 pub use edit::{
     Change, Rebind, SettingValue, Values, patch_keybindings, patch_settings, replace_keybindings,
 };

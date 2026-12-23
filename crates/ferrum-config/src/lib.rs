@@ -54,9 +54,9 @@ pub use schema::{Migrated, Migration, Schema, VERSION_KEY};
 pub use settings::*;
 pub use store::{Loaded, Source};
 pub use theme::{
-    ANSI_COLORS, MAX_THEME_BYTES, MAX_THEMES_PER_FILE, THEME_EXTENSIONS, THEME_SCHEMA, THEMES_DIR,
-    TerminalColors, Theme, ThemeFonts, ThemeImportError, ThemeMeta, UiColors, Variant,
-    import_themes,
+    ANSI_COLORS, MAX_THEME_BYTES, MAX_THEMES_PER_FILE, MAX_USER_THEMES, THEME_EXTENSIONS,
+    THEME_SCHEMA, THEMES_DIR, TerminalColors, Theme, ThemeFonts, ThemeImportError, ThemeMeta,
+    UiColors, Variant, add_user_theme, import_themes, user_themes,
 };
 pub use value::Rgb;
 pub use window_state::{

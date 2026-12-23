@@ -22,3 +22,10 @@ path = "fuzz_targets/load.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "theme"
+path = "fuzz_targets/theme.rs"
+test = false
+doc = false
+bench = false

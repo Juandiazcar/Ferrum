@@ -17,7 +17,8 @@
 //! ```
 //!
 //! v1.0 has dark themes only (`docs/00` §5), so `variant` accepts only `dark`. The built-in
-//! themes are in `ferrum-ui`; [`import_themes`] reads the ones of other terminals.
+//! themes are in `ferrum-ui`; [`import_themes`] reads the ones of other terminals and
+//! [`add_user_theme`] stores them next to the user's own.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,8 +27,10 @@ use crate::settings::FontSize;
 use crate::value::Rgb;
 
 mod derive;
+mod files;
 mod import;
 
+pub use files::{MAX_USER_THEMES, add_user_theme, user_themes};
 pub use import::{
     MAX_THEME_BYTES, MAX_THEMES_PER_FILE, THEME_EXTENSIONS, ThemeImportError, import_themes,
 };

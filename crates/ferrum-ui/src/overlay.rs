@@ -16,6 +16,7 @@ mod menu;
 mod new_project;
 mod page;
 mod picker;
+mod protocol;
 mod quick_switch;
 mod recipe;
 mod sheet;
@@ -43,36 +44,12 @@ pub(crate) use import::Import;
 pub(crate) use menu::Menu;
 pub(crate) use new_project::NewProjectDialog;
 pub(crate) use picker::Picker;
+pub(crate) use protocol::Protocol;
 pub(crate) use quick_switch::QuickSwitch;
 
 /// Colors offered for projects: the theme's six chromatic ANSI colors, normal then bright
 /// (`docs/09` §9: the theme defines them), so they suit every theme.
 pub(crate) const SWATCHES: usize = 12;
-
-/// What the running daemon can do with projects.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub(crate) enum Protocol {
-    /// Protocol 1.5 or newer: exports and imports too (`ferrum_proto::TRANSFER_MINOR`).
-    #[default]
-    Transfers,
-    /// Protocol 1.3 or newer: every other project message (`ferrum_proto::PROJECTS_MINOR`).
-    Projects,
-    /// Older: only the 1.0 project messages (create, rename, recolor, icon, sessions).
-    Older,
-}
-
-impl Protocol {
-    /// What a daemon speaking protocol 1.`minor` can do.
-    pub(crate) fn of(minor: u16) -> Self {
-        if minor >= ferrum_proto::TRANSFER_MINOR {
-            Self::Transfers
-        } else if minor >= ferrum_proto::PROJECTS_MINOR {
-            Self::Projects
-        } else {
-            Self::Older
-        }
-    }
-}
 
 /// What an overlay is laid out in.
 #[derive(Debug, Clone, Copy)]
@@ -367,42 +344,4 @@ pub(crate) fn anchored(area: Rect, size: (u32, u32), anchor: Point) -> Rect {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
-    use std::sync::LazyLock;
-
-    use super::*;
-
-    /// The text of every [`frame`]: a static, because Miri reports a leaked box.
-    static TEXT: LazyLock<UiText> = LazyLock::new(UiText::default);
-
-    /// A project named `name` with `sessions` sessions.
-    pub(crate) fn project(name: &str, sessions: u64) -> crate::model::ProjectEntry {
-        let session = |id| crate::model::SessionEntry {
-            id: ferrum_proto::SessionId(id),
-            name: format!("s{id}"),
-            state: crate::model::SessionState::Running,
-            details: crate::model::SessionDetails::default(),
-            chips: crate::model::SessionChips::default(),
-        };
-        crate::model::ProjectEntry {
-            id: ferrum_proto::ProjectId(ferrum_proto::Uuid::from_u128(1)),
-            name: name.to_owned(),
-            color: Rgb::BLACK,
-            icon: None,
-            roots: Vec::new(),
-            sessions: (1..=sessions).map(session).collect(),
-        }
-    }
-
-    /// A frame for a window `height` px tall (1440 wide), at scale 1 with the default chrome.
-    pub(crate) fn frame(height: u32) -> Frame<'static> {
-        Frame {
-            area: Rect::new(0, 0, 1440, height),
-            scale: Scale::new(1.0).unwrap(),
-            row: 36,
-            text: &TEXT,
-            metrics: Chrome::default(),
-            swatches: [Rgb::BLACK; SWATCHES],
-        }
-    }
-}
+pub(crate) mod tests;

@@ -4,6 +4,7 @@
 
 use std::hash::{Hash, Hasher};
 
+use super::image::{ImageStrip, Picture};
 use crate::color::Rgb;
 use crate::font::TextStyle;
 use crate::synth::Underline;
@@ -81,6 +82,8 @@ pub struct Cell {
     pub strokes: Strokes,
     /// Columns taken.
     pub width: CellWidth,
+    /// Whether an image of [`ImageLayer::ImageCells`](super::ImageLayer) shows on it.
+    pub has_image: bool,
 }
 
 impl Cell {
@@ -95,6 +98,7 @@ impl Cell {
             underline: Underline::None,
             strokes: Strokes::NONE,
             width: CellWidth::Single,
+            has_image: false,
         }
     }
 }
@@ -117,7 +121,8 @@ impl Hash for Cell {
             | slant << 40
             | underline << 41
             | u64::from(self.strokes.0) << 44
-            | width << 46;
+            | width << 46
+            | u64::from(self.has_image) << 48;
         state.write_u64(text);
         state.write_u64(colors);
         state.write_u64(style);
@@ -167,6 +172,13 @@ pub trait Rows {
     fn highlights(&self, y: u16, out: &mut Vec<Highlight>) {
         let (_, _) = (y, out);
     }
+
+    /// Calls `draw` for each image on row `y`, from the bottom up. Called several times for a row
+    /// that is painted, with the same images, all of which are blended: it leaves out those that
+    /// cannot be seen, and bounds the others. None by default.
+    fn images(&self, y: u16, draw: &mut dyn FnMut(&ImageStrip, Picture<'_>)) {
+        let (_, _) = (y, draw);
+    }
 }
 
 impl Rows for [Row<'_>] {
@@ -196,6 +208,7 @@ mod tests {
         let variants = [
             Cell { text: CellText::Char('b'), ..base },
             Cell { text: CellText::Cluster { start: 0, len: 97 }, ..base },
+            Cell { has_image: true, ..base },
             Cell { fg: Rgb::new(1, 2, 4), ..base },
             Cell { bg: Rgb::new(0, 0, 1), ..base },
             Cell { underline_color: Rgb::BLACK, ..base },

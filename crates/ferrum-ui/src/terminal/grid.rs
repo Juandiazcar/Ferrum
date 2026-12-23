@@ -218,6 +218,7 @@ fn decoded(text: CellText, look: &Look, wide: bool) -> Cell {
         underline: look.underline,
         strokes: look.strokes,
         width: if wide { CellWidth::Wide } else { CellWidth::Single },
+        has_image: false,
     }
 }
 

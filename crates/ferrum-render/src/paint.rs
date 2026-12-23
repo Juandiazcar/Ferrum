@@ -1,6 +1,6 @@
 //! The cell painter: paints a terminal grid into the target and reports what changed.
 //!
-//! Every row carries a content hash (cells, cluster text, the highlights,
+//! Every row carries a content hash (cells, cluster text, the highlights, images,
 //! cursor and selection on it). A row
 //! is repainted when its hash differs from the frame whose pixels the buffer holds, which is the
 //! buffer's age (`softbuffer`'s `Buffer::age`, ADR 0025): age 0 (contents undefined, as macOS
@@ -11,12 +11,14 @@
 
 mod cell;
 mod history;
+mod image;
 mod overlay;
 mod row;
 
 use std::hash::{Hash, Hasher};
 
 pub use cell::{Cell, CellText, CellWidth, Highlight, Row, Rows, Strokes};
+pub use image::{ImageLayer, ImageStrip, Picture};
 pub use overlay::{Cursor, CursorShape, Overlay, Selection, SelectionKind};
 use rustc_hash::FxHasher;
 
@@ -127,14 +129,13 @@ impl Painter {
         let (colors, highlights) = (&mut self.colors, &mut self.highlights);
         let mut cx = row::Context { glyphs, target, grid: &grid, clip, colors, highlights };
         for y in 0..grid.rows {
-            let row = frame.rows.row(y);
             cx.highlights.clear();
             frame.rows.highlights(y, cx.highlights);
-            let hash = row_hash((row, cx.highlights), y, &frame.overlay, grid.cols);
+            let hash = row_hash(frame, y, cx.highlights);
             if !self.history.record(age, usize::from(y), hash) {
                 continue;
             }
-            row::paint_row(&mut cx, y, row, &frame.overlay);
+            row::paint_row(&mut cx, y, frame.rows, &frame.overlay);
             if !full {
                 push_damage(&mut self.damage, grid.row_rect(y).intersect(&clip));
             }
@@ -161,19 +162,16 @@ impl Painter {
 }
 
 /// The content hash of row `y`: what it shows and what is drawn over it.
-fn row_hash(
-    (row, highlights): (Option<Row<'_>>, &[Highlight]),
-    y: u16,
-    overlay: &Overlay,
-    cols: u16,
-) -> u64 {
+fn row_hash<R: Rows + ?Sized>(frame: &Frame<'_, R>, y: u16, highlights: &[Highlight]) -> u64 {
+    let (overlay, cols) = (&frame.overlay, frame.grid.cols);
     let mut hasher = FxHasher::default();
-    if let Some(row) = row {
+    if let Some(row) = frame.rows.row(y) {
         let cells = row.cells.get(..usize::from(cols)).unwrap_or(row.cells);
         Hash::hash_slice(cells, &mut hasher);
         row.clusters.hash(&mut hasher);
     }
     highlights.hash(&mut hasher);
+    frame.rows.images(y, &mut |strip, _| strip.hash(&mut hasher));
     overlay.cursor.filter(|cursor| cursor.row == y).hash(&mut hasher);
     if let Some(selection) = overlay.selection
         && let Some(columns) = selection.columns(y, cols)

@@ -1,0 +1,269 @@
+//! Several windows (`FR-UI-018`) against a fake daemon: where a project opens, that no two
+//! windows show one, that each question and answer is one window's, and that closing one of them
+//! ends nothing. What needs real windows is in `ferrum-daemon`'s `tests/ui_windows.rs`.
+
+use ferrum_config::{KeepSessions, OpenProjectIn};
+use ferrum_proto::{CLIPBOARD_MINOR, ClipboardTarget, SETTINGS_MINOR};
+use ferrum_ui::Command;
+use ferrum_ui::edit::TransferRequest;
+
+use super::*;
+
+fn id(project: u128) -> ProjectId {
+    ProjectId(Uuid::from_u128(project))
+}
+
+/// An app that shows project 1 of three, each with the session of its number.
+fn three(settings: Settings) -> Harness {
+    let mut h = harness_with(SETTINGS_MINOR, settings);
+    h.daemon(&[project(1, "one"), project(2, "two"), project(3, "three")]);
+    h.daemon(&[session(1, 1), session(2, 2), session(3, 3), DaemonMessage::Synced]);
+    assert_eq!(windows(&h), [(Some(1), Some(1))]);
+    let _earlier = h.sent();
+    h
+}
+
+fn opening_in(place: OpenProjectIn) -> Settings {
+    let mut settings = Settings::default();
+    settings.window.open_project_in = place;
+    settings
+}
+
+/// The project and the focused session of each window, the one in hand first.
+fn windows(h: &Harness) -> Vec<(Option<u128>, Option<u64>)> {
+    let own = (h.app.shown, h.app.focused);
+    let parked = h.app.others.iter().map(|other| (other.shown, other.focused));
+    let numbers = |(project, session): (Option<ProjectId>, Option<SessionId>)| {
+        (project.map(|p| p.0.as_u128()), session.map(|s| s.0))
+    };
+    std::iter::once(own).chain(parked).map(numbers).collect()
+}
+
+fn show(h: &mut Harness, project: u128) {
+    h.act(Action::EditProject(id(project), ProjectEdit::Show));
+    h.app.refresh_model();
+}
+
+fn new_window(h: &mut Harness) {
+    assert_eq!(h.app.dispatch(Action::Command(Command::NewWindow)), None);
+}
+
+#[test]
+fn a_project_opens_where_the_setting_says() {
+    let ways: [fn(&mut Harness); 3] = [
+        |h| show(h, 2),
+        |h| assert_eq!(h.app.dispatch(Action::FocusSession(SessionId(2))), None),
+        |h| assert_eq!(h.app.dispatch(Action::OpenInSplit(SessionId(2))), None),
+    ];
+    for open in ways {
+        let mut h = three(opening_in(OpenProjectIn::CurrentWindow));
+        open(&mut h);
+        assert_eq!(windows(&h), [(Some(2), Some(2))]);
+        let mut h = three(opening_in(OpenProjectIn::NewWindow));
+        open(&mut h);
+        assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(2))]);
+        open(&mut h);
+        assert_eq!(windows(&h).len(), 2, "it is shown already");
+    }
+}
+
+/// What the daemon makes for a request opens there too, and only once it exists.
+#[test]
+fn a_new_project_opens_where_the_setting_says() {
+    let mut h = three(opening_in(OpenProjectIn::NewWindow));
+    h.act(Action::QuickTerminal);
+    h.daemon(&[project(4, "Scratch"), session(4, 4)]);
+    assert_eq!(windows(&h).len(), 1);
+    h.daemon(&[DaemonMessage::Answered { request: 1, session: Some(SessionId(4)) }]);
+    assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(4), Some(4))]);
+
+    let mut h = harness_with(0, opening_in(OpenProjectIn::NewWindow)); // protocol 1.0
+    h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+    h.act(Action::QuickTerminal);
+    h.daemon(&[project(2, "Scratch"), session(2, 2)]);
+    assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(2))]);
+}
+
+/// Two windows never show one project, so no session has two sizes or two panes.
+#[test]
+fn a_project_that_is_shown_is_gone_to() {
+    for place in [OpenProjectIn::CurrentWindow, OpenProjectIn::NewWindow] {
+        let mut h = three(opening_in(place));
+        new_window(&mut h);
+        assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(2))]);
+        h.daemon(&[session(5, 2)]);
+        assert_eq!(h.app.dispatch(Action::FocusSession(SessionId(5))), None);
+        assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(5))], "{place:?}");
+        show(&mut h, 2);
+        assert_eq!(windows(&h)[0], (Some(1), Some(1)), "{place:?}");
+        for _ in 0..2 {
+            h.app.cycle_project(Direction::Forward);
+            assert_ne!(h.app.shown, Some(id(2)), "the next project skips it");
+        }
+    }
+}
+
+#[test]
+fn a_new_window_shows_a_project_no_window_shows_and_starts_nothing() {
+    let mut h = three(Settings::default());
+    show(&mut h, 3);
+    show(&mut h, 2);
+    h.daemon(&[closed(3)]);
+    let _earlier = h.sent();
+    new_window(&mut h); // project 3 is the one shown last
+    new_window(&mut h);
+    new_window(&mut h);
+    let shown = [(Some(2), Some(2)), (Some(3), None), (Some(1), Some(1)), (None, None)];
+    assert_eq!(windows(&h), shown);
+    let sent = h.sent();
+    assert!(sent.iter().all(|m| matches!(m, ClientMessage::RefreshCwd { .. })), "{sent:?}");
+    // The empty one waits for the user: a project somebody makes is not its own.
+    h.daemon(&[project(4, "four"), session(4, 4)]);
+    assert_eq!(windows(&h), shown);
+    let numbers: Vec<u32> = h.app.others.iter().map(|other| other.number).collect();
+    assert_eq!(numbers, [2, 3, 4]);
+}
+
+/// The projects of the windows are the newest ones, and no message changes their order.
+#[test]
+fn the_projects_of_all_windows_are_the_recent_ones() {
+    let mut h = three(Settings::default());
+    new_window(&mut h);
+    let kept = |h: &Harness| h.app.state_to_keep().recent_projects;
+    h.daemon(&[session(5, 1)]);
+    let before = kept(&h);
+    assert_eq!(before, [id(2).0.to_string(), id(1).0.to_string()]);
+    h.app.trade(0); // whichever is in hand
+    h.daemon(&[session(6, 2)]);
+    assert_eq!(kept(&h), before);
+}
+
+#[test]
+fn what_a_window_loses_goes_to_no_other_ones_project() {
+    let mut h = three(Settings::default());
+    new_window(&mut h);
+    // The session of this window moves to the project of the other one.
+    h.daemon(&[session(5, 1)]);
+    let moved =
+        ProjectEvent::SessionMoved { session_id: SessionId(1), project_id: id(2), index: 0 };
+    h.daemon(&[DaemonMessage::ProjectEvent(moved)]);
+    assert_eq!(windows(&h), [(Some(1), Some(5)), (Some(2), Some(2))]);
+    // The project of this one is removed: the next one that no window shows.
+    let remove =
+        |project| DaemonMessage::ProjectEvent(ProjectEvent::Removed { project_id: id(project) });
+    h.daemon(&[closed(5), remove(1)]);
+    assert_eq!(windows(&h), [(Some(3), Some(3)), (Some(2), Some(2))]);
+    h.daemon(&[closed(3), remove(3)]);
+    assert_eq!(windows(&h), [(None, None), (Some(2), Some(2))]);
+}
+
+/// A window that is not the last one goes without a question, and ends nothing.
+#[test]
+fn only_the_last_window_asks_about_the_sessions() {
+    for keep in [KeepSessions::Ask, KeepSessions::Never, KeepSessions::Always] {
+        let mut settings = Settings::default();
+        settings.window.keep_sessions_on_close = keep;
+        let mut h = three(settings);
+        new_window(&mut h);
+        let _earlier = h.sent();
+        assert_eq!(h.app.dispatch(Action::CloseWindow), Some(Action::CloseWindow), "{keep:?}");
+        assert_eq!(h.sent(), [], "{keep:?}");
+        h.app.is_closed = true;
+        h.app.trade(0);
+        let is_gone = h.app.dispatch(Action::CloseWindow).is_some();
+        // Without a real window there is nobody to ask.
+        assert_eq!(is_gone, keep != KeepSessions::Never, "{keep:?}");
+        assert_eq!(h.sent().len(), if keep == KeepSessions::Never { 3 } else { 0 });
+        new_window(&mut h);
+        assert_eq!(windows(&h).len(), if keep == KeepSessions::Never { 2 } else { 3 });
+    }
+}
+
+#[test]
+fn every_window_finds_its_project_again_when_the_daemon_restarts() {
+    let mut h = three(Settings::default());
+    new_window(&mut h);
+    let link = h.app.link;
+    h.app.disconnected();
+    assert_eq!(windows(&h), [(Some(1), None), (Some(2), None)]);
+    h.app.link = link;
+    h.daemon(&[project(1, "one"), project(2, "two"), session(1, 1), session(2, 2)]);
+    assert_eq!(windows(&h), [(Some(1), None), (Some(2), None)], "not before it knows them all");
+    h.daemon(&[DaemonMessage::Synced]);
+    assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(2))]);
+}
+
+/// Each answer goes to the window that asked, whichever is in hand when it comes.
+#[test]
+fn an_answer_goes_to_the_window_that_asked() {
+    let mut h = three(Settings::default());
+    new_window(&mut h);
+    h.act(Action::QuickTerminal);
+    h.app.trade(0); // the other window has the keyboard now
+    h.act(Action::QuickTerminal);
+    h.daemon(&[project(4, "Scratch"), session(4, 4), session(5, 4)]);
+    h.daemon(&[DaemonMessage::Answered { request: 1, session: Some(SessionId(4)) }]);
+    assert_eq!(windows(&h), [(Some(2), Some(2)), (Some(4), Some(4))]);
+    // The second one asked for the same project: it is shown where it is.
+    h.daemon(&[DaemonMessage::Answered { request: 2, session: Some(SessionId(5)) }]);
+    assert_eq!(windows(&h), [(Some(2), Some(2)), (Some(4), Some(5))]);
+
+    h.act(Action::PickFolders(PickPurpose::Folders(ferrum_ui::InputId::default())));
+    let (token, _) = h.app.pending.pick.unwrap();
+    h.app.trade(0);
+    assert_eq!(h.app.pending.pick, None);
+    h.app.picked(token, crate::pick::Picked::Paths(Vec::new()));
+    assert_eq!(h.app.others[0].pending.pick, None);
+}
+
+#[test]
+fn a_copy_of_a_parked_window_reaches_the_clipboard_once() {
+    let mut h = three(Settings::default());
+    assert!(h.app.protocol_minor >= Some(CLIPBOARD_MINOR));
+    new_window(&mut h);
+    let copy = Action::CopySelection { session: SessionId(1), board: ClipboardTarget::Clipboard };
+    assert_eq!(h.app.dispatch(copy), None);
+    h.app.trade(0);
+    let text = Text::new("copied");
+    h.daemon(&[DaemonMessage::SelectionText { request: 1, text, is_truncated: false }]);
+    while !h.app.ipc.is_desk_queue_empty() {
+        std::thread::yield_now();
+    }
+    let _done = h.sent();
+    h.app.settings_request(ferrum_ui::edit::settings::SettingsRequest::Change(Vec::new()));
+    while !matches!(h.events.recv_timeout(DEADLINE).unwrap(), UserEvent::Settings(_)) {}
+    assert_eq!(h.clipboard.written.lock().unwrap().len(), 1);
+}
+
+/// `FR-TERM-018`: the window of the project rings; for a project no window shows, one does.
+#[test]
+fn a_bell_rings_in_one_window() {
+    let mut h = three(Settings::default());
+    new_window(&mut h);
+    let bell = |session| DaemonMessage::SessionEvent {
+        session_id: SessionId(session),
+        event: SessionEvent::Bell,
+    };
+    h.daemon(&[bell(2)]);
+    let rang = |h: &Harness| (h.app.pending.rang_at, h.app.others[0].pending.rang_at);
+    assert!(matches!(rang(&h), (None, Some(_))));
+    h.daemon(&[bell(3)]);
+    assert!(matches!(rang(&h), (Some(_), Some(_))));
+}
+
+/// An export or import is one at a time in the process: a second window is told, and cancelling
+/// its dialog ends nothing of the first.
+#[test]
+fn a_window_does_not_end_the_transfer_of_another() {
+    let mut h = three(Settings::default());
+    h.act(Action::Transfer(TransferRequest::Open { path: h.dir.join("a.ferrum") }));
+    let token = h.app.transfer_token();
+    assert!(token.is_some());
+    new_window(&mut h);
+    h.app.trade(0);
+    h.act(Action::Transfer(TransferRequest::Open { path: h.dir.join("b.ferrum") }));
+    h.act(Action::Transfer(TransferRequest::Cancel));
+    assert_eq!(h.app.transfer_token(), None);
+    h.app.trade(0);
+    assert_eq!(h.app.transfer_token(), token);
+}

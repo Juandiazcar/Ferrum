@@ -317,3 +317,4 @@ mod clipboard;
 mod older;
 mod panes;
 mod search;
+mod windows;

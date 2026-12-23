@@ -91,6 +91,17 @@ bounded!(
     default = 66
 );
 
+bounded!(
+    /// Smallest contrast ratio (WCAG 2) of terminal text against its background; text below it is
+    /// lightened or darkened when painted (`docs/14` Q-43). Default 1: off, so programs show the
+    /// exact colors they chose. Bounds: 1 is no contrast at all, 21 is black on white, the two
+    /// ends of the WCAG scale.
+    MinimumContrast(f32),
+    min = 1.0,
+    max = 21.0,
+    default = 1.0
+);
+
 /// Cursor shape (`FR-TERM-017`). Default block: the xterm default shape that `DECSCUSR 0`
 /// restores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -152,6 +163,8 @@ pub struct Appearance {
     pub cursor_blink_ms: CursorBlinkMs,
     /// Dim text intensity.
     pub dim_text: DimText,
+    /// Smallest contrast of terminal text.
+    pub minimum_contrast: MinimumContrast,
     /// Sizes and tints of the window chrome.
     pub chrome: Chrome,
     /// Cursor color; `None` uses the theme's cursor color (themes own colors, `docs/09` §9).
@@ -192,6 +205,7 @@ impl Default for Appearance {
             cursor_blink: true,
             cursor_blink_ms: CursorBlinkMs::default(),
             dim_text: DimText::default(),
+            minimum_contrast: MinimumContrast::default(),
             chrome: Chrome::default(),
             cursor_color: None,
             padding_x: PaddingX::default(),

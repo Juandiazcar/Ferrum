@@ -11,6 +11,8 @@
 //!   built ([`SETTINGS_SCHEMA`] goes from the synthetic version 0 to version 1).
 //! - [`store`] loads (capped at [`store::MAX_FILE_BYTES`], unknown keys ignored, corrupt files
 //!   set aside as `*.bad-<timestamp>`) and saves atomically (temporary file, `fsync`, rename).
+//! - [`patch_settings`] and [`patch_keybindings`] change single keys of a file; [`Values`] reads
+//!   the settings by key, for the settings pages.
 //!
 //! - [`archive`] exports the config and data directories (and optionally scrollback) as one
 //!   `.ferrum` file (`tar` + `zstd`) and imports such a file into a staging directory with path,
@@ -26,6 +28,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+mod edit;
 mod error;
 mod incoming;
 mod keybindings;
@@ -37,6 +40,9 @@ mod theme;
 mod value;
 mod window_state;
 
+pub use edit::{
+    Change, Rebind, SettingValue, Values, patch_keybindings, patch_settings, replace_keybindings,
+};
 pub use error::{ArchiveError, ConfigError};
 pub use incoming::{incoming_keybindings, incoming_settings};
 pub use keybindings::{

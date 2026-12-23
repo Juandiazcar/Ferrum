@@ -30,6 +30,9 @@ pub enum ConfigError {
     /// The `TOML` is valid but does not describe a valid value (wrong type, out-of-range value).
     #[error("invalid value: {0}")]
     Invalid(String),
+    /// The file holds another value than the one a change was made to; the change is not applied.
+    #[error("the value was changed elsewhere")]
+    Changed,
     /// `schema_version` is not a non-negative integer.
     #[error("schema_version is not a valid version number")]
     BadVersion,
@@ -94,6 +97,7 @@ impl ConfigError {
             Self::TooLarge { .. } => "too_large",
             Self::Syntax(_) => "syntax",
             Self::Invalid(_) => "invalid",
+            Self::Changed => "changed",
             Self::BadVersion => "bad_version",
             Self::TooNew { .. } => "too_new",
             Self::TooOld { .. } => "too_old",

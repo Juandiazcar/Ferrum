@@ -25,7 +25,8 @@ use serde::{Deserialize, Serialize};
 
 pub use appearance::{
     Appearance, CursorBlinkMs, CursorStyle, DEFAULT_FONT_FAMILY, DEFAULT_THEME, Density, DimText,
-    FontSize, LetterSpacing, LineHeight, PaddingX, PaddingY, SidebarWidth, UiScale,
+    FontSize, LetterSpacing, LineHeight, MinimumContrast, PaddingX, PaddingY, SidebarWidth,
+    UiScale,
 };
 pub use chrome::{
     ButtonHeight, Chrome, ControlGlyph, DialogWidth, DisclosureArrow, DotSize, FocusBorder,

@@ -1,4 +1,5 @@
-//! The projects in the settings (`docs/09` §8 *Projects*): the startup recipe of each (`FR-PROJ-007`), on a page of its own. The daemon has the recipes: one is read
+//! The projects in the settings (`docs/09` §8 *Projects*): the ones opened last, and the startup
+//! recipe of each (`FR-PROJ-007`), on a page of its own. The daemon has the recipes: one is read
 //! when its page opens, and a change names the recipe it was made to, so what another window
 //! changed meanwhile is shown instead of being overwritten.
 
@@ -6,13 +7,14 @@ use ferrum_config::SettingValue;
 use ferrum_proto::{Arrangement, List, ProjectId, StoredRecipe, StoredStart, Text};
 
 use crate::action::Action;
+use crate::edit::ProjectEdit;
 use crate::edit::settings::{RecipeEdit, SettingsRequest};
 use crate::model::{Model, ProjectEntry};
 use crate::overlay::Ctx;
 use crate::strings::settings::{self as text, Section};
 use crate::widgets::form::ButtonLook;
 
-use super::lines::{Cell, Line};
+use super::lines::{Cell, Face, Line};
 use super::{Id, Page, Place, SettingsPanel};
 
 /// A project as far as the settings show it.
@@ -33,6 +35,8 @@ impl Known {
 #[derive(Debug, Default)]
 pub(super) struct Projects {
     known: Vec<Known>,
+    /// The projects opened last, the newest first.
+    recent: Vec<ProjectId>,
     recipe: Shown,
     /// The projects of the requests the daemon did not answer yet.
     asked: Vec<ProjectId>,
@@ -73,6 +77,10 @@ impl SettingsPanel {
 
     fn known(&self, id: ProjectId) -> Option<&Known> {
         self.projects.known.iter().find(|project| project.id == id)
+    }
+
+    pub(super) fn set_recent(&mut self, recent: Vec<ProjectId>) {
+        self.projects.recent = recent;
     }
 
     /// The daemon told the recipe of `project`, asked for or as it is after a change.
@@ -177,6 +185,9 @@ impl SettingsPanel {
     /// A button of the projects or of a recipe.
     pub(super) fn recipe_act(&mut self, id: Id, ctx: &mut Ctx<'_>) {
         match id {
+            Id::Recent(project) => {
+                ctx.out.push(Action::EditProject(project, ProjectEdit::Show));
+            }
             Id::EditRecipe(project) => {
                 self.show(Page::Recipe(project));
                 self.projects.recipe = Shown::default();
@@ -231,6 +242,16 @@ impl SettingsPanel {
     fn roots(&self) -> &[String] {
         let Page::Recipe(id) = self.page else { return &[] };
         self.known(id).map_or(&[], |project| &project.roots)
+    }
+
+    /// The projects opened last.
+    pub(super) fn recent_lines(&self) -> Vec<Line> {
+        let recent = self.projects.recent.iter().filter_map(|id| self.known(*id));
+        let item = |project: &Known| {
+            let face = Face::Item { label: project.name.clone(), colors: None, is_chosen: false };
+            Line::Cells(vec![Cell::new(Id::Recent(project.id), face)])
+        };
+        or_none(recent.map(item).collect())
     }
 
     /// The projects, each with the button of its recipe.
@@ -297,7 +318,7 @@ impl SettingsPanel {
 
 /// `lines`, or that there is no project.
 fn or_none(lines: Vec<Line>) -> Vec<Line> {
-    if lines.is_empty() { vec![Line::Note(text::NO_PROJECT.to_owned())] } else { lines }
+    if lines.is_empty() { vec![Line::Note(text::NO_RECENT.to_owned())] } else { lines }
 }
 
 /// The last part of the path of a folder.

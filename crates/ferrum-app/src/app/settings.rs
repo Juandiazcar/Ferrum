@@ -97,6 +97,7 @@ impl App {
             SettingsRequest::Catalog => {
                 let _asked = self.settings_chore(SettingsChore::Themes);
                 self.find_installed();
+                self.tell_recent();
             }
             SettingsRequest::Change(changes) => self.change_settings(changes),
             SettingsRequest::Rebind(changes) => self.rebind(changes),
@@ -293,13 +294,16 @@ impl App {
             self.extras.memory = None;
         }
         if before.appearance.sidebar_width != after.appearance.sidebar_width {
-            let state = self.window_state;
+            let state = &self.window_state;
             let size = (f64::from(state.width.get()), f64::from(state.height.get()));
             let width = u32::from(after.appearance.sidebar_width.get());
             self.window_state = ferrum_config::WindowState::new(size, state.position, Some(width));
         }
         self.settling.needs_window |= before.window.titlebar != after.window.titlebar;
         self.apply_to_window(&before);
+        if before.projects.recent_projects != self.settings.projects.recent_projects {
+            self.tell_recent();
+        }
     }
 
     /// Takes the theme the settings name, `before` being the one they named until now.

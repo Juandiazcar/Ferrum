@@ -1,8 +1,9 @@
-//! The recipes, used as a person does.
+//! The recipes and the recent projects, used as a person does.
 
 use super::super::tests::{ENTER, User};
 use super::*;
 use crate::edit::settings::SettingsNews;
+use crate::overlay::Reply;
 
 const SHOP: ProjectId = ProjectId(ferrum_proto::Uuid::from_u128(1));
 const BLOG: ProjectId = ProjectId(ferrum_proto::Uuid::from_u128(2));
@@ -151,4 +152,18 @@ fn a_recipe_without_its_project_or_daemon_is_not_shown() {
     user.panel.news(SettingsNews::DaemonTooOld);
     assert_eq!(user.panel.page, Page::Section(Section::Projects));
     assert_eq!(user.panel.news.as_ref().map(|(news, _)| news.as_str()), Some(text::DAEMON_TOO_OLD));
+}
+
+#[test]
+fn a_recent_project_is_one_click_away() {
+    let mut user = user(&model());
+    assert!(user.says(text::NO_RECENT));
+    let gone = ProjectId(ferrum_proto::Uuid::from_u128(9));
+    user.panel.news(SettingsNews::Recent(vec![BLOG, gone, SHOP]));
+    user.relayout();
+    let recent: Vec<Id> =
+        user.panel.order.iter().copied().filter(|id| matches!(id, Id::Recent(_))).collect();
+    assert_eq!(recent, [Id::Recent(BLOG), Id::Recent(SHOP)], "the newest first");
+    assert!(matches!(user.act(Id::Recent(SHOP)), Reply::Close));
+    assert_eq!(user.out, [Action::EditProject(SHOP, ProjectEdit::Show)]);
 }

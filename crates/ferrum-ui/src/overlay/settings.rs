@@ -170,6 +170,7 @@ impl SettingsPanel {
         match news {
             SettingsNews::Themes(themes) => self.themes = themes,
             SettingsNews::Installed(installed) => self.installed = installed,
+            SettingsNews::Recent(recent) => self.set_recent(recent),
             SettingsNews::Recipe(project, recipe) => self.recipe_told(project, recipe),
             news => {
                 if news == SettingsNews::DaemonTooOld {

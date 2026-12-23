@@ -3,6 +3,12 @@
 use super::Kind::{OptionalText, Text};
 use super::{Group, Kind, Section, Setting, act, set};
 
+pub(super) const RECENT: Group = Group {
+    section: Section::Projects,
+    title: "Recent projects",
+    settings: &[act("Opened last", "Choose one to show it.", Kind::Recent)],
+};
+
 pub(super) const RECIPES: Group = Group {
     section: Section::Projects,
     title: "Startup recipes",
@@ -61,5 +67,5 @@ pub const DAEMON_TOO_OLD: &str =
     "The sessions still run in an older version of Ferrum, which cannot change recipes.";
 /// A path that is not below a project folder.
 pub const NOT_BELOW: &str = "Use a folder inside the project's folder, such as src.";
-/// There is no project.
-pub const NO_PROJECT: &str = "No project yet.";
+/// No project was opened, or none is remembered.
+pub const NO_RECENT: &str = "No project yet.";

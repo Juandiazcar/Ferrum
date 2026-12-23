@@ -332,3 +332,36 @@ fn a_recipe_is_asked_of_a_daemon_that_knows_them() {
         assert_eq!(h.sent().len(), asked, "1.{minor}");
     }
 }
+
+/// `docs/09` §8: the setting bounds the list, and the next launch has it.
+#[test]
+fn the_projects_shown_last_are_kept_for_the_next_launch() {
+    let mut h = harness(SETTINGS_MINOR);
+    for id in 1..=4 {
+        h.app.daemon_message(&project(id, "p"));
+    }
+    h.app.daemon_message(&DaemonMessage::Synced);
+    let id = |id| Uuid::from_u128(id).to_string();
+    let kept = |h: &Harness| h.app.state_to_keep().recent_projects;
+    assert_eq!(kept(&h), [id(1)], "the one shown at startup");
+    for next in [2, 3, 2, 4] {
+        h.app.show_project(ProjectId(Uuid::from_u128(next)));
+        h.app.refresh_model();
+    }
+    assert_eq!(kept(&h), [id(4), id(2), id(3), id(1)], "the newest first, each once");
+    h.settings(set("projects.recent_projects", SettingValue::Int(2)));
+    assert_eq!(kept(&h), [id(4), id(2)]);
+    h.app.show_project(ProjectId(Uuid::from_u128(1)));
+    h.app.refresh_model();
+    h.settings(set("projects.recent_projects", SettingValue::Int(50)));
+    assert_eq!(kept(&h), [id(1), id(4)], "no more are kept than the setting says");
+    let state = h.app.state_to_keep().with_recent_projects(vec!["?".into(), id(3)]);
+    h.app.recent = super::super::super::recent::Recent::of(&state);
+    assert_eq!(kept(&h), [id(3)], "what is no id is left out");
+    h.app.show_project(ProjectId(Uuid::from_u128(1)));
+    let removed = ProjectEvent::Removed { project_id: ProjectId(Uuid::from_u128(3)) };
+    h.app.daemon_message(&DaemonMessage::ProjectEvent(removed));
+    assert_eq!(kept(&h), [id(1)], "a removed project gives its place up");
+    h.settings(set("projects.recent_projects", SettingValue::Int(0)));
+    assert_eq!(kept(&h), Vec::<String>::new());
+}

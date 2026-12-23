@@ -131,6 +131,7 @@ fn the_keyboard_reaches_every_setting() {
         user.panel.news(SettingsNews::Themes(themes));
         let model = recipes::tests::model();
         user.panel.follow(&model);
+        user.panel.news(SettingsNews::Recent(model.projects.iter().map(|p| p.id).collect()));
         let _moved = user.press(TAB);
         for section in Section::ALL {
             assert_eq!(user.focused(), Some(Id::Section(section)));
@@ -153,6 +154,7 @@ fn the_keyboard_reaches_every_setting() {
                     let is_reached = match setting.kind {
                         Kind::Fixed(_) => true,
                         Kind::Profiles => reached.contains(&Id::AddProfile),
+                        Kind::Recent => reached.iter().any(|id| matches!(id, Id::Recent(_))),
                         Kind::Recipes => {
                             reached.iter().filter(|id| matches!(id, Id::EditRecipe(_))).count() == 2
                         }

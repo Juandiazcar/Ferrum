@@ -25,7 +25,7 @@ pub(super) const PROJECTS: Group = Group {
         set(
             "projects.recent_projects",
             "Recent projects",
-            "How many projects are remembered. Kept, but no list shows them in this version.",
+            "How many of the projects opened last are listed below.",
             whole!(RecentProjects, 1),
         ),
     ],

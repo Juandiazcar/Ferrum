@@ -37,6 +37,10 @@ impl SettingsPanel {
             Id::EditProfile(_) | Id::RemoveProfile(_) | Id::AddProfile | Id::AddShell(_) => {
                 self.profile_act(id, ctx);
             }
+            Id::Recent(_) => {
+                self.recipe_act(id, ctx);
+                return Reply::Close;
+            }
             Id::EditRecipe(_)
             | Id::Arrange(_)
             | Id::NextRoot(_)

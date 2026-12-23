@@ -58,6 +58,8 @@ pub(super) enum Id {
     ResetShortcut(usize),
     UseHere,
     KeepOther,
+    /// Shows a project opened before.
+    Recent(ProjectId),
     EditRecipe(ProjectId),
     Arrange(Arrangement),
     /// Another folder for a session of the recipe.

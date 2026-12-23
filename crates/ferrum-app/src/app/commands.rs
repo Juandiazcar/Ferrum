@@ -58,7 +58,7 @@ impl App {
             Action::Command(command) => self.command(command),
             Action::Settings(request) => self.settings_request(request),
             Action::SidebarResized(width) => {
-                let state = self.window_state;
+                let state = &self.window_state;
                 let size = (f64::from(state.width.get()), f64::from(state.height.get()));
                 self.window_state = WindowState::new(size, state.position, Some(width));
             }

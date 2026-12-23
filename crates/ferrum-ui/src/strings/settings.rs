@@ -104,6 +104,8 @@ pub enum Kind {
     DefaultProfile,
     /// The user's shell profiles.
     Profiles,
+    /// The projects opened last.
+    Recent,
     /// The startup recipes of the projects.
     Recipes,
     /// A value that cannot be changed, and what it is.
@@ -176,6 +178,7 @@ pub const GROUPS: &[Group] = &[
     shells::DEFAULT,
     shells::PROFILES,
     window::PROJECTS,
+    RECENT,
     RECIPES,
     window::LIMITS,
     FILES,

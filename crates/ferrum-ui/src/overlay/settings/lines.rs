@@ -191,6 +191,7 @@ impl SettingsPanel {
                 lines.extend(items.into_iter().map(|cell| Line::Cells(vec![cell])));
             }
             Kind::Profiles => lines.extend(self.profile_lines()),
+            Kind::Recent => lines.extend(self.recent_lines()),
             Kind::Recipes => lines.extend(self.recipe_lines()),
             _ => {}
         }
@@ -217,7 +218,9 @@ impl SettingsPanel {
                 vec![field()]
             }
             Kind::Font | Kind::DefaultProfile => vec![self.list_button(place)],
-            Kind::Theme | Kind::Profiles | Kind::Recipes | Kind::Fixed(_) => Vec::new(),
+            Kind::Theme | Kind::Profiles | Kind::Recent | Kind::Recipes | Kind::Fixed(_) => {
+                Vec::new()
+            }
             Kind::Button(act) => {
                 vec![self.sure_button(Id::Button(place), text::button_of(act), text::RESET_SURE)]
             }
@@ -295,9 +298,10 @@ fn scrollback_memory(settings: &Settings) -> String {
 pub(super) fn news_text(news: &SettingsNews) -> Option<(String, bool)> {
     use ferrum_config::ThemeImportError as Error;
     let (text, is_problem) = match news {
-        SettingsNews::Themes(_) | SettingsNews::Installed(_) | SettingsNews::Recipe(..) => {
-            return None;
-        }
+        SettingsNews::Themes(_)
+        | SettingsNews::Installed(_)
+        | SettingsNews::Recent(_)
+        | SettingsNews::Recipe(..) => return None,
         SettingsNews::DaemonTooOld => (text::DAEMON_TOO_OLD, true),
         SettingsNews::ThemesImported(names) => {
             let text = match names.as_slice() {

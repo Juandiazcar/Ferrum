@@ -130,6 +130,8 @@ pub enum SettingsNews {
     Themes(Vec<ThemeChoice>),
     /// The fonts and shells found.
     Installed(Installed),
+    /// The projects opened last, the newest first.
+    Recent(Vec<ProjectId>),
     /// The startup recipe a project has now.
     Recipe(ProjectId, Option<StoredRecipe>),
     /// The running daemon knows no recipes.

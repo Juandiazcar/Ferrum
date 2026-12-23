@@ -1,0 +1,52 @@
+//! The projects this window showed last (`docs/09` §8 *Projects*: "recent projects count"), the
+//! newest first. The settings list them, bounded by `projects.recent_projects`; they are kept
+//! with the window's state.
+
+use ferrum_config::WindowState;
+use ferrum_proto::{ProjectId, Uuid};
+use ferrum_ui::edit::settings::SettingsNews;
+
+use super::App;
+
+/// See the module.
+#[derive(Debug, Default)]
+pub(super) struct Recent(Vec<ProjectId>);
+
+impl Recent {
+    /// The ones a former launch kept.
+    pub(super) fn of(state: &WindowState) -> Self {
+        let id = |text: &String| Uuid::parse_str(text).ok().map(ProjectId);
+        Self(state.recent_projects.iter().filter_map(id).collect())
+    }
+}
+
+impl App {
+    fn most_recent(&self) -> usize {
+        usize::from(self.settings.projects.recent_projects.get())
+    }
+
+    /// The project shown is the newest one; the ones removed since give their place up.
+    pub(super) fn note_shown(&mut self) {
+        let Some(shown) = self.shown.filter(|shown| self.recent.0.first() != Some(shown)) else {
+            return;
+        };
+        if self.state.is_synced && self.state.has_project(shown) {
+            self.recent.0.retain(|id| *id != shown && self.state.has_project(*id));
+            self.recent.0.insert(0, shown);
+            self.recent.0.truncate(self.most_recent());
+        }
+    }
+
+    /// Tells the settings, if they are open.
+    pub(super) fn tell_recent(&mut self) {
+        let recent = self.recent.0.iter().copied().take(self.most_recent()).collect();
+        self.settings_news(SettingsNews::Recent(recent));
+    }
+
+    /// The window's state to keep for the next launch.
+    pub(super) fn state_to_keep(&self) -> WindowState {
+        let recent = self.recent.0.iter().take(self.most_recent());
+        let recent_projects = recent.map(|id| id.0.to_string()).collect();
+        self.window_state.clone().with_recent_projects(recent_projects)
+    }
+}

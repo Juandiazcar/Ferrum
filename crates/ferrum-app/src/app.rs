@@ -30,6 +30,7 @@ mod commands;
 mod handler;
 mod panes;
 mod projects;
+mod recent;
 mod scripted;
 mod search;
 mod settings;
@@ -124,7 +125,7 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
     let result = event_loop.run_app(&mut app).context("the event loop failed");
-    startup::save_window_state(&dirs, &app.window_state);
+    startup::save_window_state(&dirs, &app.state_to_keep());
     drop(app); // stops and joins the IPC thread
     result
 }
@@ -140,6 +141,8 @@ struct App {
     settings: Settings,
     keybindings: Keybindings,
     window_state: WindowState,
+    /// The projects shown last (`recent.rs`).
+    recent: recent::Recent,
     glyphs: Glyphs,
     theme: Theme,
     /// What `theme` was made of.
@@ -210,6 +213,7 @@ impl App {
             options,
             settings,
             keybindings,
+            recent: recent::Recent::of(&window_state),
             window_state,
             glyphs,
             theme,
@@ -261,6 +265,7 @@ impl App {
 
     /// Hands the model to the window and asks for a frame when it changed.
     fn refresh_model(&mut self) {
+        self.note_shown();
         let mut model = self.state.model((self.shown, self.focused), self.extras.clone());
         model.layout = self.shown_layout();
         if let Some(window) = &mut self.window

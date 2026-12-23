@@ -20,6 +20,10 @@ mod imp;
 #[path = "child_output/windows.rs"]
 mod imp;
 
+/// Most bytes a child's output may have. Reason: the longest is a list of what is installed, about
+/// 30 bytes for each font, or of the folders chosen in a dialog, a path each.
+pub const MAX_OUTPUT_BYTES: usize = 1 << 20;
+
 /// What [`ChildOutput::drain`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Drained {
@@ -52,7 +56,7 @@ impl ChildOutput {
     /// Appends what the child wrote so far to `into`, without blocking.
     ///
     /// # Errors
-    /// The read's.
+    /// The read's; `FileTooLarge` when `into` would hold more than [`MAX_OUTPUT_BYTES`].
     pub fn drain(&mut self, into: &mut Vec<u8>) -> io::Result<Drained> {
         self.0.drain(into)
     }
@@ -65,6 +69,15 @@ impl ChildOutput {
 /// The wait's.
 pub fn wait(watch: Watch<'_>) -> io::Result<()> {
     imp::wait(watch)
+}
+
+/// Appends `chunk` to `into` within [`MAX_OUTPUT_BYTES`] (shared by the platform halves).
+fn append(into: &mut Vec<u8>, chunk: &[u8]) -> io::Result<()> {
+    if into.len().saturating_add(chunk.len()) > MAX_OUTPUT_BYTES {
+        return Err(io::ErrorKind::FileTooLarge.into());
+    }
+    into.extend_from_slice(chunk);
+    Ok(())
 }
 
 /// `command` with its stdout replaced (shared by the platform halves).

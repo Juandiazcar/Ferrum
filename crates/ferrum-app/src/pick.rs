@@ -1,8 +1,10 @@
-//! The picker helper (ADR 0025 decision 3, `docs/14` Q-06): `ferrum --pick-folder <token>` or
-//! `ferrum --pick-archive <token>`, started by the UI's IPC thread, opens the native dialog
-//! (`rfd`), prints the chosen folders or file (none when cancelled) and exits, so the dialog's libraries never stay resident
-//! in the UI process. The paths are printed as the OS holds them, never converted: on Unix their
-//! bytes, on Windows their UTF-16 units (little-endian), each path followed by a zero unit.
+//! The picker helper (ADR 0025 decision 3, `docs/14` Q-06): `ferrum --pick-folder <token>`
+//! or `--pick-archive`, started by the UI's IPC thread, opens
+//! the native dialog (`rfd`), prints the chosen folders or file (none when cancelled) and exits,
+//! so the dialog's libraries never stay resident in the UI process. The paths are printed as the
+//! OS holds them, never converted: on Unix their bytes, on Windows their UTF-16 units
+//! (little-endian), each path followed by a zero unit. `--list-installed` finds the fonts and
+//! shells of this computer the same way: reading every font and asking WSL takes long.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -10,6 +12,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use ferrum_config::archive::ARCHIVE_EXTENSION;
 use ferrum_project::transfer::{TransferJob, TransferOutcome};
+use ferrum_ui::edit::settings::Installed;
 
 /// What a helper process does; each is an option of `ferrum`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +23,8 @@ pub(crate) enum Task {
     Archive,
     /// Export or import (`transfer.rs`).
     Transfer(TransferJob),
+    /// Find the fonts and shells of this computer (`installed.rs`).
+    Installed,
 }
 
 /// Which native dialog opens.
@@ -36,6 +41,8 @@ pub(crate) enum Picked {
     Paths(Vec<PathBuf>),
     /// How the export or import went.
     Transferred(TransferOutcome),
+    /// The fonts and shells found.
+    Installed(Installed),
     /// No answer: the helper could not start, failed, or was ended.
     Failed,
 }

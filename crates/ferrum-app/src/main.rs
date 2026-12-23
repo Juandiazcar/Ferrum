@@ -10,13 +10,15 @@
 //! when it is awake anyway.
 //!
 //! Options: `--native-titlebar` (`docs/09` §1.1: the platform's titlebar); `--pick-folder`,
-//! `--pick-archive` and `--transfer`, each with a token that names the request, run a helper
-//! instead of the UI (ADR 0025; the UI starts them, `ipc::HelperPicker`). The
-//! `FERRUM_*_DIR` variables move the per-user directories (`docs/11` §1).
+//! `--pick-archive`, `--transfer` and `--list-installed`,
+//! each with a token that names the request, run a helper instead of the UI (ADR 0025; the UI
+//! starts them, `ipc::HelperPicker`). The `FERRUM_*_DIR` variables move the per-user directories
+//! (`docs/11` §1).
 
 #![forbid(unsafe_code)]
 
 mod app;
+mod installed;
 mod ipc;
 mod keys;
 mod logging;
@@ -56,6 +58,8 @@ pub(crate) enum Helper {
     Pick(pick::Dialog),
     /// `--transfer <token>`.
     Transfer,
+    /// `--list-installed <token>`.
+    Installed,
 }
 
 /// The helper that the option `--<name>` runs.
@@ -64,6 +68,7 @@ fn helper(name: &str) -> Option<Helper> {
         ipc::PICK_FOLDER_OPTION => Some(Helper::Pick(pick::Dialog::Folders)),
         ipc::PICK_ARCHIVE_OPTION => Some(Helper::Pick(pick::Dialog::Archive)),
         ipc::TRANSFER_OPTION => Some(Helper::Transfer),
+        ipc::INSTALLED_OPTION => Some(Helper::Installed),
         _ => None,
     }
 }
@@ -89,6 +94,7 @@ fn main() -> ExitCode {
     let result = parse_options().and_then(|options| match options.helper {
         Some(Helper::Pick(dialog)) => pick::run(dialog),
         Some(Helper::Transfer) => transfer::run(),
+        Some(Helper::Installed) => installed::run(),
         None => app::run(options),
     });
     match result {

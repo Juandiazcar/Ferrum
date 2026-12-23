@@ -14,6 +14,7 @@ use winit::event_loop::ActiveEventLoop;
 
 use super::{App, MIB, panes, startup};
 use crate::ipc::{DeskChore, Files, MeterSetting, SettingsAnswer, SettingsChore, Shown};
+use crate::pick::Task;
 use crate::state::Naming;
 
 /// The page of the released versions.
@@ -95,6 +96,7 @@ impl App {
         match request {
             SettingsRequest::Catalog => {
                 let _asked = self.settings_chore(SettingsChore::Themes);
+                self.find_installed();
             }
             SettingsRequest::Change(changes) => self.change_settings(changes),
             SettingsRequest::Rebind(changes) => self.rebind(changes),
@@ -178,6 +180,15 @@ impl App {
         }
         if is_new {
             self.tell_daemon();
+        }
+    }
+
+    /// Asks a helper process for the fonts and shells of this computer, for the page that shows
+    /// them.
+    pub(super) fn find_installed(&mut self) {
+        if self.window.as_ref().is_some_and(|window| window.view.is_in_settings()) {
+            let token = self.pending.next_token();
+            self.ipc.start_helper(token, Task::Installed);
         }
     }
 

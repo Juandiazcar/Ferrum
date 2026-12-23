@@ -12,6 +12,7 @@ use ferrum_proto::{
     Arrangement, ClientMessage, List, NewProject, ProjectChange, ProjectId, RecipeEntry,
     RecipeSpec, Rgb, Text,
 };
+use ferrum_ui::edit::settings::SettingsNews;
 use ferrum_ui::edit::{DraftArrangement, PickPurpose, ProjectDraft, ProjectEdit};
 use ferrum_ui::{Action, strings};
 
@@ -189,6 +190,9 @@ impl App {
         if self.transfer_answered(token, &picked) {
             return;
         }
+        if let Picked::Installed(installed) = picked {
+            return self.settings_news(SettingsNews::Installed(installed));
+        }
         let Some((known, purpose)) = self.pending.pick else { return };
         if known != token {
             return;
@@ -201,7 +205,9 @@ impl App {
                     window.window.request_redraw();
                 }
             }
-            Picked::Failed | Picked::Transferred(_) => self.picker_failed(purpose),
+            Picked::Failed | Picked::Transferred(_) | Picked::Installed(_) => {
+                self.picker_failed(purpose);
+            }
         }
     }
 

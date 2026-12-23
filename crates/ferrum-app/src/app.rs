@@ -278,6 +278,7 @@ impl App {
                 window.view.set_protocol_minor(protocol_version.minor);
             }
             self.settle_daemon();
+            self.find_installed(); // no helper runs without a connection
         }
         self.apply_to_view(message);
         self.clipboard_message(message);

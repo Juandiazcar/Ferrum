@@ -34,6 +34,8 @@ pub const RESET_SECTION: &str = "Reset section";
 pub const RESET_ALL: &str = "Reset all";
 /// A reset button pressed once.
 pub const RESET_SURE: &str = "Press again to reset";
+/// An import button pressed once; the import replaces what is there.
+pub const IMPORT_SURE: &str = "Press again to import";
 /// Footer button.
 pub const DONE: &str = "Done";
 /// Leaves the page of a profile.
@@ -121,7 +123,10 @@ pub const KEEP_OTHER: &str = "Keep it there";
 pub const RESET: &str = "Reset";
 
 /// Settings could not be written.
-pub const NOT_SAVED: &str = "The change works now but could not be saved.";
+pub const NOT_SAVED: &str = "The change could not be saved, so it was taken back.";
+/// The file holds other settings than those the change was made to.
+pub const CHANGED_ELSEWHERE: &str =
+    "The settings file changed meanwhile. This change was left out; you see the file as it is now.";
 /// Themes were imported.
 pub const THEME_IMPORTED: &str = "Imported {a}.";
 /// Several themes were imported.
@@ -138,6 +143,9 @@ pub const THEME_MISSING: &str = "The theme file lacks some of its colors.";
 pub const THEME_LIGHT: &str = "This is a light theme; Ferrum has dark themes only.";
 /// Shortcuts were imported.
 pub const KEYS_IMPORTED: &str = "Shortcuts imported.";
+/// Shortcuts were imported but for `{a}` of them.
+pub const KEYS_LEFT_OUT: &str =
+    "Shortcuts imported. Left out, because another action has the same keys: {a}.";
 /// The file holds no shortcuts.
 pub const KEYS_INVALID: &str = "This is not a file of shortcuts.";
 /// Shortcuts were exported.

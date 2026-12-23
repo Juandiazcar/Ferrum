@@ -19,6 +19,7 @@ mod picker;
 mod protocol;
 mod quick_switch;
 mod recipe;
+pub(crate) mod settings;
 mod sheet;
 
 use std::path::{Path, PathBuf};
@@ -46,6 +47,7 @@ pub(crate) use new_project::NewProjectDialog;
 pub(crate) use picker::Picker;
 pub(crate) use protocol::Protocol;
 pub(crate) use quick_switch::QuickSwitch;
+pub(crate) use settings::SettingsPanel;
 
 /// Colors offered for projects: the theme's six chromatic ANSI colors, normal then bright
 /// (`docs/09` §9: the theme defines them), so they suit every theme.
@@ -115,6 +117,7 @@ pub(crate) enum Overlay {
     Confirm(Box<Confirm>),
     Export(Box<Export>),
     Import(Box<Import>),
+    Settings(Box<SettingsPanel>),
 }
 
 impl Overlay {
@@ -129,6 +132,7 @@ impl Overlay {
             Self::Confirm(dialog) => dialog.layout(frame),
             Self::Export(dialog) => dialog.layout(frame),
             Self::Import(dialog) => dialog.layout(frame, model),
+            Self::Settings(panel) => panel.layout(frame),
         }
     }
 
@@ -143,6 +147,7 @@ impl Overlay {
             Self::Confirm(dialog) => dialog.rect,
             Self::Export(dialog) => dialog.page.rect,
             Self::Import(dialog) => dialog.page.rect,
+            Self::Settings(panel) => panel.rect,
         }
     }
 
@@ -162,6 +167,7 @@ impl Overlay {
             Self::Confirm(dialog) => dialog.key(event, ctx),
             Self::Export(dialog) => dialog.key(event, ctx),
             Self::Import(dialog) => dialog.key(event, ctx),
+            Self::Settings(panel) => panel.key(event, ctx),
         }
     }
 
@@ -176,6 +182,7 @@ impl Overlay {
             Self::Confirm(dialog) => dialog.click(point, ctx),
             Self::Export(dialog) => dialog.click(point, ctx),
             Self::Import(dialog) => dialog.click(point, ctx),
+            Self::Settings(panel) => panel.click(point, ctx),
         }
     }
 
@@ -190,6 +197,7 @@ impl Overlay {
             Self::Confirm(dialog) => dialog.hover(point),
             Self::Export(dialog) => dialog.page.controls.hover(point),
             Self::Import(dialog) => dialog.page.controls.hover(point),
+            Self::Settings(panel) => panel.hover(point),
         }
     }
 
@@ -204,6 +212,7 @@ impl Overlay {
             Self::Confirm(dialog) => dialog.release(),
             Self::Export(dialog) => dialog.page.controls.release(),
             Self::Import(dialog) => dialog.page.controls.release(),
+            Self::Settings(panel) => panel.release(),
         }
     }
 
@@ -215,6 +224,7 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.wheel(pixels, point),
             Self::Export(dialog) => dialog.page.wheel(pixels, point),
             Self::Import(dialog) => dialog.page.wheel(pixels, point),
+            Self::Settings(panel) => panel.wheel(pixels, point),
             Self::Menu(_) | Self::Picker(_) | Self::QuickSwitch(_) | Self::Confirm(_) => false,
         }
     }
@@ -230,6 +240,7 @@ impl Overlay {
             Self::Confirm(dialog) => dialog.paint(canvas),
             Self::Export(dialog) => dialog.paint(canvas),
             Self::Import(dialog) => dialog.paint(canvas),
+            Self::Settings(panel) => panel.paint(canvas),
         }
     }
 
@@ -242,6 +253,7 @@ impl Overlay {
             Self::AddDirectory(dialog) => dialog.focused_input(),
             Self::Export(dialog) => dialog.input(),
             Self::Import(dialog) => dialog.input(),
+            Self::Settings(panel) => panel.focused_input(),
             Self::QuickSwitch(switch) => Some(&mut switch.query),
         }
     }

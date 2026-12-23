@@ -12,10 +12,13 @@ use ferrum_render::{Rect, Rgb};
 use super::{Layers, WindowView};
 use crate::action::Action;
 use crate::draw::Canvas;
+use crate::edit::settings::{SettingsNews, SettingsRequest};
 use crate::edit::{DirInfo, PickPurpose};
 use crate::geometry::Point;
 use crate::input::{KeyEvent, KeyState};
-use crate::overlay::{Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES};
+use crate::overlay::{
+    Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES, SettingsPanel,
+};
 use crate::widgets::empty::{self, Card};
 use crate::widgets::sidebar::{Place, SidebarRow};
 
@@ -199,6 +202,46 @@ impl WindowView {
     /// Opens the quick switch (`FR-PROJ-006`).
     pub fn open_quick_switch(&mut self) {
         self.open(Overlay::QuickSwitch(QuickSwitch::default()));
+    }
+
+    /// Opens the settings (`docs/09` §8) with the values and shortcuts in force.
+    pub fn open_settings(
+        &mut self,
+        settings: &ferrum_config::Settings,
+        bindings: &ferrum_config::Keybindings,
+        out: &mut Vec<Action>,
+    ) {
+        if let Some(panel) = SettingsPanel::new(settings, bindings) {
+            self.open(Overlay::Settings(Box::new(panel)));
+            out.push(Action::Settings(SettingsRequest::Catalog));
+            out.push(Action::Redraw);
+        }
+    }
+
+    /// What came of a request of the settings; nothing when they are closed.
+    pub fn settings_news(&mut self, news: SettingsNews) {
+        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.news(news);
+        }
+        self.layout_overlay();
+    }
+
+    /// Shows `settings` and `bindings` on the open settings, which may show a change that is not
+    /// in force.
+    pub fn refresh_settings(
+        &mut self,
+        settings: &ferrum_config::Settings,
+        bindings: &ferrum_config::Keybindings,
+    ) {
+        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.refresh(settings, bindings);
+            self.layout_overlay();
+        }
+    }
+
+    /// Whether the settings are open.
+    pub fn is_in_settings(&self) -> bool {
+        matches!(self.layers.overlay, Some(Overlay::Settings(_)))
     }
 
     /// Opens project `index`'s menu at `anchor`.

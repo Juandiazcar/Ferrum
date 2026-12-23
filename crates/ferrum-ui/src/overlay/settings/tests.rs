@@ -1,0 +1,273 @@
+//! The settings used as a person does: with the keyboard, looking at what they show.
+
+use super::*;
+use crate::edit::settings::SettingsNews;
+use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
+use crate::layout::Platform;
+use crate::overlay::tests::frame;
+use crate::strings::settings::Kind;
+use crate::widgets::form::Element;
+
+mod view;
+
+const TAB: Key = Key::Named(NamedKey::Tab);
+const ENTER: Key = Key::Named(NamedKey::Enter);
+const DOWN: Key = Key::Named(NamedKey::Down);
+const ESC: Key = Key::Named(NamedKey::Escape);
+const HEIGHT: u32 = 700;
+
+struct User {
+    panel: SettingsPanel,
+    out: Vec<Action>,
+    height: u32,
+}
+
+impl User {
+    fn new(settings: &Settings) -> Self {
+        let panel = SettingsPanel::new(settings, &Keybindings::default()).unwrap();
+        let mut user = Self { panel, out: Vec::new(), height: HEIGHT };
+        user.panel.layout(&frame(user.height));
+        user
+    }
+
+    fn event(&mut self, event: &KeyEvent<'_>) -> Reply {
+        let mut ctx = Ctx { platform: Platform::Other, out: &mut self.out };
+        let reply = self.panel.key(event, &mut ctx);
+        self.panel.layout(&frame(self.height));
+        reply
+    }
+
+    fn press(&mut self, key: Key) -> Reply {
+        self.event(&KeyEvent::press(key, Modifiers::NONE))
+    }
+
+    fn typed(&mut self, text: &str) {
+        for ch in text.chars() {
+            let _keep = self.event(&KeyEvent::typed(&ch.to_string(), Modifiers::NONE));
+        }
+    }
+
+    /// Clicks `id`, wherever it is.
+    fn act(&mut self, id: Id) -> Reply {
+        assert!(self.panel.order.contains(&id), "{id:?} is not on the page");
+        self.panel.controls.ui.focused = Some(id);
+        let mut ctx = Ctx { platform: Platform::Other, out: &mut self.out };
+        let reply = self.panel.act(id, &mut ctx);
+        self.panel.layout(&frame(self.height));
+        reply
+    }
+
+    fn section(&mut self, section: Section) {
+        let _keep = self.act(Id::Section(section));
+    }
+
+    fn requests(&mut self) -> Vec<SettingsRequest> {
+        let request = |action| match action {
+            Action::Settings(request) => Some(request),
+            _ => None,
+        };
+        self.out.drain(..).filter_map(request).collect()
+    }
+
+    /// Everything the page says, whether in view or not.
+    fn says(&self, text: &str) -> bool {
+        self.panel.lines().iter().any(|line| format!("{line:?}").contains(text))
+    }
+
+    fn focused(&self) -> Option<Id> {
+        self.panel.controls.ui.focused
+    }
+}
+
+fn place(key: &str) -> Place {
+    for (at, group) in text::GROUPS.iter().enumerate() {
+        if let Some(row) = group.settings.iter().position(|setting| setting.key == key) {
+            return Place::Setting(at, row);
+        }
+    }
+    panic!("{key} is no setting")
+}
+
+fn place_of(id: Id) -> Option<Place> {
+    match id {
+        Id::Toggle(place)
+        | Id::Step(place, _)
+        | Id::Field(place)
+        | Id::Choice(place, _)
+        | Id::Pick(place, _)
+        | Id::List(place) => Some(place),
+        _ => None,
+    }
+}
+
+/// WP-13 exit ("every setting reachable") and `docs/09` §10: `Tab` alone reaches a control of
+/// every row of every page, and the one it reaches is in view, also in a low window.
+#[test]
+fn the_keyboard_reaches_every_setting() {
+    for height in [320, 900] {
+        let mut user = User { height, ..User::new(&Settings::default()) };
+        let theme = ferrum_config::Theme::clone(&crate::builtin_theme("Nord").unwrap());
+        let themes = vec![ThemeChoice::of(&theme)];
+        user.panel.news(SettingsNews::Themes(themes));
+        let _moved = user.press(TAB);
+        for section in Section::ALL {
+            assert_eq!(user.focused(), Some(Id::Section(section)));
+            let mut reached = vec![Id::Section(section)];
+            loop {
+                let _moved = user.press(TAB);
+                let id = user.focused().unwrap();
+                if id == Id::Search {
+                    break;
+                }
+                assert!(user.panel.controls.rect_of(id).is_some(), "{id:?} is not in view");
+                reached.push(id);
+                assert!(reached.len() < 500, "Tab goes round");
+            }
+            assert!(reached.contains(&Id::ResetAll) && reached.contains(&Id::Done));
+            for (at, group) in text::GROUPS.iter().enumerate().filter(|(_, g)| g.section == section)
+            {
+                for (row, setting) in group.settings.iter().enumerate() {
+                    let place = Place::Setting(at, row);
+                    let is_reached = match setting.kind {
+                        Kind::Fixed(_)
+                        | Kind::DefaultProfile
+                        | Kind::Profiles
+                        | Kind::Button(_)
+                        | Kind::File(..) => true,
+                        _ => reached.iter().any(|id| place_of(*id) == Some(place)),
+                    };
+                    assert!(is_reached, "{} at height {height}", setting.label);
+                }
+            }
+            let _section = user.press(TAB); // from the search to the section shown
+            let _next = user.press(DOWN);
+        }
+    }
+}
+
+#[test]
+fn a_change_is_checked_applied_and_asked_for() {
+    let mut user = User::new(&Settings::default());
+    user.section(Section::Terminal);
+    let speed = place("terminal.scroll_speed");
+    let _keep = user.act(Id::Field(speed));
+    user.typed("7");
+    let _keep = user.press(ENTER);
+    assert_eq!(user.panel.settings.terminal.scroll_speed.get(), 7);
+    let change = Change::set("terminal.scroll_speed", SettingValue::Int(7));
+    assert_eq!(user.requests(), [SettingsRequest::Change(vec![change])]);
+    let _keep = user.press(Key::Named(NamedKey::Up));
+    assert_eq!(user.panel.settings.terminal.scroll_speed.get(), 8, "the arrows step it");
+    user.requests();
+
+    user.panel.edit(speed);
+    user.typed("500");
+    let _stays = user.press(TAB);
+    assert_eq!(user.focused(), Some(Id::Field(speed)), "a refused text keeps the keyboard");
+    let (_, why) = user.panel.refused.clone().unwrap();
+    assert!(why.starts_with("Use a number from "), "{why}");
+    assert_eq!(user.requests(), []);
+    assert!(matches!(user.press(ESC), Reply::Keep), "Esc gives the text up first");
+    assert_eq!(user.panel.refused, None);
+    assert!(matches!(user.press(ESC), Reply::Close));
+}
+
+#[test]
+fn a_reset_needs_two_presses_and_covers_its_section() {
+    let mut settings = Settings::default();
+    settings.terminal.copy_on_select = !settings.terminal.copy_on_select;
+    settings.appearance.bold_is_bright = !settings.appearance.bold_is_bright;
+    let mut user = User::new(&settings);
+    user.section(Section::Terminal);
+    let _keep = user.act(Id::ResetSection);
+    let held = KeyEvent { state: KeyState::Repeated, ..KeyEvent::press(ENTER, Modifiers::NONE) };
+    let _keep = user.event(&held);
+    assert_eq!(user.requests(), [], "a held key does not confirm");
+    let _keep = user.press(ENTER);
+    let Some(SettingsRequest::Change(changes)) = user.requests().pop() else { panic!() };
+    assert!(changes.iter().all(|change| matches!(change, Change::Set { value: None, .. })));
+    let default = Settings::default();
+    assert_eq!(user.panel.settings.terminal, default.terminal);
+    assert_ne!(user.panel.settings.appearance, default.appearance, "another section");
+    let _keep = user.act(Id::ResetAll);
+    user.section(Section::Window);
+    let _keep = user.act(Id::ResetAll);
+    assert_eq!(user.requests(), [], "a press elsewhere takes the first one back");
+    let _keep = user.press(ENTER);
+    assert_eq!(user.panel.settings, default);
+    assert!(user.requests().contains(&SettingsRequest::ResetKeys));
+}
+
+#[test]
+fn the_search_looks_in_every_section() {
+    let mut user = User::new(&Settings::default());
+    for (query, label) in [
+        ("SCROLLBACK lines", "Scrollback lines"),
+        ("osc", "Clipboard access"),
+        ("fps", "Max FPS"),
+        ("spill_disk", "Disk per session"),
+    ] {
+        user.typed(query);
+        assert!(user.says(label), "{query}");
+        assert!(!user.says("Sidebar grip"), "{query}");
+        let _keep = user.press(ESC);
+    }
+    user.typed("qqqq");
+    assert!(user.says(text::NO_MATCH));
+    user.section(Section::Window);
+    assert!(user.says("Titlebar"), "a section ends the search");
+}
+
+/// A text that is refused is not dropped by a click elsewhere, and not by *Done*.
+#[test]
+fn a_refused_text_keeps_the_settings_open() {
+    let mut user = User::new(&Settings::default());
+    user.section(Section::Terminal);
+    let _keep = user.act(Id::Field(place("terminal.scroll_speed")));
+    user.typed("500");
+    let done = user.panel.controls.rect_of(Id::Done).unwrap();
+    let mut ctx = Ctx { platform: Platform::Other, out: &mut user.out };
+    let point = Point { x: done.x + 1, y: done.y + 1 };
+    assert!(matches!(user.panel.click(point, &mut ctx), Reply::Keep));
+    assert!(user.says("Use a number from "));
+}
+
+/// `docs/09` §8: "with live RAM estimate"; the numbers of `docs/03` §2 for 10 000 lines.
+#[test]
+fn the_scrollback_says_its_memory() {
+    let mut user = User::new(&Settings::default());
+    user.section(Section::Terminal);
+    assert!(user.says("About 0.6 MB per session when full, 5.3 MB with 10 sessions."));
+    let lines = place("terminal.scrollback_lines");
+    let _keep = user.act(Id::Field(lines));
+    user.typed("1000000");
+    let _keep = user.press(ENTER);
+    assert!(user.says("About 2.1 MB per session"), "more lines go to disk");
+}
+
+/// `FR-TERM-019` "toggle per font": a switch for the font in use, whose name may have spaces; the
+/// other fonts of the list keep theirs.
+#[test]
+fn ligatures_are_a_switch_for_the_font_in_use() {
+    let mut settings = Settings::default();
+    settings.appearance.font_family = "Cascadia Code".into();
+    settings.appearance.ligature_fonts = vec!["Fira Code".into()];
+    let mut user = User::new(&settings);
+    let switch = Id::Toggle(place("appearance.ligature_fonts"));
+    let look = |user: &User| {
+        let face = user.panel.faces.iter().find(|(id, _)| *id == switch);
+        face.map(|(_, face)| face.clone())
+    };
+    let button = |label: &str, look| Some(Face::Button(label.to_owned(), look));
+    assert!(user.says("into one sign in Cascadia Code."), "says which font");
+    assert_eq!(look(&user), button(text::OFF, ButtonLook::Plain));
+    let _keep = user.act(switch);
+    let fonts = |user: &User| user.panel.settings.appearance.ligature_fonts.clone();
+    assert_eq!(fonts(&user), ["Fira Code", "Cascadia Code"]);
+    assert_eq!(look(&user), button(text::ON, ButtonLook::Selected));
+    let sent = user.requests();
+    assert!(matches!(&sent[..], [SettingsRequest::Change(changes)] if changes.len() == 1));
+    user.panel.settings.appearance.font_family = "cascadia code".into();
+    let _keep = user.act(switch);
+    assert_eq!(fonts(&user), ["Fira Code"], "off again, whatever the case");
+}

@@ -36,7 +36,8 @@ pub enum Act {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum SettingsRequest {
-    /// Read what the pages list ([`SettingsNews::Catalog`] answers).
+    /// Find what the pages list ([`SettingsNews::Themes`] and [`SettingsNews::Installed`]
+    /// answer).
     Catalog,
     /// Apply and store these settings.
     Change(Vec<Change>),
@@ -96,14 +97,12 @@ pub struct ShellChoice {
     pub args: Vec<String>,
 }
 
-/// What the pages list, read when they open.
+/// What is installed on this computer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Catalog {
-    /// The themes: the built-in ones, then the user's.
-    pub themes: Vec<ThemeChoice>,
-    /// The monospaced fonts of the system.
+pub struct Installed {
+    /// The monospaced fonts.
     pub fonts: Vec<String>,
-    /// The shells of the system.
+    /// The shells.
     pub shells: Vec<ShellChoice>,
 }
 
@@ -111,18 +110,23 @@ pub struct Catalog {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SettingsNews {
-    /// What the pages list.
-    Catalog(Catalog),
-    /// A change is in force but not on disk.
+    /// The themes: the built-in ones, then the user's.
+    Themes(Vec<ThemeChoice>),
+    /// The fonts and shells found.
+    Installed(Installed),
+    /// A change could not be stored, so it is not in force either.
     NotSaved,
+    /// A change was made to a value that is another one in the file by now: it was left out, and
+    /// the file's values are in force.
+    ChangedElsewhere,
     /// The names of the imported themes.
     ThemesImported(Vec<String>),
     /// A theme file could not be used.
     ThemeRefused(ThemeImportError),
     /// A file could not be read.
     Unreadable,
-    /// The shortcuts of a file are in force.
-    KeysImported,
+    /// The shortcuts of a file are in force, but for this many whose keys another action has.
+    KeysImported(usize),
     /// A file holds no shortcuts.
     KeysInvalid,
     /// The shortcuts were written.

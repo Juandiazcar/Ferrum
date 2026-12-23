@@ -121,6 +121,7 @@ reports/da2
 reports/da3
 reports/decxcpr
 reports/dsr_status
+reports/graphics_attributes
 reports/modify_other_keys
 reports/window_size
 reports/xtversion

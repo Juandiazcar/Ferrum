@@ -1,6 +1,6 @@
 # da1 / basic
 
-DA1 answers with a fixed VT220 + ANSI color identification.
+DA1 answers with a fixed identification: VT220, sixel graphics (4) and ANSI color.
 
 Reference: xterm ctlseqs: Primary DA. Terminal size: 20x6.
 

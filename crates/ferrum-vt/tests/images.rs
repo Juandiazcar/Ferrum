@@ -310,9 +310,17 @@ fn an_interrupted_reflow_keeps_images_on_their_rows() {
 }
 
 #[test]
-fn images_off_means_ignored() {
+fn images_off_means_ignored_and_not_announced() {
     let mut term = terminal();
+    assert_eq!(replies(&mut term, "\x1b[c"), "\\x1b[?62;4;22c");
+    assert_eq!(replies(&mut term, "\x1b[?1;1S\x1b[?2;1S"), "\\x1b[?1;0;256S\\x1b[?2;0;100;60S");
+    assert_eq!(
+        replies(&mut term, "\x1b[?1;3;16S\x1b[?2;9S\x1b[?3;1S"),
+        "\\x1b[?1;3;0S\\x1b[?2;2;0S\\x1b[?3;1;0S"
+    );
+    assert_eq!(replies(&mut term, "\x1b[14t\x1b[16t"), "\\x1b[4;60;100t\\x1b[6;12;10t");
     term.set_image_room(&ImageRoom::new(0));
+    assert_eq!(replies(&mut term, "\x1b[c\x1b[?1;1S"), "\\x1b[?62;22c");
     assert_eq!(term.parse_step(sixel(1, 1).as_bytes()).1, None);
     assert_eq!((term.image_version(), cursor(&term)), (0, (0, 0)));
 }

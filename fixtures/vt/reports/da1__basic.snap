@@ -12,5 +12,5 @@ modes AUTOWRAP|CURSOR_VISIBLE
 05 |                    |
 history 0
 events
-  Reply \x1b[?62;22c
-  Reply \x1b[?62;22c
+  Reply \x1b[?62;4;22c
+  Reply \x1b[?62;4;22c

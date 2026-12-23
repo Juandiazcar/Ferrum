@@ -373,6 +373,10 @@ pub const SWITCH_SESSION: &str = "{name}   {project}";
 pub const PROJECT: &str = "{project}";
 /// Quick switch input hint.
 pub const HINT_SWITCH: &str = "Go to a project or session";
+/// Command palette input hint.
+pub const HINT_PALETTE: &str = "Run a command";
+/// Input hint of the palette's second step, *Rename session*.
+pub const HINT_SESSION_NAME: &str = "New name of the session";
 
 /// Session tooltip lines (`docs/09` §2): [`DIR`] stands for the working directory.
 pub const TOOLTIP_CWD: &str = "cwd: {dir}";

@@ -1,17 +1,20 @@
 //! The quick switch (`FR-PROJ-006`, `docs/09` §6, `Ctrl/Cmd+P`): fuzzy search over projects and
-//! sessions ([`fuzzy`](crate::fuzzy)). Up and Down (or `Tab` and `Shift+Tab`) choose, Enter shows
+//! sessions ([`fuzzy`](crate::fuzzy)); and the command palette (`FR-UI-006`, `Ctrl/Cmd+Shift+P`):
+//! the same over every command, with its shortcut, *Rename session* asking for the name next. Up and Down (or `Tab` and `Shift+Tab`) choose, Enter shows
 //! the choice, `Ctrl/Cmd+Enter` opens a session in a split, `Esc` closes; the pointer chooses
 //! the row it is over and shows the one it holds down. The list holds as many rows as fit the
 //! window, and is searched again only when the query or the model changes.
 
+use ferrum_proto::SessionId;
 use ferrum_render::Rect;
 
-use crate::action::Action;
+use crate::action::{Action, COMMANDS, Command, CommandInfo};
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::edit::{ProjectEdit, SwitchTarget};
 use crate::fuzzy;
 use crate::geometry::Point;
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
+use crate::keymap::Keymap;
 use crate::layout::Platform;
 use crate::model::Model;
 use crate::strings;
@@ -29,15 +32,39 @@ fn query_chars() -> usize {
 /// One result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Hit {
-    target: SwitchTarget,
+    target: Target,
     label: String,
+    /// The command's shortcut.
+    keys: String,
     score: u32,
+}
+
+/// What a result opens or runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Place(SwitchTarget),
+    Command(Command),
+}
+
+/// What is searched.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+enum Among {
+    /// Projects and sessions.
+    #[default]
+    Places,
+    /// Every command, with its shortcut as text.
+    Commands(Vec<(&'static CommandInfo, String)>),
+    /// Nothing: the text is the new name of this session.
+    NameOf(SessionId),
 }
 
 /// The quick switch.
 #[derive(Debug)]
 pub(crate) struct QuickSwitch {
     pub(super) query: TextInput,
+    among: Among,
+    /// The session the palette's commands are about, and the longest name it can get.
+    session: Option<(SessionId, usize)>,
     hits: Vec<Hit>,
     chosen: usize,
     pub(super) rect: Rect,
@@ -51,6 +78,8 @@ impl Default for QuickSwitch {
     fn default() -> Self {
         Self {
             query: TextInput::new("", query_chars()),
+            among: Among::default(),
+            session: None,
             hits: Vec::new(),
             chosen: 0,
             rect: Rect::default(),
@@ -61,20 +90,33 @@ impl Default for QuickSwitch {
     }
 }
 
+/// Every command matching `query`, best first (a tie keeps the table's order).
+fn search_commands(commands: &[(&'static CommandInfo, String)], query: &str) -> Vec<Hit> {
+    let hit = |(info, keys): &(&CommandInfo, String)| {
+        let score = fuzzy::score(query, info.title)?;
+        let (target, label) = (Target::Command(info.command), info.title.to_owned());
+        Some(Hit { target, label, keys: keys.clone(), score })
+    };
+    let mut hits: Vec<Hit> = commands.iter().filter_map(hit).collect();
+    hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
+    hits
+}
+
 /// Every project and session matching `query`, best first (a tie keeps the sidebar order).
 fn search(model: &Model, query: &str) -> Vec<Hit> {
     let mut hits = Vec::new();
     for project in &model.projects {
         if let Some(score) = fuzzy::score(query, &project.name) {
-            let target = SwitchTarget::Project(project.id);
-            hits.push(Hit { target, label: project.name.clone(), score });
+            let target = Target::Place(SwitchTarget::Project(project.id));
+            hits.push(Hit { target, label: project.name.clone(), keys: String::new(), score });
         }
         for session in &project.sessions {
             let label = strings::SWITCH_SESSION
                 .replace(strings::NAME, &session.name)
                 .replace(strings::PROJECT, &project.name);
             if let Some(score) = fuzzy::score(query, &label) {
-                hits.push(Hit { target: SwitchTarget::Session(session.id), label, score });
+                let target = Target::Place(SwitchTarget::Session(session.id));
+                hits.push(Hit { target, label, keys: String::new(), score });
             }
         }
     }
@@ -83,8 +125,31 @@ fn search(model: &Model, query: &str) -> Vec<Hit> {
 }
 
 impl QuickSwitch {
+    /// The command palette with the shortcuts of `keymap`.
+    /// `session` is the focused one and the longest name it can get.
+    pub(crate) fn palette(
+        platform: Platform,
+        keymap: &Keymap,
+        session: Option<(SessionId, usize)>,
+    ) -> Self {
+        let is_offered = |info: &&CommandInfo| match info.command {
+            Command::CommandPalette => false,
+            Command::RenameSession => session.is_some(),
+            _ => true,
+        };
+        let keys = |info: &'static CommandInfo| {
+            (info, keymap.text_of(info.command, platform).unwrap_or_default())
+        };
+        let commands = COMMANDS.iter().filter(is_offered).map(keys).collect();
+        Self { among: Among::Commands(commands), session, ..Self::default() }
+    }
+
     pub(super) fn layout(&mut self, frame: &super::Frame<'_>, model: &Model) {
-        self.hits = search(model, self.query.text());
+        self.hits = match &self.among {
+            Among::Places => search(model, self.query.text()),
+            Among::Commands(commands) => search_commands(commands, self.query.text()),
+            Among::NameOf(_) => Vec::new(),
+        };
         let width = frame.scale.px(u32::from(frame.metrics.dialog_width.get()));
         let room = frame.area.height.saturating_sub(frame.step(16)) / frame.row.max(1);
         let shown = self.hits.len().min(usize::try_from(room.saturating_sub(1)).unwrap_or(0));
@@ -178,8 +243,22 @@ impl QuickSwitch {
     }
 
     fn go(&mut self, opening: Opening, ctx: &mut super::Ctx<'_>) -> super::Reply {
-        let Some(hit) = self.hits.get(self.chosen) else { return super::Reply::Keep };
-        ctx.out.push(match (hit.target, opening) {
+        if let Among::NameOf(session) = self.among {
+            let name = self.query.text().trim().to_owned();
+            ctx.out.push(Action::RenameSession { session, name });
+            return super::Reply::Close;
+        }
+        let place = match self.hits.get(self.chosen).map(|hit| hit.target) {
+            Some(Target::Place(place)) => place,
+            Some(Target::Command(Command::RenameSession)) => {
+                let Some((session, chars)) = self.session else { return super::Reply::Keep };
+                (self.among, self.query) = (Among::NameOf(session), TextInput::new("", chars));
+                return super::Reply::Keep;
+            }
+            Some(Target::Command(command)) => return super::Reply::Run(command),
+            None => return super::Reply::Keep,
+        };
+        ctx.out.push(match (place, opening) {
             (SwitchTarget::Project(project), _) => Action::EditProject(project, ProjectEdit::Show),
             (SwitchTarget::Session(session), Opening::Show) => Action::FocusSession(session),
             (SwitchTarget::Session(session), Opening::Split) => Action::OpenInSplit(session),
@@ -193,7 +272,12 @@ impl QuickSwitch {
         form::input(canvas, self.input_rect, &self.query, Focus::Focused);
         if self.query.text().is_empty() {
             let x = self.input_rect.x.saturating_add(canvas.scale.px(tokens::SPACING * 2));
-            canvas.text(strings::HINT_SWITCH, x, self.input_rect, form::body(chrome.tertiary));
+            let hint = match self.among {
+                Among::Places => strings::HINT_SWITCH,
+                Among::Commands(_) => strings::HINT_PALETTE,
+                Among::NameOf(_) => strings::HINT_SESSION_NAME,
+            };
+            canvas.text(hint, x, self.input_rect, form::body(chrome.tertiary));
         }
         let pad = canvas.scale.px(tokens::SPACING * 3);
         for element in &self.elements {
@@ -207,11 +291,19 @@ impl QuickSwitch {
                 canvas.focus_ring(*rect);
             }
             let weight = match hit.target {
-                SwitchTarget::Project(_) => tokens::WEIGHT_PROJECT,
-                SwitchTarget::Session(_) => tokens::WEIGHT_SESSION,
+                Target::Place(SwitchTarget::Project(_)) => tokens::WEIGHT_PROJECT,
+                Target::Place(SwitchTarget::Session(_)) | Target::Command(_) => {
+                    tokens::WEIGHT_SESSION
+                }
             };
             let style = TextStyleSpec { size: TextSize::Body, weight, color: chrome.text };
-            canvas.text(&hit.label, rect.x.saturating_add(pad), *rect, style);
+            let keys_x = rect
+                .right()
+                .saturating_sub(canvas.text.width(&hit.keys, TextSize::Body))
+                .saturating_sub(pad);
+            let label = Rect { width: keys_x.saturating_sub(rect.x), ..*rect };
+            canvas.text(&hit.label, rect.x.saturating_add(pad), label, style);
+            canvas.text(&hit.keys, keys_x, *rect, form::body(chrome.muted));
         }
     }
 }

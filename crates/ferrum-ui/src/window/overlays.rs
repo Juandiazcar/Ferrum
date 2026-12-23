@@ -208,6 +208,13 @@ impl WindowView {
         self.open(Overlay::QuickSwitch(QuickSwitch::default()));
     }
 
+    /// Opens the command palette (`FR-UI-006`).
+    pub fn open_palette(&mut self) {
+        let session = self.model.focused.map(|session| (session, self.settings.name_chars));
+        let palette = QuickSwitch::palette(self.platform, &self.keymap, session);
+        self.open(Overlay::QuickSwitch(palette));
+    }
+
     /// Opens the settings (`docs/09` §8) with the values and shortcuts in force.
     pub fn open_settings(
         &mut self,

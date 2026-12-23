@@ -1,7 +1,7 @@
 //! Settings → Performance & memory.
 
 use super::Kind::{Button, Choice, Toggle};
-use super::{Group, Kind, Section, act, set, whole};
+use super::{Group, Kind, Section, Setting, act, set, whole};
 use crate::edit::settings::Act;
 
 pub(super) const DRAWING: Group = Group {
@@ -22,6 +22,14 @@ pub(super) const DRAWING: Group = Group {
         ),
     ],
 };
+
+/// `docs/09` §8 lists it here and in *Terminal*: one setting in two places.
+pub(super) const IMAGE_CACHE: Setting = set(
+    "performance.image_cache_mib",
+    "Image cache",
+    "MB of images kept.",
+    whole!(ImageCacheMib, 1),
+);
 
 pub(super) const MEMORY: Group = Group {
     section: Section::Performance,
@@ -51,6 +59,7 @@ pub(super) const MEMORY: Group = Group {
             "MB of drawn characters kept.",
             whole!(GlyphCacheMib, 1),
         ),
+        IMAGE_CACHE,
         set(
             "performance.daemon_exit_grace_secs",
             "Background process",

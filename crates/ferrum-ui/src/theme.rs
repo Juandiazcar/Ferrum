@@ -3,16 +3,39 @@
 //! A [`Theme`] is built from a `ferrum-config` theme file ([`Theme::from_config`]) plus the
 //! appearance settings that change colors. It holds resolved [`Rgb`] values: the 256-color
 //! palette of the terminal (the theme's 16 ANSI colors, then the xterm 6×6×6 cube and gray ramp)
-//! and the chrome colors. The default is **Ferrum Dark** (`docs/09` §9), compiled in from
-//! `assets/themes/ferrum-dark.toml`.
+//! and the chrome colors. The built-in themes (`docs/09` §9, all dark; **Ferrum Dark** is the default)
+//! are compiled in from `assets/themes` and parsed when they are used.
 
 use ferrum_config::{THEME_SCHEMA, store};
 use ferrum_render::Rgb;
 
 use crate::error::UiError;
 
-/// The built-in default theme file (`docs/09` §9).
-const FERRUM_DARK: &str = include_str!("../../../assets/themes/ferrum-dark.toml");
+/// The built-in themes, in the order of `docs/09` §9: each name and its file. The first is the
+/// default.
+const BUILTIN: [(&str, &str); 9] = [
+    ("Ferrum Dark", include_str!("../../../assets/themes/ferrum-dark.toml")),
+    ("Ferrum Midnight", include_str!("../../../assets/themes/ferrum-midnight.toml")),
+    ("Solarized Dark", include_str!("../../../assets/themes/solarized-dark.toml")),
+    ("Gruvbox Dark", include_str!("../../../assets/themes/gruvbox-dark.toml")),
+    ("Nord", include_str!("../../../assets/themes/nord.toml")),
+    ("Dracula", include_str!("../../../assets/themes/dracula.toml")),
+    ("Catppuccin Mocha", include_str!("../../../assets/themes/catppuccin-mocha.toml")),
+    ("Tokyo Night", include_str!("../../../assets/themes/tokyo-night.toml")),
+    ("One Dark", include_str!("../../../assets/themes/one-dark.toml")),
+];
+
+/// The names of the built-in themes, the default first.
+pub fn builtin_themes() -> [&'static str; BUILTIN.len()] {
+    BUILTIN.map(|(name, _)| name)
+}
+
+/// The built-in theme file called `name`; `None` when there is none.
+pub fn builtin_theme(name: &str) -> Option<ferrum_config::Theme> {
+    let (_, text) = BUILTIN.iter().find(|(known, _)| *known == name)?;
+    // A test parses every file, so a built-in theme never fails here.
+    Some(store::parse::<ferrum_config::Theme>(text, &THEME_SCHEMA).ok()?.0)
+}
 
 /// Entries in the terminal palette (`FR-TERM-002`: 256 colors).
 pub const PALETTE_LEN: usize = 256;
@@ -105,8 +128,7 @@ impl Theme {
     /// # Errors
     /// Never in a correct build (a test parses the file); [`UiError::Theme`] otherwise.
     pub fn ferrum_dark() -> Result<Self, UiError> {
-        let (theme, _version) = store::parse::<ferrum_config::Theme>(FERRUM_DARK, &THEME_SCHEMA)
-            .map_err(|_| UiError::Theme)?;
+        let theme = builtin_theme(ferrum_config::DEFAULT_THEME).ok_or(UiError::Theme)?;
         Ok(Self::from_config(&theme, None))
     }
 
@@ -152,6 +174,12 @@ impl Theme {
 /// A config color as a render color.
 pub(crate) fn rgb(color: ferrum_config::Rgb) -> Rgb {
     Rgb::new(color.r, color.g, color.b)
+}
+
+/// A render color as a config color.
+pub(crate) fn config(color: Rgb) -> ferrum_config::Rgb {
+    let [_, r, g, b] = color.pixel().to_be_bytes();
+    ferrum_config::Rgb { r, g, b }
 }
 
 /// `from` blended toward `to`: `percent` 100 is `from`, 0 is `to`.
@@ -223,43 +251,4 @@ mod tests {
 }
 
 #[cfg(test)]
-mod contrast_tests {
-    use super::*;
-
-    /// WCAG relative luminance of a color.
-    fn luminance(color: Rgb) -> f64 {
-        let channel = |shift: u32| {
-            let value = f64::from((color.pixel() >> shift) & CHANNEL_MASK) / 255.0;
-            if value <= 0.039_28 { value / 12.92 } else { ((value + 0.055) / 1.055).powf(2.4) }
-        };
-        0.2126 * channel(RED_SHIFT) + 0.7152 * channel(GREEN_SHIFT) + 0.0722 * channel(0)
-    }
-
-    /// WCAG contrast ratio of two colors (`docs/09` §9: at least 4.5:1 for text).
-    fn contrast(a: Rgb, b: Rgb) -> f64 {
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    /// ANSI black, the PROVISIONAL default of an open question (`docs/14`): no color is at least
-    /// 4.5:1 both on the background and under the colors programs paint behind black text
-    /// (htop's header and key labels). This default keeps black readable as text on colors 1–7
-    /// and is not readable on the default background (1.18:1); the test asserts exactly that.
-    const ANSI_BLACK: usize = 0;
-    /// The normal colors a program paints behind black text (red to white).
-    const NORMAL_COLORS: std::ops::RangeInclusive<usize> = 1..=7;
-
-    #[test]
-    fn every_ansi_color_of_ferrum_dark_is_readable() {
-        let theme = Theme::ferrum_dark().unwrap();
-        let palette = &theme.terminal.palette;
-        for (index, color) in palette.iter().enumerate().take(16).skip(ANSI_BLACK + 1) {
-            let ratio = contrast(*color, theme.terminal.background);
-            assert!(ratio >= 4.5, "docs/09 §9: color {index} is {ratio:.2}:1 on the background");
-        }
-        for index in NORMAL_COLORS {
-            let ratio = contrast(palette[ANSI_BLACK], palette[index]);
-            assert!(ratio >= 4.5, "docs/09 §9: black text on color {index} is {ratio:.2}:1");
-        }
-    }
-}
+mod contrast_tests;

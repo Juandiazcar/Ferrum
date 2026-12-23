@@ -1,0 +1,33 @@
+# Ferrum Midnight (docs/09 §9): cooler and deeper than Ferrum Dark, blue-black. Colors 1-15 are at
+# least 4.5:1 against the background, and black (color 0) as text on colors 1-7, as in Ferrum Dark.
+schema_version = 1
+
+[meta]
+name = "Ferrum Midnight"
+author = "Ferrum"
+variant = "dark"
+
+[colors]
+foreground = "#d5dbe8"
+background = "#0b0f1a"
+cursor = "#e8590c"
+cursor_text = "#0b0f1a"
+selection_bg = "#2a2340"
+selection_fg = "#d5dbe8"
+ansi = [
+  "#1c2333", "#f2545b", "#45c48e", "#e8b866", "#6296f7", "#bd7ff0", "#4fc1dc", "#c3cad9",
+  "#8791a6", "#ff7b7f", "#69e0ab", "#f5d08b", "#8cb6ff", "#d6a0ff", "#79dcf0", "#f2f5fb",
+]
+
+[ui]
+sidebar_bg = "#070a13"
+sidebar_fg = "#d5dbe8"
+accent = "#e8590c"
+border = "#1f2739"
+status_bg = "#070a13"
+status_fg = "#a2a7b3"
+danger = "#f2545b"
+warning = "#e8b866"
+success = "#45c48e"
+muted = "#a2a7b3"
+tertiary = "#7e838f"

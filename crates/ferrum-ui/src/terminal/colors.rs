@@ -6,7 +6,7 @@ use ferrum_proto::{Attrs, Color, ColorKind, Style, Underline as ProtoUnderline};
 use ferrum_render::font::{BOLD_WEIGHT, REGULAR_WEIGHT, Slant, TextStyle};
 use ferrum_render::{Rgb, Strokes, Underline};
 
-use crate::theme::{TerminalColors, blend};
+use crate::theme::{TerminalColors, blend, config, rgb};
 
 /// Bold text in one of the 8 normal colors uses the bright copy, 8 entries later.
 const BRIGHT_OFFSET: u8 = 8;
@@ -42,7 +42,7 @@ pub(crate) struct Look {
 }
 
 /// Resolves styles with one theme and the settings that change colors.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Resolver {
     colors: TerminalColors,
     bold_is_bright: BoldIsBright,
@@ -50,19 +50,29 @@ pub struct Resolver {
     /// Dim (faint, SGR 2) text: percent of its color over the background
     /// (`appearance.dim_text`).
     dim_percent: u8,
+    /// Smallest contrast of text against its background (`appearance.minimum_contrast`).
+    min_contrast: f32,
 }
 
 impl Resolver {
     /// A resolver for `colors`, with the default dim intensity.
     pub fn new(colors: TerminalColors, bold_is_bright: BoldIsBright) -> Self {
         let dim_percent = ferrum_config::DimText::default().get();
-        Self { colors, bold_is_bright, video: ScreenVideo::Normal, dim_percent }
+        let min_contrast = ferrum_config::MinimumContrast::default().get();
+        Self { colors, bold_is_bright, video: ScreenVideo::Normal, dim_percent, min_contrast }
     }
 
     /// The same with dim text at `percent` of its color (`appearance.dim_text`).
     #[must_use]
     pub fn with_dim(self, percent: u8) -> Self {
         Self { dim_percent: percent, ..self }
+    }
+
+    /// The same with text at least `ratio`:1 on its background (`appearance.minimum_contrast`,
+    /// `docs/14` Q-43).
+    #[must_use]
+    pub fn with_min_contrast(self, ratio: f32) -> Self {
+        Self { min_contrast: ratio, ..self }
     }
 
     /// The default background (padding, blank cells).
@@ -117,6 +127,9 @@ impl Resolver {
         }
         if attrs.contains(Attrs::DIM) {
             fg = blend(fg, bg, self.dim_percent);
+        }
+        if self.min_contrast > ferrum_config::MinimumContrast::MIN {
+            fg = rgb(ferrum_config::readable(config(fg), config(bg), self.min_contrast));
         }
         if attrs.contains(Attrs::HIDDEN) {
             fg = bg;
@@ -235,5 +248,19 @@ mod tests {
         assert!(look.strokes.contains(Strokes::STRIKEOUT.with(Strokes::OVERLINE)));
         assert_eq!(look.style.slant, Slant::Italic);
         assert_eq!(look.underline, Underline::Curly);
+    }
+
+    #[test]
+    fn the_minimum_contrast_changes_only_text_below_it() {
+        let ratio = |look: Look| ferrum_config::contrast(config(look.fg), config(look.bg));
+        let black = style(Attrs::NONE, Color::indexed(0), Color::DEFAULT);
+        let off = resolver(BoldIsBright::Off);
+        assert!(ratio(off.look(&black)) < 1.2, "docs/14 Q-43: as the program chose it");
+        let on = off.clone().with_min_contrast(4.5);
+        assert!(ratio(on.look(&black)) >= 4.5);
+        let on_cyan = style(Attrs::NONE, Color::indexed(0), Color::indexed(6));
+        assert_eq!(on.look(&on_cyan), off.look(&on_cyan), "readable already");
+        let hidden = on.look(&style(Attrs::HIDDEN, Color::DEFAULT, Color::DEFAULT));
+        assert_eq!(hidden.fg, hidden.bg, "hidden text stays hidden");
     }
 }

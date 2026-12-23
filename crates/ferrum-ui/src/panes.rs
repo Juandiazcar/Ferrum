@@ -8,7 +8,7 @@ use std::hash::{Hash, Hasher as _};
 use ferrum_project::{Layout, SessionKey};
 use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
 use ferrum_render::font::CellMetrics;
-use ferrum_render::{Glyphs, Rect, Target};
+use ferrum_render::{Glyphs, Rect, Rgb, Target};
 
 use crate::action::{Action, Direction};
 use crate::geometry::inset;
@@ -115,16 +115,34 @@ impl Panes {
         self.set_image_room(settings);
         (self.kitty, self.chrome) = (kitty, settings.appearance.chrome);
         self.links = settings.terminal.link_characters.clone();
-        let is_recolored = self.resolver != resolver;
-        self.resolver = resolver;
         for pane in &mut self.list {
             pane.view.set_kitty(kitty);
             pane.view.set_chrome(self.chrome);
             pane.view.set_link_characters(self.links.clone());
-            if is_recolored {
-                pane.view.set_resolver(self.resolver.clone());
-                pane.attached = false;
-            }
+        }
+        if self.resolver != resolver {
+            self.recolor(resolver);
+        }
+    }
+
+    /// The panes' background.
+    pub(crate) fn background(&self) -> Rgb {
+        self.resolver.colors().background
+    }
+
+    /// The panes get `background` (the project's tint): when it is another one, the next layout
+    /// attaches the sessions again.
+    pub(crate) fn set_background(&mut self, background: Rgb) {
+        if self.background() != background {
+            self.recolor(self.resolver.clone().with_background(background));
+        }
+    }
+
+    fn recolor(&mut self, resolver: Resolver) {
+        self.resolver = resolver;
+        for pane in &mut self.list {
+            pane.view.set_resolver(self.resolver.clone());
+            pane.attached = false;
         }
     }
 

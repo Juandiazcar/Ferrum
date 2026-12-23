@@ -278,6 +278,7 @@ impl WindowView {
         }
         self.model = model;
         if changed {
+            self.tint_panes();
             self.close_orphan_dialog();
             self.layout_overlay();
         }

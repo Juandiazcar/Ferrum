@@ -285,6 +285,12 @@ pub(super) const CHROME: Group = Group {
             whole!(MatchTint, 5),
         ),
         set(
+            "appearance.chrome.project_tint",
+            "Project tint strength",
+            "Percent of the project's color on the terminal background, with the project tint on.",
+            whole!(ProjectTint, 1),
+        ),
+        set(
             "appearance.chrome.shake_offset",
             "Shake distance",
             "Pixels a pane moves when it is too small to split.",

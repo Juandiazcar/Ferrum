@@ -170,7 +170,8 @@ impl WindowView {
             Region::PaneBorder => {
                 let geometry = &self.panes.geometry;
                 let state = &self.pane_state;
-                let state = (state.refusal, state.hot_divider, state.ringing);
+                let state =
+                    (state.refusal, state.hot_divider, state.ringing, self.panes.background());
                 hash_of((base, &geometry.frames, &geometry.dividers, self.model.focused, state))
             }
             Region::WindowBorder => hash_of((base, self.spec.state)),

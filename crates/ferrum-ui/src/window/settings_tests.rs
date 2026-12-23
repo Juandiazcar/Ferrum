@@ -79,3 +79,31 @@ fn an_open_settings_page_follows() {
     let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
     assert_eq!(panel.settings.appearance.font_size, after.appearance.font_size);
 }
+
+/// `appearance.project_tint`: the panes take a little of the project's color, and follow both.
+#[test]
+fn the_background_follows_the_color_of_the_project() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let start = Settings::default();
+    let plain = pane.view.theme.terminal.background;
+    assert_eq!(pane.view.panes.background(), plain, "off by default");
+    let on = changed(&start, "appearance.project_tint", SettingValue::Bool(true));
+    assert_eq!(attached(&apply(&mut pane, &start, &on)).len(), 2);
+    let tinted = pane.view.panes.background();
+    assert_ne!(tinted, plain);
+    let mut model = pane.view.model().clone();
+    model.status.memory_bytes = Some(1);
+    pane.view.set_model(model.clone());
+    let mut out = Vec::new();
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    assert_eq!(attached(&out), [], "the same color");
+    let shown = model.shown;
+    let project = model.projects.iter_mut().find(|p| Some(p.id) == shown).unwrap();
+    project.color = ferrum_render::Rgb::new(0, 0xff, 0);
+    pane.view.set_model(model);
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    assert_eq!(attached(&out).len(), 2);
+    assert_ne!(pane.view.panes.background(), tinted);
+    apply(&mut pane, &on, &start);
+    assert_eq!(pane.view.panes.background(), plain);
+}

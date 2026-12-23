@@ -75,6 +75,13 @@ impl Resolver {
         Self { min_contrast: ratio, ..self }
     }
 
+    /// The same with `background` as the default one (`appearance.project_tint`).
+    #[must_use]
+    pub(crate) fn with_background(mut self, background: Rgb) -> Self {
+        self.colors.background = background;
+        self
+    }
+
     /// The default background (padding, blank cells).
     pub fn background(&self) -> Rgb {
         self.default_colors().1

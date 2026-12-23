@@ -224,6 +224,9 @@ impl Canvas<'_, '_> {
     pub fn focus_ring(&mut self, rect: Rect) {
         let line = self.metric(self.metrics.focus_ring.get());
         crate::icons::outline(self.target, rect, line, self.theme.chrome.accent);
+        // A line of the background inside it: the ring shows on an accent-filled button too.
+        let inner = crate::geometry::inset(rect, line, line);
+        crate::icons::outline(self.target, inner, self.scale.line(1), self.theme.chrome.chrome_bg);
     }
 
     /// A filled circle of logical diameter `diameter` centered in `around`.

@@ -344,6 +344,17 @@ fn the_scrollback_says_its_memory() {
     assert!(user.says("About 2.1 MB per session"), "more lines go to disk");
 }
 
+#[test]
+fn the_icon_of_a_profile_shows_next_to_its_name() {
+    let mut settings = Settings::default();
+    let mut profile = Profile::new("fish", "/bin/fish");
+    profile.icon = Some("λ".into());
+    settings.shells.profiles = vec![profile];
+    let mut user = User::new(&settings);
+    user.section(Section::Shells);
+    assert!(user.says("λ fish"));
+}
+
 /// `FR-TERM-019` "toggle per font": a switch for the font in use, whose name may have spaces; the
 /// other fonts of the list keep theirs.
 #[test]

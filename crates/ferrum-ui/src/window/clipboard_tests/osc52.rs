@@ -97,6 +97,10 @@ const LOAD: ClipboardRequest =
 /// B1 (`docs/10` §3 item 4): keys on their way to the shell (`s<Tab><Enter>`, a completion) allow
 /// nothing and reach nothing. Once the keyboard was quiet, text denies: the user is typing.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "keys come within the quiet time of the real clock, and Miri takes seconds for each"
+)]
 fn keys_typed_ahead_do_not_allow_a_read() {
     let mut term = asking(ClipboardExtras::None);
     term.view.clipboard_request(SESSION, &LOAD, &mut Vec::new());

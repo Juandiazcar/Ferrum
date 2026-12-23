@@ -131,14 +131,11 @@ pub const IMPORT_GOES_ON: &str = "It goes on if you close this dialog.";
 pub const CLOSE: &str = "Close";
 /// The import is done.
 pub const IMPORTED: &str = "Imported.";
-/// When settings apply that came with projects: the daemon has them already.
-pub const SETTINGS_WITH_PROJECTS: &str = "New sessions use the imported settings now, the imported \
-    ones too. This window uses them when Ferrum starts again.";
-/// When settings apply that came alone.
-pub const SETTINGS_ALONE: &str = "This window uses the settings when Ferrum starts again. For new \
-    sessions to use them, close every session first.";
-/// What becomes of themes: this version draws its own only.
-pub const THEMES_KEPT: &str = "The themes are stored; this version shows only its own.";
+/// When imported settings apply.
+pub const SETTINGS_APPLY: &str = "The settings and shortcuts are in use now; shells, scrollback \
+    and limits are for new sessions.";
+/// Where imported themes are.
+pub const THEMES_LISTED: &str = "The themes are in Settings, Appearance.";
 /// Shortcuts a merge left out; [`super::COUNT`] stands for how many.
 pub const SHORTCUTS_SKIPPED: &str = "Shortcuts left out, as their keys do something else here: {n}";
 /// Over the directories with what was replaced.
@@ -147,12 +144,8 @@ pub const BACKUPS: &str = "What was replaced is kept in";
 /// That `parts` are imported, and when they apply (dialog and status bar).
 pub fn imported(parts: &[Part]) -> String {
     let has = |part| parts.contains(&part);
-    let settings = match (has(Part::Settings), has(Part::Projects)) {
-        (false, _) => None,
-        (true, true) => Some(SETTINGS_WITH_PROJECTS),
-        (true, false) => Some(SETTINGS_ALONE),
-    };
-    let themes = has(Part::Themes).then_some(THEMES_KEPT);
+    let settings = has(Part::Settings).then_some(SETTINGS_APPLY);
+    let themes = has(Part::Themes).then_some(THEMES_LISTED);
     let sentences: Vec<&str> = [Some(IMPORTED), settings, themes].into_iter().flatten().collect();
     sentences.join(" ")
 }

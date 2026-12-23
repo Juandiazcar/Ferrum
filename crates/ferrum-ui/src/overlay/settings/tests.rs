@@ -224,6 +224,8 @@ fn the_search_looks_in_every_section() {
         user.typed(query);
         assert!(user.says(label), "{query}");
         assert!(!user.says("Sidebar grip"), "{query}");
+        let resets = user.panel.order.contains(&Id::ResetSection);
+        assert!(!resets, "{query}: the section it resets does not show");
         let _keep = user.press(ESC);
     }
     user.typed("qqqq");

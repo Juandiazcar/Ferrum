@@ -260,12 +260,12 @@ fn the_review_names_what_can_run_or_loosens_a_protection() {
 /// What is said to apply, and when, is what does (`docs/02` §8).
 #[test]
 fn an_import_says_when_what_it_brought_applies() {
-    use text::{SETTINGS_ALONE, SETTINGS_WITH_PROJECTS, THEMES_KEPT, imported};
+    use text::{SETTINGS_APPLY, THEMES_LISTED, imported};
     assert_eq!(imported(&[Part::Projects, Part::Scrollback]), text::IMPORTED);
     let all = imported(&[Part::Settings, Part::Themes, Part::Projects]);
-    assert!(all.contains(SETTINGS_WITH_PROJECTS) && all.contains(THEMES_KEPT));
+    assert!(all.contains(SETTINGS_APPLY) && all.contains(THEMES_LISTED));
     let settings = imported(&[Part::Settings]);
-    assert!(settings.contains(SETTINGS_ALONE) && !settings.contains(THEMES_KEPT));
+    assert!(settings.contains(SETTINGS_APPLY) && !settings.contains(THEMES_LISTED));
 }
 
 #[test]

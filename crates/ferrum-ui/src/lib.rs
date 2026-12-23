@@ -11,6 +11,8 @@
 //! - [`input`]: keyboard (legacy and kitty protocol), mouse and focus encoding per terminal mode.
 //! - [`Action`], [`Command`] and [`Keymap`]: the action system and the shortcuts of `docs/09` §7.
 //! - [`TextInput`]: the one-line text input with IME preedit, selection, clipboard and undo.
+//! - [`paste`] and [`quote`]: what a paste sends (bracketed paste sanitization, confirmations)
+//!   and the shell quoting of dropped and pasted paths (WP-11).
 //!
 //! Allowed internal dependencies: ferrum-render, ferrum-proto, ferrum-config, ferrum-project.
 //! Must never depend on: ferrum-daemon, ferrum-pty, winit, softbuffer.
@@ -30,6 +32,8 @@ pub mod layout;
 pub mod model;
 mod overlay;
 mod panes;
+pub mod paste;
+pub mod quote;
 pub mod strings;
 pub mod terminal;
 mod text_input;

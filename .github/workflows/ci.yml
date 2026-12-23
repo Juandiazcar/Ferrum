@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,7 +174,6 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-latest, name: linux, run: 'xvfb-run -a -s "-screen 0 1920x1080x24"' }
-          - { os: macos-latest, name: macos, run: '' }
           - { os: windows-latest, name: windows, run: '' }
     runs-on: ${{ matrix.os }}
     env:

@@ -1,3 +1,6 @@
+[profile.default]
+fail-fast = false
+
 # nextest configuration (docs/08). The PTY contract cases that record measurements (PT-18
 # throughput, PT-23 memory, the ConPTY startup bytes) print them; show that output on success
 # too, so every CI run records the numbers.

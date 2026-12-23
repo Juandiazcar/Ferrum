@@ -162,6 +162,12 @@ a person at a real desktop can see, with the system clipboard, a file manager an
 | MV-11-10 | *Open link* (`FR-TERM-016`, Q-54): with several links on the screen `Ctrl+Shift+Y` (`Cmd+Shift+Y`) underlines the last one and shows its target in the status bar, again the one before, and after the first the last again; `Enter` opens it and the shell gets no new line; `Esc` cancels; typing, a click or new output ends it; with no link the status bar says so | pending | pending | pending |
 | MV-11-11 | `docs/09` §5: paste an image, close every UI and leave one session running, put the computer to sleep, wake it more than 24 h after the paste: the file is gone from the clips directory within seconds of waking, with nothing typed. Shorter: set the file's date to 23 h 50 min ago (`touch -d`/`touch -t`), connect a UI once and quit it (the daemon looks then), sleep for 15 minutes, wake: gone | pending | pending | pending |
 
+## X11 presenter
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-X11-1 | (`AC-MEM-05`) On a real X11 desktop with a compositor, at scale 1 and at scale 2: run `yes` in a pane for five minutes (more than 8 192 frames, so the presenter is renewed), then stop it and type. No flicker, no black or stale frame at any moment, and the last line typed is shown. Repeat while resizing the window | pending | n/a | n/a |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, installers and signing are added with the later work packages

@@ -49,7 +49,9 @@
   then Windows PowerShell, then `%COMSPEC%`.
 - `present`: the window presenter (`docs/02` §6) behind the `WindowPresenter` trait;
   `window_presenter` makes the platform's one. Linux and Windows: `softbuffer`'s buffers,
-  presented with their damage. macOS (`docs/11` §3, ADR 0029): `LayerPresenter` adds an opaque
+  presented with their damage; on X11 the `softbuffer` context is made again every 8 192 frames,
+  because it keeps 8 bytes of every frame it presents (`softbuffer` 0.4.8, `AC-MEM-05`). macOS
+  (`docs/11` §3, ADR 0029): `LayerPresenter` adds an opaque
   `CALayer` to the window's view and shows an `IOSurface` (`BGRA`, rows of exactly the frame's
   width, tagged with the device RGB color space) as its contents; the renderer paints straight
   into the surface, locked for the CPU. A surface the compositor still reads

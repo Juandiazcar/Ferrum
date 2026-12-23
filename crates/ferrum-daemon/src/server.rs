@@ -32,7 +32,7 @@ use std::time::{Duration, Instant, SystemTime};
 use ferrum_platform::ipc::Listener;
 use ferrum_platform::memory::MemoryRelease;
 use ferrum_platform::wake_timer::WakeTimer;
-use ferrum_proto::{DaemonMessage, SessionId, Text};
+use ferrum_proto::{DaemonMessage, SessionId};
 use ferrum_pty::{ExitWatch, PtyBackend};
 use ferrum_scrollback::SpillStore;
 use mio::{Events, Interest, Poll, Token, Waker};
@@ -158,8 +158,8 @@ impl Daemon {
         .map_err(DaemonError::Worker)?;
         crate::transfer::recover(&config.data_dir);
         let projects = Projects::load(&config.data_dir).map_err(DaemonError::Projects)?;
-        let set_aside = set_aside_messages(&projects);
-        let encoder = FrameEncoder::new(default_cursor(&config.settings));
+        let set_aside = state::set_aside_messages(&projects);
+        let encoder = FrameEncoder::new(config.default_cursor());
         let mut daemon = Self {
             poll,
             waker,
@@ -332,28 +332,6 @@ impl Daemon {
         self.idle_since
             .is_some_and(|since| self.ports.clock.now() >= since + self.config.exit_grace())
     }
-
-    fn shutdown(&mut self) {
-        let mut backlog = std::mem::take(&mut self.backlog);
-        while let Some(job) = backlog.pop() {
-            self.submit_blocking(job);
-        }
-        self.worker.stop();
-    }
-
-    /// At shutdown the remaining jobs (project writes) must not be lost: wait for room.
-    fn submit_blocking(&mut self, mut job: crate::worker::Job) {
-        loop {
-            match self.worker.try_send(job) {
-                Ok(()) => return,
-                Err(back) => {
-                    job = back;
-                    while self.worker.done.try_recv().is_ok() {}
-                    std::thread::yield_now();
-                }
-            }
-        }
-    }
 }
 
 /// The poller, its waker and the endpoint registered with it.
@@ -365,18 +343,6 @@ fn poller(listener: &mut Box<dyn Listener>) -> Result<(Poll, Arc<Waker>), Daemon
         .register(listener, LISTENER, Interest::READABLE | Interest::WRITABLE)
         .map_err(DaemonError::poll("register the endpoint"))?;
     Ok((poll, Arc::new(waker)))
-}
-
-/// `FileSetAside` for every project file set aside at start (`docs/02` §8 and §10).
-fn set_aside_messages(projects: &Projects) -> Vec<DaemonMessage> {
-    let text = |path: &std::path::Path| Text::new(path.to_string_lossy());
-    let messages = projects.set_aside.iter();
-    messages
-        .map(|(path, backup)| DaemonMessage::FileSetAside {
-            path: text(path),
-            backup: text(backup),
-        })
-        .collect()
 }
 
 /// The id inside a session or client token.
@@ -392,24 +358,6 @@ fn session_token(id: SessionId) -> Token {
 /// The token of a client connection.
 fn client_token(id: u64) -> Token {
     Token(CLIENT_BIT | usize::try_from(id).unwrap_or(0))
-}
-
-/// The cursor style of the user's settings, for programs that set none (`docs/09` §8).
-fn default_cursor(settings: &ferrum_config::Settings) -> crate::frame::DefaultCursor {
-    use ferrum_config::CursorStyle;
-    use ferrum_proto::CursorShape;
-    let appearance = &settings.appearance;
-    let shape = match appearance.cursor_style {
-        CursorStyle::Underline => CursorShape::Underline,
-        CursorStyle::Bar => CursorShape::Bar,
-        _ => CursorShape::Block,
-    };
-    let blink = if appearance.cursor_blink {
-        crate::frame::Blink::Blinking
-    } else {
-        crate::frame::Blink::Steady
-    };
-    crate::frame::DefaultCursor { shape, blink }
 }
 
 #[cfg(test)]

@@ -11,8 +11,8 @@ use ferrum_platform::ipc::Connection;
 use ferrum_platform::wake_timer::{TimerSource, wake_timer};
 use ferrum_proto::{
     Bytes, ClientKind, ClientMessage, Hello, List, Nonce, PROTOCOL_VERSION, ProjectEvent,
-    ProtocolVersion, SelectAction, SelectionKind, SessionEvent, SessionKind, StablePoint, Viewport,
-    decode_message, encode_frame, split_frame,
+    ProtocolVersion, SelectAction, SelectionKind, SessionEvent, SessionKind, StablePoint, Text,
+    Viewport, decode_message, encode_frame, split_frame,
 };
 use ferrum_testkit::temp::TempDir;
 

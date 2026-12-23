@@ -25,7 +25,6 @@ use ferrum_proto::{
 
 use super::Daemon;
 use super::backlog::Backlog;
-use super::default_cursor;
 use super::lifecycle::Start;
 use super::state::project_info;
 use crate::frame::FrameEncoder;
@@ -316,8 +315,8 @@ impl Daemon {
 
     /// Takes the imported projects in and queues the start of their sessions.
     fn adopt(&mut self, imported: Imported) {
-        self.encoder = FrameEncoder::new(default_cursor(&imported.settings));
         self.config.settings = imported.settings;
+        self.encoder = FrameEncoder::new(self.config.default_cursor());
         self.transfer.histories = imported.histories;
         for project in imported.projects {
             let info = project_info(&project);

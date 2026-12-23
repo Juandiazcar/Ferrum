@@ -8,6 +8,7 @@
 //! other session running (`docs/02` §10, NFR-REL-01). The terminal is lent to the worker only for
 //! a large reflow; meanwhile its output is not read, which is backpressure on that PTY only.
 
+mod pty;
 pub(crate) mod sink;
 pub(crate) mod spawn;
 pub(crate) mod writer;
@@ -15,16 +16,16 @@ pub(crate) mod writer;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
-use ferrum_pty::{ExitStatus, PtyChild, PtyReader, PtyResize, PtySession};
+use ferrum_pty::ExitStatus;
 use ferrum_vt::{Pause, Size};
 
 use crate::encode::Term;
 use crate::worker::{CancelOnDrop, Query};
+pub(crate) use pty::Pty;
 use sink::PerClipboard;
-use writer::Input;
 
 /// Largest read from a PTY (`docs/02` §5: chunks of at most 64 KiB).
 pub(crate) const READ_CHUNK_BYTES: usize = 64 * 1_024;
@@ -66,44 +67,6 @@ impl SessionKind {
             Self::Terminal => ferrum_proto::SessionKind::Terminal,
         }
     }
-}
-
-/// The PTY side of a running (or exited, not yet drained) session.
-pub(crate) struct Pty {
-    pub(crate) reader: Box<dyn PtyReader>,
-    pub(crate) resize: Box<dyn PtyResize>,
-    /// `None` once handed to the worker to be closed.
-    pub(crate) child: Option<Box<dyn PtyChild>>,
-    /// `None` once the child exited.
-    pub(crate) input: Option<Input>,
-    /// The loop waits for room in the PTY (input is waiting).
-    pub(crate) watching_room: bool,
-    /// The child's process id and when it started (seconds since the Unix epoch), for the
-    /// sidebar's tooltip (`docs/09` §2).
-    pub(crate) started: Option<(u32, u64)>,
-}
-
-impl Pty {
-    /// Takes the parts of a spawned session.
-    pub(crate) fn new(session: PtySession) -> Self {
-        let started = started_event(session.child.as_ref());
-        Self {
-            reader: session.reader,
-            resize: session.resize,
-            child: Some(session.child),
-            started,
-            input: Some(Input::new(session.writer)),
-            watching_room: false,
-        }
-    }
-}
-
-/// The process id and start time of a child that has just been spawned.
-fn started_event(child: &dyn PtyChild) -> Option<(u32, u64)> {
-    let pid = child.pid()?;
-    // A clock set before 1970 shows an uptime from the epoch; nothing depends on it.
-    let since_epoch = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
-    Some((pid, since_epoch.as_secs()))
 }
 
 /// What one turn of reading did.

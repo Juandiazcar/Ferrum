@@ -4,9 +4,11 @@
 use std::collections::VecDeque;
 use std::io;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use ferrum_config::Settings;
 use ferrum_platform::ipc::Connection;
+use ferrum_platform::wake_timer::{TimerSource, wake_timer};
 use ferrum_proto::{
     Bytes, ClientKind, ClientMessage, Hello, List, Nonce, PROTOCOL_VERSION, ProjectEvent,
     ProtocolVersion, SelectAction, SelectionKind, SessionEvent, SessionKind, StablePoint, Viewport,
@@ -18,6 +20,7 @@ use super::*;
 use crate::echo_pty::EchoBackend;
 use crate::test_wire::Wire;
 
+mod clips;
 mod osc52;
 mod selecting;
 mod wrapping;
@@ -31,11 +34,15 @@ const TURN: Duration = Duration::from_millis(20);
 const SCREEN: Viewport = Viewport { cols: 20, rows: 5 };
 
 #[derive(Clone)]
-struct TestClock(Arc<Mutex<Instant>>);
+struct TestClock(Arc<Mutex<(Instant, SystemTime)>>);
 
 impl Clock for TestClock {
     fn now(&self) -> Instant {
-        *self.0.lock().unwrap()
+        self.0.lock().unwrap().0
+    }
+
+    fn wall(&self) -> SystemTime {
+        self.0.lock().unwrap().1
     }
 }
 
@@ -75,6 +82,36 @@ impl MemoryRelease for NoRelease {
     fn release(&self) {}
 }
 
+/// A sweep that counts its runs and answers with what the test set.
+#[derive(Default)]
+struct TestSweep {
+    runs: AtomicUsize,
+    next: Mutex<Option<Duration>>,
+    at: Mutex<Option<SystemTime>>,
+}
+
+impl ClipSweep for TestSweep {
+    fn sweep(&self, now: SystemTime) -> Option<SystemTime> {
+        *self.at.lock().unwrap() = Some(now);
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        self.next.lock().unwrap().map(|left| now + left)
+    }
+}
+
+/// The timer of the OS, remembering what it was set to.
+struct TestTimer(Box<dyn WakeTimer>, Arc<Mutex<Vec<SystemTime>>>);
+
+impl WakeTimer for TestTimer {
+    fn set(&mut self, at: SystemTime) -> io::Result<()> {
+        self.1.lock().unwrap().push(at);
+        self.0.set(at)
+    }
+
+    fn source(&self) -> TimerSource {
+        self.0.source()
+    }
+}
+
 /// A connected client: its wire and the messages it got.
 struct TestClient {
     id: u64,
@@ -86,6 +123,8 @@ struct Rig {
     daemon: Daemon,
     clock: TestClock,
     listener: TestListener,
+    sweep: Arc<TestSweep>,
+    timer_sets: Arc<Mutex<Vec<SystemTime>>>,
     /// The directories of the daemon, removed with the rig.
     dir: TempDir,
 }
@@ -100,22 +139,29 @@ impl Rig {
             default_shell: "echo".into(),
             settings: Settings::default(),
         };
-        let clock = TestClock(Arc::new(Mutex::new(Instant::now())));
+        let clock = TestClock(Arc::new(Mutex::new((Instant::now(), SystemTime::now()))));
         let listener = TestListener::default();
+        let sweep = Arc::<TestSweep>::default();
+        let timer_sets = Arc::default();
+        let timer = TestTimer(wake_timer().unwrap(), Arc::clone(&timer_sets));
         let ports = Ports {
             pty: Box::new(EchoBackend),
             exits: ferrum_pty::native_exit_watch().unwrap(),
             listener: Box::new(listener.clone()),
             spill: Box::new(NoSpill),
             memory: Box::new(NoRelease),
+            clips: Arc::clone(&sweep) as Arc<dyn ClipSweep>,
             clock: Box::new(clock.clone()),
+            timer: Box::new(timer),
         };
         let daemon = Daemon::new(config, ports).unwrap();
-        Self { daemon, clock, listener, dir }
+        Self { daemon, clock, listener, sweep, timer_sets, dir }
     }
 
     fn pass(&self, time: Duration) {
-        *self.clock.0.lock().unwrap() += time;
+        let mut clock = self.clock.0.lock().unwrap();
+        clock.0 += time;
+        clock.1 += time;
     }
 
     /// One turn, a frame interval after the one before.

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 
+use ferrum_platform::ipc::Until;
 use ferrum_project::{GitError, Head, read_head};
 use ferrum_proto::{DaemonMessage, Refusal, RefusalReason};
 use ferrum_render::font::SystemFonts;
@@ -109,8 +110,8 @@ impl<E: Events> Worker<E> {
         self.script_chores(); // the files of a script that ended with `quit`
     }
 
-    /// Runs the chores until `until` (the next connection attempt), or without it until the user
-    /// restarts the daemon; returns at once when stopping.
+    /// Runs the chores until `until` (the next connection attempt), or
+    /// without it until the user restarts the daemon; returns at once when stopping.
     fn pause(&mut self, until: Option<Instant>) {
         loop {
             self.chores();
@@ -118,17 +119,23 @@ impl<E: Events> Worker<E> {
                 return;
             }
             match until {
-                Some(at) => {
-                    let left = at.saturating_duration_since(Instant::now());
-                    if left.is_zero() {
-                        return;
-                    }
-                    std::thread::park_timeout(left);
-                }
+                Some(at) if at <= Instant::now() => return,
                 None if self.requests.reconnect.swap(false, Ordering::AcqRel) => return,
-                None => std::thread::park(),
+                _ => {}
+            }
+            let mut wait = self.until();
+            wait.deadline = wait.deadline.into_iter().chain(until).min();
+            if let Err(error) = ferrum_platform::ipc::wait(&self.requests.waker, wait) {
+                tracing::error!(kind = ?error.kind(), "the IPC thread could not wait");
+                std::thread::sleep(super::pacing::RETRY_FIRST); // not a busy loop
             }
         }
+    }
+
+    /// What ends a wait besides the daemon and the main thread: the folder picker's
+    /// helper, served by [`Self::chores`].
+    fn until(&self) -> Until<'_> {
+        Until { watches: [self.picker.watch(), None], deadline: None }
     }
 
     /// Connects and sends `Hello` (`docs/05` §8: a span around the IPC handshake).
@@ -174,16 +181,7 @@ impl<E: Events> Worker<E> {
                 tracing::debug!(kind = ?error.kind(), "writing to the daemon failed");
                 break;
             }
-            let watch = self.picker.watch();
-            let messages = match reader.read(wire, watch) {
-                Ok(wire::Frames::Messages(messages)) => messages,
-                Ok(wire::Frames::Watched) => {
-                    let finished = self.picker.collect();
-                    self.report_pick(finished);
-                    continue;
-                }
-                Err(_) => break,
-            };
+            let Ok(messages) = reader.read(wire, self.until()) else { break };
             for message in messages {
                 outcome = outcome_after(&message, outcome);
                 if !self.events.send(UserEvent::Daemon(Box::new(message))) {

@@ -13,7 +13,7 @@ use ferrum_scrollback::Scrollback;
 use ferrum_vt::{Size, Terminal};
 use mio::Interest;
 
-use super::{Daemon, EXITS, SESSION_BIT, session_token};
+use super::{Daemon, EXITS, SESSION_BIT, TIMER, session_token};
 use crate::encode::Term;
 use crate::error::DaemonError;
 use crate::os_source::{self, Slot};
@@ -48,6 +48,12 @@ impl Daemon {
             self.exits_ready = true;
         }
         Ok(())
+    }
+
+    /// Has the poller end its wait when the timer fires.
+    pub(super) fn watch_timer(&self) -> Result<(), DaemonError> {
+        os_source::register_timer(self.poll.registry(), &*self.ports.timer, TIMER)
+            .map_err(DaemonError::poll("register the timer"))
     }
 
     /// Writes the shell integration scripts.

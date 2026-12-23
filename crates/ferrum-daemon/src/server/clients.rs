@@ -109,6 +109,7 @@ impl Daemon {
                 client.send(&answer);
                 client.phase = accepted;
                 if matches!(accepted, Phase::Ready(_)) {
+                    self.sweep_for_client();
                     self.send_state(id);
                 }
             }

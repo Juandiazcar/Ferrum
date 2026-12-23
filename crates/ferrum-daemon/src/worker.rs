@@ -13,6 +13,7 @@
 //!   the I/O thread (A-04). It stops at the next row once its client is gone.
 //! - **Walk**: finds the ends of a logical line too long to walk on the I/O thread, for a
 //!   triple-click, from such a copy source.
+//! - **Sweep**: removes the pasted images that are a day old (it reads a directory).
 //! - **Close**: ends a session's processes (`PtyChild::close` can take a moment on old `ConPTY`
 //!   builds).
 //! - **Write**: atomic writes of project files (`docs/02` §8).
@@ -27,13 +28,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ferrum_proto::{DaemonMessage, SearchOptions, SessionId};
 use ferrum_pty::PtyChild;
 use ferrum_scrollback::{ChunkSealer, PendingChunk, ScrollbackError, SealedBlob};
 use ferrum_vt::{Reflowed, Size};
 
+use crate::clip_sweep::ClipSweep;
 use crate::encode::Term;
 use crate::projects::Write;
 use crate::search::{Found, Matcher, SearchInput, search};
@@ -133,6 +135,8 @@ pub(crate) enum Job {
     Search(Box<SearchJob>),
     Copy(Box<CopyJob>),
     Walk(Box<WalkJob>),
+    /// Remove the pasted images that are a day old.
+    Sweep(Arc<dyn ClipSweep>, SystemTime),
     Close(Box<dyn PtyChild>),
     Write(Write),
     /// Delete a project file (the project was removed).
@@ -179,6 +183,8 @@ pub(crate) enum Done {
         line: Option<ferrum_vt::Selection>,
         cancel: Arc<AtomicBool>,
     },
+    /// The sweep ran: how long until the oldest clip left is due, if any is.
+    Swept(Option<SystemTime>),
     Announced(Box<DaemonMessage>),
     Replied {
         client: u64,
@@ -243,6 +249,7 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
         Job::Search(job) => Some(search_history(*job)),
         Job::Copy(job) => Some(copy(*job)),
         Job::Walk(job) => Some(walk(*job)),
+        Job::Sweep(sweep, now) => Some(run_sweep(&*sweep, now)),
         Job::Announce(message) => Some(Done::Announced(message)),
         Job::Reply { client, message } => Some(Done::Replied { client, message }),
         Job::Close(child) => {
@@ -295,6 +302,15 @@ fn walk(job: WalkJob) -> Done {
         tracing::error!(session = session.0, "a selection panicked");
     }
     Done::Walked { client, session, line: line.ok().flatten(), cancel }
+}
+
+fn run_sweep(sweep: &dyn ClipSweep, now: SystemTime) -> Done {
+    let _span = tracing::debug_span!("clip_sweep").entered();
+    let next = catch_unwind(AssertUnwindSafe(|| sweep.sweep(now)));
+    if next.is_err() {
+        tracing::error!("removing old clips panicked");
+    }
+    Done::Swept(next.unwrap_or_default())
 }
 
 fn save(write: &Write) {

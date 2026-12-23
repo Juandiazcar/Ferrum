@@ -9,15 +9,16 @@
 `Daemon` owns every session, project and client on one I/O thread polled with `mio`
 (`docs/02` §5); one `daemon-worker` thread takes the heavy work. Platform behavior is injected
 through `Ports` as traits (ADR 0023): the `PtyBackend` and `ExitWatch` of `ferrum-pty`, the IPC
-`Listener` and `MemoryRelease` of `ferrum-platform`, a `SpillFactory` and a `Clock`. Only `src/main.rs` names the real implementations (spill files in the run directory included).
+`Listener` and `MemoryRelease` of `ferrum-platform`, a `SpillFactory`, a `ClipSweep`
+(removing old pasted images) and a `Clock`. Only `src/main.rs` names the real implementations (spill files in the run directory included).
 `echo_pty::EchoBackend` is the fake PTY echo of the latency measurement (`docs/03` §4): every
 byte written comes back as output in the daemon's process, no terminal and no child; `ferrumd`
 uses it only when `FERRUM_TEST_ECHO_PTY` is set at startup, which only `tests/latency.rs` does.
 
 | Module | What it does |
 |---|---|
-| `server` | the loop: accept clients, check the peer's user after its first bytes, the handshake within 5 s, per-client mutation rate limit, PTY output read in 64 KiB chunks into one shared buffer with a fairness quantum of 64 KiB and at most 8 reads per session per turn, input written without blocking when the PTY has room, damage frames, a bounded worker backlog (writes of a file coalesce), freed memory returned to the OS when idle (at most every 30 s), idle exit (FR-SESS-003) |
-| `client` | one client: its outbox with the slow-client limits (`docs/03` §2), and the messages sent whole once it drained (`client/whole.rs`: copies and OSC 52 requests; counted in the 2 MiB of all clients and refused, without disconnecting anybody, when they do not fit) |
+| `server` | the loop: accept clients, check the peer's user after its first bytes, the handshake within 5 s, per-client mutation rate limit, PTY output read in 64 KiB chunks into one shared buffer with a fairness quantum of 64 KiB and at most 8 reads per session per turn, input written without blocking when the PTY has room, damage frames, a bounded worker backlog (writes of a file coalesce), freed memory returned to the OS when idle (at most every 30 s), idle exit (FR-SESS-003), the sweep of the pasted images when the oldest is a day old by the wall clock, sleep included, when a client connects, and a day after a connected client could have saved one (`server/clips.rs`; no other wake-up) |
+| `client` | one client: its connection, framing and slow-client limits; `client/outputs.rs` holds what is queued for all clients, never more than 2 MiB together (`docs/03` §2): copies and OSC 52 requests go out whole once the client's outbox drained, are refused when they do not fit, and give their room to ordinary messages (a copy is then answered empty and truncated); only then is the client with the most unread output disconnected |
 | `session` | one session: its `ferrum_vt::Terminal`, PTY parts, a bounded input buffer written on the loop (`docs/11` §5), status (`Failed` with its error after an isolated panic), `catch_unwind` around every use of its terminal state (`docs/02` §10) |
 | `worker` | LZ4 seal of full history chunks (Q-21/Q-26), reflow of a lent terminal that yields after a 16 ms budget (doubled at each resume) so the session's output is read, and stops at a chunk boundary for a newer size, search over a history snapshot while the session runs, the text of a copy and the ends of a long logical line (both stop once their client is gone), closing sessions, atomic project writes; bounded channels both ways |
 | `bus` | the internal `EventBus` (`docs/02` §9): session events, to Phase 2 subscribers and the clients |
@@ -50,7 +51,7 @@ AC-SESS-01/02 and the idle exit (never with a client connected, after the grace)
 compares with an earlier daemon, `docs/08` §8); `views.rs`: reflow on the worker that yields (output read meanwhile) and gives way to a newer size,
 search across rewrapped rows, and the `ConPTY` resize repaint kept out of the history (ADR 0026
 W6); `alloc_frame.rs`: damage frames and the screen's top number allocate nothing (`dhat`);
-`clipboard.rs`: selections, copies and OSC 52; `memcheck.rs`: the reference
+`clipboard.rs`: selections, copies, OSC 52 and the removal of clips at the start and the exit; `memcheck.rs`: the reference
 scenario run by `cargo xtask memcheck --daemon-only`; `memcheck_ui.rs`: the same scenario with the
 real `ferrum` showing a session, on the three OS with their own metric (`cargo xtask memcheck`,
 `AC-MEM-01`), and the UI's process base without the window surface and the glyph cache

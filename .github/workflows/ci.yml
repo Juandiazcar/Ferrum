@@ -76,7 +76,12 @@ jobs:
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: nextest
-      - run: cargo nextest run --workspace --locked
+      - name: X server (Linux; the X11 pointer and clipboard tests need one)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1920x1080x24"' || '' }} cargo nextest run --workspace --locked
       - run: cargo test --workspace --doc --locked
 
   pty-stress:

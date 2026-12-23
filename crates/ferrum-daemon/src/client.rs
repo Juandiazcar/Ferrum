@@ -26,7 +26,7 @@ use ferrum_proto::{
 
 use crate::server::copy::Copies;
 use crate::view::View;
-pub(crate) use outputs::{Outputs, Outputs as Totals, Whole, refused_copy};
+pub(crate) use outputs::{Outputs, Whole, refused_copy};
 
 /// Bytes read from a client per read call.
 const READ_BYTES: usize = 64 * 1_024;

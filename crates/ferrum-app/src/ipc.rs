@@ -4,8 +4,9 @@
 //! event loop.
 //!
 //! Every blocking call the main thread must not make (`docs/05` §5) runs here, asked for by the
-//! main thread, which then wakes the read ([`Wire::wake`]) or the wait between connections, so
-//! each request is served at once and an idle app has no timer (`NFR-PERF-06`):
+//! main thread, which then wakes the read ([`Wire::wake`]) or the wait between connections
+//! (`ferrum_platform::ipc::wait`), so each request is served at once and an idle app has no timer
+//! (`NFR-PERF-06`):
 //! - the frames to the daemon: the main thread queues them ([`Ipc::send`], bounded by
 //!   [`OUTBOX_MAX`]) and this thread writes them;
 //! - the system font scan; the git branch of a directory (`FR-PROJ-004`: asked on session focus,
@@ -33,6 +34,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
+use ferrum_platform::ipc::Waker;
 use ferrum_proto::MAX_FRAME_LEN;
 
 use crate::app::UserEvent;
@@ -95,8 +97,10 @@ struct Outbox {
 }
 
 /// What the main thread asks of the IPC thread.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Requests {
+    /// Ends the wait between connections.
+    waker: Waker,
     stop: AtomicBool,
     reconnect: AtomicBool,
     visible: AtomicBool,
@@ -114,6 +118,29 @@ struct Requests {
     wire: Mutex<Option<Arc<dyn Wire>>>,
 }
 
+impl Requests {
+    /// Nothing asked, the window visible.
+    ///
+    /// # Errors
+    /// The OS error of creating the waker.
+    fn new() -> io::Result<Self> {
+        Ok(Self {
+            waker: Waker::new()?,
+            stop: AtomicBool::default(),
+            reconnect: AtomicBool::default(),
+            visible: AtomicBool::new(true),
+            scan_fonts: AtomicBool::default(),
+            branch: Mutex::default(),
+            script: Mutex::default(),
+            inspect: Mutex::default(),
+            branches: Mutex::default(),
+            pick: Mutex::default(),
+            outbox: Mutex::default(),
+            wire: Mutex::default(),
+        })
+    }
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -128,14 +155,13 @@ impl Ipc {
     /// Starts the IPC thread.
     ///
     /// # Errors
-    /// The OS error of spawning the thread.
+    /// The OS error of creating the waker or spawning the thread.
     pub(crate) fn start(
         (connector, picker): (Box<dyn Connector>, Box<dyn Picker>),
         meter: MeterSetting,
         events: impl Events,
     ) -> io::Result<Self> {
-        let requests = Arc::new(Requests::default());
-        requests.visible.store(true, Ordering::Release);
+        let requests = Arc::new(Requests::new()?);
         let shared = Arc::clone(&requests);
         let thread = std::thread::Builder::new()
             .name("ipc".into())
@@ -216,13 +242,14 @@ impl Ipc {
 
     /// Ends the thread's read or its wait between connections.
     fn wake(&self) {
-        if let Some(wire) = lock(&self.requests.wire).as_ref()
-            && let Err(error) = wire.wake()
-        {
+        // A connection that starts or ends meanwhile misses no request: the thread takes them
+        // after it changed `wire` and before it waits.
+        let woken = match lock(&self.requests.wire).as_ref() {
+            Some(wire) => wire.wake(),
+            None => self.requests.waker.wake(),
+        };
+        if let Err(error) = woken {
             tracing::warn!(kind = ?error.kind(), "the IPC thread could not be woken");
-        }
-        if let Some(thread) = &self.thread {
-            thread.thread().unpark();
         }
     }
 }

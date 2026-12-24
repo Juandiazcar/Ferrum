@@ -88,6 +88,18 @@ fn a_dialog_closes_with_its_session_or_the_connection() {
     }
 }
 
+/// Also under another question, which stays.
+#[test]
+fn a_covered_question_about_a_session_ends_with_the_connection() {
+    let mut term = term();
+    term.view.paste(SESSION, "one\ntwo", &mut Vec::new());
+    term.view.ask_to_close(Some(1));
+    term.view.disconnected();
+    assert!(matches!(term.view.layers.overlay, Some(Overlay::CloseWindow(_))));
+    let _cancelled = term.event(&named(NamedKey::Escape));
+    assert!(term.view.layers.overlay.is_none());
+}
+
 /// Puts the user in something that has the keyboard.
 type Enter = fn(&mut Term);
 

@@ -12,9 +12,7 @@ impl WindowView {
     /// again (`Synced`). A question about a session is over: another daemon numbers its sessions
     /// from 1 again.
     pub fn disconnected(&mut self) {
-        if let Some(Overlay::Confirm(_)) = &self.layers.overlay {
-            self.close_overlay();
-        }
+        self.close_where(|overlay| matches!(overlay, Overlay::Confirm(_)));
     }
 
     /// Applies a daemon message to the pane of its session; `true` when a frame is needed.

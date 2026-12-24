@@ -211,7 +211,8 @@ fn named_key(key: NamedKey) -> Option<accelerator::NamedKey> {
 pub(crate) struct MenuBar(Option<Shown>);
 
 struct Shown {
-    _menu: Menu,
+    /// `None` in tests: only the main thread can make one.
+    _menu: Option<Menu>,
     /// Those of [`KEYED`].
     items: [MenuItem; KEYED.len()],
     secure_entry: CheckMenuItem,
@@ -230,16 +231,21 @@ impl MenuBar {
 
     /// Makes it look like `look`.
     pub(crate) fn update(&mut self, look: Look) {
-        let Some(shown) = self.0.as_mut().filter(|shown| shown.look.as_ref() != Some(&look)) else {
+        let Some(shown) = &mut self.0 else { return };
+        // `muda` ticks the item at a click, also when the system then refuses: `look` cannot tell.
+        let is_secure = look.entry == Entry::Secure;
+        if shown.secure_entry.is_checked() != is_secure {
+            shown.secure_entry.set_checked(is_secure);
+        }
+        if shown.look.as_ref() == Some(&look) {
             return;
-        };
+        }
         for (item, (press, is_enabled)) in shown.items.iter().zip(&look.items) {
             item.set_enabled(*is_enabled);
             if let Err(error) = item.set_key_accelerator(press.as_ref().and_then(accelerator)) {
                 tracing::warn!(%error, "an item of the menu bar has no keys");
             }
         }
-        shown.secure_entry.set_checked(look.entry == Entry::Secure);
         shown.look = Some(look);
     }
 
@@ -251,12 +257,18 @@ impl MenuBar {
 
 impl Shown {
     fn new() -> muda::Result<Self> {
+        let shown = Self::unseen();
+        let menu = menu(&shown.items, &shown.secure_entry)?;
+        menu.init_for_nsapp();
+        Ok(Self { _menu: Some(menu), ..shown })
+    }
+
+    /// The items, in no menu yet.
+    fn unseen() -> Self {
         let items = KEYED.map(|item| MenuItem::with_id(item.title(), item.title(), true, None));
         let title = Item::SecureEntry.title();
         let secure_entry = CheckMenuItem::with_id(title, title, true, false, None);
-        let menu = menu(&items, &secure_entry)?;
-        menu.init_for_nsapp();
-        Ok(Self { _menu: menu, items, secure_entry, look: None })
+        Self { _menu: None, items, secure_entry, look: None }
     }
 }
 

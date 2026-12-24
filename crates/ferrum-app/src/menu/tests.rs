@@ -6,6 +6,18 @@ use ferrum_ui::{SettingsChange, Theme, WindowStyle};
 
 use super::*;
 
+impl MenuBar {
+    /// One that the system does not show.
+    pub(crate) fn unseen() -> Self {
+        Self(Some(Shown::unseen()))
+    }
+
+    /// The item with the check mark, which a click ticks before Ferrum hears of it.
+    pub(crate) fn secure_entry(&self) -> &CheckMenuItem {
+        &self.0.as_ref().unwrap().secure_entry
+    }
+}
+
 fn view(bindings: &[(&str, Option<&str>)]) -> WindowView {
     let mut user = Keybindings::default();
     user.bindings.extend(bindings.iter().map(|(name, chord)| {

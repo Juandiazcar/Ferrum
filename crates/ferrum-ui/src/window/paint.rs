@@ -217,7 +217,9 @@ impl WindowView {
                 );
                 self.status.paint(&mut canvas, status, line, message);
             } else {
-                paint_warning(&mut canvas, status, strings::RECONNECTING);
+                // What the user is told now goes first, as over a live connection.
+                let message = self.notice.as_deref().unwrap_or(strings::RECONNECTING);
+                paint_warning(&mut canvas, status, message);
             }
             if pass_through.width > 0 {
                 StatusBar::paint_pass_through(&mut canvas, pass_through, pointer);

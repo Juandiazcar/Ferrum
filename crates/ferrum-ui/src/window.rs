@@ -391,6 +391,8 @@ mod ended_tests;
 #[cfg(test)]
 mod ended_text_tests;
 #[cfg(test)]
+mod joins_tests;
+#[cfg(test)]
 mod keyboard_tests;
 #[cfg(test)]
 mod pane_flow_tests;

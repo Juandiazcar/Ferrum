@@ -97,7 +97,7 @@ painting into a buffer) and the real `ferrum` driven by its test script (`FERRUM
 the latency harness, the reference scenario (`cargo xtask memcheck`) and the soak, on the three
 OS (Linux under Xvfb). A person at
 a display checks what only a window manager and a keyboard show. Start `ferrum` (it starts
-`ferrumd`); on first launch it creates a project over the home directory with one session.
+`ferrumd`); on first launch it shows *Create your first project*.
 
 | ID | Check | Linux | macOS | Windows |
 |---|---|---|---|---|
@@ -300,6 +300,28 @@ versions with a test key in `packaging/minisign.pub`, never committed.
 | MV-GAP-2 | A profile whose command does not exist: the card shows the reason and the command, *Edit profile* opens that profile, and *Retry* works once it is corrected | pending | partial, 2026-12-24: the card | pending |
 | MV-GAP-3 | End `ferrumd` from another terminal: the windows keep their text under *Reconnecting…*, typing does nothing, and the sessions come back in their directories | pending | partial, 2026-12-24: the sessions come back | pending |
 | MV-GAP-4 | Write `x` into `settings.toml` and start: a card at the bottom right names the file and its backup, *Open backup folder* opens the folder, and *Dismiss* closes the card; `sleep 5` in a shell with integration makes its dot beat once a second, and `printf '\033]9;4;1;42\007'` shows *42%* in the sidebar | pending | partial, 2026-12-24: the dot and *42%* | pending |
+
+## User documentation (WP-19)
+
+The pictures in `docs/images/` come from the real app on macOS, in a debug build with folders of its own
+and an invented project. To take them again after a visible change:
+
+1. Build both programs and make a short folder with `c`, `d`, `s`, `r` (mode 0700) and `home`, as in
+   `CONTRIBUTING.md`. In `home` put a `.zshrc` with a prompt without user or computer name, and a small git
+   repository.
+2. Start `ferrum` with `env -i`, `HOME` at that `home`, `SHELL`, `PATH=/usr/bin:/bin`, the four
+   `FERRUM_*_DIR` variables and `FERRUM_TEST_SCRIPT` at a script with `resize 1280 760`, the steps, and
+   `snapshot <file>.bmp`. Take one more snapshot before each one you keep: it lets the window settle. Do
+   not touch the keyboard meanwhile: the window has it.
+3. Convert with `sips -s format png` (macOS) and reduce the colors (`ffmpeg` with `palettegen` and
+   `paletteuse=dither=none`). Look at each picture for names, paths and stray keys. The titlebar buttons of
+   macOS are drawn by the system and are not in them.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-19-1 | A person new to Ferrum follows `docs/user/install.md` and `quick-start.md` on a clean computer and needs nothing else | pending | pending | pending |
+| MV-19-2 | The table *Differences between systems* of `docs/user/compat.md` is what happens | pending | pending | pending |
+| MV-19-3 | The folders of `docs/user/install.md` are where the files are, and portable mode writes nowhere else | pending | pending | pending |
 
 ## Later work packages
 

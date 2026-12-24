@@ -2,6 +2,37 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-19 Documentation (branch `wp19-final`, on `int-11`)
+
+- User guide in `docs/user/` (install, quick start, projects, terminal, shortcuts, settings, themes, moving,
+  FAQ, compatibility), README with pictures, CONTRIBUTING, CHANGELOG. Its statements were compared with the code of
+  `int-11`: ended sessions, updates and packages, the menu bar, several windows, progress and command marks,
+  `xterm-ferrum`.
+- `ferrum-ui` `tests/user_docs.rs` compares the tables of shortcuts, settings (defaults and bounds) and
+  built-in themes with the code, and reads the example files of the pages.
+- The pictures in `docs/images/` are of the real app on macOS (2026-12-24, debug build, scale 2, invented
+  project); the memory they show is not a measurement. How to take them again: `docs/manual-verification.md`.
+
+Open items / not verified:
+- Nothing of the guide was tried by a person on Linux or Windows: MV-19-1 to MV-19-3. What it says of them
+  comes from the code.
+- What `install.md` says of the packages and of an update comes from the code and from the WP-18 section below;
+  no package was built for it.
+
+Found in the code while writing, not changed:
+- The pass-through mode has no sign on the screen. On macOS its shortcut never arrives (*Force Quit*), so who
+  turns it on in the command palette has no key to turn it off; the box in the titlebar opens the palette again.
+  On Windows the default, `Ctrl+Shift+Esc`, is the Task Manager's; not tried there.
+- `docs/09` §6 and §7 give *Quick switch* `Ctrl+Shift+O`, which is *Edit profile* in the code (`Ctrl+P` switches).
+- *Check now* with no `ferrum-update` beside `ferrum` says that the update could not be saved and asks about space
+  on the disk (`app/updates.rs`: every failure of the helper is `NotStored`).
+- Seen while taking the pictures, not measured or explained: with the same script, window (2560 x 1520 pixels) and
+  debug build, the status bar said 39 MB on `int-2` and 55 MB on `int-11`, then 83 to 86 MB after a session ended
+  and was restarted. One picture of that window is 15.6 MB.
+- Seen in one snapshot: a second, stale cursor on the row where it had been before the prompt was printed. It was
+  gone after the next full repaint.
+- With no release published, or on any other error status, *Check now* says that the page of releases did not answer.
+
 ## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
 
 Memory, allocator, start, size, latency, the 1-hour fuzz runs and the soak are the next phase and were **not measured**

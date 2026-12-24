@@ -3,9 +3,8 @@
 //! what goes to the worker. It sleeps without a timeout when nothing is pending (NFR-PERF-06: no
 //! timer fires while idle); the only timers are the next damage frame of a visible session, a
 //! handshake deadline, the end of an image that a program is sending (`images.rs`), the idle exit
-//! (FR-SESS-003) and the day of a pasted image (`clips.rs`). When the loop is about to sleep with
-//! nothing pending, freed memory goes back to the OS (`docs/03` §3 rule 7), at most once per
-//! [`MEMORY_RELEASE_INTERVAL`].
+//! (FR-SESS-003), the day of a pasted image (`clips.rs`) and, once after large operations, the
+//! return of what they freed to the OS (`docs/03` §3 rule 7, [`ReleaseTimer`]).
 
 mod backlog;
 mod clients;
@@ -35,7 +34,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use ferrum_platform::ipc::Listener;
-use ferrum_platform::memory::MemoryRelease;
+use ferrum_platform::memory::{MemoryRelease, ReleaseTimer};
 use ferrum_platform::wake_timer::WakeTimer;
 use ferrum_proto::{DaemonMessage, SessionId};
 use ferrum_pty::{ExitWatch, PtyBackend};
@@ -78,10 +77,6 @@ const MAX_CLIENTS: usize = 16;
 /// How soon the status of an exiting child is asked for again: macOS tells of an exit a moment
 /// before the status can be read. Each wait is as long as all before it, up to [`RETRY`].
 const EXIT_RETRY: Duration = Duration::from_millis(1);
-/// Least time between two returns of freed memory to the OS: a call walks the allocator's heaps
-/// (about a millisecond for a large heap), so typing, which makes the loop idle between keys,
-/// does not pay it at every key.
-const MEMORY_RELEASE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Creates the spill store of a session (`docs/03` §3 rule 11), owner-only in the run directory.
 pub trait SpillFactory: Send {
@@ -154,8 +149,8 @@ pub struct Daemon {
     image_evictions: u64,
     /// When the daemon became idle (no session, no client).
     idle_since: Option<Instant>,
-    /// When freed memory was last given back, and whether work happened since.
-    released_at: Option<Instant>,
+    /// When freed memory is given back.
+    release: ReleaseTimer,
     accept_ready: bool,
     /// The exit watcher may have something to tell.
     exits_ready: bool,
@@ -207,7 +202,7 @@ impl Daemon {
             image_room: ImageRoom::new(config.image_room()),
             image_evictions: 0,
             idle_since: None,
-            released_at: None,
+            release: ReleaseTimer::default(),
             accept_ready: true,
             exits_ready: false,
             must_retry: false,
@@ -259,13 +254,13 @@ impl Daemon {
         Ok(!self.attempt(|daemon| daemon.is_done()).unwrap_or_default())
     }
 
-    /// How long the poller may sleep. Nothing to do for long gives freed memory back first (a
-    /// clip's day does not count).
+    /// How long the poller may sleep. With nothing to do, freed memory is given back when it is
+    /// time (a clip's day does not count).
     fn next_wait(&mut self) -> Option<Duration> {
-        let deadline = self.deadline();
-        if deadline.is_none() {
+        let deadline = self.deadline().or_else(|| {
             self.release_memory();
-        }
+            self.release.deadline()
+        });
         let wait = deadline.map(|at| at.saturating_duration_since(self.ports.clock.now()));
         let retry = self.must_retry.then_some(RETRY);
         wait.into_iter().chain(self.clips_wait()).chain(retry).min()
@@ -353,15 +348,24 @@ impl Daemon {
             .min()
     }
 
-    /// Gives freed memory back before a sleep with nothing pending, unless that was done less
-    /// than [`MEMORY_RELEASE_INTERVAL`] ago (no timer: the next idle sleep does it).
+    /// Gives back what large operations freed, and the buffers they grew, once it is time.
     fn release_memory(&mut self) {
         let now = self.ports.clock.now();
-        if self.released_at.is_some_and(|at| now < at + MEMORY_RELEASE_INTERVAL) {
+        if !self.release.start(now) {
             return;
         }
+        self.each_session(
+            |_| true,
+            |daemon, id| {
+                let session = daemon.sessions.get_mut(&id);
+                if let Some(term) = session.and_then(|session| session.term.as_mut()) {
+                    term.release_spare();
+                }
+            },
+        );
+        self.clients.values_mut().for_each(Client::release_spare);
         self.ports.memory.release();
-        self.released_at = Some(now); // after a panic it is tried again
+        self.release.finish(now); // after a panic it is tried again
     }
 
     fn update_idle(&mut self) {

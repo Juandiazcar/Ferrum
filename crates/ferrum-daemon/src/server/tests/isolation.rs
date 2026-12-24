@@ -302,6 +302,12 @@ fn cycle(rig: &mut Rig) {
     assert!(goes_on, "the daemon ended");
 }
 
+/// Freed memory is given back in the next cycle.
+fn release_is_due(rig: &mut Rig) {
+    rig.daemon.release = ReleaseTimer::default();
+    rig.daemon.release.worked(rig.clock.now().checked_sub(Duration::from_secs(1)).unwrap());
+}
+
 /// Whatever a panic of the clock interrupts in a cycle of the loop, the next one goes on; without
 /// sessions and clients too, when the loop asks whether it is done.
 #[test]
@@ -311,7 +317,7 @@ fn a_panic_of_the_clock_anywhere_in_the_loop_does_not_end_it() {
     let idle_faults = Faults::into_rig(&mut idle);
     for (mut rig, faults) in [(busy, busy_faults), (idle, idle_faults)] {
         for calls in 0.. {
-            rig.daemon.released_at = None;
+            release_is_due(&mut rig);
             rig.daemon.clips_due = Some(rig.clock.wall());
             faults.set_after(calls, Fault::Clock);
             cycle(&mut rig);

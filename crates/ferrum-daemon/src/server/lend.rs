@@ -30,6 +30,15 @@ pub(super) const FAILED_IN_RESTART: &str = "internal error while restarting";
 /// What a failed install of a compressed history chunk reports.
 const FAILED_IN_INSTALL: &str = "internal error while storing history";
 
+/// Whether what the worker did takes large buffers: not its housekeeping.
+fn is_large(done: &Done) -> bool {
+    let is_small = matches!(
+        done,
+        Done::Swept(_) | Done::Settings(_) | Done::Announced(_) | Done::Replied { .. }
+    );
+    !is_small
+}
+
 impl Daemon {
     /// Applies the pending size of every session whose terminal is here.
     pub(super) fn dispatch_resizes(&mut self) {
@@ -106,6 +115,9 @@ impl Daemon {
     /// Acts on everything the worker finished.
     pub(super) fn drain_worker(&mut self) {
         while let Ok(done) = self.worker.done.try_recv() {
+            if is_large(&done) {
+                self.release.work_ended();
+            }
             match session_of(&done) {
                 Some(session) => self.isolate(session, |daemon| daemon.finished(done)),
                 None if guarded(|| self.finished(done)).is_none() => {

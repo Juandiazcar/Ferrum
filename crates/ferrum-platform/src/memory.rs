@@ -6,11 +6,76 @@
 //! After large operations the allocator keeps freed pages; an idle daemon gives them back.
 //! Each OS uses its allocator's own call (ADR 0016): `malloc_trim(0)` for glibc on Linux,
 //! `mi_collect(true)` for `mimalloc` on macOS, and `HeapCompact` for the process heap the system
-//! allocator uses on Windows. The caller decides when (at most once per 30 s while idle).
+//! allocator uses on Windows. [`ReleaseTimer`] tells the caller's event loop when.
 
 #![allow(unsafe_code, reason = "docs/05 §4: allocator and process-memory calls, each with SAFETY")]
 
 use std::io;
+use std::time::{Duration, Instant};
+
+/// Least time between two returns of freed memory to the OS (`docs/03` §3 rule 7): a call walks
+/// the allocator's heaps (about a millisecond for a large heap).
+const RELEASE_INTERVAL: Duration = Duration::from_secs(30);
+/// How long after the last large operation freed memory goes back: longer than the pauses within
+/// one (a burst of output, a drag that resizes), so it is returned once, at the end.
+const RELEASE_QUIET: Duration = Duration::from_secs(1);
+
+/// When an event loop gives freed memory back: [`RELEASE_QUIET`] after the last large operation,
+/// at most once per [`RELEASE_INTERVAL`]. One shot: after it nothing is armed until the next
+/// operation, so an idle process has no wake-ups (`NFR-PERF-06`).
+#[derive(Debug, Default)]
+pub struct ReleaseTimer {
+    has_worked: bool,
+    due: Option<Instant>,
+    released: Option<Instant>,
+}
+
+impl ReleaseTimer {
+    /// A large operation ended, at the time the loop next asks [`take_due`](Self::take_due): for
+    /// work that must not stop for a clock.
+    pub fn work_ended(&mut self) {
+        self.has_worked = true;
+    }
+
+    /// A large operation ended at `now`: what it freed goes back later.
+    pub fn worked(&mut self, now: Instant) {
+        let next = self.released.map(|at| at + RELEASE_INTERVAL);
+        self.due = next.into_iter().chain([now + RELEASE_QUIET]).max();
+    }
+
+    /// When memory is to be given back; `None` when nothing was freed since the last time.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.due
+    }
+
+    /// Whether memory is to be given back at `now`, which it is then taken to be.
+    pub fn take_due(&mut self, now: Instant) -> bool {
+        let is_due = self.start(now);
+        if is_due {
+            self.finish(now);
+        }
+        is_due
+    }
+
+    /// Whether memory is to be given back at `now`. Until [`finish`](Self::finish) says that it
+    /// was, it is due again after [`RELEASE_QUIET`].
+    pub fn start(&mut self, now: Instant) -> bool {
+        if std::mem::take(&mut self.has_worked) {
+            self.worked(now);
+        }
+        let is_due = self.due.is_some_and(|at| at <= now);
+        if is_due {
+            self.due = Some(now + RELEASE_QUIET);
+        }
+        is_due
+    }
+
+    /// Memory was given back at `now`.
+    pub fn finish(&mut self, now: Instant) {
+        self.due = None;
+        self.released = Some(now);
+    }
+}
 
 /// Gives freed heap memory back to the OS.
 pub trait MemoryRelease: Send {
@@ -294,6 +359,22 @@ mod tests {
         assert!(own > 0 && after > own, "{own} -> {after}");
         assert!(touched.len() > 1);
         assert!(process_memory(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn memory_goes_back_once_after_the_work_and_never_at_rest() {
+        let start = Instant::now(); // a fake clock
+        let mut timer = ReleaseTimer::default();
+        assert_eq!(timer.deadline(), None);
+        timer.worked(start);
+        timer.worked(start + RELEASE_QUIET / 2);
+        assert!(!timer.take_due(start + RELEASE_QUIET), "the work went on");
+        let first = timer.deadline().unwrap();
+        assert_eq!(first, start + RELEASE_QUIET / 2 + RELEASE_QUIET);
+        assert!(timer.take_due(first));
+        assert_eq!(timer.deadline(), None, "nothing armed at rest");
+        timer.worked(first);
+        assert_eq!(timer.deadline(), Some(first + RELEASE_INTERVAL), "not twice in an interval");
     }
 
     #[test]

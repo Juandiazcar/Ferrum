@@ -46,10 +46,14 @@ fn the_timer_and_the_memory_release_are_tried_again() {
     assert_eq!(*rig.timer_sets.lock().unwrap(), [due]);
 
     rig.until("quiet", |rig| rig.daemon.deadline().is_none());
-    rig.daemon.released_at = None;
+    release_is_due(&mut rig);
     faults.set(Fault::Memory);
     assert!(rig.daemon.attempt(Daemon::next_wait).is_none());
-    assert_eq!((rig.daemon.must_retry, rig.daemon.released_at), (true, None));
-    assert_eq!(rig.daemon.next_wait(), Some(RETRY));
-    assert_eq!(rig.daemon.released_at, Some(rig.clock.now()));
+    let again = Some(rig.clock.now() + RETRY);
+    assert_eq!((rig.daemon.must_retry, rig.daemon.release.deadline()), (true, again));
+    assert_eq!(rig.daemon.next_wait(), Some(RETRY), "no busy loop until then");
+    rig.pass(RETRY);
+    rig.turn();
+    assert!(rig.daemon.next_wait().is_some_and(|wait| wait > RETRY), "only the clips' timer");
+    assert_eq!(rig.daemon.release.deadline(), None);
 }

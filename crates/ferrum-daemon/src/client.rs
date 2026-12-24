@@ -158,6 +158,11 @@ impl Client {
         Received::Open
     }
 
+    /// Frees the unused end of the input buffer; the next read allocates it again.
+    pub(crate) fn release_spare(&mut self) {
+        self.inbox.shrink_to_fit();
+    }
+
     /// Whether bytes arrived (the peer can be checked).
     pub(crate) fn has_input(&self) -> bool {
         !self.inbox.is_empty()

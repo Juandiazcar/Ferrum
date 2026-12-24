@@ -176,6 +176,7 @@ impl Daemon {
         }
         for &id in &gone {
             if let Some(mut client) = self.clients.remove(&id) {
+                self.release.work_ended();
                 // Deregistering a closing connection can only fail if it is already gone.
                 let registry = self.poll.registry();
                 let _deregistered = guarded(|| registry.deregister(&mut client.conn));

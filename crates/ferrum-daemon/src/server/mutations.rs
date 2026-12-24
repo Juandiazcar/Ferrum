@@ -138,6 +138,7 @@ impl Daemon {
         }
         let project = session.project;
         let _dropped = guarded(|| drop(session)); // the terminal and its spill file go now
+        self.release.work_ended();
         self.forget_session(project, id);
         self.announce(DaemonMessage::SessionEvent { session_id: id, event: SessionEvent::Closed });
     }
@@ -185,6 +186,7 @@ impl Daemon {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let continued = session.continue_from(&mut old);
         let _dropped = guarded(|| drop(old)); // the terminal that did not stay
+        self.release.work_ended();
         if continued == Continued::Blank {
             self.renumbered(id);
         }

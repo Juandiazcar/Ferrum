@@ -325,8 +325,7 @@ impl App {
     fn synced_model(&mut self) -> Model {
         self.note_shown();
         let model = self.state.model((self.shown, self.focused), self.extras.clone());
-        let has_set_aside = self.set_aside.has_news();
-        Model { layout: self.shown_layout(), has_set_aside, ..model }
+        Model { layout: self.shown_layout(), set_aside: self.set_aside.news(), ..model }
     }
 
     /// The model while the daemon is not reached, or told only a part of its state: what the
@@ -334,7 +333,8 @@ impl App {
     fn frozen_model(&self) -> Model {
         let shown = self.window.as_ref().map(|window| window.view.model().clone());
         let refused = self.extras.refused.clone();
-        Model { is_connected: false, refused, ..shown.unwrap_or_default() }
+        let set_aside = self.set_aside.news();
+        Model { is_connected: false, refused, set_aside, ..shown.unwrap_or_default() }
     }
 
     /// Hands the model to the window and asks for a frame when it changed.

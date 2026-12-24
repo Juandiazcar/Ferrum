@@ -27,6 +27,7 @@ mod pane_paint;
 mod pane_state;
 mod scrollbars;
 mod search;
+mod set_aside;
 mod settings;
 mod sidebar_events;
 mod spinner;
@@ -147,6 +148,8 @@ pub struct WindowView {
     spinner_armed: bool,
     /// The cards of the panes whose session has no program.
     ended: ended::Ended,
+    /// The notification of files set aside.
+    set_aside: set_aside::SetAside,
     /// The user's home directory (`transfer.rs`).
     home: std::path::PathBuf,
 }
@@ -222,6 +225,7 @@ impl WindowView {
             marks_armed: false,
             spinner_armed: false,
             ended: ended::Ended::default(),
+            set_aside: set_aside::SetAside::default(),
             home: std::path::PathBuf::new(),
         }
     }
@@ -292,6 +296,8 @@ impl WindowView {
         self.model = model;
         if changed {
             self.follow_ended();
+            self.follow_set_aside();
+            self.place_set_aside();
             self.tint_panes();
             self.close_orphan_dialog();
             self.layout_overlay();
@@ -360,6 +366,7 @@ impl WindowView {
             self.layers.repaint_all = true; // panes moved: every row is somewhere else
         }
         self.place_ended();
+        self.place_set_aside();
         self.panes.sync_focus(self.model.focused, self.window_focus, out);
         self.sync_search(out);
         self.sync_scrollbars(out);
@@ -392,6 +399,8 @@ mod pane_zoom_tests;
 mod scrollbar_tests;
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod set_aside_tests;
 #[cfg(test)]
 mod settings_tests;
 #[cfg(test)]

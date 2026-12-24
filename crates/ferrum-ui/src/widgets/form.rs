@@ -4,7 +4,7 @@
 
 use ferrum_render::{Rect, Rgb};
 
-use crate::draw::{Canvas, TextSize, TextStyleSpec};
+use crate::draw::{Canvas, TextSize, TextStyleSpec, UiText};
 use crate::geometry::Point;
 use crate::text_input::TextInput;
 use crate::tokens;
@@ -76,6 +76,11 @@ pub use look::{ButtonLook, Look, Pointer, button_colors};
 /// Body text in `color`.
 pub fn body(color: Rgb) -> TextStyleSpec {
     TextStyleSpec { size: TextSize::Body, weight: tokens::WEIGHT_BODY, color }
+}
+
+/// The width of a button with `label` and `pad` at each side.
+pub(crate) fn button_width(label: &str, pad: u32, text: &UiText) -> u32 {
+    text.width(label, TextSize::Body).saturating_add(pad.saturating_mul(2))
 }
 
 /// Paints a button with `label` centered.

@@ -57,6 +57,31 @@ fn two(settings: Settings) -> (Harness, [Rc<Asked>; 2]) {
     (h, [first, second])
 }
 
+/// `docs/02` §10, `docs/09` §12 "Config corrupt": the files of the start and those the daemon
+/// tells of are named in every window, also while it is away, until the user has seen them.
+#[test]
+fn files_set_aside_are_named_in_every_window_until_dismissed() {
+    let (mut h, _windows) = two(Settings::default());
+    let named = |h: &mut Harness| {
+        settle(h);
+        let mut named = Vec::new();
+        h.app.each_window(&mut |app| {
+            let files = &app.window.as_ref().unwrap().view.model().set_aside;
+            named.push(files.iter().map(|file| file.path.clone()).collect::<Vec<_>>());
+        });
+        named
+    };
+    let backup = h.dir.join("p.toml.bad-1").to_str().unwrap().to_owned();
+    let told = DaemonMessage::FileSetAside { path: Text::new("p"), backup: Text::new(backup) };
+    h.daemon(&[told]);
+    assert_eq!(named(&mut h), [["p"], ["p"]]);
+    h.app.disconnected();
+    assert_eq!(named(&mut h), [["p"], ["p"]], "while the daemon is away too");
+    h.app.actions.push(Action::Command(ferrum_ui::Command::DismissNotice));
+    settle(&mut h); // it runs; the models follow at the next turn
+    assert_eq!(named(&mut h), [Vec::<String>::new(), Vec::new()]);
+}
+
 /// The daemon went away and is back.
 fn reconnect(h: &mut Harness) {
     let link = h.app.link;

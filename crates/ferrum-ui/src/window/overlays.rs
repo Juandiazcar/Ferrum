@@ -176,7 +176,10 @@ impl WindowView {
 
     /// The left button went up: the overlay's held control, or the empty state's, lets go.
     pub(super) fn overlay_release(&mut self, out: &mut Vec<Action>) {
-        if self.layers.empty.pressed.take().is_some() | self.ended.state.pressed.take().is_some() {
+        if self.layers.empty.pressed.take().is_some()
+            | self.ended.state.pressed.take().is_some()
+            | self.set_aside.state.pressed.take().is_some()
+        {
             out.push(Action::Redraw);
         }
         if let Some(overlay) = self.layers.overlay.as_mut()

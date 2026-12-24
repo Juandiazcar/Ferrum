@@ -44,11 +44,19 @@ pub const RECONNECTING: &str = "Reconnecting...";
 /// it.
 pub const DAEMON_REFUSED: &str =
     "The running daemon speaks protocol {n}, not this version's. Click here to restart it.";
-/// Status bar: a configuration file was unusable (`docs/09` §12); a click opens the folder.
-pub const SET_ASIDE: &str = "A configuration file could not be read and was set aside: the \
-     defaults are used. Open backup folder";
-/// Command title.
+/// Notification: files were unusable (`docs/02` §10); each one's path and backup follow.
+pub const SET_ASIDE: &str = "Files that could not be read were set aside, and Ferrum goes on \
+     without them:";
+/// Where a file of [`SET_ASIDE`] is now; [`NAME`] stands for the backup's name.
+pub const SET_ASIDE_BACKUP: &str = "kept as {name}";
+/// The files of [`SET_ASIDE`] not named ([`COUNT`]).
+pub const SET_ASIDE_MORE: &str = "and {n} more";
+/// Button and command title.
 pub const OPEN_BACKUP_FOLDER: &str = "Open backup folder";
+/// Button that closes a notification.
+pub const DISMISS: &str = "Dismiss";
+/// Command title of [`DISMISS`].
+pub const DISMISS_NOTICE: &str = "Dismiss the notice of files set aside";
 /// Command title.
 pub const RESTART_DAEMON: &str = "Restart daemon";
 

@@ -137,7 +137,7 @@ pattern) and gives `WindowView::paint` the window buffer.
   through the keymap then to the terminal, IME and focus to the terminal. The `focus_chrome`
   command (`Ctrl+Shift+F6`, `Cmd+F6` on macOS: Q-44) gives the keyboard to the chrome: Tab and
   Shift+Tab walk the palette button, the window controls, the sidebar rows, *New project* and
-  the buttons of ended sessions, Enter or Space acts, `Esc` or a click returns to the terminal (`FocusStop`,
+  the buttons of ended sessions and of the files set aside, Enter or Space acts, `Esc` or a click returns to the terminal (`FocusStop`,
   `WindowView::chrome_focus`). Painting
   repaints a chrome region only when its look differs from what the buffer of that age holds
   (`RegionHistory`) and returns the damage rectangles for `present_with_damage`.
@@ -161,6 +161,10 @@ pattern) and gives `WindowView::paint` the window buffer.
   *Close*, or why the shell did not start, its command, *Edit profile* and *Retry*. The
   `restart_session` command (`Ctrl+Shift+Enter`, `Cmd+Shift+R`) does the same; while a program runs
   the key is the program's.
+- **Files set aside** (`window/set_aside.rs`, `widgets::set_aside`, `docs/02` §10, `docs/09` §12): a card
+  at the bottom right of the panes names each file and its backup, up to four of them, with *Open
+  backup folder* and *Dismiss* (`open_backup_folder`, `Ctrl+Shift+F7`; `dismiss_notice`,
+  `Ctrl+Shift+F8`; with `Cmd` on macOS). Without the card the keys are the program's.
 - **Running dot** (`window/spinner.rs`, `FR-UI-015`): the dot of a session that runs a command (marks
   of `OSC 133`) beats once a second with one timer, only in a focused window; with animations off it
   only has the accent color. The progress of `OSC 9;4` is a chip in percent.

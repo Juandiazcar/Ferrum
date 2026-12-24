@@ -118,6 +118,8 @@ pub enum Command {
     RestartDaemon,
     /// Open the folder of a configuration file that was set aside (`docs/09` §12).
     OpenBackupFolder,
+    /// Close the notification of files set aside.
+    DismissNotice,
 }
 
 /// One entry of the command table.

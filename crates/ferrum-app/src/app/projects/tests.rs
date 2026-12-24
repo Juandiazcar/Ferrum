@@ -251,16 +251,6 @@ fn a_new_session_gets_the_focus() {
     assert_eq!(h.app.focused, Some(SessionId(2)));
 }
 
-/// `docs/09` §12 "Config corrupt".
-#[test]
-fn a_file_the_daemon_set_aside_is_news() {
-    let mut h = harness(PROTOCOL_VERSION.minor);
-    let backup = h.dir.join("p.toml.bad-1").to_str().unwrap().to_owned();
-    let told = DaemonMessage::FileSetAside { path: Text::new("p"), backup: Text::new(backup) };
-    h.daemon(&[told]);
-    assert!(h.app.set_aside.has_news());
-}
-
 #[test]
 fn one_folder_picker_at_a_time_with_unique_tokens() {
     let mut h = harness(PROJECTS_MINOR);

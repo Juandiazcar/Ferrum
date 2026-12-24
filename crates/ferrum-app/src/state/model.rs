@@ -37,7 +37,7 @@ impl ClientState {
             },
             is_connected: self.is_synced,
             refused,
-            has_set_aside: false, // the app knows
+            set_aside: Vec::new(), // the app knows
         }
     }
 

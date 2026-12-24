@@ -143,6 +143,7 @@ impl App {
             Command::RestartDaemon => self.restart_daemon(),
             Command::Settings => self.open_settings(),
             Command::OpenBackupFolder => self.open_backups(),
+            Command::DismissNotice => self.set_aside.dismiss(),
             Command::CommandPalette => {
                 if let Some(window) = &mut self.window {
                     window.view.open_palette();

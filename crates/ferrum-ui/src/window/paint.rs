@@ -106,6 +106,10 @@ impl WindowView {
             panel.paint(&mut canvas);
             self.damage.push(panel.rect());
         }
+        if let Some(card) = &self.set_aside.card {
+            card.paint(&mut canvas, &self.set_aside.state);
+            self.damage.push(card.rect());
+        }
         super::overlays::paint_layers(&self.layers, card, &mut canvas, &mut self.damage);
         &self.damage
     }
@@ -138,8 +142,6 @@ impl WindowView {
         if repaint.has(Region::Status) {
             if let Some(version) = &self.model.refused {
                 self.status.paint_refused(&mut canvas, layout.status, version);
-            } else if self.model.is_connected && self.model.has_set_aside {
-                paint_warning(&mut canvas, layout.status, strings::SET_ASIDE);
             } else if self.model.is_connected {
                 let status = (&self.model.status, self.settings.status);
                 let message = super::clipboard::status_message(
@@ -203,7 +205,7 @@ impl WindowView {
                     (self.model.focused, self.pointer),
                     self.notice.as_deref(),
                 );
-                let offers = (model.is_connected, &model.refused, model.has_set_aside);
+                let offers = (model.is_connected, &model.refused);
                 hash_of((base, &model.status, offers, message))
             }
             Region::PaneBorder => {

@@ -3,6 +3,8 @@
 
 use unicode_width::UnicodeWidthChar as _;
 
+use crate::draw::{TextSize, UiText};
+
 /// `text` in rows of at most `cols` cells: broken after a space where there is one, else in the
 /// middle of a word. It allocates nothing (the paint path uses it).
 pub(crate) fn wrapped(text: &str, cols: usize) -> impl Iterator<Item = &str> {
@@ -15,6 +17,11 @@ pub(crate) fn wrapped(text: &str, cols: usize) -> impl Iterator<Item = &str> {
         rest = below.trim_start_matches(' ');
         Some(row.trim_end_matches(' '))
     })
+}
+
+/// The cells of the UI font in `width` pixels.
+pub(crate) fn cells(width: u32, text: &UiText) -> usize {
+    usize::try_from(width / text.width(" ", TextSize::Body).max(1)).unwrap_or(usize::MAX)
 }
 
 /// Where the first row of `text` ends: at least one character, so every call goes on.

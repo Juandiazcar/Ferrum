@@ -53,11 +53,13 @@ impl WindowView {
     }
 
     /// Whether `command` has nothing to act on, so its key is the program's: a search bar's with no
-    /// bar open, *Scroll to bottom* on the live screen, *Restart* while the program runs.
+    /// bar open, *Scroll to bottom* on the live screen, *Restart* while the program runs,
+    /// those of the notification of files set aside while there is none.
     fn is_idle(&self, command: Command) -> bool {
         match command {
             Command::ScrollToBottom => self.terminal().is_none_or(|view| view.offset() == 0),
             Command::RestartSession => !self.is_focused_ended(),
+            Command::OpenBackupFolder | Command::DismissNotice => self.set_aside.card.is_none(),
             command => self.is_search_only(command),
         }
     }

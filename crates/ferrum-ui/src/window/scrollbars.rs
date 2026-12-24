@@ -156,8 +156,8 @@ impl WindowView {
         }
     }
 
-    /// Where the bars, the chips, the search and the text of a card are, as a hash: when one moves or goes, what it
-    /// covered is painted again.
+    /// Where the bars, the chips, the search, the text of a card and the notification of files
+    /// set aside are, as a hash: when one moves or goes, what it covered is painted again.
     pub(super) fn over_panes(&self) -> u64 {
         let mut look = std::hash::DefaultHasher::new();
         for view in self.panes.shown() {
@@ -168,6 +168,9 @@ impl WindowView {
         }
         if let Some((_, details)) = self.ended_details() {
             std::hash::Hash::hash(&details.rect, &mut look);
+        }
+        if let Some(card) = &self.set_aside.card {
+            std::hash::Hash::hash(&(card.rect(), card.lines()), &mut look);
         }
         look.finish()
     }

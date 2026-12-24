@@ -12,6 +12,7 @@ use ferrum_config::{
 };
 use ferrum_platform::Dirs;
 
+use super::set_aside::Backup;
 use super::settings::Places;
 use crate::Options;
 use crate::script::Script;
@@ -28,8 +29,8 @@ pub(super) struct Startup {
     pub(super) desk: Desk,
     /// The theme of the settings; `None` only when the default one is unusable.
     pub(super) theme: Option<Theme>,
-    /// The backups of files that could not be used (`set_aside.rs`).
-    pub(super) set_aside: Vec<PathBuf>,
+    /// The files that could not be used (`set_aside.rs`).
+    pub(super) set_aside: Vec<Backup>,
 }
 
 /// What the clipboard, drops and links need from the system, read once (WP-11).
@@ -48,20 +49,22 @@ impl Startup {
     /// Reads the files; an unusable one falls back to the defaults (`docs/02` §10).
     pub(super) fn load(dirs: &Dirs, options: Options) -> Self {
         let mut set_aside = Vec::new();
+        let path = dirs.config.join(SETTINGS_FILE);
         let settings = or_default(
-            Settings::load(&dirs.config.join(SETTINGS_FILE), SystemTime::now())
-                .map(|loaded| value_of(loaded, &mut set_aside)),
+            Settings::load(&path, SystemTime::now())
+                .map(|loaded| value_of((&path, loaded), &mut set_aside)),
             "the settings could not be read; defaults are used",
         );
         let path = dirs.config.join(KEYBINDINGS_FILE);
         let keybindings = or_default(
             ferrum_config::store::load_or_recover(&path, &KEYBINDINGS_SCHEMA, SystemTime::now())
-                .map(|loaded| value_of(loaded, &mut set_aside)),
+                .map(|loaded| value_of((&path, loaded), &mut set_aside)),
             "the keybindings could not be read; defaults are used",
         );
+        let path = dirs.state.join(WINDOW_STATE_FILE);
         let window_state = or_default(
-            WindowState::load(&dirs.state.join(WINDOW_STATE_FILE), SystemTime::now())
-                .map(|l| l.value),
+            WindowState::load(&path, SystemTime::now())
+                .map(|loaded| value_of((&path, loaded), &mut set_aside)),
             "the window state could not be read; the reference window is used",
         );
         let shell = ferrum_platform::default_shell().to_string_lossy().into_owned();
@@ -88,10 +91,10 @@ impl Startup {
     }
 }
 
-/// The value of `loaded`; the backup of an unusable file goes to `set_aside`.
-fn value_of<T>(loaded: Loaded<T>, set_aside: &mut Vec<PathBuf>) -> T {
+/// The value loaded from the file at `path`; an unusable one goes to `set_aside`.
+fn value_of<T>((path, loaded): (&Path, Loaded<T>), set_aside: &mut Vec<Backup>) -> T {
     if let Source::Recovered { backup, .. } = loaded.source {
-        set_aside.push(backup);
+        set_aside.push(Backup { path: path.to_path_buf(), backup });
     }
     loaded.value
 }
@@ -166,14 +169,26 @@ pub(super) fn save_window_state(
 mod tests {
     use super::*;
 
+    /// `docs/02` §10: each of them, the window's state too.
     #[test]
-    fn a_corrupt_settings_file_is_told_with_its_backup() {
+    fn every_corrupt_file_is_told_with_its_path_and_backup() {
         let dir = ferrum_testkit::temp::TempDir::new("startup").unwrap();
-        let path = dir.join(SETTINGS_FILE);
-        std::fs::write(&path, "not = [toml").unwrap();
-        let mut set_aside = Vec::new();
-        let loaded = Settings::load(&path, SystemTime::now()).unwrap();
-        assert_eq!(value_of(loaded, &mut set_aside), Settings::default());
-        assert!(set_aside.iter().all(|backup| backup.is_file()) && set_aside.len() == 1);
+        let part = |name: &str| dir.join(name);
+        let (config, state) = (part("config"), part("state"));
+        let dirs = Dirs { config, state, data: part("data"), runtime: part("runtime") };
+        let paths = [
+            dirs.config.join(SETTINGS_FILE),
+            dirs.config.join(KEYBINDINGS_FILE),
+            dirs.state.join(WINDOW_STATE_FILE),
+        ];
+        for path in &paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "not = [toml").unwrap();
+        }
+        let startup = Startup::load(&dirs, Options::default());
+        let told: Vec<_> = startup.set_aside.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(told, paths);
+        assert!(startup.set_aside.iter().all(|file| file.backup.is_file()));
+        assert_eq!(startup.settings, Settings::default());
     }
 }

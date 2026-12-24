@@ -107,6 +107,15 @@ pub struct ProjectEntry {
     pub sessions: Vec<SessionEntry>,
 }
 
+/// A configuration or project file that could not be used.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SetAsideFile {
+    /// Where it was.
+    pub path: String,
+    /// The name of its backup, in the same folder.
+    pub backup: String,
+}
+
 /// The status bar's items (`FR-UI-005`, `docs/09` §1).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 pub struct StatusLine {
@@ -141,9 +150,9 @@ pub struct Model {
     /// The running daemon refused this UI's protocol version: its version, shown with the offer
     /// to restart it (`docs/02` §4).
     pub refused: Option<String>,
-    /// A configuration file could not be used and was set aside: shown with the offer to open
-    /// the folder of its backup (`docs/09` §12).
-    pub has_set_aside: bool,
+    /// The files that could not be used and were set aside, until the user dismisses them or
+    /// opens the folder of their backups (`docs/02` §10, `docs/09` §12).
+    pub set_aside: Vec<SetAsideFile>,
 }
 
 impl Model {

@@ -11,7 +11,7 @@ use crate::model::{SessionEntry, SessionState};
 use crate::strings::ended as text;
 use crate::tokens;
 use crate::widgets::form::{self, ButtonLook, Focus, Interaction};
-use crate::wrap::wrapped;
+use crate::wrap::{cells, wrapped};
 
 /// A button of the card.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -115,7 +115,7 @@ impl EndedCard {
         let own = if self.is_beside(inner.width, pad, text) {
             0
         } else {
-            self.rows(cols(inner.width, text)).count()
+            self.rows(cells(inner.width, text)).count()
         };
         let least = u32::try_from(own).unwrap_or(u32::MAX).saturating_add(1).saturating_mul(size.1);
         let wanted = least.saturating_add(pad.saturating_mul(2));
@@ -132,7 +132,7 @@ impl EndedCard {
     fn is_beside(&self, width: u32, pad: u32, text: &UiText) -> bool {
         let [line] = self.lines.as_slice() else { return false };
         let buttons = self.buttons.iter().fold(0_u32, |sum, (_, label, _)| {
-            sum.saturating_add(button_width(label, pad, text)).saturating_add(pad)
+            sum.saturating_add(form::button_width(label, pad, text)).saturating_add(pad)
         });
         text.width(line, TextSize::Body).saturating_add(buttons) <= width
     }
@@ -143,7 +143,7 @@ impl EndedCard {
         self.rect = rect;
         let pad = scale.px(tokens::SPACING * 2);
         let inner = inset(rect, pad, 0);
-        let cols = cols(inner.width, text);
+        let cols = cells(inner.width, text);
         let own = if self.is_beside(inner.width, pad, text) { 0 } else { self.rows(cols).count() };
         let rows = u32::try_from(own).unwrap_or(u32::MAX).saturating_add(1);
         let spare = rect.height.saturating_sub(rows.saturating_mul(row));
@@ -151,7 +151,7 @@ impl EndedCard {
         let height = row.min(inner.height);
         let mut right = inner.right();
         for (_, label, place) in self.buttons.iter_mut().rev() {
-            let width = button_width(label, pad, text).min(right.saturating_sub(inner.x));
+            let width = form::button_width(label, pad, text).min(right.saturating_sub(inner.x));
             let x = right.saturating_sub(width);
             *place = Rect { x, y: inner.bottom().saturating_sub(height), width, height };
             right = x.saturating_sub(pad).max(inner.x);
@@ -183,7 +183,7 @@ impl EndedCard {
         let widest = self.lines.iter().map(|line| text.width(line, TextSize::Body)).max();
         let room = area.width.saturating_sub(pad.saturating_mul(2));
         let width = widest.unwrap_or_default().min(room);
-        let cols = cols(width, text);
+        let cols = cells(width, text);
         let rows = u32::try_from(self.rows(cols).count()).unwrap_or(u32::MAX);
         let height = rows.saturating_mul(row).saturating_add(pad.saturating_mul(2));
         let above = self.rect.y.checked_sub(height).filter(|y| *y >= area.y);
@@ -262,14 +262,4 @@ impl EndedCard {
             _ => chrome.muted,
         }
     }
-}
-
-/// The cells of the UI font in `width` pixels.
-fn cols(width: u32, text: &UiText) -> usize {
-    usize::try_from(width / text.width(" ", TextSize::Body).max(1)).unwrap_or(usize::MAX)
-}
-
-/// The width of a button with `label`.
-fn button_width(label: &str, pad: u32, text: &UiText) -> u32 {
-    text.width(label, TextSize::Body).saturating_add(pad.saturating_mul(2))
 }

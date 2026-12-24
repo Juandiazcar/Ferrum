@@ -38,7 +38,8 @@ const fn info(
 /// So is that of `new_window` (`FR-UI-018`): `Cmd+N`, the platform's chord, and `Ctrl+Shift+S`
 /// ("show another"), as `Ctrl+Shift+N` is *New project*.
 /// So is that of `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), which acts only on a session
-/// whose program ended.
+/// whose program ended. So are those of `open_backup_folder` and `dismiss_notice`
+/// (`Ctrl+Shift+F7`/`F8`, `Cmd+Shift+F7`/`F8`), which act only while files set aside are told.
 /// So are `quit` (`Cmd+Q`) and `minimize_window` (`Cmd+M`) on macOS, the platform's chords (`docs/07`
 /// §2, `muda`); elsewhere they have none, for the window manager has its own.
 /// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
@@ -281,5 +282,16 @@ pub const COMMANDS: &[CommandInfo] = &[
         ("Ctrl+Shift+I", "Cmd+Shift+I"),
     ),
     info(Command::RestartDaemon, "restart_daemon", strings::RESTART_DAEMON, ("", "")),
-    info(Command::OpenBackupFolder, "open_backup_folder", strings::OPEN_BACKUP_FOLDER, ("", "")),
+    info(
+        Command::OpenBackupFolder,
+        "open_backup_folder",
+        strings::OPEN_BACKUP_FOLDER,
+        ("Ctrl+Shift+F7", "Cmd+Shift+F7"),
+    ),
+    info(
+        Command::DismissNotice,
+        "dismiss_notice",
+        strings::DISMISS_NOTICE,
+        ("Ctrl+Shift+F8", "Cmd+Shift+F8"),
+    ),
 ];

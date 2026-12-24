@@ -81,6 +81,7 @@ impl WindowView {
             UiEvent::PointerMoved(point) => self.pointer_moved(point, out),
             UiEvent::PointerLeft => {
                 self.pointer = None;
+                let _left = self.hover_set_aside(None, out);
                 self.unhover_others(None, out);
                 self.hover_divider(None, out);
                 let _elsewhere = self.hover_scrollbars(None, out);
@@ -185,7 +186,7 @@ impl WindowView {
         if self.captured_motion(point, out) {
             return true;
         }
-        if self.search_hover(point, out) {
+        if self.search_hover(point, out) | self.hover_set_aside(Some(point), out) {
             let _elsewhere = self.hover_scrollbars(None, out);
             out.push(Action::SetCursor(CursorIcon::Default));
             self.hover_divider(None, out);
@@ -236,6 +237,9 @@ impl WindowView {
         if self.pressed_over(click, out) || self.search_pressed(click, out) {
             return;
         }
+        if self.set_aside_press(click, out) {
+            return;
+        }
         if click.button == PointerButton::Left && self.edge_pressed(point, out) {
             return;
         }
@@ -266,15 +270,13 @@ impl WindowView {
         }
     }
 
-    /// A left press on a window edge, the status bar's offers, the sidebar's edge or a
+    /// A left press on a window edge, the status bar's offer, the sidebar's edge or a
     /// divider; `false` elsewhere.
     fn edge_pressed(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
         if let Some(edge) = layout::resize_edge(&self.spec, point) {
             out.push(Action::ResizeWindow(edge));
         } else if self.model.refused.is_some() && point.is_in(self.layout.status) {
             out.push(Action::Command(Command::RestartDaemon));
-        } else if self.model.has_set_aside && point.is_in(self.layout.status) {
-            out.push(Action::Command(Command::OpenBackupFolder));
         } else if layout::on_sidebar_grip(&self.layout, &self.spec, point) {
             self.capture = Some(Capture::SidebarGrip);
         } else {

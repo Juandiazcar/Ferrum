@@ -11,9 +11,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "ferrum_app"
+
 [[bin]]
 name = "ferrum"
 path = "src/main.rs"
+
+[[bin]]
+name = "ferrum-update"
+path = "src/updater/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
@@ -24,11 +31,19 @@ ferrum-project = { workspace = true }
 ferrum-proto = { workspace = true }
 ferrum-render = { workspace = true }
 ferrum-ui = { workspace = true }
+flate2 = { workspace = true }
 interprocess = { workspace = true }
 lexopt = { workspace = true }
+minisign-verify = { workspace = true }
 rfd = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+ureq = { workspace = true }
 winit = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -40,3 +55,4 @@ dhat = { workspace = true }
 ferrum-pty = { workspace = true }
 ferrum-scrollback = { workspace = true }
 ferrum-testkit = { workspace = true }
+minisign = { workspace = true }

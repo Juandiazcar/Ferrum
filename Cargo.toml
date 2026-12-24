@@ -88,6 +88,12 @@ wayland-protocols-wlr = { version = "0.3.12", default-features = false, features
 x11-dl            = { version = "2.21.0", default-features = false }                          # platform on Linux: XQueryPointer at a drop (docs/14 Q-46)
 image             = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
+# app: the updater `ferrum-update` (FR-DIST-002, ADR 0030); never linked into `ferrum`
+ureq              = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls            = { version = "0.23.49", default-features = false, features = ["ring", "std"] }  # `ring`: 0.5 MB less than ureq's default `aws-lc-rs`
+minisign-verify   = { version = "0.3.2", default-features = false }
+sha2              = { version = "0.11.3", default-features = false }  # also xtask: the sums of a release
+
 # app glue
 lexopt            = "0.3.2"
 muda              = { version = "0.22.3", default-features = false }                         # app on macOS: the native menu bar (docs/11 §3)
@@ -103,6 +109,7 @@ mimalloc          = { version = "0.1.52", default-features = false }            
 libmimalloc-sys   = { version = "0.1.49", default-features = false, features = ["extended"] }                # ferrum-platform on macOS: mi_collect (ADR 0016)
 
 # dev
+minisign          = { version = "0.11.0", default-features = false }                                                     # ferrum-app: signs the manifests of the updater's tests
 criterion         = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 proptest          = { version = "1.12.0", default-features = false, features = ["std"] }
 insta             = { version = "1.49.0", default-features = false }

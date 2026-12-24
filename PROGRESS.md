@@ -131,9 +131,9 @@ history on disk was switched off (`SpillDisabled`, `docs/02` §10).
 
 | Item of `docs/12` | State | Where, and what covers it |
 |---|---|---|
-| Custom titlebar with native fallback (`FR-UI-012`) | done before: WP-08, WP-13. New: automatic fallback on X11; the title in fullscreen on macOS; the app id of Linux; the shadow of Windows | `ferrum-platform` `window_manager/tests.rs` (the rule, its deadline and the question to a fake X server); `ferrum-ui` `the_title_is_painted_at_the_edge_in_fullscreen_on_macos`; `ferrum-app` `windows_have_the_native_titlebar_when_the_window_manager_needs_it`, `fullscreen_is_not_maximized` |
-| macOS menu bar and Quit (`FR-UI-014`, `FR-SESS-001`) | new; the open item of WP-13 is closed | `ferrum-app` `menu/tests.rs`, `tests/real_window.rs`; `ferrum-ui` `window/menu_bar_tests.rs`, `window/covered_tests.rs`; `quit_closes_every_window_as_the_last_one_closes`, `a_window_that_closes_after_a_cancelled_quit_goes_alone`, `an_app_that_the_system_ends_does_what_closing_does`, `an_app_whose_daemon_does_not_listen_ends_all_the_same` |
-| Secure Keyboard Entry (`docs/11` §3) | new | `ferrum-platform` `secure_input.rs`; `ferrum-app` `the_secure_entry_is_held_only_when_wanted_in_front` |
+| Custom titlebar with native fallback (`FR-UI-012`) | done before: WP-08, WP-13. New: automatic fallback on X11; the title in fullscreen on macOS; the app id of Linux; the shadow of Windows | `ferrum-platform` `window_manager/tests.rs` (the rule, its deadline and the question to a fake X server); `ferrum-ui` `the_title_is_painted_at_the_edge_in_fullscreen_on_macos`; `ferrum-app` `app/projects/tests/frames.rs`, `fullscreen_is_not_maximized` |
+| macOS menu bar and Quit (`FR-UI-014`, `FR-SESS-001`) | new; the open item of WP-13 is closed | `ferrum-app` `menu/tests.rs`, `app/projects/tests/menus.rs`, `tests/real_window.rs` (in CI only: it opens windows); `ferrum-ui` `window/menu_bar_tests.rs`, `window/covered_tests.rs`; `quit_closes_every_window_as_the_last_one_closes`, `a_window_that_closes_after_a_cancelled_quit_goes_alone`, `an_app_that_the_system_ends_does_what_closing_does`, `an_app_whose_daemon_does_not_listen_ends_all_the_same` |
+| Secure Keyboard Entry (`docs/11` §3) | new | `ferrum-platform` `secure_input.rs`; `ferrum-app` `the_secure_entry_is_held_only_when_wanted_in_front`, `the_secure_entry_is_checked_only_while_it_is_on` |
 | Option-as-Alt (`FR-TERM-008`) | the setting was there; the keys that compose accents (e, i, n, u, backquote) ignored it. Fixed | `the_system_composes_with_the_option_keys_that_are_not_alt`, `the_system_is_told_which_option_keys_are_alt` |
 | Windows manifest (`FR-UI-013`, `NFR-PORT-01`) | new, in both programs; no console window | `ferrum-app` and `ferrum-daemon` `tests/windows_manifest.rs` |
 | AltGr (`FR-TERM-008`) | done before (WP-08), had no test | `altgr_types_its_character_and_ctrl_alt_stays_a_chord` |
@@ -149,8 +149,8 @@ PROVISIONAL (maintainer to confirm):
 
 - *Quit* is a command of all systems, in the palette; `Cmd+Q` and, for *Minimize*, `Cmd+M` are defaults on macOS only.
 - When the system ends the app nobody can be asked: *Ask* keeps the sessions, *Never* ends them.
-- When *Never* cannot end the sessions as the system ends the app (no connection, or a daemon that does not read
-  for 2 s), they go on and the next launch says so in the status bar.
+- When *Never* cannot end the sessions as the system ends the app (no connection, a write that fails, or a daemon
+  that does not read for 2 s), they go on and the next launch says so in the status bar.
 - *Secure Keyboard Entry* is off at every launch; it is not a stored setting.
 - The first window waits at most 500 ms for the X server's answer about the window manager, then has the native
   titlebar.
@@ -158,7 +158,7 @@ PROVISIONAL (maintainer to confirm):
   XWayland one of wlroots, xmonad; and any without `_NET_WM_MOVERESIZE` or EWMH. With them the setting *Custom* has no effect.
 
 Not verified: everything on Windows (manifest, shadow, no console) and on Linux desktops was only checked by the
-compiler and the pure tests; the exact steps are MV-16-1 to MV-16-12. **Not measured** (optimization phase): memory,
+compiler and the pure tests; the exact steps are MV-16-1 to MV-16-14. **Not measured** (optimization phase): memory,
 start, flood latency, and the size of `ferrum`, which was 53 KB under its limit of 6 MB before this and has `muda` now.
 
 In the pass-through mode every key is the program's, `Cmd+Q` and `Cmd+H` too

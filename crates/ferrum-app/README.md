@@ -72,7 +72,8 @@ variables move the per-user directories (`docs/11` §1).
   shortcut being chosen).
 - **Quit** (`app/closing.rs`): every window closes and `window.keep_sessions_on_close` is asked or followed
   once. When the system ends the app, the state is saved first, then sessions that shall
-  not be kept are told to end; the wait for a daemon that does not read is 2 s (`Ipc::stop`).
+  not be kept are told to end; the wait for a daemon that does not read is 2 s
+  (`Ipc::stop`, which also tells of a write that failed).
 - **Windows** (`build.rs`): `packaging/windows/ferrum.manifest` is embedded (Per-Monitor-v2 DPI, long paths),
   and the program is of the window subsystem.
 - **Presenting** (`paint.rs`): the window's buffer, through `ferrum-platform`'s

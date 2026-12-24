@@ -249,8 +249,9 @@ script: `ferrum-daemon` `tests/ui_windows.rs` (`cargo xtask memcheck`). What nee
 ## Platform polish (WP-16)
 
 Tested without a window: `ferrum-app` `menu/tests.rs`, `keys.rs`, `window/option.rs`, `app/projects/tests/windows.rs`,
-`tests/windows_manifest.rs`; `ferrum-platform` `window_manager/tests.rs`,
-`secure_input.rs`; `ferrum-ui` `window/tests.rs`, `window/menu_bar_tests.rs`. With a real window: `ferrum-app` `tests/real_window.rs`.
+`frames.rs` and `menus.rs` beside it, `tests/windows_manifest.rs`; `ferrum-platform` `window_manager/tests.rs`,
+`secure_input.rs`; `ferrum-ui` `window/tests.rs`, `window/menu_bar_tests.rs`. With a real window, in CI only as it opens over
+what the user does: `ferrum-app` `tests/real_window.rs`.
 What needs a person or the system:
 
 | ID | Check | Linux | macOS | Windows |

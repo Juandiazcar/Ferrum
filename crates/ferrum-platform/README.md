@@ -58,7 +58,8 @@
   thread and has 500 ms; without an answer the native titlebar is used
   (`docs/11` §4.1). `can_ask` is `false` elsewhere.
 - `secure_input::SecureInput` (macOS, WP-16, `docs/11` §3): keeps the keystrokes from other apps while it is
-  held; let go when dropped, and by the system when the process ends.
+  held; let go when dropped, and by the system when the process ends. The two calls are behind
+  `SecureEventInput`, as their effect is shared by every process.
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.

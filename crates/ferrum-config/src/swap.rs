@@ -14,6 +14,7 @@
 //! Whoever makes or ends a swap holds the [`lock`] of its part meanwhile, so nobody ends one that
 //! is being made.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -203,13 +204,13 @@ impl Swap {
     /// # Errors
     /// The I/O error of a directory.
     pub fn sync(&self, entries: &[String]) -> io::Result<()> {
-        let mut dirs: Vec<PathBuf> = entries
-            .iter()
-            .flat_map(|entry| <[PathBuf; 3]>::from(self.places(entry)))
-            .filter_map(|place| place.parent().map(Path::to_path_buf))
-            .collect();
-        dirs.sort();
-        dirs.dedup();
+        let mut dirs = BTreeSet::new(); // not collected, which compiles a sort for the paths
+        dirs.extend(
+            entries
+                .iter()
+                .flat_map(|entry| <[PathBuf; 3]>::from(self.places(entry)))
+                .filter_map(|place| place.parent().map(Path::to_path_buf)),
+        );
         dirs.iter().filter(|dir| exists(dir)).try_for_each(|dir| sync_dir(dir))
     }
 

@@ -1,6 +1,6 @@
 //! The user's themes: one file each in the `themes` directory (`docs/02` §8).
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -21,14 +21,15 @@ const MAX_SLUG_CHARS: usize = 48;
 /// The themes in `dir`, by name. Files that are no valid dark theme are left out; a missing directory
 /// is an empty one. Of two with one name, the first file by name counts.
 pub fn user_themes(dir: &Path) -> Vec<Theme> {
-    let mut files: Vec<_> = fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("toml")))
-        .take(MAX_USER_THEMES)
-        .collect();
-    files.sort();
+    let mut files = BTreeSet::new(); // not collected, which compiles a sort for the paths
+    files.extend(
+        fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("toml")))
+            .take(MAX_USER_THEMES),
+    );
     let mut names = HashSet::new();
     let found = files
         .iter()

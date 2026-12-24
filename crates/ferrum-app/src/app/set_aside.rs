@@ -4,6 +4,7 @@
 //! dismisses the notification. The same one tells of the sessions whose history can no longer be
 //! kept on disk (`docs/02` §10 "user notified once"), until it is dismissed.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use ferrum_proto::{DaemonMessage, SessionEvent};
@@ -67,11 +68,10 @@ impl SetAside {
     fn take_folders(&mut self) -> Vec<PathBuf> {
         let first = if self.seen < self.files.len() { self.seen } else { 0 };
         let backups = self.files.iter().skip(first).filter_map(|file| file.backup.parent());
-        let mut folders: Vec<PathBuf> = backups.map(Path::to_path_buf).collect();
-        folders.sort();
-        folders.dedup();
+        let mut folders = BTreeSet::new(); // not collected, which compiles a sort for the paths
+        folders.extend(backups.map(Path::to_path_buf));
         self.seen = self.files.len();
-        folders
+        folders.into_iter().collect()
     }
 }
 

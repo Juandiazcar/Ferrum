@@ -1,6 +1,7 @@
 //! Getting the images of the panes (protocol 1.6): the daemon learns how large the cells are, says
 //! where images go, and sends their pixels a piece at a time, each when it is asked for: one
-//! request is under way in the window, and only its answer is taken, so images never pile up before the text.
+//! request is under way in the window, and only its answer is taken, so images never pile up
+//! before the text.
 
 use ferrum_proto::{ClientMessage, DaemonMessage, IMAGES_MINOR, SessionId};
 use ferrum_render::font::CellMetrics;
@@ -60,11 +61,6 @@ impl Panes {
             self.images.taken = self.image_bytes(); // no one gets another chance for what went
         }
         self.ask_for_pixels(out);
-    }
-
-    /// Whether a pane shows images, or waits for their pixels.
-    pub(crate) fn has_images(&self) -> bool {
-        self.image_bytes() > 0
     }
 
     /// Holds images within the UI's half of `performance.image_cache_mib` (the daemon has the
@@ -131,7 +127,8 @@ impl Panes {
         view.map_or(Progress::Incomplete, |view| view.images.add(piece, room))
     }
 
-    fn image_bytes(&self) -> usize {
+    /// Bytes the images of the panes take, the pixels to come included.
+    pub(crate) fn image_bytes(&self) -> usize {
         self.list.iter().map(|pane| pane.view.images.bytes()).sum()
     }
 

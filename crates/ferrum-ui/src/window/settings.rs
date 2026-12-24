@@ -197,9 +197,9 @@ impl WindowView {
         self.panes.share_images(windows, out);
     }
 
-    /// Whether the window shows images, so that it has a part of that limit.
-    pub fn has_images(&self) -> bool {
-        self.panes.has_images()
+    /// Bytes of that limit the window takes, the pixels to come included; 0: it shows no images.
+    pub fn image_bytes(&self) -> usize {
+        self.panes.image_bytes()
     }
 
     /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.

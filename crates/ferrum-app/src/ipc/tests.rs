@@ -333,3 +333,41 @@ fn a_removal_asked_for_at_the_end_still_starts() {
     Worker::new(services, requests, Channel(Mutex::new(sender))).run();
     assert_eq!(*started.lock().unwrap(), [(2, discard)]);
 }
+
+/// What an archive left is removed, and an update is looked for, though no daemon answers: neither
+/// needs one.
+#[test]
+fn removals_and_updates_need_no_daemon() {
+    let picker = FakePicker::default();
+    let started = Arc::clone(&picker.started);
+    let (sender, events) = channel();
+    let connector = FakeConnector { wires: Arc::default() };
+    let clipboard = Box::new(fakes::FakeClipboard::default());
+    let services: Services = (Box::new(connector), Box::new(picker), clipboard);
+    let ipc = Ipc::start(services, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
+    let check =
+        crate::pick::Check { channel: ferrum_config::Channel::Stable, state: "state".into() };
+    let tasks = [
+        (1, Task::Update(check)),
+        (2, Task::Discard { job: TransferJob::Discard { id: 1, path: None }, ends: Vec::new() }),
+    ];
+    for (token, task) in tasks.clone() {
+        ipc.start_helper(token, task);
+    }
+    ipc.inspect(vec!["relative".into()]);
+    assert_eq!(next(&events), "inspected", "neither was refused");
+    assert_eq!(*started.lock().unwrap(), tasks);
+    drop(ipc);
+}
+
+/// Many windows and directory changes keep a list with an end, the newest in it.
+#[test]
+fn the_branches_asked_for_are_limited() {
+    let requests = Arc::new(Requests::new(MeterSetting::Off).unwrap());
+    let ipc = Ipc { requests: Arc::clone(&requests), thread: None };
+    let dirs: Vec<PathBuf> = (0..=MAX_DESK_CHORES).map(|n| n.to_string().into()).collect();
+    for dir in &dirs {
+        ipc.read_branch(dir.clone());
+    }
+    assert_eq!(*lock(&requests.branch), dirs[1..]);
+}

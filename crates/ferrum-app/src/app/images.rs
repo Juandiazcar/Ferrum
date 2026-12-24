@@ -44,7 +44,7 @@ impl App {
     /// The windows that show images hold them within one limit together (`docs/03` §2).
     pub(super) fn share_images(&mut self) {
         let parked = self.others.iter().filter_map(|other| other.window.as_ref());
-        let windows = self.window.iter().chain(parked).filter(|w| w.view.has_images()).count();
+        let windows = self.window.iter().chain(parked).filter(|w| w.view.image_bytes() > 0).count();
         self.split_images(windows);
     }
 
@@ -58,7 +58,7 @@ impl App {
         let parked = self.others.iter().filter_map(|other| other.window.as_ref());
         for window in self.window.iter().chain(parked) {
             let gets_some = window.view.pane_view(*session_id).is_some();
-            windows += usize::from(gets_some || window.view.has_images());
+            windows += usize::from(gets_some || window.view.image_bytes() > 0);
         }
         self.split_images(windows);
     }

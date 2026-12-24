@@ -469,3 +469,44 @@ fn the_end_of_the_app_removes_what_its_windows_unpacked() {
         assert_eq!(removed.count(), expected, "{open:?}: {started:?}");
     }
 }
+
+/// While the daemon is away each window keeps its project in the title, as in the sidebar.
+#[test]
+fn the_title_stays_while_the_daemon_is_away() {
+    let (mut h, [first, second]) = two(Settings::default());
+    h.app.disconnected();
+    settle(&mut h);
+    reconnect(&mut h); // what is known stays until the daemon told all of it again
+    settle(&mut h);
+    assert_eq!(*first.titles.borrow(), ["one - Ferrum"]);
+    assert_eq!(*second.titles.borrow(), ["two - Ferrum"]);
+}
+
+/// The request under way when the connection ended is never answered: the images of the next
+/// connection do not wait for it.
+#[test]
+fn images_go_on_with_a_new_connection() {
+    let (mut h, _) = two(Settings::default());
+    h.daemon(&[images(1, 1), images(2, 1)]);
+    settle(&mut h);
+    let asked = h.sent();
+    assert!(matches!(asked[..], [ClientMessage::GetImage { .. }]), "{asked:?}");
+    reconnect(&mut h);
+    h.daemon(&[project(1, "one"), project(2, "two"), session(1, 1), session(2, 2)]);
+    h.daemon(&[DaemonMessage::Synced]);
+    assert_eq!(load(&mut h), 10);
+}
+
+/// `docs/03` §2: the limit holds from the moment a window gets images, not from the next turn.
+#[test]
+fn a_window_gives_up_room_before_another_gets_images() {
+    let mut settings = Settings::default();
+    settings.performance.image_cache_mib = ferrum_config::ImageCacheMib::new(1).unwrap();
+    let (mut h, _) = two(settings);
+    h.daemon(&[images(1, 1)]);
+    let _whole = load(&mut h);
+    let taken = |h: &Harness| h.app.window.as_ref().unwrap().view.image_bytes();
+    assert!(taken(&h) > 256 * 1024);
+    h.daemon(&[images(2, 1)]);
+    assert!(taken(&h) <= 256 * 1024);
+}

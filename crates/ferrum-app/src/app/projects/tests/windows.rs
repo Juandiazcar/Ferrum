@@ -402,6 +402,13 @@ fn what_a_window_unpacked_is_removed_with_its_dialog() {
     let before = h.app.last_id;
     close_window(&mut h);
     assert_eq!(h.app.last_id, before, "nothing to remove");
+
+    let mut h = three(Settings::default());
+    open_archive(&mut h);
+    h.act(Action::Transfer(TransferRequest::Cancel));
+    let before = h.app.last_id;
+    h.app.leave_transfer();
+    assert_eq!(h.app.last_id, before, "it was asked for already");
 }
 
 /// An import goes on without its window, and what it may leave is removed after it.

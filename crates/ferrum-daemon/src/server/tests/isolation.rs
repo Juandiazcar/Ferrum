@@ -12,6 +12,7 @@ use faults::{Fault, Faults};
 mod cleanup;
 mod faults;
 mod lending;
+mod retrying;
 
 /// The daemon with two sessions of one client.
 fn two_sessions() -> (Rig, Faults, TestClient, [SessionId; 2]) {
@@ -162,6 +163,23 @@ fn a_panic_over_a_result_of_the_worker_fails_the_session() {
     rig.only_failed(&mut client, sessions);
 }
 
+/// One about no session is lost, and only that one: the next is still used in the same turn.
+#[test]
+fn a_panic_over_a_result_about_no_session_loses_that_one_only() {
+    let (mut rig, faults, _client, _) = two_sessions();
+    let (results, done) = sync_channel(2);
+    let (settings, next) = (Box::default(), rig.clock.wall());
+    results.send(Done::Settings(Some(settings))).unwrap();
+    results.send(Done::Swept(Some(next))).unwrap();
+    let real = std::mem::replace(&mut rig.daemon.worker.done, done);
+    rig.daemon.clips_due = None;
+    faults.set(Fault::Clock); // the frames that show the new cursor
+    rig.daemon.drain_worker();
+    rig.daemon.worker.done = real;
+    assert!(faults.have_struck());
+    assert_eq!(rig.daemon.clips_due, Some(next));
+}
+
 /// The watcher does not say which exits it took out when it panics: every child is asked, and one
 /// that panics then does not hide the exit of the next.
 #[test]
@@ -247,19 +265,6 @@ fn a_panic_over_a_connection_that_is_gone_keeps_no_other() {
     }
 }
 
-/// Nothing else would wake the loop for a connection that waits.
-#[test]
-fn a_connection_whose_accept_panicked_is_accepted_at_the_next_try() {
-    let (mut rig, faults, _, _) = two_sessions();
-    faults.set(Fault::Accept);
-    rig.listener.0.lock().unwrap().push_back(Wire::with_room(usize::MAX));
-    rig.daemon.accept_ready = true;
-    rig.turn();
-    assert_eq!((rig.daemon.clients.len(), rig.daemon.next_wait()), (1, Some(RETRY)));
-    rig.turn();
-    assert_eq!((rig.daemon.clients.len(), rig.daemon.must_retry), (2, false));
-}
-
 #[test]
 fn a_connection_that_panics_before_its_handshake_is_closed() {
     for fault in [Fault::Register, Fault::Peer] {
@@ -300,20 +305,6 @@ fn a_panic_of_the_clock_anywhere_in_the_loop_does_not_end_it() {
                 break;
             }
         }
-    }
-}
-
-#[test]
-fn a_panic_of_the_timer_or_the_memory_release_does_not_end_the_loop() {
-    for fault in [Fault::Timer, Fault::Memory] {
-        let (mut rig, faults, client, [session, _]) = two_sessions();
-        rig.daemon.released_at = None;
-        (rig.daemon.clips_due, rig.daemon.clip_timer_at) = (Some(rig.clock.wall()), None);
-        faults.set(fault);
-        cycle(&mut rig);
-        cycle(&mut rig);
-        assert!(faults.have_struck(), "{fault:?}");
-        rig.print(&client, session, "alive", "alive");
     }
 }
 

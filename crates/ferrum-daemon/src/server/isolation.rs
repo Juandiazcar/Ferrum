@@ -2,8 +2,12 @@
 //! another session or a program without a session.
 //!
 //! - Work about one session runs in [`Daemon::isolate`]: a panic fails that session.
-//! - The rest of a turn runs in [`Daemon::attempt`]: a panic costs that step, which is tried again
-//!   after [`RETRY`].
+//! - The rest of a turn runs in [`Daemon::attempt`]: a panic ends that step, which runs again
+//!   after [`RETRY`] at the latest. What is to be done stays marked until it is; the
+//!   little a step takes in hand before that (a reply, the start of an imported session) calls no
+//!   port outside a guard.
+//! - A result of the worker about no session is used once: a panic over it loses it, and the log
+//!   says so.
 //! - A session stays in the map while its parts go ([`Daemon::end_pty`]), and each step of that is
 //!   caught by itself: none that panics skips another one, ending the program least of all.
 
@@ -56,7 +60,7 @@ impl Daemon {
     pub(super) fn attempt<R>(&mut self, step: impl FnOnce(&mut Self) -> R) -> Option<R> {
         let done = guarded(|| step(self));
         if done.is_none() {
-            tracing::error!("a step of the daemon's loop failed; it is tried again");
+            tracing::error!("a step of the daemon's loop failed; it runs again within a second");
             self.must_retry = true;
         }
         done

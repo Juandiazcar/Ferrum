@@ -252,7 +252,7 @@ impl Daemon {
             Err(error) => return Err(DaemonError::poll("wait for events")(error)),
         }
         for event in &*events {
-            self.attempt(|daemon| daemon.on_event(event));
+            self.on_event(event); // only sets flags: the turn does the work
         }
         self.turn();
         Ok(!self.attempt(|daemon| daemon.is_done()).unwrap_or_default())
@@ -290,25 +290,12 @@ impl Daemon {
     fn on_client_event(&mut self, id: u64, event: &mio::event::Event) {
         let Some(client) = self.clients.get_mut(&id) else { return };
         client.readable = true;
-        if !(event.is_writable() && client.skipped_frames) {
-            return;
-        }
-        // A client that was congested can take frames again, at the sessions' next boundary.
-        let mut ids = std::mem::take(&mut self.scratch_ids);
-        ids.clear();
-        ids.extend(client.views.keys().copied());
-        for &id in &ids {
-            self.schedule_frame(id);
-        }
-        self.scratch_ids = ids;
-        if let Some(client) = self.clients.get_mut(&id) {
-            client.skipped_frames = false;
-        }
+        client.has_room |= event.is_writable() && client.skipped_frames;
     }
 
     /// One pass over everything that may have work.
     fn turn(&mut self) {
-        const STEPS: [fn(&mut Daemon); 21] = [
+        const STEPS: [fn(&mut Daemon); 22] = [
             Daemon::accept_clients,
             Daemon::drain_worker,
             Daemon::advance_transfer,
@@ -319,6 +306,7 @@ impl Daemon {
             Daemon::expire_handshakes,
             Daemon::expire_transfers,
             Daemon::sync_evicted,
+            Daemon::resume_frames,
             // Frames first: a terminal back from a reflow that yielded shows its new size and the
             // output read meanwhile before it is lent again.
             Daemon::send_frames,
@@ -372,8 +360,8 @@ impl Daemon {
         if self.released_at.is_some_and(|at| now < at + MEMORY_RELEASE_INTERVAL) {
             return;
         }
-        self.released_at = Some(now);
         self.ports.memory.release();
+        self.released_at = Some(now); // after a panic it is tried again
     }
 
     fn update_idle(&mut self) {

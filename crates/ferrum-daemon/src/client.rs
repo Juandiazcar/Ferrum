@@ -101,6 +101,8 @@ pub(crate) struct Client {
     pub(crate) peer: Peer,
     /// Frames were skipped while the client was congested.
     pub(crate) skipped_frames: bool,
+    /// It takes output again since then: its frames are to be scheduled.
+    pub(crate) has_room: bool,
     /// The copies this client asked for and has no answer to yet.
     pub(crate) copies: Copies,
     /// The same for its listings of prompts.
@@ -126,6 +128,7 @@ impl Client {
             readable: true,
             peer: Peer::default(),
             skipped_frames: false,
+            has_room: false,
             copies: Copies::default(),
             listings: Listings::default(),
             wanted_piece: None,

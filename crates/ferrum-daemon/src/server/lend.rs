@@ -108,7 +108,10 @@ impl Daemon {
         while let Ok(done) = self.worker.done.try_recv() {
             match session_of(&done) {
                 Some(session) => self.isolate(session, |daemon| daemon.finished(done)),
-                None => drop(self.attempt(|daemon| daemon.finished(done))),
+                None if guarded(|| self.finished(done)).is_none() => {
+                    tracing::error!("a result of the worker could not be used; it is lost");
+                }
+                None => {}
             }
         }
     }

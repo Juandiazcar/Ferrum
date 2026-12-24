@@ -41,6 +41,24 @@ impl Daemon {
         });
     }
 
+    /// Schedules the frames of the clients that were congested and take output again, at the next
+    /// frame boundary of their sessions. They stay marked until that is done.
+    pub(super) fn resume_frames(&mut self) {
+        let mut ids = std::mem::take(&mut self.scratch_ids);
+        ids.clear();
+        let resuming = self.clients.values().filter(|client| client.has_room);
+        ids.extend(resuming.flat_map(|client| client.views.keys().copied()));
+        for &id in &ids {
+            self.schedule_frame(id);
+        }
+        self.scratch_ids = ids;
+        for client in self.clients.values_mut() {
+            if std::mem::take(&mut client.has_room) {
+                client.skipped_frames = false;
+            }
+        }
+    }
+
     /// Ends a synchronized-output hold as soon as the program ends its update: the frame goes at
     /// the next frame boundary instead of at the end of the hold (FR-TERM-007).
     pub(super) fn end_sync_hold(&mut self, id: SessionId) {

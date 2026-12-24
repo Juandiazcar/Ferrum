@@ -234,6 +234,7 @@ impl UnixChild {
         processes::kill_all(&attached.unwrap_or_default());
         self.terminal.close();
         self.has_ended = true;
+        reap(&self.process);
         killed
     }
 }
@@ -293,6 +294,18 @@ impl PtyKiller for UnixKiller {
     }
 }
 
+/// Reaps the ended children, `process` among them, that have died by now: one not waited for keeps
+/// its entry in the process table as long as the daemon runs.
+///
+/// shortcut: the last ones closed wait for the next close, reap on their exit if that is too many.
+fn reap(process: &SharedProcess) {
+    // Not waited for here: a process stuck in the kernel would hold the caller.
+    static ENDED: Mutex<Vec<SharedProcess>> = Mutex::new(Vec::new());
+    let mut ended = ENDED.lock().unwrap_or_else(PoisonError::into_inner);
+    ended.push(Arc::clone(process));
+    ended.retain(|process| matches!(lock(process).child.try_wait(), Ok(None)));
+}
+
 /// `SIGKILL` to the child unless it already exited. The lock is held only for these two system
 /// calls, so a reaped (and possibly reused) pid is never signalled.
 fn kill(process: &Mutex<Process>) -> Result<(), PtyError> {
@@ -310,6 +323,33 @@ mod tests {
     use std::num::NonZeroU16;
 
     use super::*;
+
+    /// A daemon that runs for months closes many sessions.
+    #[test]
+    fn closed_children_are_reaped() {
+        let one = NonZeroU16::MIN;
+        let spec = SpawnSpec {
+            program: "/bin/cat".into(),
+            args: Vec::new(),
+            cwd: "/".into(),
+            env: Vec::new(),
+            size: PtySize { cols: one, rows: one, cell: (0, 0) },
+        };
+        let close_one = || {
+            let session = UnixBackend.spawn(&spec).unwrap();
+            let pid = i32::try_from(session.child.pid().unwrap()).unwrap();
+            session.child.close().unwrap();
+            rustix::process::Pid::from_raw(pid).unwrap()
+        };
+        let first = close_one();
+        // A child that is dead and not reaped still answers. Few tries: a failure must not use up
+        // the processes of the user.
+        let is_reaped = (0..200).any(|_| {
+            close_one();
+            rustix::process::test_kill_process(first).is_err()
+        });
+        assert!(is_reaped, "a closed child was never reaped");
+    }
 
     /// Programs that show images read the size of the terminal in pixels (`TIOCGWINSZ`).
     #[test]

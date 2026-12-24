@@ -158,6 +158,20 @@ fn keys_typed_ahead_do_not_confirm_a_paste() {
     assert_eq!(inputs(&term.event(&UiEvent::Key(held))), Vec::<Vec<u8>>::new(), "still held");
 }
 
+/// A question that another one covered asks anew when it is given back: keys meant for the other
+/// one answer nothing.
+#[test]
+fn a_question_given_back_waits_for_a_quiet_keyboard() {
+    let mut term = term();
+    term.view.paste(SESSION, "one\ntwo", &mut Vec::new());
+    term.wait(PASTE_QUIET);
+    term.view.ask_to_close(Some(1));
+    let _cancelled = term.event(&named(NamedKey::Escape));
+    assert_eq!(inputs(&term.event(&named(NamedKey::Enter))), Vec::<Vec<u8>>::new(), "too early");
+    term.wait(PASTE_QUIET);
+    assert_eq!(inputs(&term.event(&named(NamedKey::Enter))), [b"one\rtwo".to_vec()]);
+}
+
 /// B2: files dropped on the sidebar start a project, but not in place of a dialog.
 #[test]
 fn files_dropped_on_the_sidebar_replace_no_dialog() {

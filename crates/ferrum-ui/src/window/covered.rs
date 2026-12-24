@@ -24,6 +24,9 @@ impl WindowView {
         if self.layers.overlay.take().is_some() {
             self.layers.repaint_all = true;
             self.layers.overlay = self.layers.covered.pop();
+            if let Some(Overlay::Confirm(dialog)) = &mut self.layers.overlay {
+                dialog.ask_anew(); // the key that closed the other one, pressed twice, is no answer
+            }
             self.layout_overlay();
         }
     }

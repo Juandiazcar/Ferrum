@@ -494,6 +494,7 @@ fn images_go_on_with_a_new_connection() {
     reconnect(&mut h);
     h.daemon(&[project(1, "one"), project(2, "two"), session(1, 1), session(2, 2)]);
     h.daemon(&[DaemonMessage::Synced]);
+    h.daemon(&[images(1, 1), images(2, 1)]); // told again to who attaches again
     assert_eq!(load(&mut h), 10);
 }
 

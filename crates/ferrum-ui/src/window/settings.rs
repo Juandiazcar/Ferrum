@@ -214,7 +214,6 @@ impl WindowView {
         self.set_home(std::mem::take(&mut old.home));
         self.set_font_size(old.font_size());
         self.relayout();
-        let _changed = self.set_model(old.model.clone()); // the search needs its pane
         self.take_search(old, out);
     }
 }

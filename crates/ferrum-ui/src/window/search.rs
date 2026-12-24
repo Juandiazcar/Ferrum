@@ -79,10 +79,6 @@ impl WindowView {
     /// again, for they are of the panes that went.
     pub(super) fn take_search(&mut self, old: &mut Self, out: &mut Vec<Action>) {
         self.search = std::mem::take(&mut old.search);
-        let Some(panel) = &self.search.bar else { return };
-        if let Some(view) = self.panes.view_mut(panel.session) {
-            view.start_find();
-        }
         self.find(Reveal::Stay, out);
     }
 

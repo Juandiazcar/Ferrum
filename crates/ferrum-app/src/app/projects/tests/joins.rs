@@ -31,21 +31,15 @@ fn a_hidden_window_arms_no_timer_for_the_running_dot() {
     let session_id = SessionId(1);
     let busy = SessionEvent::Command { is_running: true };
     h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+    assert!(h.app.deliver(system, &WindowEvent::Occluded(true)));
     h.daemon(&[DaemonMessage::SessionEvent { session_id, event: busy }]);
     settle(&mut h);
-    assert!(h.app.pending.spinner_at.is_some(), "seen: it beats");
-    assert!(h.app.deliver(system, &WindowEvent::Occluded(true)));
-    settle(&mut h);
-    assert_eq!(h.app.pending.spinner_at, None, "hidden: it rests");
-    // Another command starts, and the dot of the first is due: nothing is armed.
-    let busy = SessionEvent::Command { is_running: true };
-    h.daemon(&[session(2, 1)]);
-    h.daemon(&[DaemonMessage::SessionEvent { session_id: SessionId(2), event: busy }]);
-    settle(&mut h);
-    assert_eq!(h.app.pending.spinner_at, None);
-    assert!(h.app.deliver(system, &WindowEvent::Occluded(false)));
-    settle(&mut h);
-    assert!(h.app.pending.spinner_at.is_some(), "shown again: it beats on");
+    assert_eq!(h.app.pending.spinner_at, None, "a command starts while it is hidden");
+    for (is_hidden, what) in [(false, "seen"), (true, "hidden"), (false, "seen again")] {
+        assert!(h.app.deliver(system, &WindowEvent::Occluded(is_hidden)));
+        settle(&mut h);
+        assert_eq!(h.app.pending.spinner_at.is_none(), is_hidden, "{what}");
+    }
 }
 
 /// Update notices (WP-18) and `SessionsKept` (WP-16).

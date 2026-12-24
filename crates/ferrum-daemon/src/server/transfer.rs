@@ -6,10 +6,10 @@
 //!   other, each once its terminal is here. It stops when its client is gone.
 //! - **Import**: while the worker replaces the files, clients change no project but by closing
 //!   sessions (`waiting.rs`), and the project writes and announcements that come up wait; it stops
-//!   between two slices when its client is gone. Once the files are in place the settings are read again, for the imported sessions
-//!   may name imported profiles; the old projects (when replacing) end with their sessions, the
-//!   new ones are announced, and their sessions start one per turn, so starting many shells never
-//!   holds up the others' frames.
+//!   between two slices when its client is gone. Once the files are in place the settings are read
+//!   again, for the imported sessions may name imported profiles; the old projects (when
+//!   replacing) end with their sessions, the new ones are announced, and their sessions start one
+//!   per turn, so starting many shells never holds up the others' frames.
 //! - **History**: the terminal of an imported session is lent to the worker, which reads its
 //!   history back before any output of the new shell.
 

@@ -259,6 +259,41 @@ fn an_exit_told_before_its_status_is_asked_for_again() {
     assert_eq!(rig.daemon.exiting, []);
 }
 
+/// NFR-PERF-06: one whose status does not come is asked for it ever less often, and is still told.
+#[test]
+fn a_status_that_does_not_come_wakes_the_daemon_ever_less_often() {
+    let (mut rig, mut client, _, program) = running();
+    tell_exit(&mut rig, &program);
+    rig.daemon.turn();
+    let (from, mut wakes) = (rig.daemon.ports.clock.now(), 0);
+    let mut waits = Vec::new();
+    while rig.daemon.ports.clock.now() < from + Duration::from_secs(60) {
+        let wait = rig.daemon.exit_retry().unwrap() - rig.daemon.ports.clock.now();
+        let next = rig.daemon.deadline().unwrap();
+        rig.pass(next - rig.daemon.ports.clock.now());
+        rig.daemon.turn();
+        (wakes, waits) = (wakes + 1, [waits, vec![wait]].concat());
+    }
+    assert_eq!((waits[0], waits[waits.len() - 1]), (EXIT_RETRY, RETRY));
+    assert!(wakes <= 72, "{wakes} in a minute");
+    program.state().status = Some(ExitStatus::Exited(3));
+    rig.pass(RETRY);
+    assert_eq!(ends(&mut rig, &mut client), [EXITED]);
+    assert_eq!(rig.daemon.exit_retry(), None);
+}
+
+/// A session closed while its status is waited for is asked no more.
+#[test]
+fn a_closed_session_is_not_asked_for_its_status() {
+    let (mut rig, mut client, session, program) = running();
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), []);
+    assert!(rig.daemon.exit_retry().is_some());
+    rig.send(&client, &ClientMessage::CloseSession { session_id: session });
+    rig.daemon.turn();
+    assert_eq!(rig.daemon.exiting, []);
+}
+
 /// More exits at once than one call of the watcher takes: the poller tells only once.
 #[test]
 fn every_exit_told_at_once_is_reported() {

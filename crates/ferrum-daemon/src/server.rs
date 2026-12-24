@@ -55,6 +55,7 @@ use crate::session::{READ_CHUNK_BYTES, Session};
 use crate::worker::Worker;
 use backlog::Backlog;
 use isolation::RETRY;
+use lifecycle::Exiting;
 use transfer::Transfers;
 
 /// Token of the IPC endpoint.
@@ -75,7 +76,7 @@ const EVENTS_PER_POLL: usize = 256;
 /// buffers (`client.rs`) against a local process that opens connections in a loop (`docs/10` §2).
 const MAX_CLIENTS: usize = 16;
 /// How soon the status of an exiting child is asked for again: macOS tells of an exit a moment
-/// before the status can be read.
+/// before the status can be read. Each wait is as long as all before it, up to [`RETRY`].
 const EXIT_RETRY: Duration = Duration::from_millis(1);
 /// Least time between two returns of freed memory to the OS: a call walks the allocator's heaps
 /// (about a millisecond for a large heap), so typing, which makes the loop idle between keys,
@@ -161,7 +162,7 @@ pub struct Daemon {
     /// A step of the loop panicked in this turn (`isolation.rs`).
     must_retry: bool,
     /// Sessions whose child is exiting, but the system has no status for it yet.
-    exiting: Vec<SessionId>,
+    exiting: Vec<Exiting>,
     /// When every child is asked for its status, after the exit watcher failed.
     ask_all_at: Option<Instant>,
 }
@@ -343,12 +344,11 @@ impl Daemon {
         let frames = self.sessions.values().filter_map(|session| session.frame_due);
         let transfers = self.sessions.values().filter_map(Session::transfer_deadline);
         let handshake = self.next_handshake_deadline();
-        let exits = (!self.exiting.is_empty()).then(|| self.ports.clock.now() + EXIT_RETRY);
         frames
             .chain(idle_end)
             .chain(transfers)
             .chain(handshake)
-            .chain(exits)
+            .chain(self.exit_retry())
             .chain(self.ask_all_at)
             .min()
     }

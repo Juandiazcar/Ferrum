@@ -5,6 +5,7 @@ use std::num::NonZeroU16;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::Instant;
 
 use ferrum_project::{Project, ProjectId as ProjectKey, SessionEntry};
 use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
@@ -15,7 +16,7 @@ use mio::Interest;
 
 use super::isolation::{FAILED_INSIDE, RETRY};
 use super::lend::pty_size;
-use super::{Daemon, EXITS, SESSION_BIT, TIMER, session_token};
+use super::{Daemon, EXIT_RETRY, EXITS, SESSION_BIT, TIMER, session_token};
 use crate::encode::Term;
 use crate::error::DaemonError;
 use crate::os_source::{self, Slot};
@@ -67,11 +68,19 @@ impl Start {
     }
 }
 
+/// A session whose child is exiting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Exiting {
+    pub(super) id: SessionId,
+    /// When the watcher told of it.
+    told_at: Instant,
+}
+
 /// Why a child is asked for its exit status.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Asked {
-    /// The watcher told of its exit.
-    Told,
+    /// The watcher told of its exit, at this time.
+    Told(Instant),
     /// Every one is, as the watcher failed.
     All,
 }
@@ -262,8 +271,9 @@ impl Daemon {
             }
         }
         let retried = std::mem::take(&mut self.exiting);
-        for id in keys.into_iter().map(SessionId).chain(retried) {
-            self.isolate(id, |daemon| daemon.child_exited(id, Asked::Told));
+        let told = keys.into_iter().map(|key| Exiting { id: SessionId(key), told_at: now });
+        for Exiting { id, told_at } in told.chain(retried) {
+            self.isolate(id, |daemon| daemon.child_exited(id, Asked::Told(told_at)));
         }
         if must_ask_all || !is_known {
             // What a watcher that failed took out is not known: every child is asked, and again
@@ -272,6 +282,13 @@ impl Daemon {
             let all = |daemon: &mut Self, id| daemon.child_exited(id, Asked::All);
             self.each_session(|session| session.pty.is_some(), all);
         }
+    }
+
+    /// When the children that are exiting are asked for their status again.
+    pub(super) fn exit_retry(&self) -> Option<Instant> {
+        let last_told = self.exiting.iter().map(|exiting| exiting.told_at).max()?;
+        let now = self.ports.clock.now();
+        Some(now + now.saturating_duration_since(last_told).clamp(EXIT_RETRY, RETRY))
     }
 
     fn child_exited(&mut self, id: SessionId, asked: Asked) {
@@ -286,8 +303,13 @@ impl Daemon {
                 session.status = SessionStatus::Exited { code: None };
             }
             // It is exiting, and no longer watched: its status is asked for again.
-            Some(Ok(None)) if asked == Asked::Told => return self.exiting.push(id),
-            Some(Ok(None)) | None => return, // it runs, or was closed meanwhile
+            Some(Ok(None)) => {
+                if let Asked::Told(told_at) = asked {
+                    self.exiting.push(Exiting { id, told_at });
+                }
+                return;
+            }
+            None => return, // it was closed meanwhile
         }
         let _span = tracing::info_span!("session_exit", session = id.0).entered();
         let event = match session.status {

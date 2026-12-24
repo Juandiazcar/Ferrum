@@ -148,7 +148,7 @@ impl Daemon {
         input: Option<Input>,
         child: Option<Box<dyn PtyChild>>,
     ) -> bool {
-        self.exiting.retain(|&exiting| exiting != id);
+        self.exiting.retain(|exiting| exiting.id != id);
         let is_unwatched = guarded(|| self.ports.exits.unwatch(id.0)).is_some();
         if let Some(child) = child {
             self.submit(Job::Close(child));

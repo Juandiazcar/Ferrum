@@ -194,8 +194,13 @@ impl WindowView {
     }
 
     /// `windows` windows of the app hold images within the one limit of the settings.
-    pub fn share_images(&mut self, windows: usize) {
-        self.panes.share_images(windows);
+    pub fn share_images(&mut self, windows: usize, out: &mut Vec<crate::Action>) {
+        self.panes.share_images(windows, out);
+    }
+
+    /// Whether the window shows images, so that it has a part of that limit.
+    pub fn has_images(&self) -> bool {
+        self.panes.has_images()
     }
 
     /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.

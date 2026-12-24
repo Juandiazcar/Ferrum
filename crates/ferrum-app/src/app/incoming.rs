@@ -30,6 +30,7 @@ impl App {
         if let DaemonMessage::Recipe { project_id, recipe } = message {
             self.settings_news(&SettingsNews::Recipe(*project_id, recipe.clone()));
         }
+        self.make_room(message);
         match one_window(message) {
             Some(session) => self.in_window_of(session, |app| app.follow(message)),
             None => self.each_window(&mut |app| app.follow(message)),

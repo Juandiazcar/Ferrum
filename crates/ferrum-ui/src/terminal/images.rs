@@ -128,18 +128,24 @@ impl Images {
 
     /// Bytes it takes, the pixels to come included.
     pub(crate) fn bytes(&self) -> usize {
-        self.pixels() + self.placements.capacity() * PLACE + self.held.capacity() * RECORD
+        self.pixels() + self.places()
     }
 
     fn pixels(&self) -> usize {
         self.held.iter().map(Held::full).sum()
     }
 
-    /// Keeps what fits in `room` bytes, as [`Self::place`] does, and takes it off `room`.
-    pub(crate) fn keep_within(&mut self, room: &mut usize) {
+    /// Bytes of the places and records alone.
+    pub(crate) fn places(&self) -> usize {
+        self.placements.capacity() * PLACE + self.held.capacity() * RECORD
+    }
+
+    /// Keeps what fits in `room` bytes, as [`Self::place`] does.
+    // shortcut: places that do not fit come back with the next change of the session's images,
+    // attach again when a window may have more than 1 024 of them
+    pub(crate) fn keep_within(&mut self, room: usize) {
         let placements = std::mem::take(&mut self.placements);
-        self.place(self.numbering, &placements, *room);
-        *room = room.saturating_sub(self.bytes());
+        self.place(self.numbering, &placements, room);
     }
 
     /// The image to ask for next, the one on top first, and how many of its bytes are there.

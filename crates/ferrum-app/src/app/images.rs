@@ -1,4 +1,5 @@
-//! The pixels of images that the windows ask for (protocol 1.6): the daemon remembers one request
+//! The images of the windows (protocol 1.6): they share one limit, and their pixels come one
+//! request at a time. The daemon remembers one request
 //! of a connection, the last, so one is under way in the process however many windows ask
 //! (`docs/03` §3.4), and its answer goes to the window that asked.
 
@@ -40,6 +41,39 @@ impl Requests {
 }
 
 impl App {
+    /// The windows that show images hold them within one limit together (`docs/03` §2).
+    pub(super) fn share_images(&mut self) {
+        let parked = self.others.iter().filter_map(|other| other.window.as_ref());
+        let windows = self.window.iter().chain(parked).filter(|w| w.view.has_images()).count();
+        self.split_images(windows);
+    }
+
+    /// Before a window gets its first images, the others give up its part.
+    pub(super) fn make_room(&mut self, message: &DaemonMessage) {
+        let DaemonMessage::Images { session_id, placements, .. } = message else { return };
+        if self.others.is_empty() || placements.as_slice().is_empty() {
+            return;
+        }
+        let mut windows = 0;
+        let parked = self.others.iter().filter_map(|other| other.window.as_ref());
+        for window in self.window.iter().chain(parked) {
+            let gets_some = window.view.pane_view(*session_id).is_some();
+            windows += usize::from(gets_some || window.view.has_images());
+        }
+        self.split_images(windows);
+    }
+
+    fn split_images(&mut self, windows: usize) {
+        let own = self.window.as_mut().map(|window| (window, &mut self.actions));
+        let parked = self.others.iter_mut().filter_map(|other| {
+            let super::windows::Parked { window, actions, .. } = other;
+            Some((window.as_mut()?, actions))
+        });
+        for (window, actions) in own.into_iter().chain(parked) {
+            window.view.share_images(windows, actions);
+        }
+    }
+
     /// Sends what the window in hand tells or asks about images, a request in its turn.
     pub(super) fn image_request(&mut self, message: ClientMessage) {
         let is_request = matches!(message, ClientMessage::GetImage { .. });

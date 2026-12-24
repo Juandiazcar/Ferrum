@@ -210,8 +210,8 @@ impl App {
         }
         if self.drop_closed() || has_changed {
             self.tell_visibility();
-            self.share_images();
         }
+        self.share_images();
     }
 
     /// Lets the parked windows that closed go; whether there were any.
@@ -236,7 +236,6 @@ impl App {
         self.settling.needs_window = false;
         if !self.options.native_titlebar {
             self.each_window(&mut |app| app.renew_window(event_loop));
-            self.share_images();
             if let Some(window) = &self.window {
                 window.raise(); // the one with the keyboard keeps it
             }
@@ -274,16 +273,6 @@ impl App {
         let mut windows = self.others.iter().filter_map(|other| other.window.as_ref());
         let is_any = self.window.as_ref().is_some_and(is_seen) || windows.any(is_seen);
         self.ipc.set_visibility(if is_any { Visibility::Visible } else { Visibility::Hidden });
-    }
-
-    /// The windows hold images within one limit together (`docs/03` §2).
-    fn share_images(&mut self) {
-        let windows = self.others.len() + 1;
-        self.each_window(&mut |app| {
-            if let Some(window) = &mut app.window {
-                window.view.share_images(windows);
-            }
-        });
     }
 
     /// The deadlines of every window and of the test script.

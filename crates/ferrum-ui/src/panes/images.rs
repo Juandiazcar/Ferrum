@@ -15,7 +15,7 @@ pub(super) struct ImagePull {
     /// Most bytes that images take in the windows together, their places included; 0: images are
     /// off.
     room: usize,
-    /// How many windows share it; 0 is one.
+    /// How many windows share it, those that show images; 0 is one.
     windows: usize,
     /// The cell size the daemon was told.
     told: Option<(u16, u16)>,
@@ -38,14 +38,33 @@ impl ImagePull {
 }
 
 impl Panes {
-    /// The panes share the room for images with those of all `windows`, from now on.
-    pub(crate) fn share_images(&mut self, windows: usize) {
+    /// The panes share the room for images with those of all `windows`, from now on: with less of
+    /// it the lowest images go, with more those refused before are asked for again.
+    pub(crate) fn share_images(&mut self, windows: usize, out: &mut Vec<Action>) {
+        let before = self.images.share();
         self.images.windows = windows;
         let mut room = self.images.share();
-        for pane in &mut self.list {
-            pane.view.images.keep_within(&mut room);
+        if room == before {
+            return;
         }
-        self.images.taken = self.image_bytes(); // no one gets another chance for what went
+        if room > before {
+            self.images.taken = usize::MAX; // as if images went
+        } else {
+            // The places of every pane stay first: the daemon sends them once.
+            let mut places = self.list.iter().map(|pane| pane.view.images.places()).sum::<usize>();
+            for pane in &mut self.list {
+                places = places.saturating_sub(pane.view.images.places());
+                pane.view.images.keep_within(room.saturating_sub(places));
+                room = room.saturating_sub(pane.view.images.bytes());
+            }
+            self.images.taken = self.image_bytes(); // no one gets another chance for what went
+        }
+        self.ask_for_pixels(out);
+    }
+
+    /// Whether a pane shows images, or waits for their pixels.
+    pub(crate) fn has_images(&self) -> bool {
+        self.image_bytes() > 0
     }
 
     /// Holds images within the UI's half of `performance.image_cache_mib` (the daemon has the

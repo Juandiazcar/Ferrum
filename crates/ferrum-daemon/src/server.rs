@@ -309,11 +309,11 @@ impl Daemon {
 
     /// Until when the poller may sleep: not at all while output or frames are pending, until the
     /// next frame, handshake or idle deadline otherwise, and forever when there is nothing to do.
+    /// A backlog is not: the worker wakes the loop when it has room.
     fn deadline(&self) -> Option<Instant> {
         let busy = self.sessions.values().any(Session::is_ready)
             || self.sessions.values().any(|s| s.writable)
             || self.clients.values().any(|client| client.readable)
-            || !self.backlog.is_empty()
             || self.transfer.has_sessions_to_start();
         if busy {
             return Some(self.ports.clock.now());

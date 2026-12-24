@@ -1,6 +1,8 @@
 //! A failure in one session fails that session only (`NFR-REL-01`, `docs/02` §10): panics are
 //! injected through the ports, and the daemon, its worker, the other session and the client go on.
 
+use std::sync::mpsc::{Receiver, channel};
+
 use ferrum_pty::{
     ExitSource, ExitStatus, Notify, PtyBackend, PtyChild, PtyError, PtyKiller, PtyReader,
     PtyResize, PtySession, PtySize, PtyWriter, Readiness, SpawnSpec,
@@ -8,6 +10,7 @@ use ferrum_pty::{
 
 use super::*;
 use crate::echo_pty::EchoBackend;
+use crate::worker::Job;
 
 /// Where the next panic happens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,4 +221,40 @@ fn a_panic_over_a_request_ends_that_client_only() {
     rig.turn();
     assert!(!rig.daemon.clients.contains_key(&client.id));
     rig.print(&other, session, "alive", "alive");
+}
+
+/// A sweep that waits for the test, so the worker takes no other job.
+struct Held(Mutex<Receiver<()>>);
+
+impl ClipSweep for Held {
+    fn sweep(&self, _: SystemTime) -> Option<SystemTime> {
+        self.0.lock().unwrap().recv().unwrap();
+        None
+    }
+}
+
+/// `NFR-PERF-06`: with more jobs than the worker's queue holds the loop sleeps until there is
+/// room, which jobs without a result make too.
+#[test]
+fn a_full_worker_does_not_keep_the_loop_awake() {
+    /// More than the worker's queue and one turn take.
+    const JOBS: usize = 200;
+    let mut rig = Rig::new();
+    let _client = rig.connect(PROTOCOL_VERSION);
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    let (release, held) = channel();
+    rig.daemon.submit(Job::Sweep(Arc::new(Held(Mutex::new(held))), SystemTime::now()));
+    for job in 0..JOBS {
+        rig.daemon.submit(Job::Remove(rig.dir.join(format!("none-{job}"))));
+    }
+    rig.turn();
+    assert!(!rig.daemon.backlog.is_empty());
+    assert_eq!(rig.daemon.deadline(), None, "nothing to do until the worker has room");
+    release.send(()).unwrap();
+    let (start, mut events) = (Instant::now(), Events::with_capacity(8));
+    while !rig.daemon.backlog.is_empty() {
+        rig.daemon.poll.poll(&mut events, Some(DEADLINE)).unwrap();
+        assert!(start.elapsed() < DEADLINE, "nobody woke the loop");
+        rig.turn();
+    }
 }

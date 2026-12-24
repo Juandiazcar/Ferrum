@@ -61,7 +61,7 @@ pub(crate) use searching::{Asker, InvalidPattern, Query, SearchJob, Stamp};
 
 /// Jobs waiting in the channel. The worker drains it continuously; what does not fit waits in the
 /// I/O thread's backlog, whose size is bounded by the sessions and the mutation cap
-/// (`server.rs`), so this only sets how often the I/O thread retries.
+/// (`server.rs`), and the worker wakes that thread once there is room ([`Room`]).
 const JOB_QUEUE: usize = 64;
 /// Results waiting for the I/O thread; the worker waits when it is full.
 const RESULT_QUEUE: usize = 64;
@@ -226,31 +226,45 @@ pub(crate) enum Done {
     },
 }
 
+/// Whether a job waits for room in the queue: the worker then wakes the I/O thread when it takes
+/// one out, also when that one has no result (`NFR-PERF-06`: nobody retries in a loop).
+type Room = Arc<AtomicBool>;
+
 /// The I/O thread's end of the worker.
 pub(crate) struct Worker {
     jobs: Option<SyncSender<Job>>,
+    wants_room: Room,
     pub(crate) done: Receiver<Done>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Worker {
-    /// Starts the worker; `wake` is called after every result.
+    /// Starts the worker; `wake` is called after every result, and when there is room for a job
+    /// that did not fit.
     pub(crate) fn start(wake: Box<dyn Fn() + Send>) -> std::io::Result<Self> {
         let (jobs, inbox) = sync_channel(JOB_QUEUE);
         let (outbox, done) = sync_channel(RESULT_QUEUE);
+        let wants_room = Room::default();
         let thread = std::thread::Builder::new()
             .name("daemon-worker".into())
             .stack_size(STACK_BYTES)
-            .spawn(move || run(&inbox, &outbox, &*wake))?;
-        Ok(Self { jobs: Some(jobs), done, thread: Some(thread) })
+            .spawn({
+                let wants_room = Arc::clone(&wants_room);
+                move || run((&inbox, &wants_room), &outbox, &*wake)
+            })?;
+        Ok(Self { jobs: Some(jobs), wants_room, done, thread: Some(thread) })
     }
 
     /// Queues `job` without blocking; gives it back when the queue is full.
     pub(crate) fn try_send(&self, job: Job) -> Result<(), Job> {
         let Some(jobs) = &self.jobs else { return Err(job) };
-        jobs.try_send(job).map_err(|error| match error {
+        let unsent = |error| match error {
             TrySendError::Full(job) | TrySendError::Disconnected(job) => job,
-        })
+        };
+        let Err(job) = jobs.try_send(job).map_err(unsent) else { return Ok(()) };
+        self.wants_room.store(true, Ordering::SeqCst);
+        // Again: the worker may have emptied the queue before it could see the flag.
+        jobs.try_send(job).map_err(unsent)
     }
 
     /// Finishes the queued jobs (saves, closes) and stops the thread.
@@ -267,6 +281,7 @@ impl Worker {
 /// What the worker works with.
 struct Desk<'a> {
     inbox: &'a Receiver<Job>,
+    wants_room: &'a AtomicBool,
     outbox: &'a SyncSender<Done>,
     wake: &'a dyn Fn(),
     sealer: ChunkSealer,
@@ -276,16 +291,22 @@ struct Desk<'a> {
     is_closed: bool,
 }
 
-fn run(inbox: &Receiver<Job>, outbox: &SyncSender<Done>, wake: &dyn Fn()) {
+fn run(
+    (inbox, wants_room): (&Receiver<Job>, &AtomicBool),
+    outbox: &SyncSender<Done>,
+    wake: &dyn Fn(),
+) {
     let (sealer, waiting) = (ChunkSealer::new(), searching::Waiting::default());
     let images = decoding::Images::default();
-    let mut desk = Desk { inbox, outbox, wake, sealer, waiting, images, is_closed: false };
+    let is_closed = false;
+    let mut desk = Desk { inbox, wants_room, outbox, wake, sealer, waiting, images, is_closed };
     loop {
         if let Some(search) = desk.waiting.pop() {
             desk.perform(Job::Search(search));
         } else if !desk.images.is_empty() {
             desk.give_way();
         } else if let Ok(job) = inbox.recv() {
+            desk.tell_room();
             desk.perform(job);
         } else {
             return;
@@ -303,6 +324,13 @@ impl Desk<'_> {
         };
         if let Some(done) = done {
             self.report(done);
+        }
+    }
+
+    /// A job left the queue: the I/O thread may have one waiting for its place.
+    fn tell_room(&self) {
+        if self.wants_room.swap(false, Ordering::SeqCst) {
+            (self.wake)();
         }
     }
 

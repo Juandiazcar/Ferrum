@@ -125,6 +125,7 @@ fn jobs_have_a_turn_between_an_image_and_a_search() {
     }
     let mut desk = Desk {
         inbox: &inbox,
+        wants_room: &AtomicBool::new(false),
         outbox: &outbox,
         wake: &|| {},
         sealer: ChunkSealer::new(),

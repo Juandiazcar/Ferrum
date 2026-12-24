@@ -116,7 +116,11 @@ impl Desk<'_> {
     fn do_waiting_jobs(&mut self) {
         let begun = Instant::now();
         while begun.elapsed() < REFLOW_BUDGET {
-            match self.inbox.try_recv() {
+            let next = self.inbox.try_recv();
+            if next.is_ok() {
+                self.tell_room();
+            }
+            match next {
                 Ok(Job::Search(job)) => self.waiting.push(job),
                 Ok(job) => self.perform(job),
                 Err(TryRecvError::Empty) => return,

@@ -23,7 +23,7 @@ Found in the code while writing, not changed:
 - The pass-through mode has no sign on the screen. On macOS its shortcut never arrives (*Force Quit*), so who
   turns it on in the command palette has no key to turn it off; the box in the titlebar opens the palette again.
   On Windows the default, `Ctrl+Shift+Esc`, is the Task Manager's; not tried there.
-- `docs/09` §6 and §7 give *Quick switch* `Ctrl+Shift+O`, which is *Edit profile* in the code (`Ctrl+P` switches).
+- `docs/09` §6 and §7 give *Quick switch* `Ctrl+Shift+O`, which no command has in the code (`Ctrl+P` switches).
 - *Check now* with no `ferrum-update` beside `ferrum` says that the update could not be saved and asks about space
   on the disk (`app/updates.rs`: every failure of the helper is `NotStored`).
 - Seen while taking the pictures, not measured or explained: with the same script, window (2560 x 1520 pixels) and
@@ -157,7 +157,7 @@ The 33 changes the audit broke the code with were run again, each against the te
 (28 were not at `gaps-r1`), and so is one more, the text of the card in its panel. One had shown that
 `an_image_survives_a_restart_and_a_resize_of_its_session` never restarted anything, which is corrected.
 
-New commands: `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), `edit_profile` (`Ctrl+Shift+O`, `Cmd+Shift+O`),
+New commands: `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`),
 `open_backup_folder` (`Ctrl+Shift+F7`, `Cmd+Shift+F7`) and `dismiss_notice` (`Ctrl+Shift+F8`, `Cmd+Shift+F8`). The key
 of the first is the program's while one runs, those of the last two while no file is told. No new settings;
 `appearance.dim_text` also sets how dim an ended session is.
@@ -385,7 +385,7 @@ PROVISIONAL (the spec does not say):
 
 Open items / not verified:
 - **Two documents disagree on the key of *Quick switch* on Linux and Windows**: `FR-PROJ-006` says `Ctrl+P`, which the
-  code has since #122, and `docs/09` §6 and §7 say `Ctrl+Shift+O`. For the maintainer.
+  code has since #122, and `docs/09` §6 and §7 say `Ctrl+Shift+O`. For the maintainer; no command has it.
 - **Flood latency (`NFR-PERF-04`): 2 of 10 runs were over 10 ms** (12.42 and 21.19 ms) on a machine other
   builds shared; WP-13 had 5 of 5 under 0.3 ms. The cause is not known. This change leaves the daemon's sources as they
   were: it reaches the daemon only in the name of the temporary file of a project that is written. Alternating

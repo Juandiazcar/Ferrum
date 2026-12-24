@@ -28,7 +28,7 @@ window.
 - **Move**: drag it to another place, to another project or into a pane.
 - **Close**: `Ctrl+Shift+W` / `Cmd+W`, or a middle click in the sidebar. This ends its program.
 - **Details**: rest the pointer on it to see its folder, profile, process number and running time.
-- **Edit its profile**: `Ctrl+Shift+O` / `Cmd+Shift+O` opens the settings at the shell profile it starts with.
+- **Edit its profile**: `Ctrl+Shift+F9` / `Cmd+Shift+O` opens the settings at the shell profile it starts with.
 
 ## When a program ends
 

@@ -38,7 +38,7 @@ const fn info(
 /// So is that of `new_window` (`FR-UI-018`): `Cmd+N`, the platform's chord, and `Ctrl+Shift+S`
 /// ("show another"), as `Ctrl+Shift+N` is *New project*.
 /// So is that of `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), which acts only on a session
-/// whose program ended, and that of `edit_profile` (`Ctrl+Shift+O`, `Cmd+Shift+O`). So are those
+/// whose program ended, and that of `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`). So are those
 /// of `open_backup_folder` and `dismiss_notice` (`Ctrl+Shift+F7`/`F8`, `Cmd+Shift+F7`/`F8`),
 /// which act only while files set aside are told.
 /// So are `quit` (`Cmd+Q`) and `minimize_window` (`Cmd+M`) on macOS, the platform's chords (`docs/07`
@@ -59,7 +59,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         Command::EditProfile,
         "edit_profile",
         strings::ended::EDIT_PROFILE,
-        ("Ctrl+Shift+O", "Cmd+Shift+O"),
+        ("Ctrl+Shift+F9", "Cmd+Shift+O"),
     ),
     info(Command::NextSession, "next_session", strings::NEXT_SESSION, ("Ctrl+Tab", "Ctrl+Tab")),
     info(

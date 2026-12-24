@@ -174,6 +174,15 @@ fn shifted_symbols_match_and_releases_do_not() {
     assert_eq!(keymap.lookup(&release), None);
 }
 
+/// `docs/09` §6 gives it to *Quick switch* and `FR-PROJ-006` gives that `Ctrl+P`: until the
+/// maintainer chooses, no other command takes it.
+#[test]
+fn the_other_key_of_the_quick_switch_is_free() {
+    let keymap = Keymap::new(Platform::Other, &Keybindings::default());
+    let ctrl_shift = Modifiers::CTRL.with(Modifiers::SHIFT);
+    assert_eq!(keymap.lookup(&press(Key::Char('o'), ctrl_shift)), None);
+}
+
 #[test]
 fn user_entries_rebind_and_unbind() {
     let mut user = Keybindings::default();

@@ -10,7 +10,7 @@ Every command, with its default keys. All of them are also in the command palett
 | New window | `Ctrl+Shift+S` | `Cmd+N` | `new_window` |
 | Close session | `Ctrl+Shift+W` | `Cmd+W` | `close_session` |
 | Restart ended session | `Ctrl+Shift+Enter` | `Cmd+Shift+R` | `restart_session` |
-| Edit profile | `Ctrl+Shift+O` | `Cmd+Shift+O` | `edit_profile` |
+| Edit profile | `Ctrl+Shift+F9` | `Cmd+Shift+O` | `edit_profile` |
 | Next session | `Ctrl+Tab` | `Ctrl+Tab` | `next_session` |
 | Previous session | `Ctrl+Shift+Tab` | `Ctrl+Shift+Tab` | `previous_session` |
 | Go to session 1 | `Alt+1` | `Cmd+1` | `go_to_session_1` |

@@ -27,6 +27,7 @@ impl WindowView {
     ) -> Result<bool, ProtoError> {
         if *message == DaemonMessage::Synced {
             self.panes.reconnect();
+            self.search_again(out);
             return Ok(false); // the new model asks for the frame
         }
         if self.matches_found(message, out) {

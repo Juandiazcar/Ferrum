@@ -138,6 +138,13 @@ impl WindowView {
         out.push(Action::Redraw);
     }
 
+    /// Another connection: the last request, with no answer yet, is not answered any more.
+    pub(super) fn search_again(&mut self, out: &mut Vec<Action>) {
+        if self.search.waiting.is_some() {
+            self.find(Reveal::Stay, out);
+        }
+    }
+
     /// The daemon's matches: shown when they answer the last request.
     pub(super) fn matches_found(&mut self, message: &DaemonMessage, out: &mut Vec<Action>) -> bool {
         let DaemonMessage::Matches { session_id, request, numbering, outcome, matches } = message

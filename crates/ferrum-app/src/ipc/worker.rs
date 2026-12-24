@@ -193,6 +193,11 @@ impl<E: Events> Worker<E> {
                 }
             }
         }
+        if self.stopping()
+            && let Err(error) = self.write_queued(wire)
+        {
+            tracing::debug!(kind = ?error.kind(), "the last frames could not be written");
+        }
         outcome
     }
 
@@ -203,14 +208,18 @@ impl<E: Events> Worker<E> {
     /// # Errors
     /// The write's error.
     fn service(&mut self, wire: &dyn Wire) -> io::Result<()> {
+        self.write_queued(wire)?;
+        self.chores();
+        Ok(())
+    }
+
+    fn write_queued(&mut self, wire: &dyn Wire) -> io::Result<()> {
         std::mem::swap(&mut lock(&self.requests.outbox).frames, &mut self.sending);
         self.script_chores();
         let written = if self.sending.is_empty() { Ok(()) } else { wire.write_all(&self.sending) };
         self.sending.clear();
         self.sending.shrink_to(KEEP_OUTBOX);
-        written?;
-        self.chores();
-        Ok(())
+        written
     }
 
     fn chores(&mut self) {

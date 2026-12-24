@@ -311,9 +311,15 @@ impl Ipc {
 }
 
 impl Drop for Ipc {
-    /// Stops the thread: the flag, a wake (of its read or its wait), then the join
-    /// (`docs/05` §5).
     fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Ipc {
+    /// Stops the thread once the frames queued are written: the flag, a wake (of its read or its
+    /// wait), then the join (`docs/05` §5).
+    pub(crate) fn stop(&mut self) {
         self.requests.stop.store(true, Ordering::Release);
         self.wake();
         if let Some(thread) = self.thread.take()

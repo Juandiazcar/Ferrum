@@ -5,7 +5,7 @@
 //! thread connects (starting `ferrumd` if needed); after the daemon's state (`Synced`) the window
 //! shows the first project and its first session, opening the project when it has none (its
 //! startup recipe, `FR-PROJ-007`); with no project it shows the empty state (`docs/09` §2). The
-//! session is attached at the pane's grid size. The window state is written after the loop ends.
+//! session is attached at the pane's grid size. The window state is written as the loop ends.
 
 use std::path::PathBuf;
 use std::time::Instant;
@@ -26,6 +26,7 @@ mod closing;
 mod commands;
 mod handler;
 mod incoming;
+mod menus;
 mod panes;
 mod projects;
 mod recent;
@@ -48,7 +49,7 @@ const MIB: usize = 1 << 20;
 /// Font size steps of *Font bigger/smaller* in points (= logical px, Q-36).
 const FONT_STEP: f32 = 1.0;
 
-/// Events from the IPC thread.
+/// Events from the IPC thread, and from the menu bar of macOS.
 #[derive(Debug)]
 pub(crate) enum UserEvent {
     /// Connected and greeted: the daemon's process id and the connection to send to.
@@ -99,6 +100,9 @@ pub(crate) enum UserEvent {
     LaunchFailed,
     /// A chore of the settings was done (`ipc::SettingsChore`).
     Settings(crate::ipc::SettingsAnswer),
+    /// An item of the menu bar was chosen.
+    #[cfg(target_os = "macos")]
+    Menu(crate::menu::Item),
 }
 
 /// Runs the UI until its last window closes.
@@ -111,7 +115,15 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     // Kept until the end: another window must not take this one's staged files for leftovers.
     let _present: Option<crate::transfer::Presence> = crate::transfer::recover(&dirs);
     let startup = Startup::load(&dirs, options);
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("no event loop")?;
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::EventLoopBuilderExtMacOS as _;
+        builder.with_default_menu(false); // `menu.rs` has it
+    }
+    let event_loop = builder.build().context("no event loop")?;
+    #[cfg(target_os = "macos")]
+    crate::menu::listen(event_loop.create_proxy());
     event_loop.set_control_flow(ControlFlow::Wait);
     let daemon = daemon_path().context("the ferrumd executable is not next to ferrum")?;
     let connector = DaemonConnector { runtime: dirs.runtime.clone(), daemon, started: None };
@@ -124,7 +136,9 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
     let result = event_loop.run_app(&mut app).context("the event loop failed");
-    startup::save_window_state(&dirs, app.state_to_keep(), app.most_recent());
+    if result.is_err() {
+        app.wrap_up(); // it ended without telling so
+    }
     drop(app); // stops and joins the IPC thread
     result
 }
@@ -133,6 +147,15 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
 fn daemon_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     Some(exe.parent()?.join(format!("ferrumd{}", std::env::consts::EXE_SUFFIX)))
+}
+
+/// The glyphs of the embedded font, drawn as `settings` say.
+fn glyphs(settings: &Settings) -> anyhow::Result<Glyphs> {
+    let fonts = Fonts::new(Family::Embedded, None).context("the embedded font is unusable")?;
+    let mut glyphs = Glyphs::new(fonts, settings::glyph_cache(settings));
+    glyphs.set_antialias(settings::antialias(settings));
+    glyphs.set_ligatures(&settings.appearance.ligature_fonts);
+    Ok(glyphs)
 }
 
 struct App {
@@ -185,6 +208,10 @@ struct App {
     clip: clipboard::Clip,
     /// The window closes once its sessions have (`closing.rs`).
     is_leaving: bool,
+    #[cfg(target_os = "macos")]
+    menu: crate::menu::MenuBar,
+    /// The number of the window that closes for *Quit* (`closing.rs`).
+    quitting: Option<u32>,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
     places: settings::Places,
     settling: settings::Settling,
@@ -208,10 +235,7 @@ impl App {
             desk,
             theme: theme_file,
         } = startup;
-        let fonts = Fonts::new(Family::Embedded, None).context("the embedded font is unusable")?;
-        let mut glyphs = Glyphs::new(fonts, settings::glyph_cache(&settings));
-        glyphs.set_antialias(settings::antialias(&settings));
-        glyphs.set_ligatures(&settings.appearance.ligature_fonts);
+        let glyphs = glyphs(&settings)?;
         let theme_file = theme_file.context("the built-in theme is invalid")?;
         let theme = settings::theme(&theme_file, &settings);
         let clips_dir = desk.places.clips_dir(&settings);
@@ -253,6 +277,9 @@ impl App {
             clip: clipboard::Clip::default(),
             clips_dir,
             is_leaving: false,
+            quitting: None,
+            #[cfg(target_os = "macos")]
+            menu: crate::menu::MenuBar::default(),
             places: desk.places,
             settling: settings::Settling::default(),
             default_shell: desk.default_shell,

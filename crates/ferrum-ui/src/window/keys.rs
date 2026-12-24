@@ -61,8 +61,8 @@ impl WindowView {
         }
     }
 
-    /// Runs the command of a shortcut.
-    pub(super) fn command(&mut self, command: Command, out: &mut Vec<Action>) {
+    /// Runs the command of a shortcut, or of a menu of the system.
+    pub fn command(&mut self, command: Command, out: &mut Vec<Action>) {
         match command {
             command if self.sidebar_command(command, out) => {}
             command if self.pane_command(command, out) => {}

@@ -35,7 +35,7 @@ impl App {
             let Some(window) = &mut self.window else { return };
             let Some(action) = window.act(action) else { continue };
             if let Some(Action::CloseWindow) = self.dispatch(action) {
-                self.is_closed = true;
+                self.gone();
             }
         }
     }
@@ -67,10 +67,12 @@ impl App {
             Action::DetachSession(session) if self.is_in_other_pane(session) => {}
             Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),
             Action::Animate(delay) => self.animate_after(delay),
+            Action::Command(Command::Quit) if self.quit() => return Some(Action::CloseWindow),
+            Action::Command(Command::Quit) => {}
             Action::Command(command) => self.command(command),
             Action::Settings(request) => self.settings_request(request),
             Action::SidebarResized(width) => self.keep_sidebar(width),
-            Action::CloseWindow if self.close() => return Some(Action::CloseWindow),
+            Action::CloseWindow if self.close_one() => return Some(Action::CloseWindow),
             Action::Leave(leaving) if self.leave(leaving) => return Some(Action::CloseWindow),
             _ => {}
         }

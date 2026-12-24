@@ -16,7 +16,7 @@ const fn info(
 /// Every command with its name, title and default chords (`docs/09` §7; §5 for the page scroll;
 /// §1.1 for the window menu; FR-PROJ-006 for the quick switch, `docs/01` taking precedence over
 /// `docs/09` §6–7). No two defaults of a platform are alike (a test checks it). The window
-/// commands have no default chord of their own: the window menu offers them. `focus_chrome`
+/// commands have no other default chord: the window menu offers them. `focus_chrome`
 /// (`Ctrl+Shift+F6`, `Cmd+F6`) is the maintainer's decision Q-44; on macOS *Next / previous
 /// project* is `Ctrl+Cmd+Down / Up`, so *Focus pane* keeps `Cmd+Opt+arrows` (Q-40). `docs/09` §7
 /// lists no chord for the keyboard forms of the sidebar's menu and drags or of the pane edits
@@ -37,6 +37,8 @@ const fn info(
 /// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled back.
 /// So is that of `new_window` (`FR-UI-018`): `Cmd+N`, the platform's chord, and `Ctrl+Shift+S`
 /// ("show another"), as `Ctrl+Shift+N` is *New project*.
+/// So are `quit` (`Cmd+Q`) and `minimize_window` (`Cmd+M`) on macOS, the platform's chords (`docs/07`
+/// §2, `muda`); elsewhere they have none, for the window manager has its own.
 /// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
@@ -228,9 +230,10 @@ pub const COMMANDS: &[CommandInfo] = &[
         ("Ctrl+Shift+M", "Cmd+End"),
     ),
     info(Command::WindowMenu, "window_menu", strings::WINDOW_MENU, ("Alt+Space", "")),
-    info(Command::MinimizeWindow, "minimize_window", strings::MINIMIZE_WINDOW, ("", "")),
+    info(Command::MinimizeWindow, "minimize_window", strings::MINIMIZE_WINDOW, ("", "Cmd+M")),
     info(Command::MaximizeWindow, "maximize_window", strings::MAXIMIZE_WINDOW, ("", "")),
     info(Command::CloseWindow, "close_window", strings::CLOSE_WINDOW, ("", "")),
+    info(Command::Quit, "quit", strings::menu::QUIT, ("", "Cmd+Q")),
     info(Command::FocusChrome, "focus_chrome", strings::FOCUS_CHROME, ("Ctrl+Shift+F6", "Cmd+F6")),
     info(Command::ProjectMenu, "project_menu", strings::PROJECT_MENU, ("Shift+F10", "Shift+F10")),
     info(

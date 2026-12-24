@@ -2,7 +2,8 @@
 //! with the window, or the user is asked. When they end, the window goes once the daemon has
 //! closed them, so none is left behind by a message that was still on its way; without a
 //! connection it waits for one, and a second request leaves the sessions as they are. A window
-//! that is not the last one just goes: its sessions stay with the windows that are left.
+//! that is not the last one just goes: its sessions stay with the windows that are left. *Quit*
+//! closes them all, and asks once.
 
 use ferrum_config::KeepSessions;
 use ferrum_proto::{ClientMessage, DaemonMessage};
@@ -22,7 +23,7 @@ pub(super) enum Closing {
 impl App {
     /// The window was asked to close; `true` when it goes now.
     pub(super) fn close(&mut self) -> bool {
-        if !self.is_last_window() {
+        if !self.is_last_window() && !self.is_quitting() {
             return true;
         }
         if self.is_leaving {
@@ -47,6 +48,51 @@ impl App {
             KeepSessions::Ask if running != Some(0) => Closing::Ask(running),
             _ => Closing::Leave(Leaving::KeepSessions),
         }
+    }
+
+    /// *Quit*: every window closes, as the last one does; `true` when they go now.
+    pub(super) fn quit(&mut self) -> bool {
+        self.quitting = Some(self.number);
+        let goes = self.close();
+        if !goes && let Some(window) = &self.window {
+            window.raise(); // the question may be in a minimized window
+        }
+        goes
+    }
+
+    /// Whether the window in hand is the one that *Quit* closes first: the others go with it.
+    fn is_quitting(&self) -> bool {
+        self.quitting == Some(self.number)
+    }
+
+    /// Only the window in hand closes, whatever *Quit* asked in it before.
+    pub(super) fn close_one(&mut self) -> bool {
+        self.quitting = self.quitting.filter(|number| *number != self.number);
+        self.close()
+    }
+
+    /// The window in hand goes, and with *Quit* all of them.
+    pub(super) fn gone(&mut self) {
+        self.is_closed = true;
+        if self.is_quitting() {
+            self.others.iter_mut().for_each(|other| other.is_closed = true);
+        }
+    }
+
+    /// The app ends. When the system ends it (*Quit* in the Dock, a logout) no window was asked
+    /// to close: sessions that shall not be kept end here, without waiting for the daemon to say
+    /// so, and *Ask* keeps them.
+    pub(super) fn wrap_up(&mut self) {
+        let is_sudden = !self.is_closed && !self.is_leaving;
+        if is_sudden && self.settings.window.keep_sessions_on_close == KeepSessions::Never {
+            self.end_sessions();
+            self.ipc.stop();
+        }
+        super::startup::save_window_state(
+            self.places.window_state(),
+            self.state_to_keep(),
+            self.most_recent(),
+        );
     }
 
     /// Whether the daemon said which sessions there are. Without a connection none is listed,

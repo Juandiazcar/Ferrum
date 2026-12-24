@@ -2,7 +2,7 @@
 //! force at once, then the IPC thread stores it (`ipc::settings`) and the daemon reads the file
 //! again (protocol 1.7). An import that replaced the files goes the same way.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ferrum_config::{ActionName, Change, Keybindings, Rebind, Settings, Theme as ThemeFile};
 use ferrum_platform::Dirs;
@@ -29,6 +29,8 @@ pub(super) struct Places {
     config: PathBuf,
     /// The log.
     log: PathBuf,
+    /// The window's size, place and projects.
+    window_state: PathBuf,
     /// Where pasted images go unless a setting says otherwise.
     clips: PathBuf,
 }
@@ -38,8 +40,14 @@ impl Places {
         Self {
             config: dirs.config.clone(),
             log: dirs.state.join(crate::logging::LOG_FILE),
+            window_state: dirs.state.join(ferrum_config::WINDOW_STATE_FILE),
             clips: dirs.runtime.join(ferrum_platform::clips::CLIPS_DIR),
         }
+    }
+
+    /// The file of the window's state.
+    pub(super) fn window_state(&self) -> &Path {
+        &self.window_state
     }
 
     /// Where pasted images are saved (`docs/09` §5).
@@ -276,7 +284,11 @@ impl App {
     /// sessions, the meter and the windows follow.
     fn put_in_force(&mut self, settings: Settings, bindings: Keybindings) {
         let before = std::mem::replace(&mut self.settings, settings);
+        let has_new_keys = self.keybindings != bindings;
         self.keybindings = bindings;
+        if has_new_keys {
+            self.show_menu();
+        }
         self.change_theme_file(&before.appearance.theme);
         let after = &self.settings;
         let family = self.theme.fonts.family(&before.appearance).to_owned();

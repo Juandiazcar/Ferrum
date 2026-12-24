@@ -22,6 +22,8 @@ mod installed;
 mod ipc;
 mod keys;
 mod logging;
+#[cfg(target_os = "macos")]
+mod menu;
 mod paint;
 mod pick;
 mod script;

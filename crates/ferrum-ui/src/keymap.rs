@@ -27,6 +27,16 @@ enum BoundKey {
     Named(NamedKey),
 }
 
+impl BoundKey {
+    fn press(self, modifiers: Modifiers) -> KeyEvent<'static> {
+        let key = match self {
+            Self::Char(ch) => Key::Char(ch),
+            Self::Named(named) => Key::Named(named),
+        };
+        KeyEvent::press(key, modifiers)
+    }
+}
+
 /// The shortcuts in force.
 #[derive(Debug, Clone, Default)]
 pub struct Keymap {
@@ -101,6 +111,12 @@ impl Keymap {
             .iter()
             .find(|binding| binding.key == key && binding.modifiers == modifiers)
             .map(|binding| binding.command)
+    }
+
+    /// The key press that triggers `command`, if it has a chord.
+    pub fn press_for(&self, command: Command) -> Option<KeyEvent<'static>> {
+        let binding = self.bindings.iter().find(|binding| binding.command == command)?;
+        Some(binding.key.press(binding.modifiers))
     }
 
     /// Whether `command` has a chord.
@@ -216,11 +232,7 @@ const SYMBOLS: &[(&str, char)] = &[("space", ' '), ("plus", '+'), ("minus", '-')
 /// The key press that `chord` names (for scripted input, `ferrum-app`'s test script), `None`
 /// for a key name the keymap does not know.
 pub fn press_of(chord: &Chord) -> Option<KeyEvent<'static>> {
-    let key = match bound_key(chord.key())? {
-        BoundKey::Char(ch) => Key::Char(ch),
-        BoundKey::Named(named) => Key::Named(named),
-    };
-    Some(KeyEvent::press(key, modifiers(chord)))
+    Some(bound_key(chord.key())?.press(modifiers(chord)))
 }
 
 /// The only character of `text`, if it is one character.

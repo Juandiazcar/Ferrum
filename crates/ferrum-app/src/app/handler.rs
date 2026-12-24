@@ -34,6 +34,7 @@ impl ApplicationHandler<UserEvent> for App {
             use winit::platform::macos::ActiveEventLoopExtMacOS as _;
             // Two projects are two windows (`FR-UI-018`), also in fullscreen, never tabs.
             event_loop.set_allows_automatic_window_tabbing(false);
+            self.start_menu();
         }
         self.script_stage(Stage::BeforeWindow);
         if !self.sampling() {
@@ -78,6 +79,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ClipboardFailed => self.clipboard_failed(),
             UserEvent::LaunchFailed => self.launch_failed(),
             UserEvent::Settings(answer) => self.settings_answer(answer),
+            #[cfg(target_os = "macos")]
+            UserEvent::Menu(item) => self.menu_item(item),
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);
@@ -98,6 +101,10 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.run_actions(event_loop);
         self.run_script(event_loop);
+    }
+
+    fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.wrap_up(); // on macOS *Quit* in the Dock ends the process right after this
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {

@@ -97,6 +97,8 @@ pub enum Command {
     MaximizeWindow,
     /// Close the window.
     CloseWindow,
+    /// Close every window and end the app.
+    Quit,
     /// Give the keyboard to the chrome (titlebar controls and sidebar rows, `docs/09` §10).
     FocusChrome,
     /// Open the menu of the focused project, else of the one shown (`docs/09` §2 header menu).

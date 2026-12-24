@@ -267,3 +267,59 @@ fn a_window_does_not_end_the_transfer_of_another() {
     h.app.trade(0);
     assert_eq!(h.app.transfer_token(), token);
 }
+
+/// *Quit* closes every window, and what the setting says of the sessions is for all of them.
+#[test]
+fn quit_closes_every_window_as_the_last_one_closes() {
+    let quit = || Action::Command(Command::Quit);
+    for keep in [KeepSessions::Always, KeepSessions::Never] {
+        let mut settings = Settings::default();
+        settings.window.keep_sessions_on_close = keep;
+        let mut h = three(settings);
+        new_window(&mut h);
+        let _earlier = h.sent();
+        let goes = h.app.dispatch(quit()).is_some();
+        assert_eq!(goes, keep == KeepSessions::Always, "{keep:?}");
+        if !goes {
+            assert_eq!(h.sent().len(), 3, "every session ends");
+            assert_eq!(h.app.dispatch(quit()), Some(Action::CloseWindow), "asked again");
+        }
+        h.app.gone();
+        assert!(h.app.is_closed && h.app.is_last_window(), "{keep:?}");
+    }
+}
+
+/// A *Quit* that was cancelled leaves the close button of a window its own meaning.
+#[test]
+fn a_window_that_closes_after_a_cancelled_quit_goes_alone() {
+    let mut h = three(Settings::default());
+    new_window(&mut h);
+    let _asked = h.app.dispatch(Action::Command(Command::Quit));
+    assert_eq!(h.app.dispatch(Action::CloseWindow), Some(Action::CloseWindow));
+    h.app.gone();
+    assert!(h.app.is_closed && !h.app.is_last_window());
+}
+
+/// The system ends the app (*Quit* in the Dock of macOS) without closing its windows: what they
+/// keep is saved, and sessions that shall not go on are told to end before the thread stops.
+#[test]
+fn an_app_that_the_system_ends_does_what_closing_does() {
+    for keep in [KeepSessions::Always, KeepSessions::Ask, KeepSessions::Never] {
+        let mut settings = Settings::default();
+        settings.window.keep_sessions_on_close = keep;
+        let mut h = three(settings);
+        let mark = h.wire.written_until(&[]).len();
+        h.app.wrap_up();
+        assert!(h.dir.join("state").join("window.toml").is_file());
+        let ended = if keep == KeepSessions::Never { 3 } else { 0 };
+        let mut frames = 0;
+        let written = h.wire.written_until(&[]);
+        let mut rest = written.get(mark..).unwrap();
+        while let Some(frame) = split_frame(rest).unwrap() {
+            let message = ferrum_proto::decode_message::<ClientMessage>(frame.payload).unwrap();
+            frames += usize::from(matches!(message, ClientMessage::CloseSession { .. }));
+            rest = rest.get(frame.consumed..).unwrap();
+        }
+        assert_eq!(frames, ended, "{keep:?}");
+    }
+}

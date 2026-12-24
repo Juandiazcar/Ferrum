@@ -35,6 +35,8 @@ Found in the code while writing, not changed:
 
 ## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
 
+## WP-17 Hardening, code part (branch `wp17-fix3`, on tag `int-10`)
+
 Memory, allocator, start, size, latency, the 1-hour fuzz runs and the soak are the next phase and were **not measured**
 here; WP-17 is not finished.
 
@@ -53,16 +55,20 @@ Defects found; each test fails without its fix:
 |---|---|---|
 | D1 | A panic in a session's PTY or start, or over a request, ended the daemon with all sessions | `a_panic_in_one_session_fails_it_and_the_rest_goes_on`, `a_panic_while_a_session_starts_leaves_the_others`, `a_panic_over_a_request_ends_that_client_only` |
 | D2 | A panic while a session closed (or a file was written or a chunk sealed) ended the worker: no history sealed or project saved after it | `a_session_is_closed_whatever_panics`, `a_job_that_panicked_still_answers` |
-| D3 | A daemon killed during a write left its `.tmp` file in the data directory for ever | `ferrum-config` `store::remove_unfinished`, called by `projects.rs` `load`: exact names of Ferrum's own, whose process ended (`a_start_removes_the_half_written_files_of_an_ended_daemon_only`); `a_daemon_killed_again_and_again_starts_clean_and_restores_its_sessions` |
+| D3 | A daemon killed during a write left its `.tmp` file in the data directory for ever | `ferrum-config` `store::remove_unfinished`, called by `projects.rs` `load`: the names of the writer itself, for projects and their order only, under the instance lock that keeps other daemons out (`a_start_removes_the_half_written_files_of_a_killed_daemon_only`); `a_daemon_killed_again_and_again_starts_clean_and_restores_its_sessions` kills it in the middle of real writes |
 | D4 | With the worker's queue full, the loop turned without sleeping until there was room | the worker wakes it (`worker.rs` `tell_room`); `a_full_worker_does_not_keep_the_loop_awake` |
 | D5 | The cursor's blink timer kept waking a hidden window that has the keyboard | `ferrum-app` `app/handler.rs` `next_blink`; `an_unfocused_idle_window_waits_for_events_only` |
 | D6 | A panic during the cleanup of a session ended the daemon, or lost the session without telling its clients | the session stays in the map, each step guarded by itself (`server/isolation.rs` `end`); `tests/isolation/cleanup.rs` |
 | D7 | A panic while a PTY closed left its program running | `PtyChild` ends it when dropped (`ferrum-pty`); contract test `drop_ends_descendants` |
 | D8 | The terminal lent before a failure and a restart came back over the new one | each loan has its token (`server/lend.rs` `is_on_loan`); `the_terminal_of_a_failed_session_does_not_come_back` |
-| D9 | A closed child was never reaped: one entry in the process table per closed session, until the daemon ended | `ferrum-pty` `unix.rs` `reap`; `closed_children_are_reaped` |
+| D9 | A closed child was never reaped: one entry in the process table per closed session, until the daemon ended | the exit watcher wakes the loop when a closed child died and reaps it, without a thread or a timer (`ferrum-pty` `unix/ended.rs`); `closed_children_are_reaped_when_they_die` |
+| D10 | An error after the program had started left it running, or a zombie | it starts as the last step of a spawn, in `unix.rs` and `conpty.rs`; `a_spawn_that_fails_leaves_no_program` (Unix) |
+| D11 | A panic while the loop read its events left a client that had been congested without the frames it was owed; one in the clips' timer or the memory release was not made up for | each stays marked until it is done; `server/tests/isolation/retrying.rs` |
 
-Each guard of the isolation, the worker's answers and wake-ups, the loan, the cleanup of `.tmp` files and the blink were removed
-one at a time (46 removals, among them the 18 of the audit): each makes a test fail.
+Every guard of the daemon was removed one at a time, with the worker's answers and wake-ups, the loans, the cleanup of `.tmp`
+files, the blink and the reaping: 91 removals (86, and 5 in `ferrum-pty`), and each makes a test fail. Guards around the
+terminal and the worker's jobs, which no port can make panic, have the panic put inside them (`src/injected.rs`, tests only).
+What only Linux or Windows compiles was not tried: the pidfds of `unix/ended.rs`, `conpty.rs`.
 
 Why each thread wakes up (read in the code, not measured):
 
@@ -88,23 +94,26 @@ leak. The seeds are the repository's fixtures; only inputs that add coverage wer
 
 Real window (release, the same Mac): after `kill -9` of the daemon a new one served 50 / 42 / 33 ms later (3 runs) and the
 window worked on with the restored session. Both release binaries are **over `NFR-SIZE-01`**: `ferrum`
-6 263 360 bytes (limit 6 MB), `ferrumd` 3 439 104 (limit 3 MB; it was 3 241 120, over too, before WP-16). What this work
+6 362 800 bytes (limit 6 MB), `ferrumd` 3 439 120 (limit 3 MB; it was 3 241 120, over too, before WP-16). What this work
 adds to them was not measured; the size work is in the next phase.
 
-Gate on macOS at `wp17-r2`: `fmt`, `clippy -D warnings` and doctests pass; of 1 745 tests 1 744 passed, 25 skipped. The one that
-failed is the flood latency (`NFR-PERF-04`: p99 36.8 ms, limit 10 ms, load average up to 44); alone it passed 5 of 5 (p99 0.5 to
-6.7 ms). `ui_kills` passed (new daemon after 36 ms). `deny` and `doc` ran at `wp17-r1` only. `check-deps`, `hack` and Rust 1.97 were not run; `typos` ran on the changed files only.
+Gate on macOS at `wp17-r3`, on `int-10`: `fmt`, `clippy -D warnings`, doctests, `doc`, `deny` and `machete` pass, and `typos`
+on the changed files; the suite passes, 1 832 tests, 29 skipped. `clippy` of `ferrum-pty` and `ferrum-platform` passes for
+Windows and Linux, where nothing was run. `ui_kills` passed (new daemon after 36 ms). `check-deps`, `hack` and Rust 1.97 were
+not run; no dependency changed.
 
 PROVISIONAL (the spec does not say):
 - A panic over a request that is about no session disconnects that client; the UI connects again. One about a session fails it.
-- A step of the loop that panicked is tried again at the latest after 1 s (`RETRY`).
+- A step of the loop that panicked runs again after at most 1 s (`RETRY`, Q-30). A result of the worker about no session is
+  used once: a panic over it loses it, and the log says so.
 - A session whose cleanup panicked is shown as failed, also when its program had ended normally.
 - A session restarted while its terminal is lent waits for it before it shows new output, so its history stays.
 - A session that failed this way reports *internal error*; it stays listed until closed or restarted.
 
-Known limits: a `.tmp` file that a killed *UI* left in the config directory stays, as several processes may write there;
-a panic in the UI's `ipc` thread is logged and not recovered from; a chunk whose seal panics stays uncompressed in memory
-(not measured); the last closed children wait for the next close to be reaped.
+Known limits: a `.tmp` file that a killed *UI* left in the config directory stays until the next write of the same file, which
+goes through the same name; on Linux a closed child that cannot be watched, without descriptors left, is reaped
+with the next one; a panic in the UI's `ipc` thread is logged and not recovered from; a chunk whose seal panics stays
+uncompressed in memory (not measured).
 
 Open: one of the audit's 226 runs that kill the daemon during writes ended with a broken pipe in the test's client, 0.03 s after
 the start. Not reproduced and not explained by reading: the daemon closed the connection or ended, and its log was not kept.

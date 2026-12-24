@@ -76,6 +76,8 @@ fn a_shell_that_did_not_start_offers_its_profile_and_another_try() {
         entry.details.start_failure = Some(StartFailure { reason, command });
     });
     assert!(click(&mut pane, EndedButton::EditProfile).contains(&Action::EditProfile(FIRST)));
+    let out = pane.event(&UiEvent::Key(press(Command::EditProfile)));
+    assert!(out.contains(&Action::EditProfile(FIRST)), "by keyboard");
     assert!(click(&mut pane, EndedButton::Restart).contains(&Action::RestartSession(FIRST)));
     pane.view.focus_chrome();
     let back = KeyEvent::press(Key::Named(NamedKey::Tab), Modifiers::SHIFT);

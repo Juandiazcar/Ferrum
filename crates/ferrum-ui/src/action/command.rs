@@ -16,6 +16,8 @@ pub enum Command {
     CloseSession,
     /// Start the program of the focused session again, once it ended (`FR-SESS-006`).
     RestartSession,
+    /// Open the settings at the profile of the focused session (`docs/09` §12).
+    EditProfile,
     /// Focus the next session.
     NextSession,
     /// Focus the previous session.

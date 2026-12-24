@@ -160,7 +160,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   a card takes room below its rows, so it covers none: *Process exited (code N)* with *Restart* and
   *Close*, or why the shell did not start, its command, *Edit profile* and *Retry*. The
   `restart_session` command (`Ctrl+Shift+Enter`, `Cmd+Shift+R`) does the same; while a program runs
-  the key is the program's.
+  the key is the program's. `edit_profile` (`Ctrl+Shift+O`, `Cmd+Shift+O`) opens the settings at the
+  profile of the focused session, ended or not.
 - **Files set aside** (`window/set_aside.rs`, `widgets::set_aside`, `docs/02` §10, `docs/09` §12): a card
   at the bottom right of the panes names each file and its backup, up to four of them, with *Open
   backup folder* and *Dismiss* (`open_backup_folder`, `Ctrl+Shift+F7`; `dismiss_notice`,

@@ -95,6 +95,7 @@ impl WindowView {
             }
             Command::OpenLink => self.pick_link(),
             Command::RestartSession => self.restart_focused(out),
+            Command::EditProfile => out.extend(self.model.focused.map(Action::EditProfile)),
             Command::Paste => self.paste_board(ferrum_proto::ClipboardTarget::Clipboard, out),
             command => out.push(Action::Command(command)),
         }

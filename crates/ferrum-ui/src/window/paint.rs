@@ -112,6 +112,8 @@ impl WindowView {
         if repaint.has(Region::Status) {
             if let Some(version) = &self.model.refused {
                 self.status.paint_refused(&mut canvas, layout.status, version);
+            } else if self.model.is_connected && self.model.has_set_aside {
+                paint_warning(&mut canvas, layout.status, strings::SET_ASIDE);
             } else if self.model.is_connected {
                 let status = (&self.model.status, self.settings.status);
                 let message = super::clipboard::status_message(
@@ -121,7 +123,7 @@ impl WindowView {
                 );
                 self.status.paint(&mut canvas, layout.status, status, message);
             } else {
-                paint_reconnecting(&mut canvas, layout.status);
+                paint_warning(&mut canvas, layout.status, strings::RECONNECTING);
             }
             self.damage.push(layout.status);
         }
@@ -170,7 +172,8 @@ impl WindowView {
                     (self.model.focused, self.pointer),
                     self.notice.as_deref(),
                 );
-                hash_of((base, &model.status, model.is_connected, &model.refused, message))
+                let offers = (model.is_connected, &model.refused, model.has_set_aside);
+                hash_of((base, &model.status, offers, message))
             }
             Region::PaneBorder => {
                 let geometry = &self.panes.geometry;
@@ -210,7 +213,8 @@ fn hash_of(value: impl Hash) -> u64 {
     hasher.finish()
 }
 
-fn paint_reconnecting(canvas: &mut Canvas<'_, '_>, strip: Rect) {
+/// Paints `text` in place of the status bar's items.
+fn paint_warning(canvas: &mut Canvas<'_, '_>, strip: Rect, text: &str) {
     let chrome = canvas.theme.chrome;
     canvas.fill(strip, chrome.status_bg);
     let style = TextStyleSpec {
@@ -219,5 +223,5 @@ fn paint_reconnecting(canvas: &mut Canvas<'_, '_>, strip: Rect) {
         color: chrome.warning,
     };
     let x = strip.x.saturating_add(canvas.scale.px(tokens::SPACING * 3));
-    canvas.text(strings::RECONNECTING, x, strip, style);
+    canvas.text(text, x, strip, style);
 }

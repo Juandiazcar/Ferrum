@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use ferrum_config::{
     ConfigError, KEYBINDINGS_FILE, KEYBINDINGS_SCHEMA, Keybindings, SETTINGS_FILE, Settings,
     THEMES_DIR, Theme, WINDOW_STATE_FILE, WindowState,
+    store::{Loaded, Source},
 };
 use ferrum_platform::Dirs;
 
@@ -27,6 +28,8 @@ pub(super) struct Startup {
     pub(super) desk: Desk,
     /// The theme of the settings; `None` only when the default one is unusable.
     pub(super) theme: Option<Theme>,
+    /// The backups of files that could not be used (`set_aside.rs`).
+    pub(super) set_aside: Vec<PathBuf>,
 }
 
 /// What the clipboard, drops and links need from the system, read once (WP-11).
@@ -44,14 +47,16 @@ pub(super) struct Desk {
 impl Startup {
     /// Reads the files; an unusable one falls back to the defaults (`docs/02` §10).
     pub(super) fn load(dirs: &Dirs, options: Options) -> Self {
+        let mut set_aside = Vec::new();
         let settings = or_default(
-            Settings::load(&dirs.config.join(SETTINGS_FILE), SystemTime::now()).map(|l| l.value),
+            Settings::load(&dirs.config.join(SETTINGS_FILE), SystemTime::now())
+                .map(|loaded| value_of(loaded, &mut set_aside)),
             "the settings could not be read; defaults are used",
         );
         let path = dirs.config.join(KEYBINDINGS_FILE);
         let keybindings = or_default(
             ferrum_config::store::load_or_recover(&path, &KEYBINDINGS_SCHEMA, SystemTime::now())
-                .map(|l| l.value),
+                .map(|loaded| value_of(loaded, &mut set_aside)),
             "the keybindings could not be read; defaults are used",
         );
         let window_state = or_default(
@@ -69,8 +74,26 @@ impl Startup {
         let naming = Naming::of(&settings, &shell);
         let theme = theme_of(&settings, &dirs.config.join(THEMES_DIR));
         let script = Script::from_env();
-        Self { options, settings, keybindings, window_state, naming, script, desk, theme }
+        Self {
+            options,
+            settings,
+            keybindings,
+            window_state,
+            naming,
+            script,
+            desk,
+            theme,
+            set_aside,
+        }
     }
+}
+
+/// The value of `loaded`; the backup of an unusable file goes to `set_aside`.
+fn value_of<T>(loaded: Loaded<T>, set_aside: &mut Vec<PathBuf>) -> T {
+    if let Source::Recovered { backup, .. } = loaded.source {
+        set_aside.push(backup);
+    }
+    loaded.value
 }
 
 /// `value`, or the default with `what` logged: the kind of failure only, never the file's path
@@ -132,5 +155,21 @@ pub(super) fn save_window_state(file: &Path, state: WindowState, most_recent: us
             _ => "invalid",
         };
         tracing::warn!(kind, "the window state could not be saved");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_corrupt_settings_file_is_told_with_its_backup() {
+        let dir = ferrum_testkit::temp::TempDir::new("startup").unwrap();
+        let path = dir.join(SETTINGS_FILE);
+        std::fs::write(&path, "not = [toml").unwrap();
+        let mut set_aside = Vec::new();
+        let loaded = Settings::load(&path, SystemTime::now()).unwrap();
+        assert_eq!(value_of(loaded, &mut set_aside), Settings::default());
+        assert!(set_aside.iter().all(|backup| backup.is_file()) && set_aside.len() == 1);
     }
 }

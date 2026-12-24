@@ -116,6 +116,8 @@ pub enum Command {
     ImportData,
     /// Stop a daemon that refused this UI's protocol version and start a new one (`docs/02` §4).
     RestartDaemon,
+    /// Open the folder of a configuration file that was set aside (`docs/09` §12).
+    OpenBackupFolder,
 }
 
 /// One entry of the command table.

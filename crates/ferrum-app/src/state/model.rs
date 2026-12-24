@@ -37,6 +37,7 @@ impl ClientState {
             },
             is_connected: self.is_synced,
             refused,
+            has_set_aside: false, // the app knows
         }
     }
 

@@ -34,6 +34,7 @@ mod projects;
 mod recent;
 mod scripted;
 mod search;
+mod set_aside;
 mod settings;
 mod startup;
 mod transfer;
@@ -244,6 +245,8 @@ struct App {
     default_shell: String,
     /// This machine's host name, for `file:` links (`docs/10` §3 item 6).
     host: String,
+    /// Files that could not be used (`set_aside.rs`).
+    set_aside: set_aside::SetAside,
 }
 
 impl App {
@@ -257,6 +260,7 @@ impl App {
             script,
             desk,
             theme: theme_file,
+            set_aside,
         } = startup;
         let theme_file = theme_file.context("the built-in theme is invalid")?;
         let theme = settings::theme(&theme_file, &settings);
@@ -305,6 +309,7 @@ impl App {
             settling: settings::Settling::default(),
             default_shell: desk.default_shell,
             host: desk.host,
+            set_aside: set_aside::SetAside::new(set_aside),
         })
     }
 
@@ -334,7 +339,8 @@ impl App {
     fn synced_model(&mut self) -> Model {
         self.note_shown();
         let model = self.state.model((self.shown, self.focused), self.extras.clone());
-        Model { layout: self.shown_layout(), ..model }
+        let has_set_aside = self.set_aside.has_news();
+        Model { layout: self.shown_layout(), has_set_aside, ..model }
     }
 
     /// The model while the daemon is not reached, or told only a part of its state: what the

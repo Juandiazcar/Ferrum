@@ -44,6 +44,11 @@ pub const RECONNECTING: &str = "Reconnecting...";
 /// it.
 pub const DAEMON_REFUSED: &str =
     "The running daemon speaks protocol {n}, not this version's. Click here to restart it.";
+/// Status bar: a configuration file was unusable (`docs/09` §12); a click opens the folder.
+pub const SET_ASIDE: &str = "A configuration file could not be read and was set aside: the \
+     defaults are used. Open backup folder";
+/// Command title.
+pub const OPEN_BACKUP_FOLDER: &str = "Open backup folder";
 /// Command title.
 pub const RESTART_DAEMON: &str = "Restart daemon";
 

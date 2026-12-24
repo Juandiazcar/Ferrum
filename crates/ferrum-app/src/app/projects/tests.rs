@@ -87,6 +87,7 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
             next_check: std::time::SystemTime::now(),
         },
         theme: ferrum_ui::builtin_theme(ferrum_config::DEFAULT_THEME),
+        set_aside: Vec::new(),
     };
     let mut app = App::new(startup, ipc).unwrap();
     for _ in 0..2 {
@@ -248,6 +249,16 @@ fn a_new_session_gets_the_focus() {
     assert!(matches!(&sent[..], [ClientMessage::CreateSession { root: 0, .. }]), "{sent:?}");
     h.daemon(&[session(2, 1)]);
     assert_eq!(h.app.focused, Some(SessionId(2)));
+}
+
+/// `docs/09` §12 "Config corrupt".
+#[test]
+fn a_file_the_daemon_set_aside_is_news() {
+    let mut h = harness(PROTOCOL_VERSION.minor);
+    let backup = h.dir.join("p.toml.bad-1").to_str().unwrap().to_owned();
+    let told = DaemonMessage::FileSetAside { path: Text::new("p"), backup: Text::new(backup) };
+    h.daemon(&[told]);
+    assert!(h.app.set_aside.has_news());
 }
 
 #[test]

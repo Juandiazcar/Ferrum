@@ -123,6 +123,9 @@ pub struct Model {
     /// The running daemon refused this UI's protocol version: its version, shown with the offer
     /// to restart it (`docs/02` §4).
     pub refused: Option<String>,
+    /// A configuration file could not be used and was set aside: shown with the offer to open
+    /// the folder of its backup (`docs/09` §12).
+    pub has_set_aside: bool,
 }
 
 impl Model {

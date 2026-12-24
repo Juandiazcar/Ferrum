@@ -266,13 +266,15 @@ impl WindowView {
         }
     }
 
-    /// A left press on a window edge, the status bar's restart offer, the sidebar's edge or a
+    /// A left press on a window edge, the status bar's offers, the sidebar's edge or a
     /// divider; `false` elsewhere.
     fn edge_pressed(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
         if let Some(edge) = layout::resize_edge(&self.spec, point) {
             out.push(Action::ResizeWindow(edge));
         } else if self.model.refused.is_some() && point.is_in(self.layout.status) {
             out.push(Action::Command(Command::RestartDaemon));
+        } else if self.model.has_set_aside && point.is_in(self.layout.status) {
+            out.push(Action::Command(Command::OpenBackupFolder));
         } else if layout::on_sidebar_grip(&self.layout, &self.spec, point) {
             self.capture = Some(Capture::SidebarGrip);
         } else {

@@ -281,4 +281,5 @@ pub const COMMANDS: &[CommandInfo] = &[
         ("Ctrl+Shift+I", "Cmd+Shift+I"),
     ),
     info(Command::RestartDaemon, "restart_daemon", strings::RESTART_DAEMON, ("", "")),
+    info(Command::OpenBackupFolder, "open_backup_folder", strings::OPEN_BACKUP_FOLDER, ("", "")),
 ];

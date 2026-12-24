@@ -78,6 +78,7 @@ fn model() -> Model {
         },
         is_connected: true,
         refused: None,
+        has_set_aside: false,
     }
 }
 
@@ -311,12 +312,18 @@ fn the_rail_and_a_disconnected_daemon_paint() {
     let mut target = Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
     assert_ne!(view.paint(&mut glyphs, &mut target, 0), []);
     model.refused = Some("2.0".into());
-    view.set_model(model);
+    view.set_model(model.clone());
     let status = view.layout().status;
     let click_at = click(status.x + 10, status.y + 5, Instant::now());
     view.handle(&UiEvent::Button(click_at, ButtonState::Pressed), &mut out);
     assert_eq!(out, [Action::Command(Command::RestartDaemon)], "docs/02 §4: the restart offer");
     assert_ne!(view.paint(&mut glyphs, &mut target, 1), [], "the refusal is painted");
+    (model.refused, model.is_connected, model.has_set_aside) = (None, true, true);
+    view.set_model(model);
+    assert_ne!(view.paint(&mut glyphs, &mut target, 1), [], "so is the notification");
+    out.clear();
+    view.handle(&UiEvent::Button(click_at, ButtonState::Pressed), &mut out);
+    assert_eq!(out, [Action::Command(Command::OpenBackupFolder)], "`docs/09` §12");
 }
 
 #[test]

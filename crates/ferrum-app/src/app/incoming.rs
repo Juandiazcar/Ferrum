@@ -14,6 +14,7 @@ impl App {
         self.state.apply(message);
         self.keep_leaving(message);
         self.bell(message);
+        self.set_aside_message(message);
         if let Some(version) = refused_version(message) {
             self.extras.refused = Some(version);
         }

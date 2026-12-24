@@ -268,10 +268,7 @@ impl App {
         if let Some(window) = &self.window {
             let _ = writeln!(out, "Focused {}", window.window.has_focus());
             #[cfg(target_os = "macos")]
-            {
-                use winit::platform::macos::WindowExtMacOS as _;
-                let _ = writeln!(out, "OptionAsAlt {:?}", window.window.option_as_alt());
-            }
+            let _ = writeln!(out, "OptionAsAlt {:?}", window.window.option_as_alt());
         }
         #[cfg(target_os = "macos")]
         if let Some(look) = self.desktop.menu.look() {

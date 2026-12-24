@@ -66,12 +66,20 @@ window_trait! {
 
 /// How the keys of the window compose.
 pub(crate) trait Composing {
+    /// `winit`'s `option_as_alt`.
+    #[cfg(target_os = "macos")]
+    fn option_as_alt(&self) -> winit::platform::macos::OptionAsAlt;
     /// `winit`'s `set_option_as_alt`.
     #[cfg(target_os = "macos")]
     fn set_option_as_alt(&self, option: winit::platform::macos::OptionAsAlt);
 }
 
 impl Composing for Window {
+    #[cfg(target_os = "macos")]
+    fn option_as_alt(&self) -> winit::platform::macos::OptionAsAlt {
+        winit::platform::macos::WindowExtMacOS::option_as_alt(self)
+    }
+
     #[cfg(target_os = "macos")]
     fn set_option_as_alt(&self, option: winit::platform::macos::OptionAsAlt) {
         winit::platform::macos::WindowExtMacOS::set_option_as_alt(self, option);

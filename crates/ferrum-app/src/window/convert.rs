@@ -1,5 +1,6 @@
 //! The UI's window style, resize edges and cursors as `winit`'s.
 
+use super::native::Placed;
 use super::title::TITLE;
 use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle, WindowState};
 use ferrum_ui::{CursorIcon, WindowStyle};
@@ -57,18 +58,18 @@ pub(super) trait Shown {
     fn is_maximized(&self) -> bool;
 }
 
-impl Shown for Window {
+impl<W: Placed + ?Sized> Shown for W {
     fn is_fullscreen(&self) -> bool {
         self.fullscreen().is_some()
     }
 
     fn is_maximized(&self) -> bool {
-        self.is_maximized()
+        Placed::is_maximized(self)
     }
 }
 
 /// The state of `window`; one in fullscreen may say that it is maximized too.
-pub(super) fn state_of(window: &impl Shown) -> WindowState {
+pub(super) fn state_of(window: &(impl Shown + ?Sized)) -> WindowState {
     if window.is_fullscreen() {
         WindowState::Fullscreen
     } else if window.is_maximized() {

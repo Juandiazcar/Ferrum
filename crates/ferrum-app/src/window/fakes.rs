@@ -87,6 +87,10 @@ impl Raised for Fake {
 
 impl Composing for Fake {
     #[cfg(target_os = "macos")]
+    fn option_as_alt(&self) -> winit::platform::macos::OptionAsAlt {
+        winit::platform::macos::OptionAsAlt::None
+    }
+    #[cfg(target_os = "macos")]
     fn set_option_as_alt(&self, _option: winit::platform::macos::OptionAsAlt) {}
 }
 

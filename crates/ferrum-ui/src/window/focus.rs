@@ -145,7 +145,7 @@ impl WindowView {
             .map(|hit| FocusStop::Title(*hit))
             .chain(self.sidebar.stops(&self.model).map(FocusStop::Row))
             .chain(empty.into_iter().flatten().map(FocusStop::Empty))
-            .chain(self.ended.cards.iter().flat_map(EndedCard::buttons).map(FocusStop::Ended))
+            .chain(self.ended.shown().flat_map(EndedCard::buttons).map(FocusStop::Ended))
     }
 
     fn step(&mut self, step: Step) {

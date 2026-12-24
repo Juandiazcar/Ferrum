@@ -16,17 +16,18 @@ pub(super) struct Ended {
     pub(super) state: Interaction<EndedId>,
 }
 
+impl Ended {
+    /// The cards on screen: a zoomed pane hides those of the others.
+    pub(super) fn shown(&self) -> impl Iterator<Item = &EndedCard> {
+        self.cards.iter().filter(|card| !card.is_hidden())
+    }
+}
+
 impl WindowView {
     /// Makes the cards of the panes' sessions anew: the model changed.
     pub(super) fn follow_ended(&mut self) {
         let entries = self.panes.sessions().filter_map(|id| self.model.session(id));
         self.ended.cards = entries.filter_map(|(_, entry)| EndedCard::of(entry)).collect();
-        let is_there = |id: EndedId| self.ended.cards.iter().any(|c| c.buttons().any(|b| b == id));
-        if let Some(FocusStop::Ended(id)) = self.focus
-            && !is_there(id)
-        {
-            self.set_focus(None);
-        }
     }
 
     /// Gives the panes of ended sessions their look and the room of their card; before the panes
@@ -46,6 +47,11 @@ impl WindowView {
         let size = (self.spec.scale, self.row_height());
         for card in &mut self.ended.cards {
             card.lay_out(self.panes.footer_of(card.session()), size, &self.text);
+        }
+        if let Some(FocusStop::Ended(id)) = self.focus
+            && !self.ended.shown().any(|card| card.buttons().any(|button| button == id))
+        {
+            self.set_focus(None); // the keyboard never is on a card that is not shown
         }
     }
 

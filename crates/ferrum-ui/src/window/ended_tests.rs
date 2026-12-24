@@ -99,6 +99,28 @@ fn the_settings_open_at_the_profile_or_the_list() {
     assert!(pane.view.is_in_settings());
 }
 
+/// The keyboard never reaches a card that is not shown: `Enter` there would close a session
+/// nobody sees.
+#[test]
+fn the_card_of_a_pane_hidden_by_a_zoom_takes_no_focus() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let _exited = change(&mut pane, exit);
+    let is_ended = |stop: Option<FocusStop>| matches!(stop, Some(FocusStop::Ended(_)));
+    pane.view.focus_chrome();
+    let back = KeyEvent::press(Key::Named(NamedKey::Tab), Modifiers::SHIFT);
+    let _moved = pane.event(&UiEvent::Key(back));
+    assert!(is_ended(pane.view.chrome_focus()));
+    let second = Model { focused: Some(SessionId(2)), ..pane.view.model().clone() };
+    pane.view.set_model(second);
+    let _zoomed = pane.command(Command::ZoomPane);
+    assert!(pane.view.ended.cards[0].is_hidden());
+    assert_eq!(pane.view.chrome_focus(), None, "the card went, and the focus with it");
+    pane.view.focus_chrome();
+    let _moved = pane.event(&UiEvent::Key(back));
+    let last = pane.view.chrome_focus();
+    assert!(last.is_some() && !is_ended(last), "{last:?}");
+}
+
 #[test]
 #[cfg(not(miri))] // tiny-skia, as the other paint tests
 fn the_card_is_painted_and_goes_with_the_restart() {

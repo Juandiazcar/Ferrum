@@ -16,6 +16,8 @@
 //! (`docs/11` §1).
 
 #![forbid(unsafe_code)]
+// No console opens beside the window on Windows. The helpers write to the pipes they are given.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod app;
 mod installed;

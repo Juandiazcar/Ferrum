@@ -224,8 +224,21 @@ and after `kill -9`; *Minimize* and *Hide* clicked; *Quit* clicked over Settings
 with `ferrumd` stopped and *Never*, the system ends Ferrum at once and `window.toml` has the new size.
 
 Open question for the maintainer: macOS keeps `Cmd+Opt+Esc`, the shortcut of `docs/09` §7 for the pass-through mode,
-for its *Force Quit* window, and Ferrum never sees it. Until the spec changes, that mode is reached from the command
-palette or with another shortcut chosen in Settings.
+for its *Force Quit* window, and Ferrum never sees it. The default stays until the spec changes. While the mode is on
+the status bar starts with *Pass-through on · click to end*, also over a notice or with the daemon away, and a click
+there ends it (`window/pass_through_tests.rs`); so do the command palette and another shortcut chosen in Settings, also
+one chosen while the mode is on. The menu bar has no item for the mode.
+
+The stale cursor seen while writing the user documentation (2026-12-24) was lost damage, in five ways, found by
+`ferrum-ui` `window/repaint_tests.rs`: two windows go through the same random steps, one painting into buffers by their
+age and the other whole.
+
+- A row that came back to what the buffer to paint already held (a cursor that blinks or returns) was no damage, though
+  the frame on screen showed another: with the buffers of macOS in turn, that frame was never presented.
+- A frame with no damage is not presented, but was counted, so later buffers were compared with the wrong frame.
+- After a forced repaint (a layout, an overlay closed) only the next buffer was repainted; the others kept old pixels.
+- The round corners of panels blended with themselves again at each frame. A window with a panel open repaints whole.
+- The borders of panes were painted before the rows, and their band in the window's background: wrong in reverse video.
 
 ## WP-18 Packaging, updates, releases (stacked on the several windows)
 

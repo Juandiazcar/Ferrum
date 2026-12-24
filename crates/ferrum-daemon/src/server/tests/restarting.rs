@@ -56,13 +56,39 @@ fn a_restarted_program_has_the_size_shown_and_none_of_the_modes_left_on() {
     let size = running.pty.as_ref().unwrap().resize.size();
     assert_eq!((size.cols.get(), size.rows.get()), (SCREEN.cols, SCREEN.rows));
     let term = running.term.as_deref().unwrap();
-    let left = Mode::ALT_SCREEN | Mode::BRACKETED_PASTE | Mode::MOUSE_TRACKING;
-    assert!(!term.modes().intersects(left), "{:?}", term.modes());
-    assert!(term.modes().contains(Mode::CURSOR_VISIBLE));
+    assert_eq!(term.modes(), Mode::default());
     assert!(term.keyboard_flags().is_empty());
     let dump = term.dump();
     let rows = ["|kept ", "|part ", "|new "].map(|text| dump.find(text));
     assert!(rows.iter().all(Option::is_some) && rows.is_sorted(), "{dump}");
+}
+
+/// The terminal comes back from the worker with what the old program left, after the new one began.
+#[test]
+fn a_program_restarted_during_a_reflow_goes_on_with_the_terminal_that_comes_back() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    let history = "a line of the test\r\n".repeat(2_000);
+    rig.print(&client, session, &format!("{history}\x1b[?1003hold"), "old");
+    let viewport = Viewport { cols: 11, rows: 5 };
+    rig.send(&client, &ClientMessage::Resize { session_id: session, viewport });
+    rig.turn();
+    let lent = rig.daemon.sessions.get_mut(&session).unwrap();
+    assert!(lent.term.is_none());
+    lent.status = SessionStatus::Exited { code: Some(0) };
+    let input = ClientMessage::Input { session_id: session, bytes: Bytes::new(b"new".as_slice()) };
+    for message in [ClientMessage::Restart { session_id: session }, input] {
+        rig.daemon.handle_request(client.id, message);
+    }
+    rig.until("the new program's output", |rig| {
+        let term = rig.daemon.sessions[&session].term.as_deref();
+        term.is_some_and(|term| term.dump().contains("|new "))
+    });
+    let term = rig.daemon.sessions[&session].term.as_deref().unwrap();
+    assert!(term.dump().contains("|old "), "{}", term.dump());
+    assert_eq!(term.modes(), Mode::default());
+    assert!(term.scrollback().len() > 2_000, "its history too");
 }
 
 #[test]

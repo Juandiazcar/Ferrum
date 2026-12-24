@@ -130,6 +130,8 @@ pub(crate) struct Session {
     pub(crate) writable: bool,
     /// Its shell runs a command (`OSC 133`), as the clients know it.
     pub(crate) is_busy: bool,
+    /// It was restarted, and its terminal has not forgotten the last program yet.
+    pub(crate) starts_program: bool,
     /// Why it has no process, when that could not be started.
     pub(crate) start_failure: Option<StartFailure>,
     pub(crate) notified: Arc<Notified>,
@@ -230,6 +232,7 @@ impl Session {
             readable: true,
             writable: false,
             is_busy: false,
+            starts_program: false,
             start_failure: None,
             notified: Arc::new(Notified::default()),
             activity_sent: false,

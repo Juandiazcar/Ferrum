@@ -14,6 +14,7 @@ use ferrum_proto::{
 use ferrum_vt::Size;
 
 use super::Daemon;
+use super::lend::FAILED_IN_RESTART;
 use super::lifecycle::Start;
 use crate::layout;
 use crate::session::restart::Continued;
@@ -187,6 +188,11 @@ impl Daemon {
         if continued == Continued::Blank {
             self.renumbered(id);
         }
+        if self.sessions.get_mut(&id).is_some_and(|session| !session.begin_program()) {
+            self.fail_session(id, FAILED_IN_RESTART);
+        }
+        self.sync_images(id);
+        self.schedule_frame(id);
         self.start_search(id);
         if let Some(info) = self.session_info(id) {
             self.announce(DaemonMessage::SessionEvent {

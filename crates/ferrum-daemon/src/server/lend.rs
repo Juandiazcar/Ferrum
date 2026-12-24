@@ -25,6 +25,8 @@ use crate::worker::{Done, Job, REFLOW_BUDGET, ReflowJob, ReflowTarget};
 const INLINE_REFLOW_LINES: usize = 1_000;
 /// What a failed reflow or install reports (`SessionEvent::Failed`).
 const FAILED_IN_REFLOW: &str = "internal error while reflowing the terminal";
+/// What a terminal that could not be handed to a restarted program reports.
+pub(super) const FAILED_IN_RESTART: &str = "internal error while restarting";
 /// What a failed install of a compressed history chunk reports.
 const FAILED_IN_INSTALL: &str = "internal error while storing history";
 
@@ -189,6 +191,9 @@ impl Daemon {
         session.readable = true; // output waited while the terminal was away
         if installed.is_none() {
             return self.fail_session(id, FAILED_IN_INSTALL);
+        }
+        if !session.begin_program() {
+            return self.fail_session(id, FAILED_IN_RESTART);
         }
         self.renumbered(id);
         self.answer_reads(id);

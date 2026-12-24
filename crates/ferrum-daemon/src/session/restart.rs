@@ -1,27 +1,8 @@
 //! Starting a session's program again (`FR-SESS-006`): the new process continues below the screen
-//! and history of the one that ended, at the same size and with none of the modes it left on.
+//! and history of the one that ended, at the same size and with nothing else that one set
+//! ([`ferrum_vt::Terminal::start_program`]).
 
-use super::Session;
-use crate::encode::Term;
-
-/// Ends what a program may leave behind: an unfinished sequence, the keyboard modes of both
-/// screens, the alternate screen, reverse video, mouse and focus reports, bracketed paste, a held
-/// synchronized update, a progress report, and what DECSTR covers (cursor, margins, colors).
-const END_MODES: &[u8] = b"\x18\x1b[<8u\x1b[?1047l\x1b[<8u\
-    \x1b[?5;9;1000;1002;1003;1004;1006;2004;2026l\x1b]9;4;0\x07\x1b[!p";
-
-/// What the terminal parses before the new program's output. Its first line starts a row of its
-/// own unless the cursor is at the start of one already.
-fn prelude(term: Option<&Term>) -> Vec<u8> {
-    let mut bytes = END_MODES.to_vec();
-    let is_at_start = term.is_some_and(|term| {
-        !term.modes().contains(ferrum_vt::Mode::ALT_SCREEN) && term.cursor().x == 0
-    });
-    if !is_at_start {
-        bytes.extend_from_slice(b"\r\n");
-    }
-    bytes
-}
+use super::{Session, guarded};
 
 /// Whether a restarted session shows the terminal it had.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,8 +29,22 @@ impl Session {
         if old.has_failed() {
             return Continued::Blank;
         }
-        self.carry = prelude(old.term.as_deref());
         std::mem::swap(&mut self.term, &mut old.term);
+        self.starts_program = true;
         Continued::Kept
+    }
+
+    /// Has the terminal of a restarted session forget what the last program set, once it is here;
+    /// false when that failed.
+    pub(crate) fn begin_program(&mut self) -> bool {
+        let Some(term) = self.term.as_deref_mut().filter(|_| self.starts_program) else {
+            return true;
+        };
+        self.starts_program = false;
+        let began = guarded(|| {
+            term.start_program();
+            term.sink_mut().clear_replies(); // the program that asked is gone
+        });
+        began.is_some()
     }
 }

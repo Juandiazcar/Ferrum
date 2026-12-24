@@ -154,6 +154,9 @@ fn busy_second(pane: &mut Pane) -> Vec<Action> {
     out
 }
 
+/// A window and what covers the dot in it.
+type Cover<'a> = ((u32, u32), &'a dyn Fn(&mut Pane));
+
 /// NFR-PERF-06: whatever lies over the dot ends the beat, and its last step paints nothing.
 #[test]
 fn a_covered_dot_does_not_beat() {
@@ -167,7 +170,7 @@ fn a_covered_dot_does_not_beat() {
     };
     let panel = |pane: &mut Pane| drop(change(pane, fail));
     let notice: fn(&mut Pane) = tell;
-    let covers: [((u32, u32), &dyn Fn(&mut Pane)); 6] = [
+    let covers: [Cover<'_>; 6] = [
         (SIZE, &menu),
         ((560, 210), &notice),
         ((480, 300), &notice),
@@ -279,7 +282,7 @@ fn a_beat_paints_no_card() {
                 .flat_map(|y| (0..size.0).step_by(4).map(move |x| Point::new(x, y)));
             let at = points.find(|at| is_button(pane, *at)).unwrap();
             let _moved = pane.event(&UiEvent::PointerMoved(at));
-            assert!(!screen.next(pane, "a button under the pointer").is_empty());
+            assert_ne!(screen.next(pane, "a button under the pointer"), []);
         };
         let notice = |pane: &Pane, at| pane.view.set_aside.card.as_ref().unwrap().hit(at).is_some();
         hover(&mut pane, &notice);

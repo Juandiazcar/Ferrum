@@ -74,7 +74,8 @@ impl Sidebar {
         self.paint_drop_line(canvas, model, inner);
     }
 
-    /// Paints only the dots that beat and `is_seen` tells can be seen, over what is behind them, adding them to `damage`.
+    /// Paints only the dots that beat and can be seen (`is_seen`), over what is behind them,
+    /// adding them to `damage`.
     pub(crate) fn paint_beats(
         &self,
         canvas: &mut Canvas<'_, '_>,

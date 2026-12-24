@@ -349,7 +349,6 @@ impl Daemon {
         } else {
             self.transfer.replaying.remove(&replay.session);
             self.submit(Job::Remove(replay.path.clone()));
-            let _dropped = guarded(|| drop(replay)); // the terminal and its spill store
         }
     }
 

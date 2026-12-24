@@ -333,10 +333,8 @@ impl Desk<'_> {
     /// Does `job`; a panic in it gives what the I/O thread must know of it (`NFR-REL-01`).
     fn attempt(&mut self, job: Job) -> Option<Done> {
         let failed = failed(&job);
-        guarded(|| perform(job, &mut self.sealer)).unwrap_or_else(|| {
-            self.sealer = ChunkSealer::new(); // its buffers are as the panic left them
-            failed
-        })
+        // Each seal clears the sealer's buffers first, so what a panic left there does no harm.
+        guarded(|| perform(job, &mut self.sealer)).unwrap_or(failed)
     }
 
     /// A job left the queue: the I/O thread may have one waiting for its place.

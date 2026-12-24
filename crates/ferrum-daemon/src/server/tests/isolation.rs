@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, channel, sync_channel};
 
 use super::*;
 use crate::client::Phase;
+use crate::server::lifecycle::Start;
 use crate::session::pictures::TRANSFER_TIMEOUT;
 use crate::worker::{Done, Job};
 use faults::{Fault, Faults};
@@ -178,6 +179,18 @@ fn a_panic_over_a_result_about_no_session_loses_that_one_only() {
     rig.daemon.worker.done = real;
     assert!(faults.have_struck());
     assert_eq!(rig.daemon.clips_due, Some(next));
+}
+
+/// A session that fails while its startup command is typed does not take the request with it.
+#[test]
+fn a_panic_over_a_startup_command_fails_its_session_only() {
+    let (mut rig, faults, _client, [first, _]) = two_sessions();
+    let project = rig.daemon.sessions[&first].project;
+    let (id, cwd) = (SessionId(99), rig.dir.path().to_owned());
+    let (kind, size) = (crate::session::SessionKind::Terminal, ferrum_vt::Size::default());
+    faults.set(Fault::Write);
+    rig.daemon.launch(&Start { id, project, kind, profile: None, cwd, size }, Some("ls"));
+    assert!(faults.have_struck() && rig.daemon.sessions[&id].has_failed());
 }
 
 /// The watcher does not say which exits it took out when it panics: every child is asked, and one

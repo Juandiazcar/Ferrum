@@ -1,6 +1,7 @@
 //! A session that ends while its terminal is lent to the worker, and is started again.
 
 use super::*;
+use crate::history::Replay;
 
 /// The first session with a long history, lent for a resize to a worker that waits for the test.
 fn lent() -> (Rig, Faults, TestClient, [SessionId; 2], std::sync::mpsc::Sender<()>) {
@@ -29,17 +30,36 @@ fn worker_is_done(rig: &mut Rig, client: &mut TestClient) {
 #[test]
 fn the_terminal_of_a_failed_session_does_not_come_back() {
     let (mut rig, faults, mut client, [doomed, _], release) = lent();
+    let loan = Arc::clone(&rig.daemon.sessions[&doomed].reflow_cancel);
     faults.set(Fault::Write);
     rig.send(&client, &ClientMessage::Input { session_id: doomed, bytes: Bytes::new(b"x") });
     rig.turn();
     assert!(rig.daemon.sessions[&doomed].has_failed());
+    assert!(loan.load(Ordering::Acquire), "its reflow is stopped");
     rig.send(&client, &ClientMessage::Restart { session_id: doomed });
     rig.turn();
     rig.print(&client, doomed, "fresh", "fresh");
+    faults.set(Fault::DropSpill); // of the terminal that comes back
     release.send(()).unwrap();
     worker_is_done(&mut rig, &mut client);
+    assert!(faults.have_struck() && !rig.daemon.sessions[&doomed].has_failed());
     let dump = dump(&rig, doomed);
     assert!(dump.contains("fresh") && !dump.contains("old"), "{dump}");
+}
+
+/// Its session failed meanwhile and has another terminal: what was read is dropped at once.
+#[test]
+fn a_history_read_for_a_failed_session_goes_no_further() {
+    let (mut rig, faults, _client, [session, _]) = two_sessions();
+    let term = rig.daemon.new_term(session, ferrum_vt::Size::default());
+    let replay = Box::new(Replay::new(session, term, rig.dir.join("history")));
+    let (results, done) = sync_channel(1);
+    results.send(Done::Replaying(replay)).unwrap();
+    let real = std::mem::replace(&mut rig.daemon.worker.done, done);
+    faults.set(Fault::DropSpill);
+    rig.daemon.drain_worker();
+    rig.daemon.worker.done = real;
+    assert!(faults.have_struck() && !rig.daemon.sessions[&session].has_failed());
 }
 
 /// A program that ended by itself leaves its history to the next one, whose output comes after it.

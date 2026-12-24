@@ -247,6 +247,26 @@ fn a_panic_over_a_request_ends_that_client_only() {
     rig.print(&other, session, "alive", "alive");
 }
 
+/// Also of a request that waited for its turn.
+#[test]
+fn a_panic_over_a_request_that_waited_ends_that_client_only() {
+    let (mut rig, faults, client, [session, _]) = two_sessions();
+    let other = rig.connect(PROTOCOL_VERSION);
+    let now = rig.clock.now();
+    while rig.daemon.waiting.allow(client.id, now) {}
+    let name = Text::new("p");
+    rig.send(&client, &ClientMessage::CreateProject { name, roots: List::default() });
+    rig.daemon.serve_clients();
+    assert!(!rig.daemon.waiting.is_empty());
+    rig.pass(Duration::from_secs(1));
+    faults.set(Fault::Clock);
+    rig.daemon.run_waiting();
+    assert!(faults.have_struck());
+    rig.turn();
+    assert!(!rig.daemon.clients.contains_key(&client.id));
+    rig.print(&other, session, "alive", "alive");
+}
+
 /// So does a connection that panics.
 #[test]
 fn a_panic_in_a_connection_ends_that_client_only() {
@@ -365,6 +385,25 @@ fn a_full_worker_does_not_keep_the_loop_awake() {
         assert!(start.elapsed() < DEADLINE, "nobody woke the loop");
         rig.turn();
     }
+}
+
+/// `docs/10` §2: with too many jobs before it a change waits until the worker did some.
+#[test]
+fn a_change_waits_for_room_in_the_backlog() {
+    let mut rig = Rig::new();
+    let client = rig.connect(PROTOCOL_VERSION);
+    let (release, held) = channel();
+    rig.daemon.submit(Job::Sweep(Arc::new(Held(Mutex::new(held))), SystemTime::now()));
+    for job in 0..400 {
+        rig.daemon.submit(Job::Remove(rig.dir.join(format!("none-{job}"))));
+    }
+    assert!(rig.daemon.is_backlog_full());
+    let roots = List::new(vec![Text::new(rig.dir.path().to_string_lossy())]).unwrap();
+    rig.send(&client, &ClientMessage::CreateProject { name: Text::new("p"), roots });
+    rig.daemon.serve_clients();
+    assert!(rig.daemon.projects.order().is_empty() && !rig.daemon.waiting.is_empty());
+    release.send(()).unwrap();
+    rig.until("the project", |rig| rig.daemon.projects.order().len() == 1);
 }
 
 /// The rows of the client stay as many as it shows.

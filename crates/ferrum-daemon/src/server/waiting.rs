@@ -62,6 +62,11 @@ impl Waiting {
         self.0.get(&client).is_some_and(|queue| !queue.frames.is_empty())
     }
 
+    #[cfg(test)]
+    pub(super) fn knows(&self, client: u64) -> bool {
+        self.0.contains_key(&client)
+    }
+
     /// Whether nothing waits.
     pub(super) fn is_empty(&self) -> bool {
         self.bytes() == 0
@@ -139,15 +144,27 @@ impl Daemon {
         ids.clear();
         ids.extend(self.waiting.0.keys());
         for &client in &ids {
-            while self.waiting.holds(client) && self.may_mutate(client) {
-                let Some(message) = self.waiting.pop(client) else { break };
-                let session = message.session_id();
-                if guarded(|| self.handle_mutation(client, message)).is_none() {
-                    self.request_failed(client, session);
-                }
-            }
+            while self.waiting.holds(client) && self.run_next(client) {}
         }
         self.scratch_clients = ids;
+    }
+
+    /// Does the next one of `client`; whether there may be another to do now.
+    fn run_next(&mut self, client: u64) -> bool {
+        let mut session = None;
+        let done = guarded(|| {
+            if !self.may_mutate(client) {
+                return false;
+            }
+            let Some(message) = self.waiting.pop(client) else { return false };
+            session = message.session_id();
+            self.handle_mutation(client, message);
+            true
+        });
+        if done.is_none() {
+            self.request_failed(client, session);
+        }
+        done.unwrap_or(false)
     }
 
     /// When a mutation that waits can run. The end of an import and room in the backlog wake the

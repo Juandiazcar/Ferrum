@@ -7,7 +7,8 @@
 //!   each OS with its own metric (`docs/03` §6; Linux CI under Xvfb), and the UI's process base
 //!   with the accounting of `docs/03` §2 (the `UI-BASE` line).
 //!   The same binaries and display then run `ferrum-daemon/tests/ui_windows.rs` (`FR-UI-018`):
-//!   several windows, and the `WINDOWS` line with what a second one adds.
+//!   several windows, and the `WINDOWS` line with what a second one adds; and
+//!   `ferrum-daemon/tests/ui_kills.rs` (`NFR-REL-02`): the daemon and the window killed.
 //!
 //! The tests hold the gates and print the `MEMCHECK` and `UI-BASE` lines with the numbers.
 
@@ -32,6 +33,11 @@ const WINDOWS_CASES: &[&str] = &[
     "a_project_opens_in_a_new_window_and_moves_between_them",
     "the_memory_a_second_window_adds",
 ];
+
+/// The window and the daemon killed.
+const KILLS_TEST: &str = "ui_kills";
+const KILLS_CASES: &[&str] =
+    &["a_window_recovers_from_a_killed_daemon_and_the_next_from_a_killed_window"];
 
 /// What `memcheck` measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +122,7 @@ pub(crate) fn run(scope: Scope) -> Result<bool> {
     let mut passed = run_cases(test, cases, &binaries, &[])?;
     if scope == Scope::Full {
         passed &= run_cases(WINDOWS_TEST, WINDOWS_CASES, &binaries, &[])?;
+        passed &= run_cases(KILLS_TEST, KILLS_CASES, &binaries, &[])?;
     }
     if !passed {
         out::error(&format!("xtask {label}: FAILED (see the output above)"));

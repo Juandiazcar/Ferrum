@@ -69,6 +69,13 @@ pub fn panel(canvas: &mut Canvas<'_, '_>, rect: Rect) {
     canvas.rounded(rect, tokens::RADIUS, chrome.chrome_bg, Some(chrome.border));
 }
 
+/// [`panel`] over the terminal's background: painted again over itself, or over a part of what is
+/// under it, it looks the same, for its round corners never blend with what was there.
+pub fn panel_again(canvas: &mut Canvas<'_, '_>, rect: Rect) {
+    canvas.fill(rect, canvas.theme.terminal.background);
+    panel(canvas, rect);
+}
+
 mod look;
 
 pub use look::{ButtonLook, Look, Pointer, button_colors};

@@ -4,15 +4,18 @@
 
 use std::hash::{Hash, Hasher as _};
 
+use ferrum_proto::SessionId;
 use ferrum_render::{Glyphs, Rect, Target};
 
 use super::WindowView;
+use super::ended::Ended;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::layout::SidebarMode;
 use crate::strings;
 use crate::terminal::TerminalView;
 use crate::tokens;
 use crate::widgets::RegionHistory;
+use crate::widgets::ended::Details;
 use crate::widgets::sidebar::{Beat, Place, row_height};
 use crate::widgets::status_bar::StatusBar;
 
@@ -30,10 +33,16 @@ enum Region {
     PaneBorder,
     /// The window's 1 px border.
     WindowBorder,
+    /// The cards of ended sessions.
+    Ended,
+    /// The panel with the whole text of one of them.
+    Details,
+    /// The notification of files set aside.
+    SetAside,
 }
 
 /// How many chrome regions there are: one past the last one's index.
-pub(super) const REGIONS: usize = Region::WindowBorder as usize + 1;
+pub(super) const REGIONS: usize = Region::SetAside as usize + 1;
 
 impl Region {
     const ALL: [Self; REGIONS] = [
@@ -44,6 +53,9 @@ impl Region {
         Self::NoPane,
         Self::PaneBorder,
         Self::WindowBorder,
+        Self::Ended,
+        Self::Details,
+        Self::SetAside,
     ];
 }
 
@@ -78,8 +90,6 @@ impl WindowView {
         let moved = self.layers.over_panes.record(buffer_age, over_panes);
         let buffer_age = if moved { 0 } else { buffer_age };
         let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
-        let card = self.empty_card();
-        let details = self.ended_details().map(|(card, details)| (card.session(), details));
         self.paint_bars(glyphs, target, repaint);
         self.paint_window_border(target, repaint);
         if self.panes.geometry.frames.is_empty() {
@@ -96,6 +106,21 @@ impl WindowView {
             }
             self.paint_drop_zone(target);
         }
+        self.paint_over_regions(glyphs, target, repaint);
+        self.count_frame();
+        &self.damage
+    }
+
+    /// Paints what lies over the regions, from the bottom up: a card when it looks different or
+    /// something was painted under it in this frame, the rest always.
+    fn paint_over_regions(
+        &mut self,
+        glyphs: &mut Glyphs,
+        target: &mut Target<'_>,
+        repaint: Repaint,
+    ) {
+        let empty = self.empty_card();
+        let details = self.ended_details().map(|(card, details)| (card.session(), details));
         let mut canvas = Canvas {
             target,
             glyphs,
@@ -108,37 +133,32 @@ impl WindowView {
         for view in self.panes.shown() {
             view.paint_over(&mut canvas, &mut self.damage);
         }
-        for card in self.ended.shown() {
-            self.damage.push(card.paint(&mut canvas, &self.ended.state));
-        }
-        if let Some((session, details)) = details
-            && let Some(card) = self.ended.shown().find(|card| card.session() == session)
-        {
-            card.paint_details(&mut canvas, details);
-            self.damage.push(details.rect);
-        }
+        paint_ended((&self.ended, details), repaint, &mut canvas, &mut self.damage);
         if let Some(panel) = &self.search.bar {
             panel.paint(&mut canvas);
             self.damage.push(panel.rect());
         }
-        if let Some(card) = &self.set_aside.card {
+        if let Some(card) = &self.set_aside.card
+            && (repaint.has(Region::SetAside) || is_touched(&self.damage, card.rect()))
+        {
             card.paint(&mut canvas, &self.set_aside.state);
             self.damage.push(card.rect());
         }
-        super::overlays::paint_layers(&self.layers, card, &mut canvas, &mut self.damage);
-        self.count_frame();
-        &self.damage
+        if let Some(card) = empty
+            && (repaint.has(Region::NoPane) || is_touched(&self.damage, card.0))
+        {
+            crate::widgets::empty::paint(&mut canvas, card, self.layers.empty);
+            self.damage.push(card.0);
+        }
+        super::overlays::paint_layers(&self.layers, &mut canvas, &mut self.damage);
     }
 
-    /// Whether a panel or a button lies over the regions: its round corners blend with what is
-    /// under them, which must be painted again with it.
+    /// Whether a panel or a button lies over the regions whose round corners blend with what is
+    /// under them, which must be painted again with it. The cards have a background of their own.
     fn has_panel(&self) -> bool {
         self.layers.overlay.is_some()
             || self.layers.tooltip.is_some()
             || self.search.bar.is_some()
-            || self.set_aside.card.is_some()
-            || self.empty_card().is_some()
-            || self.ended_details().is_some()
             || self.panes.shown().any(TerminalView::has_chip)
     }
 
@@ -246,7 +266,8 @@ impl WindowView {
             Region::Beats => hash_of((base, self.sidebar.beat() == Beat::Small)),
             Region::NoPane => {
                 let is_empty = self.panes.geometry.frames.is_empty();
-                hash_of((base, is_empty, self.panes.background(), self.empty_card()))
+                let card = (self.empty_card(), self.layers.empty);
+                hash_of((base, is_empty, self.panes.background(), card))
             }
             Region::Status => {
                 let model = &self.model;
@@ -267,6 +288,9 @@ impl WindowView {
                 hash_of((base, &geometry.frames, &geometry.dividers, self.model.focused, state))
             }
             Region::WindowBorder => hash_of((base, self.spec.state)),
+            Region::Ended => hash_of((base, &self.ended.cards, self.ended.state)),
+            Region::Details => hash_of((base, self.ended_details())),
+            Region::SetAside => hash_of((base, &self.set_aside.card, self.set_aside.state)),
         }
     }
 
@@ -279,6 +303,33 @@ impl WindowView {
             self.spec.sidebar,
         ))
     }
+}
+
+/// Paints the cards of ended sessions and the `details` of one, over all of them.
+fn paint_ended(
+    (ended, details): (&Ended, Option<(SessionId, Details)>),
+    repaint: Repaint,
+    canvas: &mut Canvas<'_, '_>,
+    damage: &mut Vec<Rect>,
+) {
+    for card in ended.shown() {
+        if repaint.has(Region::Ended) || is_touched(damage, card.rect()) {
+            card.paint(canvas, &ended.state);
+            damage.push(card.rect());
+        }
+    }
+    if let Some((session, details)) = details
+        && (repaint.has(Region::Details) || is_touched(damage, details.rect))
+        && let Some(card) = ended.shown().find(|card| card.session() == session)
+    {
+        card.paint_details(canvas, details);
+        damage.push(details.rect);
+    }
+}
+
+/// Whether something was painted in `rect`: what lies over it is painted again.
+fn is_touched(damage: &[Rect], rect: Rect) -> bool {
+    damage.iter().any(|painted| !painted.intersect(&rect).is_empty())
 }
 
 /// The four edges of a `line`-thick outline of `rect`, as damage.

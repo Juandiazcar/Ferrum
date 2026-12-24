@@ -21,7 +21,6 @@ use crate::overlay::{
     CloseWindow, Ctx, Frame, Menu, NewProjectDialog, Overlay, QuickSwitch, Reply, SWATCHES,
     SettingsPanel,
 };
-use crate::widgets::empty::{self, Card};
 use crate::widgets::sidebar::{Place, SidebarRow};
 
 /// The theme colors offered as project colors: ANSI 1–6 and 9–14 ([`SWATCHES`]).
@@ -372,16 +371,7 @@ impl WindowView {
 
 /// Paints the card, the overlay and the tooltip over the regions painted before, adding them to
 /// `damage`.
-pub(super) fn paint_layers(
-    layers: &Layers,
-    card: Option<Card>,
-    canvas: &mut Canvas<'_, '_>,
-    damage: &mut Vec<Rect>,
-) {
-    if let Some(card) = card {
-        empty::paint(canvas, card, layers.empty);
-        damage.push(card.0);
-    }
+pub(super) fn paint_layers(layers: &Layers, canvas: &mut Canvas<'_, '_>, damage: &mut Vec<Rect>) {
     if let Some(overlay) = &layers.overlay {
         overlay.paint(canvas);
         damage.push(overlay.rect());

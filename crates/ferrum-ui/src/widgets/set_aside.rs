@@ -19,7 +19,7 @@ const MOST_FILES: usize = 4;
 const WIDTH: u32 = 560;
 
 /// The card.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SetAsideCard {
     lines: Vec<String>,
     /// Its buttons, by the command each runs.
@@ -121,7 +121,7 @@ impl SetAsideCard {
 
     /// Paints it, its buttons as `state` says.
     pub fn paint(&self, canvas: &mut Canvas<'_, '_>, state: &Interaction<Command>) {
-        form::panel(canvas, self.rect);
+        form::panel_again(canvas, self.rect);
         let chrome = canvas.theme.chrome;
         let (area, cols, height) = self.text;
         let mut rows = form::Rows::new(area, height, 0);

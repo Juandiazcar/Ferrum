@@ -31,7 +31,7 @@ const MORE_TEXT: &str = crate::strings::MORE;
 pub type EndedId = (SessionId, EndedButton);
 
 /// The card of one session.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EndedCard {
     session: SessionId,
     /// What it says, a line each; a single one shares the row of the buttons when it fits.
@@ -42,7 +42,7 @@ pub struct EndedCard {
 }
 
 /// Where the text of a card goes: rows of `cols` cells and `row` pixels.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 struct CardText {
     rect: Rect,
     cols: usize,
@@ -53,7 +53,7 @@ struct CardText {
 }
 
 /// The panel with the whole text of a card whose pane has no room for it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Details {
     /// Where it is.
     pub rect: Rect,
@@ -208,8 +208,13 @@ impl EndedCard {
         Some((self.session, button.0))
     }
 
-    /// Paints it, its buttons as `state` says, and returns where it is.
-    pub fn paint(&self, canvas: &mut Canvas<'_, '_>, state: &Interaction<EndedId>) -> Rect {
+    /// Where it is.
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// Paints it, its buttons as `state` says.
+    pub fn paint(&self, canvas: &mut Canvas<'_, '_>, state: &Interaction<EndedId>) {
         let chrome = canvas.theme.chrome;
         canvas.fill(self.rect, chrome.chrome_bg);
         canvas.fill(Rect { height: canvas.scale.line(1), ..self.rect }, chrome.border);
@@ -223,7 +228,6 @@ impl EndedCard {
                 canvas.focus_ring(rect);
             }
         }
-        self.rect
     }
 
     /// Paints the rows of its text there is room for, the last one marked when more follow.
@@ -245,7 +249,7 @@ impl EndedCard {
 
     /// Paints all of its text in the panel `details`.
     pub fn paint_details(&self, canvas: &mut Canvas<'_, '_>, details: Details) {
-        form::panel(canvas, details.rect);
+        form::panel_again(canvas, details.rect);
         let inner = inset(details.rect, details.pad, details.pad);
         let mut rows = form::Rows::new(inner, details.row, 0);
         for (line, part) in self.rows(details.cols) {

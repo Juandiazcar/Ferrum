@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use ferrum_config::{DotSize, FocusRing, RowHeight};
 
 use super::ended_tests::{SIZE, change};
-use super::pane_tests::Pane;
+use super::pane_tests::{Pane, side_by_side};
 use super::*;
 use crate::Command;
 use crate::action::Wake;
@@ -258,4 +258,55 @@ fn a_beat_leaves_the_focus_ring_whole() {
             assert_eq!(screen.next(&mut pane, "the ring"), [dot]);
         }
     }
+}
+
+/// No card is painted again for a beat, nor blended over itself when it is.
+#[test]
+#[cfg(not(miri))]
+fn a_beat_paints_no_card() {
+    for size in [SIZE, (700, 330)] {
+        let mut pane = Pane::new(size, Some(side_by_side()));
+        let _failed = change(&mut pane, fail);
+        tell(&mut pane);
+        assert_eq!(ticks(&busy_second(&mut pane)), 1);
+        let mut screen = Screen::new(&mut pane, size);
+        for _ in 0..4 {
+            assert_eq!(step(&mut pane), (1, true));
+            let dot = dot(&pane);
+            assert_eq!(screen.next(&mut pane, "a beat"), [dot], "{size:?}");
+        }
+        let mut hover = |pane: &mut Pane, is_button: &dyn Fn(&Pane, Point) -> bool| {
+            let mut points = (0..size.1)
+                .step_by(4)
+                .flat_map(|y| (0..size.0).step_by(4).map(move |x| Point::new(x, y)));
+            let at = points.find(|at| is_button(pane, *at)).unwrap();
+            let _moved = pane.event(&UiEvent::PointerMoved(at));
+            assert!(!screen.next(pane, "a button under the pointer").is_empty());
+        };
+        let notice = |pane: &Pane, at| pane.view.set_aside.card.as_ref().unwrap().hit(at).is_some();
+        hover(&mut pane, &notice);
+        pane.view.set_model(Model { set_aside: Vec::new(), ..pane.view.model().clone() });
+        pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap();
+        hover(&mut pane, &|pane, at| pane.view.ended.cards[0].hit(at).is_some());
+    }
+}
+
+/// What is painted under a card brings the card with it, whole and once.
+#[test]
+#[cfg(not(miri))]
+fn a_card_is_painted_again_over_what_changed_under_it() {
+    let mut pane = Pane::new(SIZE, None);
+    tell(&mut pane);
+    let mut screen = Screen::new(&mut pane, SIZE);
+    let card = pane.view.set_aside.card.as_ref().unwrap().rect();
+    let viewport = pane.view.pane_view(SessionId(1)).unwrap().grid_size().unwrap();
+    let snapshot = tests::snapshot(SessionId(1), viewport, ferrum_proto::Modes::default());
+    pane.view.apply(&snapshot, &mut Vec::new()).unwrap();
+    assert!(screen.next(&mut pane, "rows under the card").contains(&card));
+
+    let model = Model { focused: None, layout: None, projects: Vec::new(), ..Model::default() };
+    pane.view.set_model(Model { is_connected: true, ..model });
+    pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap();
+    let mut screen = Screen::new(&mut pane, SIZE);
+    assert_eq!(screen.next(&mut pane, "nothing changed"), [], "the empty state's card");
 }

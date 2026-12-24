@@ -117,11 +117,11 @@ pub(crate) enum UserEvent {
 ///
 /// # Errors
 /// The context of what could not start.
-pub(crate) fn run(options: Options) -> anyhow::Result<()> {
+pub(crate) fn run(mut options: Options) -> anyhow::Result<()> {
     let dirs = Dirs::resolve().context("the per-user directories are unknown")?;
     crate::logging::init(&dirs.state);
     // Kept until the end: another start leaves this one's programs in place (`FR-DIST-002`).
-    let _running = crate::declare_running(&dirs.state);
+    let _running = crate::declare_running(&dirs.state, &mut options);
     // Kept until the end: another window must not take this one's staged files for leftovers.
     let _present: Option<crate::transfer::Presence> = crate::transfer::recover(&dirs);
     let startup = Startup::load(&dirs, options);

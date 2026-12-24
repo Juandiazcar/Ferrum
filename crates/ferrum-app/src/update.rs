@@ -17,6 +17,7 @@ mod fetch;
 mod install;
 mod manifest;
 mod outcome;
+mod running;
 mod signature;
 mod stage;
 mod unpack;
@@ -29,8 +30,9 @@ pub use fetch::{Reply, Transport};
 pub use install::{Installation, Package, own_program};
 pub use manifest::PLATFORM;
 pub use outcome::{Answer, Outcome, Problem};
+pub use running::{LOOK_EVERY, Next, running, running_again};
 pub use signature::keys;
-pub use stage::{CHECK_EVERY, Running, next_check, running, waiting};
+pub use stage::{CHECK_EVERY, next_check, waiting};
 pub use version::Version;
 
 /// The option of `ferrum-update` that looks for an update: a token, the channel and the
@@ -45,6 +47,8 @@ pub const UPDATED_OPTION: &str = "--updated";
 pub const NOT_UPDATED_OPTION: &str = "--not-updated";
 /// The option `ferrum` is started with when the staged update waits for a later start.
 pub const UPDATE_WAITS_OPTION: &str = "--update-waits";
+/// The option `ferrum` starts itself with when its files were replaced meanwhile.
+pub const RESTARTED_OPTION: &str = "--restarted";
 /// The option that makes `ferrum` print its version.
 pub const VERSION_OPTION: &str = "--version";
 

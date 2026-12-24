@@ -157,7 +157,7 @@ fn an_update_that_cannot_be_put_back_is_tried_again() {
 #[test]
 fn an_update_waits_for_a_running_ferrum_and_for_another_updater() {
     let world = World::staged();
-    let running = running(&world.state()).unwrap();
+    let running = running(&world.state(), None, &mut || panic!("it waits"));
     assert_eq!(apply(&world.state()).unwrap(), Applied::Waits);
     assert_eq!(world.installed(), all("old"));
     drop(running);

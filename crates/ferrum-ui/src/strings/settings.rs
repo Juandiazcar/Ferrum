@@ -16,7 +16,7 @@ mod window;
 
 pub use keys::*;
 pub use projects::*;
-pub use updates::{NOT_UPDATED, UPDATED};
+pub use updates::{NOT_UPDATED, UPDATE_STUCK, UPDATED};
 pub(crate) use updates::{next_check, update_text};
 
 /// A page of the settings.

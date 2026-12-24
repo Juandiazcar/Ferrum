@@ -58,6 +58,8 @@ pub(crate) struct Options {
     pub(crate) helper: Option<Helper>,
     /// `--updated`, `--not-updated` or `--update-waits`.
     pub(crate) update: Option<Update>,
+    /// `--restarted`.
+    pub(crate) is_restarted: bool,
 }
 
 /// How the update went that this start comes from.
@@ -67,6 +69,8 @@ pub(crate) enum Update {
     Failed,
     /// It waits for a later start: another Ferrum runs or is putting it in place.
     Waits,
+    /// Another process is putting it in place and does not end.
+    Stuck,
 }
 
 /// A helper process.
@@ -106,6 +110,7 @@ fn parse_options() -> anyhow::Result<Options> {
             lexopt::Arg::Long("version") => options.helper = Some(Helper::Version),
             lexopt::Arg::Long("updated") => options.update = Some(Update::Done),
             lexopt::Arg::Long("not-updated") => options.update = Some(Update::Failed),
+            lexopt::Arg::Long("restarted") => options.is_restarted = true,
             lexopt::Arg::Long("update-waits") => options.update = Some(Update::Waits),
             lexopt::Arg::Long(name) if helper(name).is_some() => {
                 options.helper = helper(name);
@@ -139,21 +144,27 @@ fn hand_over() {
     tracing::warn!(kind = ?error.kind(), "the staged update could not be put in place");
 }
 
-/// Declares that this `ferrum` runs, so that no other start replaces its files. When it had to wait
-/// for that it may be the version before: it starts again as the one in place now.
-fn declare_running(state: &std::path::Path) -> Option<ferrum_app::update::Running> {
+/// Declares that this `ferrum` runs, so that no other start replaces its files, until the result is
+/// dropped. When they were replaced since it started, it starts over as the one in place now.
+fn declare_running(state: &std::path::Path, options: &mut Options) -> Option<std::fs::File> {
+    use ferrum_app::update::{
+        Installation, LOOK_EVERY, Next, RESTARTED_OPTION, Version, running, running_again,
+    };
     // Before the wait: Linux no longer knows the path of a program that was replaced.
-    let program = ferrum_app::update::Installation::find().map(|here| here.program());
-    let running = ferrum_app::update::running(state)?;
-    if running.has_waited
-        && let Some(program) = program
-    {
-        let mut command = std::process::Command::new(program);
-        command.args(std::env::args_os().skip(1));
-        let error = ferrum_platform::launch::become_program(command);
-        tracing::warn!(kind = ?error.kind(), "the new version could not be started");
+    let ours = Installation::find().zip(Version::current());
+    let declare = if options.is_restarted { running_again } else { running };
+    let (file, next) = declare(state, ours.as_ref(), &mut || std::thread::sleep(LOOK_EVERY));
+    match (next, ours) {
+        (Next::StartOver, Some((here, _))) => {
+            let mut command = std::process::Command::new(here.program());
+            command.arg(RESTARTED_OPTION).args(std::env::args_os().skip(1));
+            let error = ferrum_platform::launch::become_program(command);
+            tracing::warn!(kind = ?error.kind(), "the version in place could not be started");
+        }
+        (Next::TellStuck, _) => options.update = Some(Update::Stuck),
+        _ => {}
     }
-    Some(running)
+    file
 }
 
 fn main() -> ExitCode {

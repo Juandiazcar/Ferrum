@@ -11,6 +11,10 @@ pub const UPDATED: &str = "Ferrum was updated to {a}.";
 pub const NOT_UPDATED: &str =
     "The update could not be put in place. This is the version you had; nothing was lost.";
 
+/// Another process has not finished it.
+pub const UPDATE_STUCK: &str =
+    "An update is taking too long. Close Ferrum and start it again in a few minutes.";
+
 const CHECKING: &str = "Looking for a new version…";
 const BUSY: &str = "Another Ferrum is looking for a new version. Try again in a minute.";
 const CURRENT: &str = "This is the newest version.";

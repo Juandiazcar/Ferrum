@@ -17,7 +17,8 @@ use std::time::Duration;
 
 use super::error::UpdateError;
 use super::install::Installation;
-use super::stage::{Ready, Stage, alone};
+use super::running::alone;
+use super::stage::{Ready, Stage};
 
 /// Added to the name of a file that waits next to the one it replaces.
 const NEW: &str = "ferrum-new";

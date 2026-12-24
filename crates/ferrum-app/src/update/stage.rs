@@ -1,6 +1,6 @@
 //! What the updater keeps in the state directory, in the folder `update`, which only the user can
-//! enter: when it last checked, the update that waits for the next start, and the files the last
-//! update replaced (`docs/14` R-12: the copy to go back to).
+//! enter: when it last checked, the update that waits for the next start, the last
+//! one put in place, and the files that one replaced (`docs/14` R-12: the copy to go back to).
 
 use std::fs::{self, File, TryLockError};
 use std::io::Write as _;
@@ -17,11 +17,12 @@ use super::version::Version;
 /// How long after a check the next one is, also one the user asks for (`FR-DIST-002`: at most once per 24 h).
 pub const CHECK_EVERY: Duration = Duration::from_hours(24);
 /// The folder in the state directory.
-const DIR: &str = "update";
+pub(super) const DIR: &str = "update";
 /// The files in it.
 const LOCK: &str = "lock";
 const CHECKED: &str = "checked";
 const READY: &str = "ready";
+const INSTALLED: &str = "installed";
 const DOWNLOAD: &str = "download";
 const FILES: &str = "files";
 const PREVIOUS: &str = "previous";
@@ -127,7 +128,7 @@ impl Stage {
 
     /// The staged update.
     pub(super) fn ready(&self) -> Option<Ready> {
-        read_ready(&self.dir)
+        read_ready(&self.dir.join(READY))
     }
 
     /// Declares `ready` staged: every file of it is on the disk.
@@ -137,10 +138,11 @@ impl Stage {
         store::write_atomic(&self.dir.join(READY), text.as_bytes()).map_err(|_| failed())
     }
 
-    /// Removes the mark of the staged update, which is in place now, and its files where that is
-    /// possible: on Windows not those of the program that runs, which the next check removes.
+    /// The staged update is in place now: its mark says so from here on ([`is_behind`]). Its files are
+    /// removed where that is possible: on Windows not those of the program that runs, which the
+    /// next check removes.
     pub(super) fn finish(&self) -> Result<(), UpdateError> {
-        remove(fs::remove_file(self.dir.join(READY)))?;
+        fs::rename(self.dir.join(READY), self.dir.join(INSTALLED))?;
         let _in_use = self.clear();
         Ok(())
     }
@@ -162,49 +164,8 @@ fn remove(result: std::io::Result<()>) -> Result<(), UpdateError> {
     }
 }
 
-fn read_ready(dir: &Path) -> Option<Ready> {
-    Ready::parse(&fs::read_to_string(dir.join(READY)).ok()?)
-}
-
-/// Held by every `ferrum` with windows while it runs ([`running`]), and by the updater alone while
-/// it replaces files ([`alone`]).
-const RUNNING: &str = "running";
-
-/// A `ferrum` that runs, until it is dropped.
-#[derive(Debug)]
-pub struct Running {
-    _lock: File,
-    /// An update was being put in place, so this process may be of the version before.
-    pub has_waited: bool,
-}
-
-/// Declares that a `ferrum` runs: nobody replaces its files meanwhile, as it still starts its
-/// helpers from them. While an update is put in place this waits for its end. `None` when it
-/// cannot be declared, which only means that an update may be put in place.
-pub fn running(state: &Path) -> Option<Running> {
-    let lock = running_file(state).ok()?;
-    let has_waited = match lock.try_lock_shared() {
-        Ok(()) => false,
-        Err(TryLockError::WouldBlock) => lock.lock_shared().is_ok(),
-        Err(TryLockError::Error(_)) => return None,
-    };
-    Some(Running { _lock: lock, has_waited })
-}
-
-/// Keeps every `ferrum` from running until the file is dropped; `None` when one runs.
-pub(super) fn alone(state: &Path) -> Result<Option<File>, UpdateError> {
-    let file = running_file(state)?;
-    match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
-        Err(TryLockError::WouldBlock) => Ok(None),
-        Err(TryLockError::Error(error)) => Err(error.into()),
-    }
-}
-
-fn running_file(state: &Path) -> Result<File, UpdateError> {
-    let dir = state.join(DIR);
-    ferrum_platform::prepare_private_dir(&dir)?;
-    Ok(File::options().create(true).truncate(false).write(true).open(dir.join(RUNNING))?)
+fn read_ready(path: &Path) -> Option<Ready> {
+    Ready::parse(&fs::read_to_string(path).ok()?)
 }
 
 /// When the next check is possible, from the last one noted in the state directory `state`; now
@@ -222,6 +183,18 @@ pub fn next_check(state: &Path, now: SystemTime) -> SystemTime {
     last.checked_add(CHECK_EVERY).unwrap_or(now).max(now)
 }
 
+/// Whether an update put a newer version than `ours` in the place of `ours`.
+pub(super) fn is_behind(state: &Path, ours: &(Installation, Version)) -> bool {
+    let Some(installed) = read_ready(&state.join(DIR).join(INSTALLED)) else { return false };
+    installed.installation().as_ref() == Some(&ours.0)
+        && installed.version.parse::<Version>().is_ok_and(|version| version > ours.1)
+}
+
+/// The user went back to an older version.
+pub(super) fn forget_installed(state: &Path) {
+    let _none = fs::remove_file(state.join(DIR).join(INSTALLED));
+}
+
 /// The program that puts the staged update in place, when one waits in the state directory
 /// `state` for the installation that `find` gives: of `version` or newer, as an interrupted update
 /// of this version is finished too. Without an update this only looks for one file.
@@ -231,7 +204,7 @@ pub fn waiting(
     version: Version,
 ) -> Option<PathBuf> {
     let dir = state.join(DIR);
-    let ready = read_ready(&dir)?;
+    let ready = read_ready(&dir.join(READY))?;
     let staged: Version = ready.version.parse().ok()?;
     let installation = ready.installation().filter(|_| staged >= version)?;
     if find()? != installation {
@@ -297,35 +270,6 @@ mod tests {
         assert!(matches!(Stage::open(&dir.join("")), Err(UpdateError::Busy)));
         drop(held);
         assert!(Stage::open(&dir.join("")).is_ok());
-    }
-
-    /// All windows are of one process, which goes on with the files it started with.
-    #[test]
-    fn a_running_ferrum_is_seen_until_the_last_one_ends() {
-        let dir = TempDir::new("stage").unwrap();
-        let state = dir.join("");
-        assert!(alone(&state).unwrap().is_some());
-        let (first, second) = (running(&state).unwrap(), running(&state).unwrap());
-        assert!(!first.has_waited && !second.has_waited);
-        assert!(alone(&state).unwrap().is_none());
-        drop(first);
-        assert!(alone(&state).unwrap().is_none());
-        drop(second);
-        assert!(alone(&state).unwrap().is_some());
-    }
-
-    #[test]
-    fn a_start_waits_while_files_are_replaced() {
-        let dir = TempDir::new("stage").unwrap();
-        let state = dir.join("");
-        let held = alone(&state).unwrap().unwrap();
-        std::thread::scope(|scope| {
-            let start = scope.spawn(|| running(&state).unwrap());
-            std::thread::sleep(Duration::from_millis(50));
-            assert!(!start.is_finished());
-            drop(held);
-            assert!(start.join().unwrap().has_waited);
-        });
     }
 
     #[test]

@@ -100,12 +100,19 @@ impl App {
 
     /// Tells once how the update went that this start comes from.
     pub(super) fn tell_updated(&mut self) {
-        let notice = match self.updates.came_from.take() {
-            Some(Update::Done) => Notice::Updated(env!("CARGO_PKG_VERSION").to_owned()),
-            Some(Update::Failed) => Notice::NotUpdated,
-            Some(Update::Waits) | None => return,
-        };
-        self.notify(&notice);
+        if let Some(notice) = self.updates.came_from.take().and_then(notice_of) {
+            self.notify(&notice);
+        }
+    }
+}
+
+/// What the user is told after `update`.
+fn notice_of(update: Update) -> Option<Notice> {
+    match update {
+        Update::Done => Some(Notice::Updated(env!("CARGO_PKG_VERSION").to_owned())),
+        Update::Failed => Some(Notice::NotUpdated),
+        Update::Stuck => Some(Notice::UpdateStuck),
+        Update::Waits => None,
     }
 }
 
@@ -147,5 +154,18 @@ impl Updates {
     /// The token of the check under way.
     pub(super) fn token(&self) -> Option<u64> {
         self.running.map(|running| running.token)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "Nothing was lost" only where that is so.
+    #[test]
+    fn the_user_is_told_how_the_update_went() {
+        assert_eq!(notice_of(Update::Failed), Some(Notice::NotUpdated));
+        assert_eq!(notice_of(Update::Stuck), Some(Notice::UpdateStuck));
+        assert_eq!(notice_of(Update::Waits), None);
     }
 }

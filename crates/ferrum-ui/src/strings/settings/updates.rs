@@ -11,6 +11,9 @@ pub const UPDATED: &str = "Ferrum was updated to {a}.";
 pub const NOT_UPDATED: &str =
     "The update could not be put in place. This is the version you had; nothing was lost.";
 
+/// This start could not, and neither undo it.
+pub const HALF_UPDATED: &str =
+    "The update stopped halfway: close Ferrum and start it again. If this stays, install it again.";
 /// Another process has not finished it.
 pub const UPDATE_STUCK: &str =
     "An update is taking too long. Close Ferrum and start it again in a few minutes.";

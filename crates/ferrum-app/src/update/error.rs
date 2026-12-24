@@ -45,6 +45,9 @@ pub enum UpdateError {
     /// The program is in use, so it cannot be replaced now.
     #[error("the program is in use")]
     InUse,
+    /// The update stopped halfway, and the files it replaced could not be put back.
+    #[error("the previous version could not be put back")]
+    Halfway,
     /// A file could not be read or written.
     #[error("a file could not be read or written ({:?})", .0.kind())]
     Io(#[from] io::Error),

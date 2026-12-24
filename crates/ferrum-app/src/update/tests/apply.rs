@@ -1,6 +1,6 @@
 //! Putting a staged update in place: what stops it halfway, what fails, and who else runs.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::io;
 use std::panic::AssertUnwindSafe;
 
@@ -52,15 +52,21 @@ impl Renames for Failing {
             }
         }
     }
+
+    fn wait(&self) {}
 }
 
 /// Puts the staged update in place with renames that fail after `left`.
 fn apply_failing(world: &World, (left, fails): (usize, Fails)) -> Result<(), UpdateError> {
+    apply_with(world, &Failing { left: Cell::new(left), fails })
+}
+
+/// Puts the staged update in place with the renames of `os`.
+fn apply_with(world: &World, os: &dyn Renames) -> Result<(), UpdateError> {
     let stage = Stage::open(&world.state()).unwrap();
     let ready = stage.ready().unwrap();
-    let os = Failing { left: Cell::new(left), fails };
     let ours = world.installation();
-    let run = AssertUnwindSafe(|| put_in_place(&stage, &ours, (&ready, &os)));
+    let run = AssertUnwindSafe(|| put_in_place(&stage, &ours, (&ready, os)));
     std::panic::catch_unwind(run).unwrap_or(Err(UpdateError::Network))
 }
 
@@ -106,6 +112,8 @@ fn a_program_that_runs_is_moved_out_of_the_way() {
             }
             std::fs::rename(from, to)
         }
+
+        fn wait(&self) {}
     }
     let world = World::staged();
     let stage = Stage::open(&world.state()).unwrap();
@@ -129,7 +137,7 @@ fn a_second_try_that_fails_puts_back_what_the_first_one_replaced() {
         std::fs::remove_file(staged.join(exe("ferrumd"))).unwrap();
         assert!(matches!(apply(&world.state()), Err(UpdateError::Io(_))), "{left}");
         assert_eq!(world.installed(), all("old"), "{left}");
-        assert!(!world.dir.join("app").join("share").join("new.txt").exists(), "{left}");
+        assert!(!world.dir.join("app").join("share").exists(), "{left}: no folder stays either");
         assert!(!world.waits(OLD), "{left}: nothing is staged any more");
     }
 }
@@ -145,7 +153,7 @@ fn an_update_that_cannot_be_put_back_is_tried_again() {
     std::fs::rename(update.join("previous"), update.join("gone")).unwrap();
     let mut halfway = world.installed();
     halfway.retain(|name, _| !name.contains("ferrum-new"));
-    assert!(apply(&world.state()).is_err());
+    assert!(matches!(apply(&world.state()), Err(UpdateError::Halfway)), "the user is told so");
     assert_eq!(world.installed(), halfway, "nothing is removed without a copy of it");
     assert!(world.waits("0.2.0"));
     std::fs::rename(&aside, &staged).unwrap();
@@ -167,4 +175,131 @@ fn an_update_waits_for_a_running_ferrum_and_for_another_updater() {
     drop(other);
     assert_eq!(apply(&world.state()).unwrap(), Applied::Done);
     assert_eq!(world.installed(), all("0.2.0"));
+}
+
+/// The first try is stopped after `first` renames; the second one fails and is stopped after `back`
+/// renames of going back; the third one works, or fails too. It is always one version in the end.
+#[test]
+fn going_back_can_be_stopped_anywhere() {
+    let steps = PROGRAMS.len() + 1;
+    for case in 0..steps * steps * 2 {
+        let (first, back, third_works) = (case / 2 % steps, case / 2 / steps, case % 2 == 0);
+        let world = World::staged();
+        assert!(apply_failing(&world, (first, Fails::Killed)).is_err());
+        let staged = world.state().join("update").join("files").join(exe("ferrumd"));
+        let aside = world.dir.join("aside");
+        std::fs::rename(&staged, &aside).unwrap();
+        assert!(apply_failing(&world, (back, Fails::Killed)).is_err());
+        if third_works && world.waits("0.2.0") {
+            std::fs::rename(&aside, &staged).unwrap();
+            assert_eq!(apply(&world.state()).unwrap(), Applied::Done);
+            assert_eq!(world.installed(), all("0.2.0"), "{first} {back}");
+        } else {
+            assert!(!world.waits("0.2.0") || apply(&world.state()).is_err());
+            assert_eq!(world.installed(), all("old"), "{first} {back}");
+        }
+    }
+}
+
+/// Windows: the program is in use when it should be replaced or put back.
+struct ProgramInUse<'a>(&'a World);
+
+impl Renames for ProgramInUse<'_> {
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let program = self.0.installation().program();
+        if to == program {
+            return Err(io::ErrorKind::PermissionDenied.into());
+        }
+        std::fs::rename(from, to)?;
+        assert!(program.exists(), "a stop here leaves no program to start");
+        Ok(())
+    }
+
+    fn wait(&self) {}
+}
+
+#[test]
+fn a_program_in_use_stays_where_it_is() {
+    let world = World::staged();
+    assert!(matches!(apply_with(&world, &ProgramInUse(&world)), Err(UpdateError::InUse)));
+    assert_eq!(world.installed(), all("old"));
+    assert!(world.waits(OLD), "a later start does it");
+    // Going forward after a try that stopped, and going back.
+    assert!(apply_failing(&world, (1, Fails::Killed)).is_err());
+    assert!(matches!(apply_with(&world, &ProgramInUse(&world)), Err(UpdateError::Halfway)));
+    let staged = world.state().join("update").join("files").join(exe("ferrumd"));
+    std::fs::remove_file(staged).unwrap();
+    assert!(matches!(apply_with(&world, &ProgramInUse(&world)), Err(UpdateError::Halfway)));
+    assert!(world.waits("0.2.0"));
+    assert!(apply(&world.state()).is_err());
+    assert_eq!(world.installed(), all("old"));
+}
+
+/// The folders flushed since the last rename, each only while the update is still marked.
+struct Flushes<'a> {
+    world: &'a World,
+    since: RefCell<Vec<PathBuf>>,
+    fails_at: Cell<usize>,
+}
+
+impl Renames for Flushes<'_> {
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        self.since.borrow_mut().clear();
+        self.fails_at.set(self.fails_at.get().wrapping_sub(1));
+        if self.fails_at.get() == 0 {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        std::fs::rename(from, to)
+    }
+
+    fn flush(&self, dir: &Path) {
+        assert!(self.world.waits(OLD), "the mark goes last");
+        self.since.borrow_mut().push(dir.to_owned());
+    }
+}
+
+/// After a power loss the mark must not be gone while a rename is.
+#[test]
+fn the_folders_are_flushed_before_the_mark_goes() {
+    // Forward; then a failure of the last file, which goes back.
+    for fails_at in [usize::MAX, PROGRAMS.len() + 1] {
+        let world = World::staged();
+        let app = world.dir.join("app");
+        // So that the folder stays where the update goes back.
+        std::fs::create_dir(app.join("share")).unwrap();
+        std::fs::write(app.join("share").join("of the user"), "").unwrap();
+        let (since, fails_at) = (RefCell::default(), Cell::new(fails_at));
+        let os = Flushes { world: &world, since, fails_at };
+        let is_forward = apply_with(&world, &os).is_ok();
+        assert_eq!(world.installed(), all(if is_forward { "0.2.0" } else { "old" }));
+        let flushed = os.since.borrow();
+        assert!(flushed.contains(&app) && flushed.contains(&app.join("share")), "{flushed:?}");
+    }
+}
+
+/// Else a second try after a power loss takes new files for those of the version before.
+#[test]
+fn the_copies_are_flushed_before_a_file_is_replaced() {
+    let world = World::staged();
+    let (since, fails_at) = (RefCell::default(), Cell::new(1));
+    let os = Flushes { world: &world, since, fails_at };
+    struct Before<'a>(&'a Flushes<'a>, RefCell<Vec<PathBuf>>);
+    impl Renames for Before<'_> {
+        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+            if self.1.borrow().is_empty() {
+                self.1.replace(self.0.since.borrow().clone());
+            }
+            self.0.rename(from, to)
+        }
+
+        fn flush(&self, dir: &Path) {
+            self.0.flush(dir);
+        }
+    }
+    let before = Before(&os, RefCell::default());
+    assert!(apply_with(&world, &before).is_err());
+    let update = world.state().join("update");
+    let flushed = before.1.borrow();
+    let at = |name: &str| flushed.iter().position(|dir| *dir == update.join(name));
+    assert!(at("previous").is_some() && at("previous") < at("files"), "{flushed:?}");
 }

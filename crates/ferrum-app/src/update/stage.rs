@@ -143,6 +143,7 @@ impl Stage {
     /// next check removes.
     pub(super) fn finish(&self) -> Result<(), UpdateError> {
         fs::rename(self.dir.join(READY), self.dir.join(INSTALLED))?;
+        self.flush();
         let _in_use = self.clear();
         Ok(())
     }
@@ -151,8 +152,15 @@ impl Stage {
     /// so what is left of the files is never taken for an update.
     pub(super) fn clear(&self) -> Result<(), UpdateError> {
         remove(fs::remove_file(self.dir.join(READY)))?;
+        self.flush();
         remove(fs::remove_dir_all(self.files()))?;
         remove(fs::remove_file(self.download()))
+    }
+
+    /// Makes what became of the mark last, where a folder can be flushed (Unix), before the files
+    /// it speaks of go away.
+    fn flush(&self) {
+        let _flushed = File::open(&self.dir).and_then(|dir| dir.sync_all());
     }
 }
 

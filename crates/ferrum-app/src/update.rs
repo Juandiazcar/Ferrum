@@ -47,6 +47,8 @@ pub const UPDATED_OPTION: &str = "--updated";
 pub const NOT_UPDATED_OPTION: &str = "--not-updated";
 /// The option `ferrum` is started with when the staged update waits for a later start.
 pub const UPDATE_WAITS_OPTION: &str = "--update-waits";
+/// The option `ferrum` is started with when an update stopped halfway and could not be undone.
+pub const HALF_UPDATED_OPTION: &str = "--half-updated";
 /// The option `ferrum` starts itself with when its files were replaced meanwhile.
 pub const RESTARTED_OPTION: &str = "--restarted";
 /// The option that makes `ferrum` print its version.

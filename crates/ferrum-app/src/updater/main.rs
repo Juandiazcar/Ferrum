@@ -19,9 +19,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
 use ferrum_app::update::{
-    APPLY_OPTION, Answer, Applied, CHECK_OPTION, Installation, NOT_UPDATED_OPTION, Outcome,
-    UPDATE_WAITS_OPTION, UPDATED_OPTION, UpdateError, Updater, VERSION_OPTION, Version, apply,
-    keys, next_check,
+    APPLY_OPTION, Answer, Applied, CHECK_OPTION, HALF_UPDATED_OPTION, Installation,
+    NOT_UPDATED_OPTION, Outcome, UPDATE_WAITS_OPTION, UPDATED_OPTION, UpdateError, Updater,
+    VERSION_OPTION, Version, apply, keys, next_check,
 };
 use ferrum_config::Channel;
 
@@ -102,14 +102,19 @@ fn apply_and_start(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<(
     let state = PathBuf::from(args.next().context("no state directory")?);
     let program = PathBuf::from(args.next().context("no program")?);
     // Whatever happens, Ferrum starts; the option also tells it not to come back here.
-    let option = match apply(&state) {
+    let mut command = Command::new(program);
+    command.arg(option_after(&apply(&state))).args(args);
+    Err(ferrum_platform::launch::become_program(command)).context("ferrum did not start")
+}
+
+/// The option `ferrum` starts with after `applied`.
+fn option_after(applied: &Result<Applied, UpdateError>) -> &'static str {
+    match applied {
         Ok(Applied::Done) => UPDATED_OPTION,
         Ok(Applied::Nothing | Applied::Waits) => UPDATE_WAITS_OPTION,
+        Err(UpdateError::Halfway) => HALF_UPDATED_OPTION,
         Err(_) => NOT_UPDATED_OPTION,
-    };
-    let mut command = Command::new(program);
-    command.arg(option).args(args);
-    Err(ferrum_platform::launch::become_program(command)).context("ferrum did not start")
+    }
 }
 
 #[cfg(test)]
@@ -133,6 +138,13 @@ mod tests {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         path
+    }
+
+    #[test]
+    fn a_start_learns_how_the_update_went() {
+        assert_eq!(option_after(&Ok(Applied::Waits)), UPDATE_WAITS_OPTION);
+        assert_eq!(option_after(&Err(UpdateError::Halfway)), HALF_UPDATED_OPTION);
+        assert_eq!(option_after(&Err(UpdateError::InUse)), NOT_UPDATED_OPTION);
     }
 
     #[test]

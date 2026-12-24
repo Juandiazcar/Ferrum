@@ -56,7 +56,7 @@ pub(crate) struct Options {
     pub(crate) native_titlebar: bool,
     /// Run as a helper of the UI instead.
     pub(crate) helper: Option<Helper>,
-    /// `--updated`, `--not-updated` or `--update-waits`.
+    /// `--updated`, `--not-updated`, `--half-updated` or `--update-waits`.
     pub(crate) update: Option<Update>,
     /// `--restarted`.
     pub(crate) is_restarted: bool,
@@ -67,6 +67,8 @@ pub(crate) struct Options {
 pub(crate) enum Update {
     Done,
     Failed,
+    /// Files of both versions are in place.
+    Halfway,
     /// It waits for a later start: another Ferrum runs or is putting it in place.
     Waits,
     /// Another process is putting it in place and does not end.
@@ -110,6 +112,7 @@ fn parse_options() -> anyhow::Result<Options> {
             lexopt::Arg::Long("version") => options.helper = Some(Helper::Version),
             lexopt::Arg::Long("updated") => options.update = Some(Update::Done),
             lexopt::Arg::Long("not-updated") => options.update = Some(Update::Failed),
+            lexopt::Arg::Long("half-updated") => options.update = Some(Update::Halfway),
             lexopt::Arg::Long("restarted") => options.is_restarted = true,
             lexopt::Arg::Long("update-waits") => options.update = Some(Update::Waits),
             lexopt::Arg::Long(name) if helper(name).is_some() => {

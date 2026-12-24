@@ -111,6 +111,7 @@ fn notice_of(update: Update) -> Option<Notice> {
     match update {
         Update::Done => Some(Notice::Updated(env!("CARGO_PKG_VERSION").to_owned())),
         Update::Failed => Some(Notice::NotUpdated),
+        Update::Halfway => Some(Notice::HalfUpdated),
         Update::Stuck => Some(Notice::UpdateStuck),
         Update::Waits => None,
     }
@@ -165,6 +166,7 @@ mod tests {
     #[test]
     fn the_user_is_told_how_the_update_went() {
         assert_eq!(notice_of(Update::Failed), Some(Notice::NotUpdated));
+        assert_eq!(notice_of(Update::Halfway), Some(Notice::HalfUpdated));
         assert_eq!(notice_of(Update::Stuck), Some(Notice::UpdateStuck));
         assert_eq!(notice_of(Update::Waits), None);
     }

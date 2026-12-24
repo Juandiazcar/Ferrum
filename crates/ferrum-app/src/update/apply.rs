@@ -6,10 +6,11 @@
 //! anything stops the update halfway, `ferrum` finds the mark at its next start and all of it is
 //! done again, which gives the same result. When it fails instead, every file goes back to the
 //! version before, also those an earlier try replaced; if even that fails the mark stays, and the
-//! next start tries again.
+//! next start tries again. In both directions the renames reach the disk before the mark changes.
 //!
 //! shortcut: a file the new version no longer has stays; remove it here once a release drops one.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -38,13 +39,23 @@ pub enum Applied {
     Done,
     /// Nothing is staged.
     Nothing,
-    /// The update waits for a later start: a `ferrum` runs, or another process has the update.
+    /// The update stays for a later start: a `ferrum` runs, or another process has the update.
     Waits,
 }
 
-/// Renames files; a test makes it fail.
+/// Renames files; a test makes it fail, and sees what happens in between.
 pub(super) trait Renames {
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()>;
+
+    /// Makes the renames in the folder `dir` last, where a folder can be flushed (Unix).
+    fn flush(&self, dir: &Path) {
+        let _flushed = fs::File::open(dir).and_then(|dir| dir.sync_all());
+    }
+
+    /// Waits before a program in use is tried again.
+    fn wait(&self) {
+        std::thread::sleep(TRY_EVERY);
+    }
 }
 
 struct Os;
@@ -59,8 +70,9 @@ impl Renames for Os {
 /// none can start ([`super::running`]).
 ///
 /// # Errors
-/// [`UpdateError`], with the installation as it was and the staged update dropped; when a file
-/// could not be put back the update stays, for the next start.
+/// [`UpdateError`], with the installation as it was and the staged update dropped. The update stays
+/// for the next start after [`UpdateError::InUse`], with the installation as it was, and after
+/// [`UpdateError::Halfway`], when files of both versions are in place.
 pub fn apply(state: &Path) -> Result<Applied, UpdateError> {
     let staged = match Stage::open(state) {
         Err(UpdateError::Busy) => return Ok(Applied::Waits),
@@ -70,11 +82,12 @@ pub fn apply(state: &Path) -> Result<Applied, UpdateError> {
     let Some(installation) = ready.installation() else { return Ok(Applied::Nothing) };
     // Held until every file is in place.
     let Some(_alone) = alone(state)? else { return Ok(Applied::Waits) };
-    match put_in_place(&staged, &installation, (&ready, &Os)) {
-        Ok(()) => staged.finish().map(|()| Applied::Done),
-        Err(UpdateError::InUse) => Ok(Applied::Waits),
-        Err(error) => Err(error),
+    put_in_place(&staged, &installation, (&ready, &Os))?;
+    if let Err(error) = staged.finish() {
+        // It is in place; the next start does it once more.
+        tracing::warn!(%error, "the staged update could not be removed");
     }
+    Ok(Applied::Done)
 }
 
 /// One file of the update.
@@ -84,10 +97,11 @@ struct Item {
     target: PathBuf,
     /// The copy of the file it replaces; there is none when it replaces nothing.
     previous: PathBuf,
+    /// It is `ferrum` itself, the first one.
+    is_program: bool,
 }
 
-/// Replaces the files. After a failure they are those of the version before, and nothing is
-/// staged any more; the update stays when the program is in use or a file could not be put back.
+/// Replaces the files; the errors are those of [`apply`].
 pub(super) fn put_in_place(
     stage: &Stage,
     installation: &Installation,
@@ -100,30 +114,58 @@ pub(super) fn put_in_place(
     let item = |entry: &PathBuf| {
         let target = installation.target(entry);
         let (staged, new) = (stage.files().join(entry), beside(&target, NEW));
-        Item { staged, new, target, previous: stage.previous().join(entry) }
+        let (previous, is_program) = (stage.previous().join(entry), *entry == program);
+        Item { staged, new, target, previous, is_program }
     };
     let items: Vec<Item> = entries.into_iter().map(item).collect();
-    let result = keep_previous(stage, &items)
+    let result = keep_previous(stage, &items, os)
         .and_then(|()| items.iter().try_for_each(copy))
-        .and_then(|()| replace_all(&items, os));
-    let Err(error) = result else { return Ok(()) };
-    for item in &items {
-        // Best effort: a copy that stays is overwritten by the next update.
+        .and_then(|()| items.iter().try_for_each(|item| replace(item, os)));
+    if result.is_ok() {
+        flush(items.iter().map(|item| &*item.target), &installation.root, os);
+        return Ok(());
+    }
+    remove_copies(&items);
+    if matches!(result, Err(UpdateError::InUse)) {
+        // What cannot be replaced cannot be put back either.
+        if is_halfway(stage, &items) {
+            return Err(UpdateError::Halfway);
+        }
+        // The next try copies the files anew: the user may have installed others by then.
+        let _none = fs::remove_file(stage.files().join(KEPT));
+        return result;
+    }
+    if let Err(error) = put_back(stage, &items, (&installation.root, os)) {
+        tracing::warn!(%error, "the previous version could not be put back");
+        remove_copies(&items);
+        return Err(UpdateError::Halfway);
+    }
+    stage.clear()?;
+    result
+}
+
+/// Best effort: a copy that stays is overwritten by the next update.
+fn remove_copies(items: &[Item]) {
+    for item in items {
         let _removed = fs::remove_file(&item.new);
     }
-    if matches!(error, UpdateError::InUse) {
-        return Err(error);
+}
+
+/// Makes what was renamed in the folders of `files`, all inside `root`, last.
+fn flush<'a>(files: impl Iterator<Item = &'a Path>, root: &'a Path, os: &dyn Renames) {
+    // Also the folder `root` is in: that of an `AppImage`, whose root is the file.
+    let mut dirs: BTreeSet<&Path> = root.parent().into_iter().collect();
+    for file in files {
+        dirs.extend(file.ancestors().skip(1).take_while(|dir| dir.starts_with(root)));
     }
-    match put_back(stage, &items, os) {
-        Ok(()) => stage.clear()?,
-        Err(error) => tracing::warn!(%error, "the previous version could not be put back"),
+    for dir in dirs {
+        os.flush(dir);
     }
-    Err(error)
 }
 
 /// Copies the files that will be replaced, once: when an interrupted update is done again, some of
 /// them are new already.
-fn keep_previous(stage: &Stage, items: &[Item]) -> Result<(), UpdateError> {
+fn keep_previous(stage: &Stage, items: &[Item], os: &dyn Renames) -> Result<(), UpdateError> {
     let done = stage.files().join(KEPT);
     if done.exists() {
         return Ok(());
@@ -139,7 +181,12 @@ fn keep_previous(stage: &Stage, items: &[Item]) -> Result<(), UpdateError> {
         fs::copy(&item.target, &item.previous)?;
         fs::File::options().write(true).open(&item.previous)?.sync_all()?;
     }
-    Ok(fs::File::create(&done)?.sync_all()?)
+    // Each step is on the disk before the next one: without the mark a second try would take the
+    // files it finds, new ones among them, for the previous ones.
+    flush(items.iter().map(|item| &*item.previous), &stage.previous(), os);
+    fs::File::create(&done)?.sync_all()?;
+    os.flush(&stage.files());
+    Ok(())
 }
 
 /// Copies the new file next to the one it replaces, and flushes it.
@@ -152,25 +199,13 @@ fn copy(item: &Item) -> Result<(), UpdateError> {
     Ok(fs::File::options().write(true).open(&item.new)?.sync_all()?)
 }
 
-fn replace_all(items: &[Item], os: &dyn Renames) -> Result<(), UpdateError> {
-    for (at, item) in items.iter().enumerate() {
-        if at == 0 { replace_program(item, os)? } else { replace(item, os)? }
-    }
-    for dir in items.iter().filter_map(|item| item.target.parent()) {
-        // Where a folder can be flushed (Unix), so that the renames are on the disk before the
-        // mark is removed.
-        let _flushed = fs::File::open(dir).and_then(|dir| dir.sync_all());
-    }
-    Ok(())
-}
-
 /// Replaces the program, waiting until it is not in use. It is never moved out of the way:
 /// without it no start could finish an update that stops there.
 fn replace_program(item: &Item, os: &dyn Renames) -> Result<(), UpdateError> {
     for _ in 1..TRIES {
         match os.rename(&item.new, &item.target) {
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                std::thread::sleep(TRY_EVERY);
+                os.wait();
             }
             result => return Ok(result?),
         }
@@ -178,9 +213,12 @@ fn replace_program(item: &Item, os: &dyn Renames) -> Result<(), UpdateError> {
     os.rename(&item.new, &item.target).map_err(|_| UpdateError::InUse)
 }
 
-/// Replaces a file. On Windows a program that runs (`ferrumd` keeps the sessions) cannot be
+/// Replaces a file, `ferrum` with [`replace_program`]. On Windows a program that runs (`ferrumd` keeps the sessions) cannot be
 /// replaced but can be moved; an update that stops in between is finished by `ferrum`.
 fn replace(item: &Item, os: &dyn Renames) -> Result<(), UpdateError> {
+    if item.is_program {
+        return replace_program(item, os);
+    }
     let Err(first) = os.rename(&item.new, &item.target) else { return Ok(()) };
     if first.kind() != io::ErrorKind::PermissionDenied {
         return Err(first.into());
@@ -195,8 +233,25 @@ fn replace(item: &Item, os: &dyn Renames) -> Result<(), UpdateError> {
     Ok(())
 }
 
+/// Whether an earlier try replaced a file, or left that unknown.
+fn is_halfway(stage: &Stage, items: &[Item]) -> bool {
+    stage.files().join(KEPT).exists() && items.iter().any(|item| is_replaced(item).unwrap_or(true))
+}
+
+/// Whether the file in place is not the one of before.
+fn is_replaced(item: &Item) -> Result<bool, UpdateError> {
+    if !item.previous.exists() {
+        return Ok(item.target.exists());
+    }
+    Ok(fs::read(&item.previous)? != fs::read(&item.target).unwrap_or_default())
+}
+
 /// Puts back every file that is not the one of before, whichever try replaced it.
-fn put_back(stage: &Stage, items: &[Item], os: &dyn Renames) -> Result<(), UpdateError> {
+fn put_back(
+    stage: &Stage,
+    items: &[Item],
+    (root, os): (&Path, &dyn Renames),
+) -> Result<(), UpdateError> {
     if !stage.files().join(KEPT).exists() {
         return Ok(()); // none was replaced
     }
@@ -206,16 +261,31 @@ fn put_back(stage: &Stage, items: &[Item], os: &dyn Renames) -> Result<(), Updat
     }
     for item in items {
         if !item.previous.exists() {
-            match fs::remove_file(&item.target) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
-                _ => continue,
-            }
-        }
-        if fs::read(&item.previous)? != fs::read(&item.target).unwrap_or_default() {
+            remove_new(item, os)?;
+        } else if is_replaced(item)? {
             fs::copy(&item.previous, &item.new)?;
             fs::File::options().write(true).open(&item.new)?.sync_all()?;
             replace(item, os)?;
         }
+    }
+    flush(items.iter().map(|item| &*item.target), root, os);
+    Ok(())
+}
+
+/// Removes a file only the new version has, and the folders that are empty without it.
+fn remove_new(item: &Item, os: &dyn Renames) -> Result<(), UpdateError> {
+    match fs::remove_file(&item.target) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+        _ => {}
+    }
+    // The folder of the copies has those of the version before.
+    let folders = item.target.ancestors().skip(1).zip(item.previous.ancestors().skip(1));
+    for (dir, _) in folders.take_while(|(_, before)| !before.exists()) {
+        match fs::remove_dir(dir) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => break, // it holds more
+            _ => {}
+        }
+        dir.parent().inspect(|parent| os.flush(parent));
     }
     Ok(())
 }

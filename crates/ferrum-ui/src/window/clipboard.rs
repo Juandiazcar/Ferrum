@@ -93,6 +93,8 @@ pub enum Notice {
     Updated(String),
     /// This start could not put the staged version in place.
     NotUpdated,
+    /// It could not, and files of both versions are in place.
+    HalfUpdated,
     /// Another process is putting it in place and does not end.
     UpdateStuck,
 }
@@ -131,6 +133,7 @@ impl WindowView {
                 strings::settings::UPDATED.replace(strings::settings::A, version)
             }
             Notice::NotUpdated => strings::settings::NOT_UPDATED.to_owned(),
+            Notice::HalfUpdated => strings::settings::HALF_UPDATED.to_owned(),
             Notice::UpdateStuck => strings::settings::UPDATE_STUCK.to_owned(),
         });
     }

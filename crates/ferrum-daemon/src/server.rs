@@ -261,13 +261,14 @@ impl Daemon {
         Ok(!self.attempt(|daemon| daemon.is_done()).unwrap_or_default())
     }
 
-    /// How long the poller may sleep. With nothing to do, freed memory is given back when it is
-    /// time (a clip's day does not count).
+    /// How long the poller may sleep. When it may, freed memory is given back first if it is time:
+    /// also between two frames, so that it does not wait for as long as a session prints.
     fn next_wait(&mut self) -> Option<Duration> {
-        let deadline = self.deadline().or_else(|| {
+        let next = self.deadline();
+        if next.is_none_or(|at| at > self.ports.clock.now()) {
             self.release_memory();
-            self.release.deadline()
-        });
+        }
+        let deadline = next.into_iter().chain(self.release.deadline()).min();
         let wait = deadline.map(|at| at.saturating_duration_since(self.ports.clock.now()));
         let retry = self.must_retry.then_some(RETRY);
         wait.into_iter().chain(self.clips_wait()).chain(retry).min()

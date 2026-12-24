@@ -70,6 +70,7 @@ impl Daemon {
         }
         let applied = guarded(|| term.resize(size));
         session.term = Some(term);
+        self.release.work_ended();
         match applied {
             Some(Err(error)) => tracing::warn!(%error, "part of a session's history was lost"),
             Some(Ok(_)) => {}

@@ -33,3 +33,50 @@ fn a_closed_session_gives_its_memory_back_once() {
     let _wait = rig.daemon.next_wait();
     assert_eq!((count(), rig.daemon.release.deadline()), (1, None), "and then sleeps");
 }
+
+/// A closed session's memory does not wait for the pause of another that prints.
+#[test]
+fn a_closed_session_gives_its_memory_back_beside_output() {
+    for every in [20, 100, 1_000].map(Duration::from_millis) {
+        let mut rig = Rig::new();
+        let releases = Releases::default();
+        rig.daemon.ports.memory = Box::new(releases.clone());
+        let mut client = rig.connect(PROTOCOL_VERSION);
+        let (busy, closed) = (rig.session(&mut client), rig.session(&mut client));
+        rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+        rig.send(&client, &ClientMessage::CloseSession { session_id: closed });
+        rig.until("closed", |rig| rig.daemon.sessions.len() == 1);
+        let end = rig.clock.now() + Duration::from_secs(3);
+        let mut next = rig.clock.now();
+        while rig.clock.now() < end {
+            if rig.clock.now() >= next {
+                next = rig.clock.now() + every;
+                let bytes = Bytes::new(b"x");
+                rig.send(&client, &ClientMessage::Input { session_id: busy, bytes });
+            }
+            let _wait = rig.daemon.next_wait();
+            rig.pass(Duration::from_millis(1)); // the turns between two frames
+            rig.daemon.turn();
+        }
+        assert_eq!(releases.0.load(Ordering::Relaxed), 1, "output every {every:?}");
+    }
+}
+
+/// A reflow of a short history runs in the loop, and is a large operation too.
+#[test]
+fn an_inline_reflow_arms_the_release() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let id = rig.session(&mut client);
+    rig.print(&client, id, &("yyyyyyyyyyyyyyyyyyy\r\n".repeat(900) + "END"), "END");
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    rig.daemon.release = ReleaseTimer::default();
+    let viewport = Viewport { cols: 10, rows: 5 };
+    rig.send(&client, &ClientMessage::Resize { session_id: id, viewport });
+    rig.until("resized", |rig| {
+        let term = rig.daemon.sessions[&id].term.as_ref();
+        term.is_some_and(|term| term.scrollback().len() > 1_500) && rig.daemon.deadline().is_none()
+    });
+    let _wait = rig.daemon.next_wait();
+    assert!(rig.daemon.release.deadline().is_some());
+}

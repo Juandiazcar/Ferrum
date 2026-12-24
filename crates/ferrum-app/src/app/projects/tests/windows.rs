@@ -3,11 +3,13 @@
 //! ends nothing. What needs real windows is in `ferrum-daemon`'s `tests/ui_windows.rs`.
 
 use ferrum_config::{KeepSessions, OpenProjectIn};
+use ferrum_project::transfer::{ImportMode, Preview, TransferOutcome};
 use ferrum_proto::{CLIPBOARD_MINOR, ClipboardTarget, SETTINGS_MINOR};
 use ferrum_ui::Command;
 use ferrum_ui::edit::TransferRequest;
 
 use super::*;
+use crate::pick::{Picked, Task};
 
 fn id(project: u128) -> ProjectId {
     ProjectId(Uuid::from_u128(project))
@@ -218,7 +220,7 @@ fn an_answer_goes_to_the_window_that_asked() {
     let (token, _) = h.app.pending.pick.unwrap();
     h.app.trade(0);
     assert_eq!(h.app.pending.pick, None);
-    h.app.picked(token, crate::pick::Picked::Paths(Vec::new()));
+    h.app.picked(token, Picked::Paths(Vec::new()));
     assert_eq!(h.app.others[0].pending.pick, None);
 }
 
@@ -272,6 +274,96 @@ fn a_window_does_not_end_the_transfer_of_another() {
     assert_eq!(h.app.transfer_token(), None);
     h.app.trade(0);
     assert_eq!(h.app.transfer_token(), token);
+}
+
+/// Opens an archive in the window in hand: it is unpacked, and no helper runs.
+fn open_archive(h: &mut Harness) {
+    h.act(Action::Transfer(TransferRequest::Open { path: h.dir.join("a.ferrum") }));
+    let token = h.app.transfer_token().unwrap();
+    h.app.picked(token, Picked::Transferred(TransferOutcome::Opened(Preview::default())));
+    assert_eq!(h.app.transfer_token(), None);
+}
+
+/// The window in hand closes and the parked one takes its place.
+fn close_window(h: &mut Harness) {
+    h.app.is_closed = true;
+    h.app.trade(0);
+    assert!(h.app.drop_closed());
+    assert_eq!(h.app.others.len(), 0);
+}
+
+/// `docs/10` §4: what a window unpacked is removed when its dialog is cancelled, whatever the
+/// other windows do, and when the window closes.
+#[test]
+fn what_a_window_unpacked_is_removed_with_its_dialog() {
+    let mut h = three(Settings::default());
+    open_archive(&mut h);
+    new_window(&mut h);
+    h.app.trade(0);
+    let path = h.dir.join("b.ferrum");
+    h.act(Action::Transfer(TransferRequest::Export { path: path.clone(), parts: Vec::new() }));
+    let export = h.app.transfer_token();
+    h.app.trade(0);
+    h.act(Action::Transfer(TransferRequest::Cancel));
+    assert!(h.app.transfer_token() > export, "it is asked for at once, and waits its turn");
+    h.app.trade(0);
+    assert_eq!(h.app.transfer_token(), export);
+    let before = h.app.last_id;
+    close_window(&mut h);
+    assert_eq!(h.app.last_id, before + 1, "the export ends and its file goes");
+    h.act(Action::Transfer(TransferRequest::Export { path, parts: Vec::new() }));
+    assert!(
+        h.app.transfer_token() > Some(before + 1),
+        "no transfer of a closed window is in the way"
+    );
+
+    let mut h = three(Settings::default());
+    new_window(&mut h);
+    let before = h.app.last_id;
+    close_window(&mut h);
+    assert_eq!(h.app.last_id, before, "nothing to remove");
+}
+
+/// An import goes on without its window, and what it may leave is removed after it.
+#[test]
+fn an_import_of_a_closed_window_ends_by_itself() {
+    let mut h = three(Settings::default());
+    open_archive(&mut h);
+    let import = TransferRequest::Import { mode: ImportMode::Merge, roots: Vec::new() };
+    h.act(Action::Transfer(import));
+    let token = h.app.transfer_token().unwrap();
+    new_window(&mut h);
+    close_window(&mut h);
+    assert_eq!(h.app.last_id, token + 1);
+}
+
+/// Only the native picker over the window's own dialog ends with it.
+#[test]
+fn a_cancel_does_not_end_the_picker_of_another_window() {
+    let mut h = three(Settings::default());
+    h.act(Action::PickFolders(PickPurpose::Folders(ferrum_ui::InputId::default())));
+    let (token, _) = h.app.pending.pick.unwrap();
+    new_window(&mut h);
+    h.app.trade(0);
+    open_archive(&mut h);
+    h.act(Action::Transfer(TransferRequest::Cancel));
+    h.act(Action::PickFolders(PickPurpose::Folders(ferrum_ui::InputId::default())));
+    let (own, _) = h.app.pending.pick.unwrap();
+    h.act(Action::Transfer(TransferRequest::Cancel));
+    let ends = |(_, task): &(u64, Task)| match task {
+        Task::Discard { ends, .. } => Some(ends.clone()),
+        _ => None,
+    };
+    let begun = Instant::now();
+    let ends: Vec<Vec<u64>> = loop {
+        let ends: Vec<_> = h.started.lock().unwrap().iter().filter_map(ends).collect();
+        if ends.len() == 2 {
+            break ends;
+        }
+        assert!(begun.elapsed() < DEADLINE, "two are asked for: {ends:?}");
+        std::thread::yield_now();
+    };
+    assert!(ends.iter().all(|ends| !ends.contains(&token)) && ends[1].contains(&own), "{ends:?}");
 }
 
 /// *Quit* closes every window, and what the setting says of the sessions is for all of them.

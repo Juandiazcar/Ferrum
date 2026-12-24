@@ -160,9 +160,9 @@ impl<E: Events> Worker<E> {
         let outcome =
             if self.events.send(connected) { self.read(wire.as_ref()) } else { Outcome::Dropped };
         *lock(&self.requests.wire) = None;
-        // A picker or an export has no use now: it ends, reaped (`Failed`). An import goes on, and
+        // A picker or an export has no use now: it ends, reaped (`Failed`). The others go on, and
         // the waits between connections watch it.
-        if !self.picker.is_importing() {
+        if !self.picker.outlives_connection() {
             let aborted = self.picker.abort();
             self.report_pick(aborted);
         }
@@ -255,16 +255,17 @@ impl<E: Events> Worker<E> {
     }
 
     /// WP-09, WP-14: the helpers asked for start while connected (the read watches the one
-    /// running); between connections nothing would watch a helper, so a pick is answered
-    /// `Failed` at once and the dialog says to type the path (ADR 0025 decision 3); a check for
-    /// updates needs no daemon. What a
+    /// running); between connections a pick is answered `Failed` at once and the dialog says to
+    /// type the path (ADR 0025 decision 3); only what a transfer left is removed, and a check for
+    /// updates, which needs no daemon, starts. What a
     /// running helper wrote is taken whenever the thread is awake. Then the paths asked about
     /// are checked and the branches asked for read.
     fn project_chores(&mut self) {
         let connected = lock(&self.requests.wire).is_some();
         let picks = std::mem::take(&mut *lock(&self.requests.pick));
         for (token, task) in picks {
-            let answers = if connected || matches!(task, Task::Update(_)) {
+            let needs_daemon = !matches!(task, Task::Update(_) | Task::Discard { .. });
+            let answers = if connected || !needs_daemon {
                 self.picker.start(token, &task)
             } else {
                 vec![(token, crate::pick::Picked::Failed)]

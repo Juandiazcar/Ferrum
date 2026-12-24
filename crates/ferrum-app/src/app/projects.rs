@@ -46,7 +46,7 @@ pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
     pub(super) awaiting: Option<Awaiting>,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
-    pick: Option<(u64, PickPurpose)>,
+    pub(super) pick: Option<(u64, PickPurpose)>,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
     opened_at_startup: bool,
     /// When the sidebar tooltip's delay ends (`Action::StartTimer`).

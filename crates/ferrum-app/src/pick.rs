@@ -33,6 +33,14 @@ pub(crate) enum Task {
     Keys,
     /// Export or import (`transfer.rs`).
     Transfer(TransferJob),
+    /// Remove what a transfer left (`TransferJob::Discard`), once the helpers `ends` of the same
+    /// window are ended. It is never refused: it waits for the helper of another window.
+    Discard {
+        /// The job.
+        job: TransferJob,
+        /// The tokens of the window's helpers.
+        ends: Vec<u64>,
+    },
     /// Find the fonts and shells of this computer (`installed.rs`).
     Installed,
     /// Look for an update (`ferrum-update`, ADR 0030).

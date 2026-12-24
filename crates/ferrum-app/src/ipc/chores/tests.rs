@@ -113,9 +113,18 @@ fn a_transfer_gets_its_job_and_answers_with_its_outcome() {
     assert_eq!(helper.start(1, &open), []);
     let busy = Picked::Transferred(TransferOutcome::Failed(TransferFailure::Busy));
     assert_eq!(helper.start(2, &open), [(2, busy)]);
-    let discard = Task::Transfer(TransferJob::Discard { id: 1, path: None });
-    assert_eq!(helper.start(3, &discard), [(1, Picked::Failed)]);
-    assert_eq!(answer(&mut helper), (3, Picked::Transferred(TransferOutcome::Discarded)));
+    let discard = |ends| Task::Discard { job: TransferJob::Discard { id: 1, path: None }, ends };
+    // The dialogs of two other windows are cancelled: nothing of this one ends, and they wait.
+    assert_eq!(helper.start(3, &discard(vec![9])), []);
+    assert_eq!(helper.start(4, &discard(Vec::new())), []);
+    assert_eq!(helper.start(5, &discard(vec![8, 1])), [(1, Picked::Failed)]);
+    assert!(helper.outlives_connection());
+    for token in 3..=5 {
+        assert_eq!(helper.abort(), None, "it goes on without the connection");
+        let answered = answer(&mut helper);
+        assert_eq!(answered, (token, Picked::Transferred(TransferOutcome::Discarded)));
+    }
+    assert!(helper.watches().iter().all(Option::is_none), "nothing runs");
 }
 
 /// The list of what is installed never keeps the user from a dialog, and comes after it.
@@ -157,9 +166,9 @@ fn a_discard_reports_the_picker_it_ends() {
     let mut picker = HelperPicker::new(PathBuf::from("/bin/cat"));
     assert_eq!(picker.start(4, &Task::Folders), []);
     let job = TransferJob::Discard { id: 1, path: None };
-    let told = picker.start(5, &Task::Transfer(job));
+    let told = picker.start(5, &Task::Discard { job, ends: vec![4] });
     assert_eq!(told.first(), Some(&(4, Picked::Failed)));
-    let _ended = picker.abort();
+    let _ended = answer(&mut picker);
 }
 
 /// The updater is the program beside `ferrum`. It runs beside another helper, takes what it needs

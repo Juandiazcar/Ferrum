@@ -208,15 +208,23 @@ impl App {
             };
             self.trade(open);
         }
-        while let Some(index) = self.others.iter().position(|other| other.is_closed) {
-            self.with_parked(index, Self::leave_panes);
-            drop(self.others.swap_remove(index));
-            has_changed = true;
-        }
-        if has_changed {
+        if self.drop_closed() || has_changed {
             self.tell_visibility();
             self.share_images();
         }
+    }
+
+    /// Lets the parked windows that closed go; whether there were any.
+    pub(super) fn drop_closed(&mut self) -> bool {
+        let before = self.others.len();
+        while let Some(index) = self.others.iter().position(|other| other.is_closed) {
+            self.with_parked(index, |app| {
+                app.leave_transfer();
+                app.leave_panes();
+            });
+            drop(self.others.swap_remove(index));
+        }
+        self.others.len() < before
     }
 
     /// Makes the windows again when the titlebar's style changed: a window's frame cannot change

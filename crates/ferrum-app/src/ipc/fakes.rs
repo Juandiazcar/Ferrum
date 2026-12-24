@@ -142,6 +142,10 @@ pub(crate) struct FakePicker {
 
 impl Picker for FakePicker {
     fn start(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)> {
+        if let Task::Discard { .. } = task {
+            self.started.lock().unwrap().push((token, task.clone())); // it waits, never refused
+            return Vec::new();
+        }
         if self.running.is_some() {
             return vec![(token, Picked::Failed)];
         }
@@ -160,7 +164,7 @@ impl Picker for FakePicker {
         self.running.take().map(|token| (token, answer))
     }
 
-    fn is_importing(&self) -> bool {
+    fn outlives_connection(&self) -> bool {
         self.running.is_some() && self.is_import
     }
 

@@ -152,3 +152,25 @@ fn a_theme_brings_its_font_size_while_the_setting_is_the_default() {
     assert!((pane.view.font_size() - 11.0).abs() < f32::EPSILON);
     assert_eq!(theme.fonts.family(&chosen.appearance), "My Mono");
 }
+
+/// *New project* over the settings in one frame: what the settings covered is painted again.
+#[test]
+#[cfg(not(miri))]
+fn an_overlay_in_place_of_another_repaints_what_that_one_covered() {
+    let mut pane = Pane::new(SIZE, None);
+    let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
+    let mut paint = |pane: &mut Pane| {
+        let mut target = ferrum_render::Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
+        pane.view.paint(&mut pane.glyphs, &mut target, 1);
+        pixels.clone()
+    };
+    pane.view.open_new_project();
+    let expected = paint(&mut pane);
+    let (settings, keys) = (Settings::default(), Keybindings::default());
+    pane.view.open_settings(&settings, &keys, &mut Vec::new());
+    let covers = paint(&mut pane) != expected; // not printed: a million pixels
+    assert!(covers);
+    pane.view.open_new_project();
+    let is_same = paint(&mut pane) == expected;
+    assert!(is_same, "no trace of the settings");
+}

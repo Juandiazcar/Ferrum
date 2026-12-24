@@ -136,6 +136,8 @@ pub(crate) struct Session {
     pub(crate) progress: Option<(ProgressState, Percent)>,
     /// It was restarted, and its terminal has not forgotten the last program yet.
     pub(crate) starts_program: bool,
+    /// Its history on disk was switched off when no client was there to be told of it.
+    pub(crate) is_spill_untold: bool,
     /// Why it has no process, when that could not be started.
     pub(crate) start_failure: Option<StartFailure>,
     pub(crate) notified: Arc<Notified>,
@@ -236,6 +238,7 @@ impl Session {
             readable: true,
             writable: false,
             is_busy: false,
+            is_spill_untold: false,
             progress: None,
             starts_program: false,
             start_failure: None,

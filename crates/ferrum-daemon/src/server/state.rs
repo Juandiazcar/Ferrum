@@ -20,7 +20,7 @@ use ferrum_proto::{
 use super::Daemon;
 use crate::layout;
 use crate::projects::Projects;
-use crate::session::StartFailure;
+use crate::session::{Session, StartFailure};
 
 /// The minor version that added `Failed`, `SpillDisabled`, `FileSetAside` and `SearchResults`.
 pub(super) const MINOR_WITH_FAILED: u16 = 1;
@@ -160,7 +160,9 @@ impl Daemon {
                 let progress =
                     progress.map(|(state, value)| SessionEvent::Progress { state, value });
                 let work = busy.into_iter().chain(progress);
-                for event in self.started_event(id).into_iter().chain(cwd).chain(work) {
+                let spill = session.is_spill_untold.then_some(SessionEvent::SpillDisabled);
+                let state = self.started_event(id).into_iter().chain(cwd).chain(work);
+                for event in state.chain(spill) {
                     messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 }
             }
@@ -172,6 +174,12 @@ impl Daemon {
         for message in &messages {
             if let Some(message) = downgrade(message, version) {
                 client.send(&message);
+            }
+        }
+        if version.minor >= MINOR_WITH_FAILED {
+            let told = |session: &&mut Session| session.announced && !session.created_queued;
+            for session in self.sessions.values_mut().filter(told) {
+                session.is_spill_untold = false;
             }
         }
     }

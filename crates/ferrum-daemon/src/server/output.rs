@@ -6,6 +6,8 @@ use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, SessionStatu
 use ferrum_vt::ProgressState as VtProgress;
 
 use super::Daemon;
+use super::state::MINOR_WITH_FAILED;
+use crate::client::Client;
 use crate::session::sink::{Changes, Osc52};
 use crate::session::writer::InputRefused;
 use crate::session::{Pump, Session, UpdateEnds, guarded};
@@ -122,6 +124,16 @@ impl Daemon {
         }
     }
 
+    /// Tells the clients there are, else the next one that connects.
+    fn report_spill_disabled(&mut self, id: SessionId) {
+        let mut versions = self.clients.values().filter_map(Client::version);
+        if versions.any(|version| version.minor >= MINOR_WITH_FAILED) {
+            self.publish(id, SessionEvent::SpillDisabled);
+        } else if let Some(session) = self.sessions.get_mut(&id) {
+            session.is_spill_untold = true;
+        }
+    }
+
     fn report_changes(&mut self, id: SessionId, produced: Produced) {
         let Produced { changes, title, uri, clipboard } = produced;
         self.report_clipboard(id, clipboard);
@@ -145,7 +157,7 @@ impl Daemon {
             // once (the scrollback reports it once).
             let _span = tracing::warn_span!("spill", session = id.0).entered();
             tracing::warn!("scrollback spill disabled; old lines are dropped");
-            self.publish(id, SessionEvent::SpillDisabled);
+            self.report_spill_disabled(id);
         }
     }
 

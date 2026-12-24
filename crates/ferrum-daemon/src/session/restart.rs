@@ -30,6 +30,7 @@ impl Session {
             return Continued::Blank;
         }
         std::mem::swap(&mut self.term, &mut old.term);
+        self.is_spill_untold = old.is_spill_untold;
         self.starts_program = true;
         Continued::Kept
     }

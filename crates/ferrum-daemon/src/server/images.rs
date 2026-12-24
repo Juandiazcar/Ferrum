@@ -113,6 +113,7 @@ impl Daemon {
         let now = self.ports.clock.now();
         let is_late = |s: &mut Session| s.transfer_deadline().is_some_and(|at| at <= now);
         self.each_session(is_late, |daemon, id| {
+            let now = daemon.ports.clock.now();
             let Some(session) = daemon.sessions.get_mut(&id) else { return };
             session.pictures.sent(None, now);
             session.term.as_deref_mut().into_iter().for_each(Term::abandon_image);

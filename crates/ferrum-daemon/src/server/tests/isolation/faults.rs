@@ -83,10 +83,6 @@ impl Faults {
         self.0.lock().unwrap().is_empty()
     }
 
-    pub(super) fn clear(&self) {
-        self.0.lock().unwrap().clear();
-    }
-
     /// Whether `at` is to happen now.
     fn take(&self, at: Fault) -> bool {
         let mut set = self.0.lock().unwrap();

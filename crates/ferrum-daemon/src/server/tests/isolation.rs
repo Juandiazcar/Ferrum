@@ -4,6 +4,8 @@
 use std::sync::mpsc::{Receiver, channel, sync_channel};
 
 use super::*;
+use crate::client::Phase;
+use crate::session::pictures::TRANSFER_TIMEOUT;
 use crate::worker::{Done, Job};
 use faults::{Fault, Faults};
 
@@ -117,8 +119,18 @@ fn a_panic_over_images_that_lost_their_room_fails_the_session() {
     rig.only_failed(&mut client, sessions);
 }
 
-/// Every pass over the sessions goes through `each_session`, also the one over images that are
-/// late, which uses no port.
+#[test]
+fn a_panic_over_an_image_that_is_late_fails_the_session() {
+    let (mut rig, faults, mut client, sessions) = two_sessions();
+    let now = rig.clock.now();
+    rig.daemon.sessions.get_mut(&sessions[0]).unwrap().pictures.sent(Some((1, 1)), now);
+    rig.pass(TRANSFER_TIMEOUT);
+    faults.set_after(1, Fault::Clock);
+    rig.daemon.expire_transfers();
+    rig.only_failed(&mut client, sessions);
+}
+
+/// Every pass over the sessions goes through `each_session`.
 #[test]
 fn a_panic_in_a_pass_over_the_sessions_fails_that_session() {
     let (mut rig, _, mut client, sessions) = two_sessions();
@@ -202,23 +214,36 @@ fn a_panic_over_a_request_ends_that_client_only() {
     rig.print(&other, session, "alive", "alive");
 }
 
-/// So does a connection that panics, the drop of one that is gone included.
+/// So does a connection that panics.
 #[test]
 fn a_panic_in_a_connection_ends_that_client_only() {
-    for fault in [Fault::Receive, Fault::Send, Fault::Deregister, Fault::DropConnection] {
+    for fault in [Fault::Receive, Fault::Send] {
         let (mut rig, faults, client, [session, _]) = two_sessions();
         let other = rig.connect(PROTOCOL_VERSION);
         faults.set(fault);
         if fault == Fault::Send {
             rig.daemon.replies.push((client.id, DaemonMessage::Synced));
         } else {
-            let (client_kind, nonce) = (ClientKind::Ui, Nonce(NONCE));
-            let hello = Hello { protocol_version: PROTOCOL_VERSION, client_kind, nonce };
-            rig.send(&client, &ClientMessage::Hello(hello)); // a second one ends it anyway
+            rig.send(&client, &ClientMessage::CellSize { width: 10, height: 20 });
         }
-        rig.until("the end of the client", |rig| !rig.daemon.clients.contains_key(&client.id));
-        assert!(faults.have_struck(), "{fault:?}");
+        rig.turn();
+        assert!(faults.have_struck() && !rig.daemon.clients.contains_key(&client.id), "{fault:?}");
         rig.print(&other, session, "alive", "alive");
+    }
+}
+
+/// The clients that go in the same turn all go.
+#[test]
+fn a_panic_over_a_connection_that_is_gone_keeps_no_other() {
+    for fault in [Fault::Deregister, Fault::DropConnection] {
+        let (mut rig, faults, client, _) = two_sessions();
+        let other = rig.connect(PROTOCOL_VERSION);
+        faults.set(fault);
+        for gone in [client.id, other.id] {
+            rig.daemon.clients.get_mut(&gone).unwrap().phase = Phase::Closing;
+        }
+        rig.turn();
+        assert!(faults.have_struck() && rig.daemon.clients.is_empty(), "{fault:?}");
     }
 }
 
@@ -249,39 +274,47 @@ fn a_connection_that_panics_before_its_handshake_is_closed() {
     }
 }
 
-/// Whatever a panic of the clock, the timer or the memory release interrupts in a cycle of the
-/// loop, the next one goes on.
+/// One cycle of the loop, which does not sleep.
+fn cycle(rig: &mut Rig) {
+    rig.pass(TURN);
+    rig.daemon.waker.wake().unwrap();
+    let goes_on = rig.daemon.cycle(&mut Events::with_capacity(8)).unwrap();
+    assert!(goes_on, "the daemon ended");
+}
+
+/// Whatever a panic of the clock interrupts in a cycle of the loop, the next one goes on; without
+/// sessions and clients too, when the loop asks whether it is done.
 #[test]
-fn a_panic_anywhere_in_the_loop_does_not_end_it() {
-    let (mut rig, faults, _, _) = two_sessions();
-    let mut events = Events::with_capacity(8);
-    let mut cycle = |rig: &mut Rig| {
-        rig.pass(TURN);
-        rig.daemon.waker.wake().unwrap(); // so the poll does not sleep
-        assert!(rig.daemon.cycle(&mut events).unwrap(), "the daemon goes on");
-    };
-    for calls in 0.. {
-        rig.daemon.released_at = None;
-        rig.daemon.clips_due = Some(rig.clock.wall());
-        faults.set_after(calls, Fault::Clock);
-        cycle(&mut rig);
-        if !faults.have_struck() {
-            assert!(calls > 5, "{calls} looks at the clock in a cycle");
-            break;
+fn a_panic_of_the_clock_anywhere_in_the_loop_does_not_end_it() {
+    let (busy, busy_faults, _, _) = two_sessions();
+    let mut idle = Rig::new();
+    let idle_faults = Faults::into_rig(&mut idle);
+    for (mut rig, faults) in [(busy, busy_faults), (idle, idle_faults)] {
+        for calls in 0.. {
+            rig.daemon.released_at = None;
+            rig.daemon.clips_due = Some(rig.clock.wall());
+            faults.set_after(calls, Fault::Clock);
+            cycle(&mut rig);
+            if !faults.have_struck() {
+                assert!(calls > 5, "{calls} looks at the clock in a cycle");
+                break;
+            }
         }
     }
-    faults.clear();
+}
+
+#[test]
+fn a_panic_of_the_timer_or_the_memory_release_does_not_end_the_loop() {
     for fault in [Fault::Timer, Fault::Memory] {
+        let (mut rig, faults, client, [session, _]) = two_sessions();
         rig.daemon.released_at = None;
         (rig.daemon.clips_due, rig.daemon.clip_timer_at) = (Some(rig.clock.wall()), None);
         faults.set(fault);
         cycle(&mut rig);
         cycle(&mut rig);
         assert!(faults.have_struck(), "{fault:?}");
+        rig.print(&client, session, "alive", "alive");
     }
-    let mut client = rig.connect(PROTOCOL_VERSION);
-    let session = rig.session(&mut client);
-    rig.print(&client, session, "alive", "alive");
 }
 
 /// A sweep that waits for the test, so the worker takes no other job.

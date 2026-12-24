@@ -166,10 +166,7 @@ impl ClientState {
 
     /// How many sessions have a program running.
     pub(crate) fn running_count(&self) -> usize {
-        let is_over = |state: SessionState| {
-            matches!(state, SessionState::Exited | SessionState::Killed | SessionState::Failed)
-        };
-        self.sessions.values().filter(|session| !is_over(session.state)).count()
+        self.sessions.values().filter(|session| !session.state.is_over()).count()
     }
 
     /// Applies a daemon message.
@@ -268,6 +265,9 @@ impl ClientState {
                 });
                 session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
             }
+            // An older daemon may tell what a program printed last after its exit.
+            SessionEvent::Command { .. } | SessionEvent::Progress { .. }
+                if session.state.is_over() => {}
             SessionEvent::Command { is_running } => session.is_busy = *is_running,
             SessionEvent::Progress { state, value } => session.progress = percent(*state, *value),
             SessionEvent::Started { pid, started_at, profile } => {

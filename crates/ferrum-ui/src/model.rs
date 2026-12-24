@@ -22,6 +22,13 @@ pub enum SessionState {
     Failed,
 }
 
+impl SessionState {
+    /// Whether it has no program any more.
+    pub fn is_over(self) -> bool {
+        matches!(self, Self::Exited | Self::Killed | Self::Failed)
+    }
+}
+
 /// Why a session's program did not start (`docs/09` §12).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StartFailure {
@@ -74,6 +81,13 @@ pub struct SessionEntry {
     pub details: SessionDetails,
     /// Its chips.
     pub chips: SessionChips,
+}
+
+impl SessionEntry {
+    /// Whether its dot beats: its shell runs a command (`FR-UI-015`).
+    pub fn is_beating(&self) -> bool {
+        self.chips.is_busy && !self.state.is_over()
+    }
 }
 
 /// A project in the sidebar.

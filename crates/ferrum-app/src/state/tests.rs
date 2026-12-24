@@ -243,8 +243,16 @@ fn what_a_program_does_shows_until_it_ends_and_a_restart_begins_anew() {
     assert_eq!((chips.is_busy, chips.progress), (true, Some(42)));
     state.apply(&progress(ProgressState::Indeterminate, 42));
     assert_eq!(first(&state).chips.progress, None, "it has no number");
-    state.apply(&progress(ProgressState::Error, 50));
+    for state_shown in [ProgressState::Error, ProgressState::Warning] {
+        state.apply(&progress(ProgressState::Remove, 0));
+        assert_eq!(first(&state).chips.progress, None);
+        state.apply(&progress(state_shown, 50));
+        assert_eq!(first(&state).chips.progress, Some(50), "{state_shown:?}");
+    }
     state.apply(&event(1, SessionEvent::Killed));
+    // What it printed last can come after its end.
+    state.apply(&event(1, SessionEvent::Command { is_running: true }));
+    state.apply(&progress(ProgressState::Normal, 42));
     let entry = first(&state);
     assert_eq!((entry.state, entry.chips), (SessionState::Killed, SessionChips::default()));
     assert_eq!(state.running_count(), 0);

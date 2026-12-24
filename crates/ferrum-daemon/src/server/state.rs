@@ -8,6 +8,8 @@
 //!
 //! [`EventBus`]: crate::EventBus
 
+use std::path::PathBuf;
+
 use ferrum_project::Project;
 use ferrum_proto::{
     CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
@@ -260,11 +262,15 @@ fn is_projects_message(message: &DaemonMessage) -> bool {
     )
 }
 
-/// `FileSetAside` for every project file set aside at start (`docs/02` §8 and §10).
-pub(super) fn set_aside_messages(projects: &Projects) -> Vec<DaemonMessage> {
+/// `FileSetAside` for every file set aside at start: `config` ones and those of the projects
+/// (`docs/02` §8 and §10).
+pub(super) fn set_aside_messages(
+    config: &[(PathBuf, PathBuf)],
+    projects: &Projects,
+) -> Vec<DaemonMessage> {
     let text = |path: &std::path::Path| Text::new(path.to_string_lossy());
-    let messages = projects.set_aside.iter();
-    messages
+    let files = config.iter().chain(&projects.set_aside);
+    files
         .map(|(path, backup)| DaemonMessage::FileSetAside {
             path: text(path),
             backup: text(backup),

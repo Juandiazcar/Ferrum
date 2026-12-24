@@ -80,6 +80,7 @@ fn daemon(home: &TempDir) -> Daemon {
         timer: ferrum_platform::wake_timer::wake_timer().unwrap(),
     };
     let config = DaemonConfig {
+        set_aside: Vec::new(),
         settings_file: "none".into(),
         data_dir,
         runtime_dir,

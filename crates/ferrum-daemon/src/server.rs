@@ -177,7 +177,7 @@ impl Daemon {
         let worker = start_worker(&waker)?;
         crate::transfer::recover(&config.data_dir);
         let projects = Projects::load(&config.data_dir).map_err(DaemonError::Projects)?;
-        let set_aside = state::set_aside_messages(&projects);
+        let set_aside = state::set_aside_messages(&config.set_aside, &projects);
         let mut daemon = Self {
             poll,
             waker,

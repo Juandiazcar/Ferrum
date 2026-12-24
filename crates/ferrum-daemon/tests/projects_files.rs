@@ -233,3 +233,38 @@ fn is_created(message: Option<&DaemonMessage>, id: ProjectId) -> bool {
 fn entry(name: &str, root: u16) -> ferrum_proto::RecipeEntry {
     ferrum_proto::RecipeEntry { name: Text::new(name), profile: None, root, command: None }
 }
+
+/// The settings and projects the daemon found unusable and set aside (`docs/02` §10): every
+/// client is told, with the file and its backup.
+#[test]
+fn every_file_set_aside_at_start_is_told_with_its_path() {
+    let home = Home::new("p-aside");
+    let projects = home.dir("data").join("projects");
+    std::fs::create_dir(&projects).unwrap();
+    let id = "00000000-0000-4000-8000-000000000001";
+    let files = [
+        home.dir("config").join(ferrum_config::SETTINGS_FILE),
+        projects.join(format!("{id}.toml")),
+        home.dir("data").join("project-order.toml"),
+    ];
+    for file in &files {
+        std::fs::write(file, "not = [toml").unwrap();
+    }
+    let _daemon = home.start_daemon();
+    for _ in 0..2 {
+        let client = home.connect();
+        let told = client.state.iter().filter_map(|message| match message {
+            DaemonMessage::FileSetAside { path, backup } => {
+                let backup = std::fs::read_to_string(backup.as_str()).unwrap();
+                assert_eq!(backup, "not = [toml");
+                Some(path.as_str().to_owned())
+            }
+            _ => None,
+        });
+        assert_eq!(told.collect::<Vec<_>>(), files.each_ref().map(text));
+    }
+}
+
+fn text(path: &std::path::PathBuf) -> String {
+    path.to_string_lossy().into_owned()
+}

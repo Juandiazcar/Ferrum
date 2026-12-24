@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
+use ferrum_config::store::{Loaded, Source};
 use ferrum_config::{SETTINGS_FILE, SETTINGS_SCHEMA, Settings};
 use ferrum_daemon::echo_pty::{ECHO_PTY_VAR, EchoBackend};
 use ferrum_daemon::logging::RotatingFile;
@@ -61,13 +62,15 @@ fn run() -> anyhow::Result<()> {
     };
     let nonce = instance::write_nonce(&dirs.runtime).context("the nonce could not be written")?;
     let listener = ipc::listen(&dirs.runtime).context("the IPC endpoint could not be opened")?;
+    let (settings, set_aside) = load_settings(&dirs);
     let config = DaemonConfig {
         data_dir: dirs.data.clone(),
         runtime_dir: dirs.runtime.clone(),
         nonce,
         default_shell: ferrum_platform::default_shell(),
-        settings: load_settings(&dirs),
+        settings,
         settings_file: dirs.config.join(SETTINGS_FILE),
+        set_aside,
     };
     let spill = RunDirSpill { dir: dirs.runtime.clone() };
     spill.remove_leftovers();
@@ -169,13 +172,18 @@ impl ClipSweep for OldClips {
     }
 }
 
-/// The settings file, or the defaults when it is missing or unusable (it is set aside).
-fn load_settings(dirs: &Dirs) -> Settings {
-    match Settings::load(&dirs.config.join(SETTINGS_FILE), SystemTime::now()) {
-        Ok(loaded) => loaded.value,
+/// The settings file, or the defaults when it is missing or unusable; it is then set aside, and
+/// its path and that of its backup are given.
+fn load_settings(dirs: &Dirs) -> (Settings, Vec<(PathBuf, PathBuf)>) {
+    let file = dirs.config.join(SETTINGS_FILE);
+    match Settings::load(&file, SystemTime::now()) {
+        Ok(Loaded { value, source: Source::Recovered { backup, .. } }) => {
+            (value, vec![(file, backup)])
+        }
+        Ok(loaded) => (loaded.value, Vec::new()),
         Err(error) => {
             tracing::error!(kind = error.kind(), "the settings could not be read; defaults apply");
-            Settings::default()
+            (Settings::default(), Vec::new())
         }
     }
 }

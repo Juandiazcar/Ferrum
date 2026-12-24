@@ -36,6 +36,9 @@ pub struct DaemonConfig {
     pub settings: Settings,
     /// The file they are in, read again when an import replaced it (`FR-DATA-003`).
     pub settings_file: PathBuf,
+    /// Files found unusable while this was put together: the file and its backup, for every
+    /// client to be told (`docs/02` §10).
+    pub set_aside: Vec<(PathBuf, PathBuf)>,
 }
 
 impl DaemonConfig {

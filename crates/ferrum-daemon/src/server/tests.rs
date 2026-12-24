@@ -148,6 +148,7 @@ impl Rig {
     /// A daemon on what `dir` holds.
     fn of(dir: TempDir) -> Self {
         let config = DaemonConfig {
+            set_aside: Vec::new(),
             data_dir: dir.join("data"),
             runtime_dir: dir.join("run"),
             nonce: NONCE,

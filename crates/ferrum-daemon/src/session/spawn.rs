@@ -96,6 +96,7 @@ mod tests {
     /// The spawn of a session that names no profile.
     fn spawn_with(settings: Settings) -> SpawnSpec {
         let config = DaemonConfig {
+            set_aside: Vec::new(),
             data_dir: PathBuf::new(),
             runtime_dir: PathBuf::from("/run"),
             nonce: [0; _],

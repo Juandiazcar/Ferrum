@@ -234,7 +234,7 @@ impl App {
     /// Asks a helper process for the fonts and shells of this computer, for the page that shows
     /// them.
     pub(super) fn find_installed(&mut self) {
-        if self.window.as_ref().is_some_and(|window| window.view.is_in_settings()) {
+        if self.window.as_mut().is_some_and(|window| window.view.is_in_settings()) {
             let token = self.next_id();
             self.ipc.start_helper(token, Task::Installed);
         }

@@ -201,6 +201,7 @@ impl WindowView {
     /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
     pub fn take_over(&mut self, old: &mut Self) {
         self.layers.overlay = old.layers.overlay.take();
+        self.layers.covered = std::mem::take(&mut old.layers.covered);
         self.set_home(std::mem::take(&mut old.home));
         self.set_font_size(old.font_size());
         self.layout_overlay();

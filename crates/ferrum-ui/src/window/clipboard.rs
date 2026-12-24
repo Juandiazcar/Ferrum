@@ -312,9 +312,11 @@ impl WindowView {
                     let (board, request) = (*target, *request);
                     return out.push(Action::AnswerClipboardRead { session, board, request });
                 }
-                if let Some(Overlay::Confirm(dialog)) = &mut self.layers.overlay
-                    && dialog.renew_read((session, *target), *request)
-                {
+                let renews = |overlay: &mut Overlay| match overlay {
+                    Overlay::Confirm(dialog) => dialog.renew_read((session, *target), *request),
+                    _ => false,
+                };
+                if self.overlays().any(renews) {
                     return; // the question is the same: its answer goes to the read now waiting
                 }
                 if self.is_busy() {

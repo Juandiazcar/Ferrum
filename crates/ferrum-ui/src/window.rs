@@ -9,6 +9,7 @@
 
 mod bell;
 mod clipboard;
+mod covered;
 mod empty_state;
 mod ended;
 mod events;
@@ -153,6 +154,8 @@ pub struct WindowView {
 struct Layers {
     /// The menu, picker, dialog or quick switch open.
     overlay: Option<Overlay>,
+    /// Dialogs under it, the last one the nearest (`covered.rs`).
+    covered: Vec<Overlay>,
     /// The session tooltip shown, and where.
     tooltip: Option<(Tooltip, Rect)>,
     /// The session item the pointer rests on, waiting for the tooltip delay.

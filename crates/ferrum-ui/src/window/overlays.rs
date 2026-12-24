@@ -7,6 +7,7 @@
 
 use std::path::PathBuf;
 
+use ferrum_proto::SessionId;
 use ferrum_render::{Rect, Rgb};
 
 use super::{Layers, WindowView};
@@ -49,9 +50,9 @@ impl WindowView {
         Place { area: self.layout.sidebar, height: self.row_height() }
     }
 
-    /// Opens `overlay` in place of any other, laid out at once for hit tests.
+    /// Opens `overlay` over a dialog that is open and in place of any other one, laid out at once
+    /// for hit tests.
     pub(super) fn open(&mut self, mut overlay: Overlay) {
-        self.close_overlay(); // what the one before covered is painted again
         self.cancel_sidebar_press();
         self.set_focus(None);
         self.hide_tooltip();
@@ -59,7 +60,7 @@ impl WindowView {
             let _dropped = view.end_pick(); // the overlay has the keyboard
         }
         overlay.layout(&self.overlay_frame(), &self.model);
-        self.layers.overlay = Some(overlay);
+        self.cover(overlay);
     }
 
     /// Asks what becomes of the `running` sessions when the window closes; `None` while there is
@@ -81,19 +82,18 @@ impl WindowView {
         }
     }
 
-    pub(super) fn close_overlay(&mut self) {
-        if self.layers.overlay.take().is_some() {
-            self.layers.repaint_all = true;
-        }
-    }
-
     /// Closes a confirmation about a session that is gone (closed, or its daemon's connection
     /// ended: another daemon numbers its sessions from 1 again).
     pub(super) fn close_orphan_dialog(&mut self) {
-        if let Some(Overlay::Confirm(dialog)) = &self.layers.overlay
-            && self.model.session(dialog.session()).is_none()
-        {
-            self.close_overlay();
+        let gone = |overlay: &Overlay| match overlay {
+            Overlay::Confirm(dialog) => Some(dialog.session()),
+            _ => None,
+        };
+        let sessions: Vec<SessionId> = self.overlays().filter_map(|open| gone(open)).collect();
+        for session in sessions {
+            if self.model.session(session).is_none() {
+                self.close_where(|overlay| gone(overlay) == Some(session));
+            }
         }
     }
 
@@ -102,7 +102,7 @@ impl WindowView {
             Reply::Keep => self.layout_overlay(),
             Reply::Close => self.close_overlay(),
             Reply::Replace(next) => {
-                self.close_overlay();
+                self.layers.overlay = None;
                 self.open(*next);
             }
             Reply::Paste { session, text } => {
@@ -143,8 +143,9 @@ impl WindowView {
     /// A key for the overlay; `false` when none is open. The key that closes it is still held: its
     /// repeats and its release are for nothing under it.
     pub(super) fn overlay_key(&mut self, event: &KeyEvent<'_>, out: &mut Vec<Action>) -> bool {
+        let before = self.overlays().count();
         let is_taken = self.with_overlay(out, |overlay, ctx| overlay.key(event, ctx));
-        if is_taken && self.layers.overlay.is_none() && event.state != KeyState::Released {
+        if self.overlays().count() < before && event.state != KeyState::Released {
             self.held_key = Some(event.key);
         }
         is_taken
@@ -223,13 +224,17 @@ impl WindowView {
         self.open(Overlay::QuickSwitch(palette));
     }
 
-    /// Opens the settings (`docs/09` §8) with the values and shortcuts in force.
+    /// Opens the settings (`docs/09` §8) with the values and shortcuts in force; open already, they
+    /// stay as they are.
     pub fn open_settings(
         &mut self,
         settings: &ferrum_config::Settings,
         bindings: &ferrum_config::Keybindings,
         out: &mut Vec<Action>,
     ) {
+        if self.uncover_settings() {
+            return out.push(Action::Redraw);
+        }
         if let Some(mut panel) = SettingsPanel::new(self.platform, settings, bindings) {
             panel.set_theme_fonts(&self.theme.fonts);
             self.open(Overlay::Settings(Box::new(panel)));
@@ -240,7 +245,7 @@ impl WindowView {
 
     /// What came of a request of the settings; nothing when they are closed.
     pub fn settings_news(&mut self, news: SettingsNews) {
-        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+        if let Some(panel) = self.settings_panel() {
             panel.news(news);
         }
         self.layout_overlay();
@@ -253,7 +258,7 @@ impl WindowView {
         settings: &ferrum_config::Settings,
         bindings: &ferrum_config::Keybindings,
     ) {
-        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+        if let Some(panel) = self.settings_panel() {
             panel.refresh(settings, bindings);
             self.layout_overlay();
         }
@@ -274,8 +279,15 @@ impl WindowView {
     }
 
     /// Whether the settings are open.
-    pub fn is_in_settings(&self) -> bool {
-        matches!(self.layers.overlay, Some(Overlay::Settings(_)))
+    pub fn is_in_settings(&mut self) -> bool {
+        self.settings_panel().is_some()
+    }
+
+    fn settings_panel(&mut self) -> Option<&mut SettingsPanel> {
+        self.overlays().find_map(|overlay| match overlay {
+            Overlay::Settings(panel) => Some(&mut **panel),
+            _ => None,
+        })
     }
 
     /// Whether the next keys are a new shortcut: they come as they are then, also the ones a
@@ -308,24 +320,23 @@ impl WindowView {
         paths: &[PathBuf],
         out: &mut Vec<Action>,
     ) {
-        let _open = self.with_overlay(out, |overlay, ctx| {
-            overlay.folders(purpose, paths, ctx);
-            Reply::Keep
-        });
+        let platform = self.platform;
+        for overlay in self.overlays() {
+            overlay.folders(purpose, paths, &mut Ctx { platform, out });
+        }
+        self.reply(Reply::Keep, out);
     }
 
     /// The folder picker for `purpose` gave no answer (it could not start, failed or one was
     /// already open): the dialog says to type the path (ADR 0025 decision 3).
     pub fn picker_failed(&mut self, purpose: PickPurpose, out: &mut Vec<Action>) {
-        let _open = self.with_overlay(out, |overlay, _| {
-            overlay.picker_failed(purpose);
-            Reply::Keep
-        });
+        self.overlays().for_each(|overlay| overlay.picker_failed(purpose));
+        self.reply(Reply::Keep, out);
     }
 
     /// What paths name, as asked by [`Action::InspectPaths`].
     pub fn paths_inspected(&mut self, results: &[(PathBuf, DirInfo)]) {
-        if let Some(overlay) = self.layers.overlay.as_mut() {
+        for overlay in self.overlays() {
             for (path, info) in results {
                 overlay.inspected(path, info);
             }

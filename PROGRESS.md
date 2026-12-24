@@ -63,16 +63,29 @@ spec's numbers, in the CI job on the three OS. Results on the maintainer's Mac (
 
 | Gate | Limit | Measured | Result |
 |---|---|---|---|
-| `AC-MEM-02` daemon, one empty session | below 8 MB | 3.36 to 3.39 MB, 6 runs | passes |
-| `AC-MEM-02` window, one empty session | below 22 MB | 25.79, 23.41, 23.12, 22.89, 23.28, 23.46 MB | **fails** |
-| `AC-MEM-03` returned within 10 s | 70 % at least | before 2 and 6 %; now 87, 91, 86 and 91 % | passes, it failed before |
+| `AC-MEM-02` daemon, one empty session | below 8 MB | 3.36 to 3.39 MB, 6 runs; 3.11 MB with the median rule below | passes |
+| `AC-MEM-02` window, one empty session | below 22 MB | 25.79, 23.41, 23.12, 22.89, 23.28, 23.46 MB; 23.20 MB with the median rule | **fails** |
+| `AC-MEM-03` returned within 10 s | 70 % at least | before 2 and 6 %; now 87, 91, 86 and 91 %; 91 and 86 % in the hard case below | passes, it failed before |
 
-`AC-MEM-03`: the limit of one release in 30 s also held for closed sessions, so their memory waited. It is back 1 s after the last
-one closes. On Linux rule 7 of `docs/03` §3 limits `malloc_trim` to once in 30 s, so there the release after other work waits
-30 s instead, to leave the call for a session that closes. **Open for the maintainer:** on Linux a session closed less than 20 s
-after a release can miss the 10 s; `AC-MEM-03` and rule 7 cannot both hold then. Not run on Linux or Windows.
+Each number is now the median of 5 s of samples for each process: one sample could be off by a buffer of the window (5.19 MB) while
+the cursor blinks. A run at another scale than its mode asks for, or whose window is covered after the measurement, fails.
 
-`AC-MEM-02` on macOS: **the limit is below what an empty window costs, so the gate stays red until the maintainer decides.**
+`AC-MEM-03`: the limit of one release in 30 s also held for closed sessions, so their memory waited. On macOS and Windows it goes
+back 1 s after the first one closes, at the next moment the daemon's loop would sleep, also between two frames of a session that
+prints. With 20 loaded sessions, one of them flooding, ten closed ones each came back 1.0 s later; a release took 0.04 to 0.09 ms,
+and the echo's p99 stayed at 0.4 ms (release build, one run).
+
+On Linux rule 7 of `docs/03` §3 allows `malloc_trim` once in 30 s, without exception. So there a closed session does not wait for
+it: `ferrumd` has glibc map blocks from 16 KiB apart (`map_large_blocks_apart`, ADR 0016, PROVISIONAL), and `free` returns those at
+once. They are 73.5 to 73.8 % of a loaded session (counted on macOS, reference fixture, 3 seeds). What a large operation frees in
+smaller blocks waits for the trim. **Not run on Linux or Windows.** Two checks in CI judge it: `freed_large_blocks_go_back_at_once`
+(Linux), and `memcheck --release`, which closes the nine sessions just after a release, when Linux has no trim left for them. If it
+fails there, the options are larger blocks for the rows of the screen (about 185 KB a session), or a decision on `AC-MEM-03` and
+rule 7, which then cannot both hold.
+
+`AC-MEM-02` on macOS: **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
+it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it. The gate stays red until the maintainer decides.** The title of commit
+a93a2f9f leaves the word *active* out.
 `crates/ferrum-app/examples/window_floor.rs` opens the same `winit` window with a `muda` menu and nothing of Ferrum, and paints
 nothing. MB, 3 runs each, 1440×900 at scale 1:
 
@@ -89,7 +102,7 @@ another one covers gives its surface back and measured 18.1 MB, under the limit:
 What Ferrum adds behind another app, KB: its heap 1280 (about 500 in use, the rest kept by `mimalloc`), data of its program 240,
 stacks 80, page table 64. Nothing in it reaches 22 MB: without any of it an active window is still at 23.9. Options:
 
-- a limit for macOS that excludes the window's surface, as `AC-MEM-04` does (Ferrum: 20.6 active, 17.9 behind), or one above the floor;
+- a limit for macOS that excludes the window's surface, as `AC-MEM-04` does (Ferrum: 20.6 active, 18.1 behind), or one above the floor;
 - the system's allocator in the window process: at most 0.8 MB, against ADR 0016, and not enough alone;
 - a window without the native titlebar: about 5.4 MB in a bare AppKit program, against `docs/11` §4.1 (native traffic lights).
 
@@ -109,7 +122,8 @@ At scale 2 the total is above 50 MB: one buffer of the window is 20.7 MB. The ga
 the surface). `cargo xtask memcheck` now runs the scenario on a Mac at scale 1 (an app bundle without Retina resolution) and
 `cargo xtask memcheck --hidpi` at the display's scale; both print the scale and both numbers.
 
-What was changed: freed memory goes back once, 1 s after the last large work, in both processes (`ReleaseTimer`). Before, the
+What was changed: freed memory goes back once, 1 s after the last large work and at most every 30 s, in both processes
+(`ReleaseTimer`; work that goes on puts it off for 30 s at most). Before, the
 daemon's only release was at its start, before the sessions were filled, and the window had none. With it the daemon frees the
 spare chunk buffers and the unused input buffers. A reflow frees what it grew (from `fix/soak-growth`).
 
@@ -251,10 +265,10 @@ Why each thread wakes up (read in the code, not measured):
 
 | Thread | Wakes for |
 |---|---|
-| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, and one memory release 1 s after large work |
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, and one memory release 1 s after large work, at most every 30 s (a closed session: 1 s, on Linux with that limit too) |
 | `daemon-worker` | a job (blocks in `recv`) |
 | Exit watchers, ConPTY driver | the system's event, no timeout |
-| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, one memory release 1 s after the daemon's last message |
+| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, one memory release 1 s after the last message, key, click or change of a window, at most every 30 s |
 | UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer |
 
 | Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s). Memory release only when already awake |

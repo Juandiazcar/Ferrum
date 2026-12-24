@@ -228,14 +228,11 @@ struct App {
     held: Vec<DaemonMessage>,
     /// Copies and clipboard reads waiting for answers (WP-11).
     clip: clipboard::Clip,
-    /// The window closes once its sessions have (`closing.rs`).
-    is_leaving: bool,
+    ending: closing::Ending,
     #[cfg(target_os = "macos")]
     menu: crate::menu::MenuBar,
     /// Whether the window manager calls for native titlebars; `None` until it was asked.
     wants_native_frames: Option<bool>,
-    /// The number of the window that closes for *Quit* (`closing.rs`).
-    quitting: Option<u32>,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
     places: settings::Places,
     settling: settings::Settling,
@@ -273,6 +270,7 @@ impl App {
             settings,
             keybindings,
             recent: recent::Recent::of(&window_state),
+            ending: closing::Ending::of(&window_state),
             window_state,
             theme,
             theme_file,
@@ -300,9 +298,7 @@ impl App {
             held: Vec::new(),
             clip: clipboard::Clip::default(),
             clips_dir,
-            is_leaving: false,
             wants_native_frames: None,
-            quitting: None,
             #[cfg(target_os = "macos")]
             menu: crate::menu::MenuBar::default(),
             places: desk.places,

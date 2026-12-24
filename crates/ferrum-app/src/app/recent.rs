@@ -53,6 +53,7 @@ impl App {
     pub(super) fn state_to_keep(&self) -> WindowState {
         let recent = self.recent.0.iter().take(self.most_recent());
         let recent_projects = recent.map(|id| id.0.to_string()).collect();
-        self.window_state.clone().with_recent_projects(recent_projects)
+        let state = self.window_state.clone().with_recent_projects(recent_projects);
+        state.with_kept_sessions(self.ending.has_kept_sessions)
     }
 }

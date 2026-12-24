@@ -69,6 +69,8 @@ pub enum Notice {
     SettingsChangedElsewhere,
     /// The window waits for the daemon to end the sessions and closes then.
     EndsLater,
+    /// Sessions that the last launch should have ended go on.
+    SessionsKept,
     /// *Open link* with no link in the pane.
     NoLink,
     /// *Find* with a daemon that cannot search for this window (before protocol 1.5).
@@ -105,6 +107,7 @@ impl WindowView {
             Notice::SettingsNotSaved => strings::settings::NOT_SAVED.to_owned(),
             Notice::SettingsChangedElsewhere => strings::settings::CHANGED_ELSEWHERE.to_owned(),
             Notice::EndsLater => strings::close::ENDS_LATER.to_owned(),
+            Notice::SessionsKept => strings::close::SESSIONS_KEPT.to_owned(),
             Notice::CopyTruncated => strings::COPY_TRUNCATED.to_owned(),
             Notice::ClipboardFailed => strings::CLIPBOARD_FAILED.to_owned(),
             Notice::AnswerTooLarge => strings::ANSWER_TOO_LARGE.to_owned(),

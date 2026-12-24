@@ -115,7 +115,7 @@ impl App {
         let known = self.parked_with(project);
         let wants_new = self.settings.window.open_project_in == OpenProjectIn::NewWindow
             && self.shown.is_some()
-            && !self.is_leaving;
+            && !self.ending.is_leaving;
         let index = match known {
             Some(index) => index,
             None if wants_new => self.park_new(),
@@ -141,7 +141,7 @@ impl App {
     /// *New window*: with the project shown last that no window shows now, else the first such
     /// one; with none when every project is shown. It starts no session: nobody chose a project.
     pub(super) fn new_window(&mut self) {
-        if self.is_leaving {
+        if self.ending.is_leaving {
             return;
         }
         let project = self.recent_projects().chain(self.state.project_ids()).find(|project| {

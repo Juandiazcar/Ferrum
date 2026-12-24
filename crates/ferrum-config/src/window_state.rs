@@ -59,6 +59,9 @@ pub struct WindowState {
     /// Ids of the projects shown last, the newest first; the settings list as many as
     /// `projects.recent_projects` says (`docs/09` §8).
     pub recent_projects: Vec<String>,
+    /// Sessions that should have ended with the app go on, for the daemon could not be told
+    /// (`window.keep_sessions_on_close`); the next launch says so.
+    pub has_kept_sessions: bool,
 }
 
 impl WindowState {
@@ -80,7 +83,14 @@ impl WindowState {
             position,
             sidebar_width: sidebar,
             recent_projects: Vec::new(),
+            has_kept_sessions: false,
         }
+    }
+
+    /// The same, saying whether sessions that should have ended go on.
+    #[must_use]
+    pub fn with_kept_sessions(self, has_kept_sessions: bool) -> Self {
+        Self { has_kept_sessions, ..self }
     }
 
     /// The same with the ids of these projects.
@@ -163,7 +173,7 @@ mod tests {
         let state = WindowState::new((1_000.4, 50.0), Some((-20, 30)), Some(9_000));
         assert_eq!((state.width.get(), state.height.get()), (1_000, WindowHeight::MIN));
         assert_eq!(state.sidebar_width.map(SidebarWidth::get), Some(SidebarWidth::MAX));
-        let state = state.with_recent_projects(vec!["id".to_owned()]);
+        let state = state.with_recent_projects(vec!["id".to_owned()]).with_kept_sessions(true);
         state.save(&path).unwrap();
         assert_eq!(WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value, state);
         std::fs::write(&path, "width = 5\n").unwrap();

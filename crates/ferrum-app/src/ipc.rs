@@ -37,8 +37,10 @@ use std::collections::VecDeque;
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use ferrum_platform::ipc::Waker;
 use ferrum_proto::MAX_FRAME_LEN;
@@ -65,6 +67,9 @@ const OUTBOX_MAX: usize = MAX_FRAME_LEN;
 /// The outbound buffer keeps at most this capacity once written: a large paste must not stay
 /// resident (`docs/03` §2).
 const KEEP_OUTBOX: usize = 64 * 1_024;
+/// How long the app waits, as it ends, for the frames queued to be written: a daemon that reads
+/// needs milliseconds, and one that does not must not keep the app from ending.
+const STOP_WAIT: Duration = Duration::from_secs(2);
 
 /// What the IPC thread serves besides the daemon: the connector, the folder picker and the
 /// clipboard (`ferrum_platform::clipboard`, WP-11).
@@ -168,10 +173,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The handle the main thread keeps; dropping it stops and joins the thread.
+/// The handle the main thread keeps; dropping it stops the thread ([`Self::stop`]).
 pub(crate) struct Ipc {
     requests: Arc<Requests>,
-    thread: Option<JoinHandle<()>>,
+    /// The thread, and what tells that it ended: its other end goes with the thread.
+    thread: Option<(JoinHandle<()>, Receiver<()>)>,
 }
 
 impl Ipc {
@@ -186,12 +192,14 @@ impl Ipc {
     ) -> io::Result<Self> {
         let requests = Arc::new(Requests::new(meter)?);
         let shared = Arc::clone(&requests);
+        let (ends, ended) = channel();
         let thread = std::thread::Builder::new().name("ipc".into()).stack_size(IPC_STACK).spawn(
             move || {
+                let _ends: std::sync::mpsc::Sender<()> = ends;
                 Worker::new((connector, picker, clipboard), shared, events).run();
             },
         )?;
-        Ok(Self { requests, thread: Some(thread) })
+        Ok(Self { requests, thread: Some((thread, ended)) })
     }
 
     /// The window was shown or hidden.
@@ -312,21 +320,26 @@ impl Ipc {
 
 impl Drop for Ipc {
     fn drop(&mut self) {
-        self.stop();
+        let _written = self.stop(); // nobody is left to tell
     }
 }
 
 impl Ipc {
     /// Stops the thread once the frames queued are written: the flag, a wake (of its read or its
-    /// wait), then the join (`docs/05` §5).
-    pub(crate) fn stop(&mut self) {
+    /// wait), then the join (`docs/05` §5). `false` when it did not end within [`STOP_WAIT`], for
+    /// the daemon does not read; it ends with the process then.
+    pub(crate) fn stop(&mut self) -> bool {
         self.requests.stop.store(true, Ordering::Release);
         self.wake();
-        if let Some(thread) = self.thread.take()
-            && thread.join().is_err()
-        {
+        let Some((thread, ended)) = self.thread.take() else { return true };
+        if ended.recv_timeout(STOP_WAIT) == Err(RecvTimeoutError::Timeout) {
+            tracing::warn!("the daemon is not reading; the last frames to it are lost");
+            return false;
+        }
+        if thread.join().is_err() {
             tracing::error!("the IPC thread panicked");
         }
+        true
     }
 }
 

@@ -222,6 +222,7 @@ impl App {
                 self.window = Some(window);
                 self.tell_updated();
                 self.script_stage(Stage::WindowCreated);
+                self.tell_kept_sessions();
             }
             Err(error) => {
                 tracing::error!(%error, "the window could not be created");

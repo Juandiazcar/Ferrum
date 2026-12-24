@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -39,12 +39,14 @@ pub(crate) struct FakeWire {
     /// Ends the reader's wait, to look at `state` again.
     changed: Waker,
     pub(crate) reads: AtomicUsize,
+    /// The daemon does not read: a write never ends.
+    pub(crate) is_stuck: AtomicBool,
 }
 
 impl Default for FakeWire {
     fn default() -> Self {
-        let (state, written, reads) = Default::default();
-        Self { state, written, changed: Waker::new().unwrap(), reads }
+        let (state, written, reads, is_stuck) = Default::default();
+        Self { state, written, changed: Waker::new().unwrap(), reads, is_stuck }
     }
 }
 
@@ -95,6 +97,9 @@ impl Wire for FakeWire {
     }
 
     fn write_all(&self, frame: &[u8]) -> io::Result<()> {
+        while self.is_stuck.load(Ordering::SeqCst) {
+            std::thread::park();
+        }
         self.state.lock().unwrap().written.extend_from_slice(frame);
         self.written.notify_all();
         Ok(())

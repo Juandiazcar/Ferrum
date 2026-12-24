@@ -13,6 +13,7 @@ impl App {
         }
         self.state.apply(message);
         self.keep_leaving(message);
+        self.tell_kept_sessions();
         self.bell(message);
         self.set_aside_message(message);
         if let Some(version) = refused_version(message) {
@@ -29,7 +30,7 @@ impl App {
             Some(session) => self.in_window_of(session, |app| app.follow(message)),
             None => self.each_window(&mut |app| app.follow(message)),
         }
-        if self.state.is_synced && !self.is_leaving && crate::state::changes_dirs(message) {
+        if self.state.is_synced && !self.ending.is_leaving && crate::state::changes_dirs(message) {
             self.read_branches();
         }
     }
@@ -46,7 +47,7 @@ impl App {
         }
         self.apply_to_view(message);
         self.clipboard_message(message);
-        if self.state.is_synced && !self.is_leaving {
+        if self.state.is_synced && !self.ending.is_leaving {
             self.ensure_session();
         }
         if let DaemonMessage::SessionEvent { session_id, event: SessionEvent::CwdChanged(_) } =

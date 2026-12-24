@@ -327,5 +327,37 @@ fn an_app_that_the_system_ends_does_what_closing_does() {
             rest = rest.get(frame.consumed..).unwrap();
         }
         assert_eq!(frames, ended, "{keep:?}");
+        assert!(!kept(&h).has_kept_sessions, "{keep:?}");
     }
+}
+
+fn kept(h: &Harness) -> WindowState {
+    let file = h.dir.join("state").join("window.toml");
+    WindowState::load(&file, std::time::SystemTime::now()).unwrap().value
+}
+
+/// A daemon that cannot be told to end the sessions keeps neither the app nor its state, and the
+/// next launch tells that they go on.
+#[test]
+fn an_app_whose_daemon_does_not_listen_ends_all_the_same() {
+    let mut settings = Settings::default();
+    settings.window.keep_sessions_on_close = KeepSessions::Never;
+    let stuck = |h: &mut Harness| h.wire.is_stuck.store(true, std::sync::atomic::Ordering::SeqCst);
+    let away = |h: &mut Harness| h.app.disconnected();
+    let breaks: [fn(&mut Harness); 2] = [stuck, away];
+    for break_it in breaks {
+        let mut h = three(settings.clone());
+        h.app.window_state = WindowState::new((640.0, 480.0), None, None);
+        break_it(&mut h);
+        h.app.wrap_up();
+        assert_eq!((kept(&h).width.get(), kept(&h).has_kept_sessions), (640, true));
+    }
+
+    let mut h = harness_with(SETTINGS_MINOR, settings);
+    h.app.ending.has_kept_sessions = true; // as the state says
+    h.daemon(&[project(1, "one"), session(1, 1)]);
+    assert_eq!(h.app.news_of_sessions(), None, "not before the daemon listed them");
+    h.daemon(&[DaemonMessage::Synced]);
+    assert_eq!(h.app.news_of_sessions(), Some(ferrum_ui::Notice::SessionsKept));
+    assert_eq!(h.app.news_of_sessions(), None, "once");
 }

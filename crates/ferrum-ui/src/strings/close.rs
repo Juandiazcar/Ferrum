@@ -10,6 +10,9 @@ pub const SEVERAL_RUN: &str = "{n} sessions are running. Kept running, they are 
 pub const NOT_CONNECTED: &str = "Ferrum is not connected to your sessions now. Kept running, they are here when you open Ferrum again. End sessions waits for the connection, ends them and then closes the window.";
 /// The sessions end once there is a connection; until then the window stays.
 pub const ENDS_LATER: &str = "Not connected yet: the sessions end when Ferrum is connected. Close again to leave them running.";
+/// Told by the next launch when the system ended Ferrum and the sessions could not be ended.
+pub const SESSIONS_KEPT: &str =
+    "Ferrum could not end your sessions when it closed last time: they are still running.";
 /// Closes the window and ends the sessions.
 pub const END: &str = "End sessions";
 /// Closes the window only.

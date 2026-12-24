@@ -5,11 +5,29 @@
 //! that is not the last one just goes: its sessions stay with the windows that are left. *Quit*
 //! closes them all, and asks once.
 
-use ferrum_config::KeepSessions;
+use ferrum_config::{KeepSessions, WindowState};
 use ferrum_proto::{ClientMessage, DaemonMessage};
 use ferrum_ui::{Leaving, Notice};
 
 use super::App;
+
+/// How the app ends.
+#[derive(Debug, Default)]
+pub(super) struct Ending {
+    /// The window closes once its sessions have.
+    pub(super) is_leaving: bool,
+    /// The number of the window that closes for *Quit*.
+    quitting: Option<u32>,
+    /// Sessions that should have ended with the last launch go on.
+    pub(super) has_kept_sessions: bool,
+}
+
+impl Ending {
+    /// With what the last launch left.
+    pub(super) fn of(state: &WindowState) -> Self {
+        Self { has_kept_sessions: state.has_kept_sessions, ..Self::default() }
+    }
+}
 
 /// What a request to close the window does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,7 +44,7 @@ impl App {
         if !self.is_last_window() && !self.is_quitting() {
             return true;
         }
-        if self.is_leaving {
+        if self.ending.is_leaving {
             return true; // asked again while the sessions end: it waits no longer
         }
         match self.closing() {
@@ -52,7 +70,7 @@ impl App {
 
     /// *Quit*: every window closes, as the last one does; `true` when they go now.
     pub(super) fn quit(&mut self) -> bool {
-        self.quitting = Some(self.number);
+        self.ending.quitting = Some(self.number);
         let goes = self.close();
         if !goes && let Some(window) = &self.window {
             window.raise(); // the question may be in a minimized window
@@ -62,12 +80,12 @@ impl App {
 
     /// Whether the window in hand is the one that *Quit* closes first: the others go with it.
     fn is_quitting(&self) -> bool {
-        self.quitting == Some(self.number)
+        self.ending.quitting == Some(self.number)
     }
 
     /// Only the window in hand closes, whatever *Quit* asked in it before.
     pub(super) fn close_one(&mut self) -> bool {
-        self.quitting = self.quitting.filter(|number| *number != self.number);
+        self.ending.quitting = self.ending.quitting.filter(|number| *number != self.number);
         self.close()
     }
 
@@ -79,15 +97,43 @@ impl App {
         }
     }
 
-    /// The app ends. When the system ends it (*Quit* in the Dock, a logout) no window was asked
-    /// to close: sessions that shall not be kept end here, without waiting for the daemon to say
-    /// so, and *Ask* keeps them.
+    /// The app ends. When the system ends it (*Quit* in the Dock, a logout) no window was closed:
+    /// sessions that shall not be kept end here, without waiting for the daemon to say so, and
+    /// *Ask* keeps them. The state is saved first, whatever the daemon does. Sessions that cannot
+    /// be told to end go on, and the next launch says so ([`Self::news_of_sessions`]).
     pub(super) fn wrap_up(&mut self) {
-        let is_sudden = !self.is_closed && !self.is_leaving;
-        if is_sudden && self.settings.window.keep_sessions_on_close == KeepSessions::Never {
+        let is_never = self.settings.window.keep_sessions_on_close == KeepSessions::Never;
+        let ends_sessions = !self.is_closed && (is_never || self.ending.is_leaving);
+        self.ending.has_kept_sessions |= ends_sessions && !self.is_known();
+        self.save_window_state();
+        if ends_sessions && self.is_known() {
             self.end_sessions();
-            self.ipc.stop();
+            if !self.ipc.stop() && self.state.session_count() > 0 {
+                self.ending.has_kept_sessions = true;
+                self.save_window_state();
+            }
         }
+    }
+
+    /// The sessions that the last launch should have ended and could not, told once it is known
+    /// that there are any.
+    pub(super) fn news_of_sessions(&mut self) -> Option<Notice> {
+        if !self.is_known() || !std::mem::take(&mut self.ending.has_kept_sessions) {
+            return None;
+        }
+        (self.state.session_count() > 0).then_some(Notice::SessionsKept)
+    }
+
+    /// Tells [`Self::news_of_sessions`] in the window, once there is one.
+    pub(super) fn tell_kept_sessions(&mut self) {
+        if self.window.is_some()
+            && let Some(notice) = self.news_of_sessions()
+        {
+            self.notify(&notice);
+        }
+    }
+
+    fn save_window_state(&self) {
         super::startup::save_window_state(
             self.places.window_state(),
             self.state_to_keep(),
@@ -106,7 +152,7 @@ impl App {
         if leaving == Leaving::KeepSessions {
             return true;
         }
-        self.is_leaving = true;
+        self.ending.is_leaving = true;
         if self.is_known() {
             self.end_sessions();
         } else {
@@ -117,7 +163,7 @@ impl App {
 
     /// The daemon listed its sessions: those that shall end do so now.
     pub(super) fn keep_leaving(&mut self, message: &DaemonMessage) {
-        if self.is_leaving && *message == DaemonMessage::Synced {
+        if self.ending.is_leaving && *message == DaemonMessage::Synced {
             self.end_sessions();
         }
     }
@@ -130,6 +176,6 @@ impl App {
 
     /// Whether the window waited for its sessions to end and they did.
     pub(super) fn has_left(&self) -> bool {
-        self.is_leaving && self.is_known() && self.state.session_count() == 0
+        self.ending.is_leaving && self.is_known() && self.state.session_count() == 0
     }
 }

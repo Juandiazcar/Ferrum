@@ -33,6 +33,7 @@ mod shells;
 pub mod wake_timer;
 #[cfg(windows)]
 mod win32;
+pub mod window_manager;
 
 pub use dirs::{
     CONFIG_DIR_VAR, DATA_DIR_VAR, Dirs, PORTABLE_MARKER, RUNTIME_DIR_VAR, STATE_DIR_VAR,

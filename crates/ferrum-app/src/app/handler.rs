@@ -5,11 +5,13 @@
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_config::WindowState;
+use ferrum_platform::window_manager::wants_native_frames;
 use ferrum_ui::layout::Platform;
 use ferrum_ui::{Action, Keymap, WindowView};
 use winit::application::ApplicationHandler;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::raw_window_handle::HasDisplayHandle as _;
 use winit::window::WindowId;
 
 use super::{App, UserEvent};
@@ -190,6 +192,10 @@ impl App {
 
     /// Creates the window in hand (after the script's `BeforeWindow` sample, when a script runs).
     pub(super) fn open_window(&mut self, event_loop: &ActiveEventLoop) {
+        self.wants_native_frames.get_or_insert_with(|| {
+            let display = event_loop.display_handle().ok();
+            display.is_some_and(|display| wants_native_frames(display.as_raw()))
+        });
         let keymap = Keymap::new(Platform::current(), &self.keybindings);
         let mut view =
             WindowView::new(self.style(), &self.settings, self.theme.clone(), keymap.clone());

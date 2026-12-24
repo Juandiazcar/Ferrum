@@ -210,6 +210,8 @@ struct App {
     is_leaving: bool,
     #[cfg(target_os = "macos")]
     menu: crate::menu::MenuBar,
+    /// Whether the window manager calls for native titlebars; `None` until it was asked.
+    wants_native_frames: Option<bool>,
     /// The number of the window that closes for *Quit* (`closing.rs`).
     quitting: Option<u32>,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
@@ -235,7 +237,6 @@ impl App {
             desk,
             theme: theme_file,
         } = startup;
-        let glyphs = glyphs(&settings)?;
         let theme_file = theme_file.context("the built-in theme is invalid")?;
         let theme = settings::theme(&theme_file, &settings);
         let clips_dir = desk.places.clips_dir(&settings);
@@ -244,12 +245,12 @@ impl App {
             ipc.scan_fonts();
         }
         Ok(Self {
+            glyphs: glyphs(&settings)?, // before `settings` moves
             options,
             settings,
             keybindings,
             recent: recent::Recent::of(&window_state),
             window_state,
-            glyphs,
             theme,
             theme_file,
             window: None,
@@ -277,6 +278,7 @@ impl App {
             clip: clipboard::Clip::default(),
             clips_dir,
             is_leaving: false,
+            wants_native_frames: None,
             quitting: None,
             #[cfg(target_os = "macos")]
             menu: crate::menu::MenuBar::default(),
@@ -288,8 +290,9 @@ impl App {
     }
 
     fn style(&self) -> WindowStyle {
-        let native =
-            self.options.native_titlebar || self.settings.window.titlebar == Titlebar::Native;
+        let native = self.options.native_titlebar
+            || self.settings.window.titlebar == Titlebar::Native
+            || self.wants_native_frames == Some(true);
         let titlebar = if native { TitlebarStyle::Native } else { TitlebarStyle::Custom };
         WindowStyle { platform: Platform::current(), titlebar }
     }

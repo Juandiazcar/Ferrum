@@ -135,6 +135,27 @@ fn release_free_memory() {
     let _largest = unsafe { HeapCompact(GetProcessHeap(), 0) };
 }
 
+/// Smallest block that is mapped apart from the heap on glibc: a loaded session holds about 74 %
+/// of its memory in blocks this large or larger (its chunks of history), and the pages a mapping
+/// rounds up to stay few beside it.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const APART_BYTES: libc::c_int = 16 * 1_024;
+
+/// Has the allocator give a large block back to the OS as soon as it is freed, so that the memory
+/// of a closed session waits for no `malloc_trim` (`AC-MEM-03`, `docs/03` §3 rule 7). glibc maps
+/// blocks from 128 KiB by default, and raises that limit by itself. The other systems need
+/// nothing: their release has no limit. For the start of a process, before it allocates much.
+pub fn map_large_blocks_apart() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    for (setting, value) in [(libc::M_MMAP_THRESHOLD, APART_BYTES), (libc::M_TOP_PAD, 0)] {
+        // Without spare room at the end of the heap a large block finds no place there.
+        // SAFETY: `mallopt` only stores a number in the allocator, under its lock.
+        if unsafe { libc::mallopt(setting, value) } == 0 {
+            tracing::warn!(setting, "glibc refused a setting; freed memory goes back later");
+        }
+    }
+}
+
 /// The memory of process `pid` in bytes with the metric of `docs/03` §1: `Pss` of
 /// `/proc/<pid>/smaps_rollup` on Linux, `ri_phys_footprint` of `proc_pid_rusage` on macOS, the
 /// private working set on Windows (`K32GetProcessMemoryInfo`, or PDH's `Working Set - Private`
@@ -431,6 +452,23 @@ mod tests {
         assert!(!timer.start(start + QUIET));
         let next = timer.deadline().unwrap() - start;
         assert_eq!(next, QUIET + CLOSE_INTERVAL.max(QUIET));
+    }
+
+    /// `AC-MEM-03` without `malloc_trim`: small blocks that stay between the large ones, as those
+    /// of the other sessions do, do not keep the large ones.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn freed_large_blocks_go_back_at_once() {
+        const BLOCKS: usize = 1_600; // of the size of a sealed chunk
+        map_large_blocks_apart();
+        let own = || process_memory(std::process::id()).unwrap();
+        let before = own();
+        let (large, small): (Vec<_>, Vec<_>) =
+            (0..BLOCKS).map(|_| (vec![1_u8; 38_000], vec![1_u8; 1_000])).unzip();
+        let full = own();
+        drop(large);
+        let (share, back) = (full - before, full.saturating_sub(own()));
+        assert!(back * 10 >= share * 9, "{back} of {share} bytes, {} small blocks", small.len());
     }
 
     #[test]

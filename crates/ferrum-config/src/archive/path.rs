@@ -4,7 +4,7 @@
 //! empty, `.` or `..` components, no hidden names, no separators or drive letters, no characters
 //! Windows rejects, no Windows device names, bounded length and depth.
 
-use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::{canonical_combining_class, compose, decompose_canonical};
 
 use super::Section;
 
@@ -46,7 +46,39 @@ pub(super) fn is_portable_component(name: &str) -> bool {
 /// The key under which two paths are the same file on a case-insensitive, normalization-
 /// insensitive file system (APFS, NTFS): Unicode NFC, then lowercase.
 pub(super) fn collision_key(path: &str) -> String {
-    path.nfc().collect::<String>().to_lowercase()
+    nfc(path).to_lowercase()
+}
+
+/// `text` in Unicode NFC (UAX #15). The crate's own iterator does the same but also carries the
+/// tables of the compatibility forms, 62 KB that no name needs (NFR-SIZE-01).
+fn nfc(text: &str) -> String {
+    let mut chars: Vec<(u8, char)> = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        decompose_canonical(c, |c| chars.push((canonical_combining_class(c), c)));
+    }
+    for marks in chars.chunk_by_mut(|a, b| a.0 != 0 && b.0 != 0) {
+        marks.sort_by_key(|&(class, _)| class);
+    }
+    let mut out = String::with_capacity(text.len());
+    // The character marks may join, the marks after it that did not, and the class of the last.
+    let (mut starter, mut marks, mut last) = (None, String::new(), None);
+    for (class, c) in chars {
+        if last.is_none_or(|last| last < class)
+            && let Some(whole) = starter.and_then(|starter| compose(starter, c))
+        {
+            starter = Some(whole);
+        } else if class == 0 {
+            out.extend(starter.replace(c));
+            out.push_str(&marks);
+            marks.clear();
+            last = None;
+        } else {
+            marks.push(c);
+            last = Some(class);
+        }
+    }
+    out.extend(starter);
+    out + &marks
 }
 
 /// Splits an entry path `section/a/b` into its section and checked components.
@@ -62,7 +94,28 @@ pub(super) fn parse_entry(path: &str) -> Option<(Section, Vec<&str>)> {
 
 #[cfg(test)]
 mod tests {
+    use unicode_normalization::UnicodeNormalization as _;
+
     use super::*;
+
+    #[test]
+    fn names_are_normalized_as_the_crate_does() {
+        let marks = ['\u{301}', '\u{323}', '\u{345}', '\u{5b0}', '\u{11a8}', '\u{1161}', 'a'];
+        for c in '\0'..=char::MAX {
+            let mut text = String::from(c);
+            assert_eq!(nfc(&text), text.nfc().collect::<String>(), "{text:?}");
+            if c.nfd().eq([c]) && canonical_combining_class(c) == 0 && !c.is_alphabetic() {
+                continue; // marks join letters: the rest would only take time
+            }
+            for one in marks {
+                for other in marks {
+                    text.clear();
+                    text.extend([c, one, other, c]);
+                    assert_eq!(nfc(&text), text.nfc().collect::<String>(), "{text:?}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn ordinary_names_are_accepted() {

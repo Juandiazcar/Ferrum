@@ -140,6 +140,32 @@ fn the_projects_of_all_windows_are_the_recent_ones() {
     assert_eq!(kept(&h), before);
 }
 
+/// The next launch finds the projects of both Ferrums that ended, and none that was removed.
+#[test]
+fn a_removed_project_is_not_a_recent_one_again() {
+    let mut h = three(Settings::default());
+    let file = h.app.places.window_state().to_owned();
+    let text = |project| id(project).0.to_string();
+    let store = |projects: &[u128]| {
+        let ids = projects.iter().map(|project| text(*project)).collect();
+        WindowState::default().with_recent_projects(ids).save(&file).unwrap();
+    };
+    let kept = || {
+        let now = std::time::SystemTime::UNIX_EPOCH;
+        WindowState::load(&file, now).unwrap().value.recent_projects
+    };
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    store(&[3, 2]);
+    let removed = ProjectEvent::Removed { project_id: id(2) };
+    h.daemon(&[closed(2), DaemonMessage::ProjectEvent(removed)]);
+    h.app.save_state();
+    assert_eq!(kept(), [text(1), text(3)]);
+    store(&[3, 2]);
+    h.app.disconnected();
+    h.app.save_state();
+    assert_eq!(kept(), [text(1), text(3), text(2)], "nobody knows");
+}
+
 #[test]
 fn what_a_window_loses_goes_to_no_other_ones_project() {
     let mut h = three(Settings::default());

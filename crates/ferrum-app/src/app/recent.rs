@@ -49,6 +49,18 @@ impl App {
         self.settings_news(&SettingsNews::Recent(recent));
     }
 
+    /// Stores the window's state for the next launch. A project that the daemon does not have was
+    /// removed; until it told which ones there are, nothing is known of them.
+    pub(super) fn save_state(&self) {
+        let is_there = |text: &str| {
+            let id = Uuid::parse_str(text).ok().map(ProjectId);
+            !self.state.is_synced || id.is_some_and(|id| self.state.has_project(id))
+        };
+        let file = self.places.window_state();
+        let kept = (self.most_recent(), is_there);
+        super::startup::save_window_state(file, self.state_to_keep(), kept);
+    }
+
     /// The window's state to keep for the next launch.
     pub(super) fn state_to_keep(&self) -> WindowState {
         let recent = self.recent.0.iter().take(self.most_recent());

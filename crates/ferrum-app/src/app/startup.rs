@@ -148,8 +148,12 @@ fn profile_name(settings: &Settings, shell: &str) -> String {
 
 /// Writes the window state to `file` as the event loop ends (nothing then waits for the main
 /// thread).
-pub(super) fn save_window_state(file: &Path, state: WindowState, most_recent: usize) {
-    if let Err(error) = state.keep(file, most_recent) {
+pub(super) fn save_window_state(
+    file: &Path,
+    state: WindowState,
+    (most_recent, is_there): (usize, impl Fn(&str) -> bool),
+) {
+    if let Err(error) = state.keep(file, most_recent, is_there) {
         let kind = match &error {
             ConfigError::Io { .. } => "unwritable",
             _ => "invalid",

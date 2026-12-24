@@ -105,12 +105,12 @@ impl App {
         let is_never = self.settings.window.keep_sessions_on_close == KeepSessions::Never;
         let ends_sessions = !self.is_closed && (is_never || self.ending.is_leaving);
         self.ending.has_kept_sessions |= ends_sessions && !self.is_known();
-        self.save_window_state();
+        self.save_state();
         if ends_sessions && self.is_known() {
             self.end_sessions();
             if !self.ipc.stop() && self.state.session_count() > 0 {
                 self.ending.has_kept_sessions = true;
-                self.save_window_state();
+                self.save_state();
             }
         }
     }
@@ -131,14 +131,6 @@ impl App {
         {
             self.notify(&notice);
         }
-    }
-
-    fn save_window_state(&self) {
-        super::startup::save_window_state(
-            self.places.window_state(),
-            self.state_to_keep(),
-            self.most_recent(),
-        );
     }
 
     /// Whether the daemon said which sessions there are. Without a connection none is listed,

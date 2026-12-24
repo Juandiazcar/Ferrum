@@ -108,12 +108,18 @@ impl WindowState {
     }
 
     /// Writes the state to `path` when a Ferrum ends: its size and place, and its recent projects
-    /// before those another one stored there meanwhile, at most `most` together.
+    /// before those another one stored there meanwhile, at most `most` together. Those that
+    /// `is_there` denies were removed and go.
     ///
     /// # Errors
     /// [`ConfigError::Io`], `WouldBlock` when another one holds the file for [`CONFIG_WAIT`], or
     /// those of [`Self::load`] and [`Self::save`].
-    pub fn keep(mut self, path: &Path, most: usize) -> Result<(), ConfigError> {
+    pub fn keep(
+        mut self,
+        path: &Path,
+        most: usize,
+        is_there: impl Fn(&str) -> bool,
+    ) -> Result<(), ConfigError> {
         let failed = |error| ConfigError::io(path, error);
         let dir = path.parent().unwrap_or(Path::new(""));
         std::fs::create_dir_all(dir).map_err(failed)?;
@@ -124,6 +130,7 @@ impl WindowState {
                 self.recent_projects.push(id);
             }
         }
+        self.recent_projects.retain(|id| is_there(id));
         self.recent_projects.truncate(most);
         self.save(path)
     }
@@ -150,7 +157,7 @@ mod tests {
             let end = |id: &str| {
                 let state = WindowState::default().with_recent_projects(vec![id.to_owned()]);
                 let _both = start.wait();
-                state.keep(&path, 10).unwrap();
+                state.keep(&path, 10, |_| true).unwrap();
             };
             std::thread::scope(|scope| {
                 scope.spawn(|| end("one"));
@@ -158,9 +165,14 @@ mod tests {
             });
             let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
             assert_eq!(kept.recent_projects.len(), 2);
-            kept.with_recent_projects(vec!["three".to_owned()]).keep(&path, 1).unwrap();
+            kept.with_recent_projects(vec!["three".to_owned()]).keep(&path, 1, |_| true).unwrap();
             let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
             assert_eq!(kept.recent_projects, ["three"]);
+            kept.with_recent_projects(vec!["four".to_owned()])
+                .keep(&path, 10, |id| id != "three")
+                .unwrap();
+            let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
+            assert_eq!(kept.recent_projects, ["four"], "a removed one does not come back");
         }
     }
 

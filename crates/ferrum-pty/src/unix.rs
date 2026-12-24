@@ -8,6 +8,7 @@
 //! ([`terminal`]); `kill` sends `SIGKILL` at once; `close` also kills every process attached to
 //! the terminal ([`processes`]); a killed child reports [`ExitStatus::Killed`].
 
+pub(crate) mod ended;
 mod processes;
 mod sys;
 mod terminal;
@@ -228,16 +229,21 @@ struct UnixChild {
 impl UnixChild {
     /// Ends the child and what is attached to its terminal, and releases the terminal.
     fn end(&mut self) -> Result<(), PtyError> {
+        self.end_listed(|child| child.terminal.with_slave(|_| child.tty.attached_processes()))
+    }
+
+    /// The same, with `list` naming the processes on the terminal.
+    fn end_listed(&mut self, list: impl FnOnce(&Self) -> Option<Vec<u32>>) -> Result<(), PtyError> {
         // Listed before the child dies (its exit detaches the terminal from the session), and
         // while the parent holds its slave descriptor, so no other session can reuse the terminal.
         // The child itself is ended whatever happens to the list.
-        let list = || self.terminal.with_slave(|_| self.tty.attached_processes());
-        let attached = catch_unwind(AssertUnwindSafe(list)).ok().flatten();
+        let attached = catch_unwind(AssertUnwindSafe(|| list(self))).ok().flatten();
+        ended::expect(&self.process);
         let killed = kill(&self.process);
         processes::kill_all(&attached.unwrap_or_default());
         self.terminal.close();
         self.has_ended = true;
-        reap(&self.process);
+        ended::reap();
         killed
     }
 }
@@ -245,8 +251,7 @@ impl UnixChild {
 impl Drop for UnixChild {
     fn drop(&mut self) {
         if !self.has_ended {
-            // Caught: this can run while another panic unwinds.
-            let _best_effort = catch_unwind(AssertUnwindSafe(|| self.end()));
+            let _best_effort = self.end(); // nobody is left to be told
         }
     }
 }
@@ -297,18 +302,6 @@ impl PtyKiller for UnixKiller {
     }
 }
 
-/// Reaps the ended children, `process` among them, that have died by now: one not waited for keeps
-/// its entry in the process table as long as the daemon runs.
-///
-/// shortcut: the last ones closed wait for the next close, reap on their exit if that is too many.
-fn reap(process: &SharedProcess) {
-    // Not waited for here: a process stuck in the kernel would hold the caller.
-    static ENDED: Mutex<Vec<SharedProcess>> = Mutex::new(Vec::new());
-    let mut ended = ENDED.lock().unwrap_or_else(PoisonError::into_inner);
-    ended.push(Arc::clone(process));
-    ended.retain(|process| matches!(lock(process).child.try_wait(), Ok(None)));
-}
-
 /// `SIGKILL` to the child unless it already exited. The lock is held only for these two system
 /// calls, so a reaped (and possibly reused) pid is never signalled.
 fn kill(process: &Mutex<Process>) -> Result<(), PtyError> {
@@ -324,6 +317,7 @@ fn kill(process: &Mutex<Process>) -> Result<(), PtyError> {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU16;
+    use std::time::{Duration, Instant};
 
     use super::*;
 
@@ -348,24 +342,56 @@ mod tests {
         assert_eq!(waitid(WaitId::All, any).unwrap_err(), rustix::io::Errno::CHILD);
     }
 
-    /// A daemon that runs for months closes many sessions.
+    /// The last sessions that are closed leave no zombies: nothing but the exit watcher, which the
+    /// daemon sleeps on, says when they are dead. Neither has to have watched them.
     #[test]
-    fn closed_children_are_reaped() {
+    fn closed_children_are_reaped_when_they_die() {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut watch = crate::native_exit_watch().unwrap();
+        let Readiness::Fd(fd) = watch.readiness() else { unreachable!() };
+        let (mut poll, mut events) = (mio::Poll::new().unwrap(), mio::Events::with_capacity(1));
+        let (mut source, token) = (mio::unix::SourceFd(&fd), mio::Token(0));
+        poll.registry().register(&mut source, token, mio::Interest::READABLE).unwrap();
+        for count in [1, 8] {
+            let sessions: Vec<_> = (0..count).map(|_| UnixBackend.spawn(&cat()).unwrap()).collect();
+            let pid = |session: &PtySession| i32::try_from(session.child.pid().unwrap()).unwrap();
+            let mut left: Vec<i32> = sessions.iter().map(pid).collect();
+            watch.watch(0, sessions[0].child.exit_source()).unwrap();
+            watch.unwatch(0);
+            for session in sessions {
+                session.child.close().unwrap();
+            }
+            loop {
+                // A dead child that is not reaped still answers.
+                let is_there = |pid| rustix::process::test_kill_process(pid).is_ok();
+                left.retain(|&pid| rustix::process::Pid::from_raw(pid).is_some_and(is_there));
+                if left.is_empty() {
+                    break;
+                }
+                let wait = deadline.saturating_duration_since(Instant::now());
+                assert!(!wait.is_zero(), "never reaped: {left:?}");
+                poll.poll(&mut events, Some(wait)).unwrap();
+                let mut keys = Vec::new();
+                watch.take_exited(&mut keys).unwrap();
+                assert!(keys.is_empty(), "nobody watches them");
+            }
+        }
+    }
+
+    /// The program ends even if the processes on its terminal cannot be listed.
+    #[test]
+    fn a_child_is_ended_whatever_happens_to_the_list() {
         let spec = cat();
-        let close_one = || {
-            let session = UnixBackend.spawn(&spec).unwrap();
-            let pid = i32::try_from(session.child.pid().unwrap()).unwrap();
-            session.child.close().unwrap();
-            rustix::process::Pid::from_raw(pid).unwrap()
-        };
-        let first = close_one();
-        // A child that is dead and not reaped still answers. Few tries: a failure must not use up
-        // the processes of the user.
-        let is_reaped = (0..200).any(|_| {
-            close_one();
-            rustix::process::test_kill_process(first).is_err()
-        });
-        assert!(is_reaped, "a closed child was never reaped");
+        let (master, slave, tty) = open_terminal(spec.size).unwrap();
+        let child = spawn_child(&spec, std::path::Path::new("/bin/cat"), &[], &slave).unwrap();
+        let terminal = Arc::new(Terminal::new(master, slave).unwrap());
+        let pid = child.id();
+        let process = Arc::new(Mutex::new(Process { child, killed: false }));
+        let shared = Arc::clone(&process);
+        UnixChild { process, terminal, tty, pid, has_ended: false }
+            .end_listed(|_| unreachable!("the panic the test injected"))
+            .unwrap();
+        assert!(lock(&shared).killed);
     }
 
     /// Programs that show images read the size of the terminal in pixels (`TIOCGWINSZ`).

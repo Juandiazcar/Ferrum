@@ -1,4 +1,6 @@
-//! macOS exit watcher: one `kqueue` with an `EVFILT_PROC`/`NOTE_EXIT` filter per child.
+//! macOS exit watcher: one `kqueue` with an `EVFILT_PROC`/`NOTE_EXIT` filter per child, and one
+//! for `SIGCHLD`, which every child sends once it can be reaped (`NOTE_EXIT` comes a little
+//! before that). The filter sees the signal, which this process goes on ignoring.
 
 #![allow(unsafe_code, reason = "docs/05 §4: rustix's kevent is unsafe; SAFETY at each call")]
 
@@ -8,13 +10,17 @@ use std::time::Duration;
 
 use rustix::event::kqueue::{self, Event, EventFilter, EventFlags, ProcessEvents};
 use rustix::io::Errno;
-use rustix::process::Pid;
+use rustix::process::{Pid, Signal};
 
 use super::ExitWatch;
+use crate::unix::ended;
 use crate::{ExitSource, PtyError, Readiness};
 
 /// Exits read from the queue per call; more stay queued for the next call.
 const EVENTS_PER_CALL: usize = 32;
+
+/// The tag of the filter for `SIGCHLD`, which no child gets.
+const DEATHS: u64 = u64::MAX;
 
 pub(super) struct KqueueWatch {
     queue: OwnedFd,
@@ -42,18 +48,22 @@ fn udata(tag: u64) -> *mut std::ffi::c_void {
 impl KqueueWatch {
     pub(super) fn new() -> Result<Self, PtyError> {
         let queue = kqueue::kqueue().map_err(os("create the exit watch"))?;
-        Ok(Self {
+        let watch = Self {
             queue,
             watched: HashMap::new(),
             tags: HashMap::new(),
             next_tag: 0,
             gone: Vec::new(),
-        })
+        };
+        let deaths = EventFilter::Signal { signal: Signal::CHILD, times: 0 };
+        let event = Event::new(deaths, EventFlags::ADD, udata(DEATHS));
+        watch.change(&event).map_err(os("create the exit watch"))?;
+        Ok(watch)
     }
 
     fn change(&self, event: &Event) -> Result<(), Errno> {
         let mut none: [Event; 0] = [];
-        // SAFETY: the change refers to a process, not to a descriptor, and its user data is an
+        // SAFETY: the change refers to a process or a signal, not to a descriptor, and its user data is an
         // integer that is never dereferenced, so nothing has to outlive the call.
         unsafe { kqueue::kevent(&self.queue, std::slice::from_ref(event), &mut none, None) }
             .map(drop)
@@ -105,7 +115,7 @@ impl ExitWatch for KqueueWatch {
         out.append(&mut self.gone);
         let mut events = Vec::with_capacity(EVENTS_PER_CALL);
         let spare = rustix::buffer::spare_capacity(&mut events);
-        // SAFETY: every registered event refers to a process and carries an integer as user
+        // SAFETY: every registered event refers to a process or a signal and carries an integer as user
         // data, so no descriptor or pointer has to stay valid.
         unsafe { kqueue::kevent(&self.queue, &[], spare, Some(Duration::ZERO)) }
             .map_err(os("query the exit watch"))?;
@@ -116,6 +126,7 @@ impl ExitWatch for KqueueWatch {
                 out.push(key);
             }
         }
+        ended::reap();
         Ok(())
     }
 }

@@ -22,7 +22,6 @@ mod sys;
 
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -203,8 +202,7 @@ impl ConptyChild {
 
 impl Drop for ConptyChild {
     fn drop(&mut self) {
-        // Caught: this can run while another panic unwinds.
-        let _best_effort = catch_unwind(AssertUnwindSafe(|| self.end()));
+        let _best_effort = self.end(); // nobody is left to be told
     }
 }
 

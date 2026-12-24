@@ -4,8 +4,8 @@
 
 use std::mem::discriminant;
 
-use super::WindowView;
-use crate::overlay::Overlay;
+use super::{Layers, WindowView};
+use crate::overlay::{Overlay, SettingsPanel};
 
 impl WindowView {
     /// Puts `overlay` on top. A dialog that is open goes under it, unless it is of the same kind;
@@ -38,7 +38,7 @@ impl WindowView {
 
     /// Every overlay, the one on top first.
     pub(super) fn overlays(&mut self) -> impl Iterator<Item = &mut Overlay> {
-        self.layers.overlay.iter_mut().chain(&mut self.layers.covered)
+        self.layers.overlays()
     }
 
     /// The settings, if they are open, on top again.
@@ -52,6 +52,20 @@ impl WindowView {
         let settings = self.layers.covered.remove(at);
         self.open(settings);
         true
+    }
+}
+
+impl Layers {
+    fn overlays(&mut self) -> impl Iterator<Item = &mut Overlay> {
+        self.overlay.iter_mut().chain(&mut self.covered)
+    }
+
+    /// The settings, if they are open, also under a question.
+    pub(super) fn settings_panel(&mut self) -> Option<&mut SettingsPanel> {
+        self.overlays().find_map(|overlay| match overlay {
+            Overlay::Settings(panel) => Some(&mut **panel),
+            _ => None,
+        })
     }
 }
 

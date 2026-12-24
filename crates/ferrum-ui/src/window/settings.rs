@@ -10,7 +10,6 @@ use crate::geometry::Scale;
 use crate::input::KittyKeyboard;
 use crate::keymap::Keymap;
 use crate::layout::{LayoutSpec, SidebarMode, WindowState};
-use crate::overlay::Overlay;
 use crate::panes::Panes;
 use crate::terminal::{BoldIsBright, Resolver};
 use crate::theme::{Theme, blend};
@@ -173,7 +172,7 @@ impl WindowView {
         self.terminal_metrics = None;
         self.tint_panes();
         self.layers.repaint_all = true;
-        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+        if let Some(panel) = self.layers.settings_panel() {
             panel.set_theme_fonts(&self.theme.fonts);
             panel.refresh(after, bindings);
         }

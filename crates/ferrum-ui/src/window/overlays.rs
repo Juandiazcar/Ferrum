@@ -245,7 +245,7 @@ impl WindowView {
 
     /// What came of a request of the settings; nothing when they are closed.
     pub fn settings_news(&mut self, news: SettingsNews) {
-        if let Some(panel) = self.settings_panel() {
+        if let Some(panel) = self.layers.settings_panel() {
             panel.news(news);
         }
         self.layout_overlay();
@@ -258,7 +258,7 @@ impl WindowView {
         settings: &ferrum_config::Settings,
         bindings: &ferrum_config::Keybindings,
     ) {
-        if let Some(panel) = self.settings_panel() {
+        if let Some(panel) = self.layers.settings_panel() {
             panel.refresh(settings, bindings);
             self.layout_overlay();
         }
@@ -280,14 +280,7 @@ impl WindowView {
 
     /// Whether the settings are open.
     pub fn is_in_settings(&mut self) -> bool {
-        self.settings_panel().is_some()
-    }
-
-    fn settings_panel(&mut self) -> Option<&mut SettingsPanel> {
-        self.overlays().find_map(|overlay| match overlay {
-            Overlay::Settings(panel) => Some(&mut **panel),
-            _ => None,
-        })
+        self.layers.settings_panel().is_some()
     }
 
     /// Whether the next keys are a new shortcut: they come as they are then, also the ones a

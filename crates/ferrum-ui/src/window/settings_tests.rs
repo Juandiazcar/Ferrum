@@ -78,6 +78,13 @@ fn an_open_settings_page_follows() {
     apply(&mut pane, &start, &after);
     let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
     assert_eq!(panel.settings.appearance.font_size, after.appearance.font_size);
+
+    // Also under the question of *Quit*: another window or program changed them meanwhile.
+    pane.view.ask_to_close(Some(1));
+    apply(&mut pane, &after, &start);
+    pane.view.close_overlay();
+    let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
+    assert_eq!(panel.settings.appearance.font_size, start.appearance.font_size);
 }
 
 /// *Ligatures* is about the font in use, also when the theme brings it.

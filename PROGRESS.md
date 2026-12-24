@@ -2,6 +2,37 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## Clashes between the joined packages (branch `joins-fix`, on tag `int-16`)
+
+A review of the joined tree found ten clashes, J1 to J10. Each fix has a test that fails without it.
+
+| | Clash | Now | Covered by |
+|---|---|---|---|
+| J1, J2 | The daemon dropped what came over the rate limit or during an import, without a word: with more than 32 sessions, or an import under way, programs went on after *Close* or *Quit* and the app waited for ever | Closing a session never waits. Every other change (sessions, projects, layouts, names, recipes) waits for its turn, also when its client is gone; a client that sends more than is kept is disconnected (`server/waiting.rs`). The app asks again every second for the sessions that are left | `server/tests/joins.rs`; with the real `ferrumd` and 40 sessions `every_session_ends_when_all_are_closed_at_once`, and `sessions_closed_during_an_import_end`; `app/projects/tests/joins.rs` |
+| J3 | The running dot woke a hidden window that has the keyboard | it rests until the window is seen | `a_hidden_window_arms_no_timer_for_the_running_dot` |
+| J4 | The notice about closing without the daemon was never painted | a notice is shown over *Reconnecting...* | `window/joins_tests.rs` |
+| J5 | *Close session* without the daemon only moved the focus | it does nothing then | `app/projects/tests/joins.rs` |
+| J6 | The notice of kept sessions replaced that of an update | it waits until nothing else is told | the same |
+| J7 | A restarted session was taken for the new one of a split | only a session that was not there is new | the same |
+| J8 | A change of the titlebar lost the rail, the pass-through mode, the notice and the search | the new window takes them over | `window/joins_tests.rs` |
+| J9, J10 | The guide, this file and Q-30 did not tell what the code does | corrected; Q-30 has the constants of WP-18 | Q-30 and the wake-up table were read against the code |
+
+The protocol did not change: older clients and daemons of 1.x work with the new ones.
+
+PROVISIONAL (the spec does not say):
+- 64 KiB of waiting changes a client and 256 KiB in all, then the client is disconnected; it connects again and is told
+  what is true.
+- Closing a session is not under the rate limit: each ends once, so the sessions there are bound it.
+- The app asks again every second while it ends the sessions, without an end.
+
+Open items / not verified:
+- With a daemon from before this change, *Close all sessions* of a project with more than 32 leaves the rest, listed as
+  running; only leaving the app asks again.
+- One change of more than 64 KiB (a recipe with very long commands) that has to wait costs the connection and is lost.
+- What waits is in memory: a daemon that is killed forgets it, as it does what was not written yet.
+- The question about a daemon that was refused still covers a notice.
+- Not tried with the real `ferrum` window. Nothing ran on Linux or Windows.
+
 ## WP-19 Documentation (branch `wp19-final`, on `int-11`)
 
 - User guide in `docs/user/` (install, quick start, projects, terminal, shortcuts, settings, themes, moving,
@@ -19,19 +50,11 @@ Open items / not verified:
 - What `install.md` says of the packages and of an update comes from the code and from the WP-18 section below;
   no package was built for it.
 
-Found in the code while writing, not changed:
-- The pass-through mode has no sign on the screen. On macOS its shortcut never arrives (*Force Quit*), so who
-  turns it on in the command palette has no key to turn it off; the box in the titlebar opens the palette again.
-  On Windows the default, `Ctrl+Shift+Esc`, is the Task Manager's; not tried there.
+Found in the code while writing, still open:
 - `docs/09` §6 and §7 give *Quick switch* `Ctrl+Shift+O`, which no command has in the code (`Ctrl+P` switches).
-- *Check now* with no `ferrum-update` beside `ferrum` says that the update could not be saved and asks about space
-  on the disk (`app/updates.rs`: every failure of the helper is `NotStored`).
 - Seen while taking the pictures, not measured or explained: with the same script, window (2560 x 1520 pixels) and
   debug build, the status bar said 39 MB on `int-2` and 55 MB on `int-11`, then 83 to 86 MB after a session ended
   and was restarted. One picture of that window is 15.6 MB.
-- Seen in one snapshot: a second, stale cursor on the row where it had been before the prompt was printed. It was
-  gone after the next full repaint.
-- With no release published, or on any other error status, *Check now* says that the page of releases did not answer.
 
 ## Idle memory and returned memory (branch `memory-2`, on tag `int-17`)
 
@@ -165,6 +188,9 @@ the difference of that row.
 
 ## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
 
+What was found there and is fixed since: the pass-through mode without a sign and the stale cursor (WP-17 section), and
+the cause that *Check now* gives without `ferrum-update` or without a release (WP-18 section).
+
 ## WP-17 Hardening, code part (branch `wp17-fix3`, on tag `int-10`)
 
 Memory, allocator, start, size, latency, the 1-hour fuzz runs and the soak are the next phase and were **not measured**
@@ -209,6 +235,12 @@ Why each thread wakes up (read in the code, not measured):
 | Exit watchers, ConPTY driver | the system's event, no timeout |
 | UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, one memory release 1 s after the daemon's last message |
 | UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer |
+
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s). Memory release only when already awake |
+| `daemon-worker` | a job (blocks in `recv`) |
+| Exit watchers, ConPTY driver | the system's event, no timeout |
+| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, sessions left to end while the app leaves (1 s). The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
+| UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer; a setting that waits for the lock of its file (every 10 ms, at most 500 ms) |
 
 Fuzz, 2026-12-24, the maintainer's Mac (Apple M2, load 35 to 68, so the runs per second say little), 60 s each, no crash, hang or
 leak. The seeds are the repository's fixtures; only inputs that add coverage were kept:
@@ -403,8 +435,9 @@ never run.**
 | `docs/11` §6 | packaging smoke in `ci.yml`: build, install, run and remove, on the three systems | `actionlint`; it has not run yet |
 | `docs/10` §6 | every package has the licenses of the font and of the linked crates | `the_programs_carry_the_notices_of_what_they_link`, `the_installer_has_every_file_of_the_folder` |
 
-Each result of *Check now* names its own cause (`wp18-r4`): a missing updater, no release yet, no connection, an error
+Each result of *Check now* names its own cause (`wp18-r4`): a missing updater, no connection, an error
 of the page, a package that is not signed or not usable, no room, an update that could not be put in place.
+Without a release yet it says that this is the newest version.
 
 Hostile input, each with a test: another key, a changed comment, file or manifest, an older version, a withdrawn one,
 unknown hosts, `http`, endless redirects, files over their size, archives that unpack to too much, paths that leave
@@ -1140,7 +1173,7 @@ move the focused pane beside a neighbour (the keyboard form of the edge-zone dro
 session dragged over a pane outlines the half (within `drop_edge_percent` of an edge) or the whole
 pane (center: swap) it lands on, and an overlay opened during the drag cancels it. `ferrum-daemon`:
 every `SaveLayout` is answered (announced when stored, sent back to its sender with the stored
-layout when refused or dropped by the rate limit); its layout wire conversions are public.
+layout when refused; one over the rate limit waits its turn since `joins-fix`); its layout wire conversions are public.
 `ferrum-app`: the projects' layouts from the daemon's state and `LayoutEvent`s; a save shows at
 once and stays in flight until answered, the echo of an older save is skipped while a newer one is
 in flight, an answer matching no save (a refusal, another client) wins; the window's pane actions

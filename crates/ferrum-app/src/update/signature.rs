@@ -74,6 +74,21 @@ mod tests {
         assert!(verify(&keys_of(public), manifest, signature).is_ok());
     }
 
+    /// The older form signs the message and not its hash. This one is right (`minisign -S -l`, with a
+    /// key made for this test), so only its form can be why it is refused.
+    #[test]
+    fn a_signature_of_the_legacy_form_is_refused() {
+        let key = "RWQF2aLfvSrFQEp/6V0TYVlgyrH8OcxcbxN3f6LOQubGoFSMG/M/76f+";
+        let signature = "untrusted comment: signature from minisign secret key\n\
+            RWQF2aLfvSrFQM7tTT/l5IpcR8DtZsHuy4E/+pUw9UGSJ6c1EUv/Sxlc+jb10mokJ42bOKnGQwg2pbL+lIWABo5rgsqzJ6YWaAo=\n\
+            trusted comment: test\n\
+            6D607drwEVWSQREAafaqq60qsuKPF/59c/2Vhw0jTp/tsLezP6A8diPf76fSSGE1NeSxjSvS/mOBXkbhXKAoDA==\n";
+        let parsed = Signature::decode(signature).unwrap();
+        let public = PublicKey::from_base64(key).unwrap();
+        assert!(public.verify(b"manifest", &parsed, true).is_ok());
+        assert!(matches!(verify(&[key], b"manifest", signature), Err(UpdateError::Signature)));
+    }
+
     /// The trusted comment is signed too: a changed one is a changed signature.
     #[test]
     fn a_changed_comment_is_refused() {

@@ -139,6 +139,8 @@ mod tests {
     use super::super::fakes::{Entry, archive};
     use super::*;
     use ferrum_testkit::temp::TempDir;
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
 
     fn unpacked(entries: &[Entry<'_>]) -> (TempDir, Result<BTreeSet<PathBuf>, UpdateError>) {
         let dir = TempDir::new("unpack").unwrap();
@@ -213,6 +215,27 @@ mod tests {
         let mut limited = Limited { inner: io::repeat(0), left: 100_000 };
         let error = io::copy(&mut limited, &mut io::sink()).unwrap_err();
         assert!(matches!(unreadable(error), UpdateError::TooLarge));
+    }
+
+    /// 129 MiB of zeros are 600 KB packed.
+    #[test]
+    fn an_archive_that_unpacks_to_too_much_is_stopped() {
+        let dir = TempDir::new("unpack").unwrap();
+        let size = 129 << 20;
+        let gzip = GzEncoder::new(File::create(dir.join("a")).unwrap(), Compression::fast());
+        let mut builder = tar::Builder::new(gzip);
+        let mut header = tar::Header::new_ustar();
+        header.set_path("top/ferrum").unwrap();
+        header.set_mode(0o755);
+        header.set_size(size);
+        header.set_cksum();
+        builder.append(&header, io::repeat(0).take(size)).unwrap();
+        builder.into_inner().unwrap().finish().unwrap();
+        fs::create_dir(dir.join("in")).unwrap();
+        let result = unpack(File::open(dir.join("a")).unwrap(), &dir.join("in"));
+        assert!(matches!(result, Err(UpdateError::TooLarge)));
+        let written = fs::metadata(dir.join("in").join("ferrum")).unwrap().len();
+        assert!(written <= MAX_UNPACKED, "{written}");
     }
 
     #[test]

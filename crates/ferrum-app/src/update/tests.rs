@@ -254,6 +254,22 @@ fn without_a_key_there_is_no_update_and_no_request() {
     assert_eq!(world.server.asked(), [""; 0]);
 }
 
+/// Signed and right in every way but its size.
+#[test]
+fn a_manifest_that_is_too_large_is_refused() {
+    for (padding, expected) in
+        [(1_024, Outcome::Current), (65 * 1_024, Outcome::Failed(Problem::Untrusted))]
+    {
+        let mut world = World::new();
+        let manifest =
+            format!("schema_version = 1\nversion = \"0.1.0\"\n#{}\n", " ".repeat(padding));
+        let signature = world.signer.sign(manifest.as_bytes());
+        world.server.file(LATEST, manifest.as_bytes());
+        world.server.file(&format!("{LATEST}.minisig"), signature.as_bytes());
+        assert_eq!(world.check(), expected, "{padding}");
+    }
+}
+
 #[test]
 fn a_version_that_does_not_run_here_is_not_staged() {
     let mut world = World::new();

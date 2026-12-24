@@ -111,3 +111,44 @@ fn apply_and_start(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<(
     command.arg(option).args(args);
     Err(ferrum_platform::launch::become_program(command)).context("ferrum did not start")
 }
+
+#[cfg(test)]
+mod tests {
+    use ferrum_testkit::temp::TempDir;
+
+    use super::*;
+
+    /// A program that prints `text` and ends with `status`.
+    fn program(dir: &TempDir, (text, status): (&str, u8)) -> PathBuf {
+        let (name, script) = if cfg!(windows) {
+            ("ferrum.cmd", format!("@echo {text}\r\n@exit /b {status}\r\n"))
+        } else {
+            ("ferrum", format!("#!/bin/sh\necho {text}\nexit {status}\n"))
+        };
+        let path = dir.join(name);
+        std::fs::write(&path, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        path
+    }
+
+    #[test]
+    fn a_new_version_must_run_and_say_its_version() {
+        let version = "1.2.3".parse().unwrap();
+        for (answer, expected) in [
+            (("ferrum 1.2.3", 0), true),
+            (("ferrum 1.2.4", 0), false),
+            (("ferrum 1.2.3-rc.1", 0), false),
+            (("other 1.2.3", 0), false),
+            (("ferrum 1.2.3", 1), false),
+        ] {
+            let dir = TempDir::new("probe").unwrap();
+            assert_eq!(says_its_version(&program(&dir, answer), version), expected, "{answer:?}");
+        }
+        let dir = TempDir::new("probe").unwrap();
+        assert!(!says_its_version(&dir.join("missing"), version));
+    }
+}

@@ -1,6 +1,6 @@
 //! Getting the images of the panes (protocol 1.6): the daemon learns how large the cells are, says
 //! where images go, and sends their pixels a piece at a time, each when it is asked for: one
-//! request is under way in the window, so images never pile up before the text.
+//! request is under way in the window, and only its answer is taken, so images never pile up before the text.
 
 use ferrum_proto::{ClientMessage, DaemonMessage, IMAGES_MINOR, SessionId};
 use ferrum_render::font::CellMetrics;
@@ -19,8 +19,8 @@ pub(super) struct ImagePull {
     windows: usize,
     /// The cell size the daemon was told.
     told: Option<(u16, u16)>,
-    /// A request is under way.
-    is_waiting: bool,
+    /// The piece asked for and not here yet: session, image and offset.
+    asked: Option<(SessionId, u32, u32)>,
     /// Bytes the panes held at the last look.
     taken: usize,
 }
@@ -28,7 +28,7 @@ pub(super) struct ImagePull {
 impl ImagePull {
     /// A new connection: nothing was told or asked yet.
     pub(super) fn restart(&mut self) {
-        (self.told, self.is_waiting) = (None, false);
+        (self.told, self.asked) = (None, None);
     }
 
     /// The window's part of the room.
@@ -91,7 +91,10 @@ impl Panes {
                 view.images.place(*numbering, placements.as_slice(), room);
             }
             DaemonMessage::ImageData { session_id, image, size, original, offset, bytes } => {
-                self.images.is_waiting = false;
+                let asked = (*session_id, *image, *offset);
+                if self.images.asked.take_if(|waiting| *waiting == asked).is_none() {
+                    return Some(false); // of a request that is over: the one under way goes on
+                }
                 let (size, original) = (*size, *original);
                 let bytes = bytes.as_slice();
                 let piece = Piece { image: *image, size, original, offset: *offset, bytes };
@@ -120,16 +123,16 @@ impl Panes {
         if taken < std::mem::replace(&mut self.images.taken, taken) {
             self.list.iter_mut().for_each(|pane| pane.view.images.ask_again());
         }
-        if self.images.is_waiting || self.images.room == 0 {
+        if self.images.asked.is_some() || self.images.room == 0 {
             return;
         }
         let wanted = self.list.iter().find_map(|pane| {
             let (image, offset) = pane.view.images.wanted()?;
-            Some(ClientMessage::GetImage { session_id: pane.session, image, offset })
+            Some((pane.session, image, offset))
         });
-        if let Some(request) = wanted {
-            self.images.is_waiting = true;
-            out.push(Action::Images(request));
+        self.images.asked = wanted;
+        if let Some((session_id, image, offset)) = wanted {
+            out.push(Action::Images(ClientMessage::GetImage { session_id, image, offset }));
         }
     }
 }

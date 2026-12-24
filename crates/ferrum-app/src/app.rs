@@ -27,6 +27,7 @@ mod closing;
 mod commands;
 mod desktop;
 mod handler;
+mod images;
 mod incoming;
 #[cfg(target_os = "macos")]
 mod menus;
@@ -226,6 +227,8 @@ struct App {
     held: Vec<DaemonMessage>,
     /// Copies and clipboard reads waiting for answers (WP-11).
     clip: clipboard::Clip,
+    /// What the windows ask of the images (`images.rs`).
+    image_requests: images::Requests,
     ending: closing::Ending,
     desktop: desktop::Desktop,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
@@ -292,6 +295,7 @@ impl App {
             script,
             held: Vec::new(),
             clip: clipboard::Clip::default(),
+            image_requests: images::Requests::default(),
             clips_dir,
             desktop: desktop::Desktop::default(),
             places: desk.places,

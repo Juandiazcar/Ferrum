@@ -64,7 +64,7 @@ impl App {
             }
             Action::FocusSession(session) => self.go_to_session(session),
             Action::AttachSession { session, viewport } => self.attach(session, viewport),
-            Action::Images(message) => self.send(&message),
+            Action::Images(message) => self.image_request(message),
             // It went to another window, which attached it already.
             Action::DetachSession(session) if self.is_in_other_pane(session) => {}
             Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),

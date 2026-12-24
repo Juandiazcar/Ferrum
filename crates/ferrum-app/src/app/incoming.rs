@@ -11,6 +11,9 @@ impl App {
         if self.is_muted(message) {
             return;
         }
+        if matches!(message, DaemonMessage::ImageData { .. }) {
+            return self.image_piece(message);
+        }
         self.state.apply(message);
         self.keep_leaving(message);
         self.tell_kept_sessions();
@@ -21,6 +24,7 @@ impl App {
         }
         if let DaemonMessage::Welcome { protocol_version } = message {
             self.protocol_minor = Some(protocol_version.minor);
+            self.image_requests.restart();
             self.settle_daemon();
         }
         if let DaemonMessage::Recipe { project_id, recipe } = message {
@@ -59,7 +63,7 @@ impl App {
         self.refresh_model();
     }
 
-    fn apply_to_view(&mut self, message: &DaemonMessage) {
+    pub(super) fn apply_to_view(&mut self, message: &DaemonMessage) {
         let Some(window) = &mut self.window else { return };
         match window.view.apply(message, &mut self.actions) {
             Ok(true) => {

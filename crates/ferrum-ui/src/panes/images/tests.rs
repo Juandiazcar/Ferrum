@@ -103,6 +103,22 @@ fn pixels_are_asked_for_one_piece_at_a_time_over_all_panes() {
     assert_eq!(out, request(1, 9, 0));
 }
 
+/// A piece that nobody waits for changes nothing, and the one asked for is not asked for again.
+#[test]
+fn only_the_piece_asked_for_ends_the_wait() {
+    let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
+    for message in [images(1, &[1]), pixel(1, 1, 0)] {
+        let _frame = panes.apply(&message, &mut out).unwrap();
+    }
+    out.clear();
+    for other in [pixel(2, 1, 4), pixel(1, 2, 4), pixel(1, 1, 0), images(2, &[3])] {
+        assert!(!panes.apply(&other, &mut out).unwrap());
+        assert_eq!(out, []);
+    }
+    assert!(panes.apply(&pixel(1, 1, 4), &mut out).unwrap(), "complete");
+    assert_eq!(out, request(2, 3, 0));
+}
+
 #[test]
 fn all_panes_share_one_budget() {
     let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());

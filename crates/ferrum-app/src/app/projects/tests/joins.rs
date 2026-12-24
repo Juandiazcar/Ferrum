@@ -4,9 +4,11 @@ use std::time::{Duration, Instant};
 
 use ferrum_config::KeepSessions;
 use ferrum_proto::{PROTOCOL_VERSION, SESSION_STATE_MINOR};
+use ferrum_ui::Command;
 use winit::event::WindowEvent;
 
 use super::seen::{open, settle};
+use super::windows::id;
 use super::*;
 use crate::app::closing::ASK_AGAIN;
 
@@ -39,6 +41,35 @@ fn a_hidden_window_arms_no_timer_for_the_running_dot() {
     assert!(h.app.deliver(system, &WindowEvent::Occluded(false)));
     settle(&mut h);
     assert!(h.app.pending.spinner_at.is_some(), "shown again: it beats on");
+}
+
+/// Frozen panes (gaps) and *Close session*.
+#[test]
+fn closing_while_away_moves_no_focus_after_the_recovery() {
+    let asks: [fn(&mut Harness); 3] = [
+        |h| assert_eq!(h.app.dispatch(Action::Command(Command::CloseSession)), None),
+        |h| assert_eq!(h.app.dispatch(Action::CloseSession(SessionId(3))), None),
+        |h| h.act(Action::EditProject(id(1), ProjectEdit::CloseAllSessions)),
+    ];
+    let mut wrong = Vec::new();
+    for (at, ask) in asks.into_iter().enumerate() {
+        let mut h = harness(PROTOCOL_VERSION.minor);
+        let told = [project(1, "one"), session(1, 1), session(3, 1)];
+        h.daemon(&told);
+        h.daemon(&[DaemonMessage::Synced]);
+        h.app.focus(SessionId(3));
+        let link = h.app.link;
+        h.app.disconnected();
+        ask(&mut h);
+        h.app.link = link;
+        h.daemon(&[DaemonMessage::Welcome { protocol_version: PROTOCOL_VERSION }]);
+        h.daemon(&told);
+        h.daemon(&[DaemonMessage::Synced]);
+        if h.app.focused != Some(SessionId(3)) {
+            wrong.push((at, h.app.focused));
+        }
+    }
+    assert_eq!(wrong, [], "every session came back");
 }
 
 /// *End sessions* asks for each at once, and again for those that are left: a daemon of before

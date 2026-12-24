@@ -124,6 +124,8 @@ impl App {
                 }
             }
             Command::NewWindow => self.new_window(),
+            // While the daemon is away the request would be lost, and the focus with it.
+            Command::CloseSession if self.state.is_frozen => {}
             Command::CloseSession => {
                 if let Some(session_id) = self.focused.take() {
                     self.send(&ClientMessage::CloseSession { session_id });

@@ -32,7 +32,7 @@ pub(super) fn open(app: &mut App) -> Rc<Asked> {
 }
 
 /// Lets the windows do what is to be done, as the event loop does with each event and frame.
-fn settle(h: &mut Harness) {
+pub(super) fn settle(h: &mut Harness) {
     h.app.each_window(&mut |app| {
         app.refresh_model();
         if let Some(window) = &mut app.window {

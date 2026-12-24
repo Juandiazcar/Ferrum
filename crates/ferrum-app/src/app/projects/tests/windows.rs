@@ -467,26 +467,6 @@ fn the_items_of_the_menu_bar_do_what_they_say() {
     }
 }
 
-/// `docs/11` §4.1: the platform's titlebar where the user or the window manager calls for it.
-#[test]
-fn windows_have_the_native_titlebar_when_the_window_manager_needs_it() {
-    use crate::app::desktop::Frames;
-    let mut h = harness(SETTINGS_MINOR);
-    let pairs = [
-        (Frames::Unasked, TitlebarStyle::Custom),
-        (Frames::Any, TitlebarStyle::Custom),
-        (Frames::Native, TitlebarStyle::Native),
-        (Frames::Asked, TitlebarStyle::Native),
-    ];
-    for (frames, expected) in pairs {
-        h.app.desktop.frames = frames;
-        assert_eq!(h.app.style().titlebar, expected, "{frames:?}");
-    }
-    h.app.desktop.frames = Frames::Any;
-    h.app.settings.window.titlebar = ferrum_config::Titlebar::Native;
-    assert_eq!(h.app.style().titlebar, TitlebarStyle::Native, "the user's choice");
-}
-
 fn kept(h: &Harness) -> WindowState {
     let file = h.dir.join("state").join("window.toml");
     WindowState::load(&file, std::time::SystemTime::now()).unwrap().value
@@ -511,10 +491,14 @@ fn an_app_whose_daemon_does_not_listen_ends_all_the_same() {
     }
 
     let mut h = harness_with(SETTINGS_MINOR, settings);
+    let _asked = seen::open(&mut h.app);
+    let notice = |h: &Harness| h.app.window.as_ref().unwrap().view.notice().map(str::to_owned);
     h.app.ending.has_kept_sessions = true; // as the state says
     h.daemon(&[project(1, "one"), session(1, 1)]);
-    assert_eq!(h.app.news_of_sessions(), None, "not before the daemon listed them");
+    assert_eq!(notice(&h), None, "not before the daemon listed them");
     h.daemon(&[DaemonMessage::Synced]);
-    assert_eq!(h.app.news_of_sessions(), Some(ferrum_ui::Notice::SessionsKept));
-    assert_eq!(h.app.news_of_sessions(), None, "once");
+    assert_eq!(notice(&h).as_deref(), Some(strings::close::SESSIONS_KEPT));
+    h.app.window.as_mut().unwrap().view.notify(&ferrum_ui::Notice::NoLink);
+    h.daemon(&[session(2, 1)]);
+    assert_eq!(notice(&h).as_deref(), Some(strings::NO_LINK), "once");
 }

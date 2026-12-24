@@ -264,7 +264,7 @@ impl App {
 
     /// What the system has of the window and of the menu bar (`tests/real_window.rs`).
     fn describe_desktop(&self, path: &std::path::Path) {
-        let mut out = String::new();
+        let mut out = format!("Frames {:?}\n", self.desktop.frames);
         if let Some(window) = &self.window {
             let _ = writeln!(out, "Focused {}", window.window.has_focus());
             #[cfg(target_os = "macos")]

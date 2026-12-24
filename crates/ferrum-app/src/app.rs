@@ -8,6 +8,7 @@
 //! session is attached at the pane's grid size. The window state is written as the loop ends.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::Context as _;
@@ -139,7 +140,7 @@ pub(crate) fn run(mut options: Options) -> anyhow::Result<()> {
     let ipc = Ipc::start(services, meter, event_loop.create_proxy())
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
-    app.desktop.events = Some(event_loop.create_proxy());
+    app.desktop.events = Some(Arc::new(event_loop.create_proxy()));
     let result = event_loop.run_app(&mut app).context("the event loop failed");
     if result.is_err() {
         app.wrap_up(); // it ended without telling so

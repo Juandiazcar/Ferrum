@@ -138,6 +138,11 @@ impl WindowView {
         });
     }
 
+    /// The notice the status bar shows.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
     /// The next key or click ends the notice.
     pub(super) fn clear_notice(&mut self, out: &mut Vec<Action>) {
         if self.notice.take().is_some() {

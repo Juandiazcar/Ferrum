@@ -2,7 +2,7 @@
 
 use ferrum_platform::secure_input::{SecureEventInput, SecureInput};
 
-use super::seen::open;
+use super::seen::{open, settle};
 use super::windows::three;
 use super::*;
 use crate::menu::{Item, MenuBar};
@@ -59,4 +59,35 @@ fn the_secure_entry_is_checked_only_while_it_is_on() {
         assert_eq!(h.app.desktop.menu.secure_entry().is_checked(), !refuses, "{refuses}");
         assert_eq!(h.app.desktop.secure.input.is_held(), !refuses, "{refuses}");
     }
+}
+
+/// Every item acts on the window in hand, and the bar follows what it holds.
+#[test]
+fn the_items_of_the_menu_bar_reach_the_window() {
+    let mut h = three(Settings::default());
+    let asked = open(&mut h.app);
+    settle(&mut h);
+    h.app.desktop.menu = MenuBar::unseen();
+    h.app.settle_menu();
+    let look = |h: &Harness| h.app.desktop.menu.look().unwrap().to_string();
+    assert!(look(&h).contains("Item SelectAll enabled=false"), "{}", look(&h));
+
+    h.app.menu_item(Item::Minimize);
+    h.app.run_own_actions();
+    assert_eq!(asked.minimized.get(), 1);
+    h.app.menu_item(Item::Paste);
+    let board = ferrum_proto::ClipboardTarget::Clipboard;
+    let paste = Action::Paste { session: SessionId(1), board };
+    assert!(h.app.actions.contains(&paste), "{:?}", h.app.actions);
+    h.app.actions.clear();
+
+    let view = &mut h.app.window.as_mut().unwrap().view;
+    view.open_new_project();
+    view.handle(&UiEvent::Key(KeyEvent::typed("x", Modifiers::NONE)), &mut Vec::new());
+    h.app.settle_menu();
+    assert!(look(&h).contains("Item SelectAll enabled=true"), "{}", look(&h));
+    h.app.menu_item(Item::SelectAll);
+    h.app.menu_item(Item::Copy);
+    let copied = Action::CopyText("x".into());
+    assert!(h.app.actions.contains(&copied), "{:?}", h.app.actions);
 }

@@ -13,8 +13,10 @@ use std::path::{Path, PathBuf};
 const MARKER: &str = "ferrum-package";
 /// Where Homebrew records the cask, on Apple silicon and Intel.
 const CASKS: [&str; 2] = ["/opt/homebrew/Caskroom/ferrum", "/usr/local/Caskroom/ferrum"];
-/// The variable in which the `AppImage` runtime gives the path of the file it runs.
+/// The variables in which the `AppImage` runtime gives the file it runs and the folder where it
+/// opened it. Programs started from another image inherit that one's.
 const APPIMAGE_VAR: &str = "APPIMAGE";
+const APPDIR_VAR: &str = "APPDIR";
 /// The one file of an `AppImage` update.
 const APPIMAGE_FILE: &str = "Ferrum.AppImage";
 /// Where the programs are in an application of macOS.
@@ -73,13 +75,15 @@ impl Installation {
     /// The installation this program belongs to; `None` when something else updates it.
     pub fn find() -> Option<Self> {
         let exe = own_program()?;
-        let image = std::env::var_os(APPIMAGE_VAR).map(PathBuf::from);
-        Self::of(&exe, image.as_deref(), &CASKS.map(Path::new))
+        let path = |name| std::env::var_os(name).map(PathBuf::from);
+        let image = path(APPIMAGE_VAR).zip(path(APPDIR_VAR));
+        let image = image.as_ref().map(|(image, dir)| (image.as_path(), dir.as_path()));
+        Self::of(&exe, image, &CASKS.map(Path::new))
     }
 
-    /// The installation of the program `exe`, of the `AppImage` `image`, with Homebrew's records
-    /// at `casks`.
-    fn of(exe: &Path, image: Option<&Path>, casks: &[&Path]) -> Option<Self> {
+    /// The installation of the program `exe`, with the `AppImage` the variables name and the folder
+    /// it is open in, and Homebrew's records at `casks`.
+    fn of(exe: &Path, image: Option<(&Path, &Path)>, casks: &[&Path]) -> Option<Self> {
         let programs = exe.parent()?;
         let read = |dir: &Path| std::fs::read_to_string(dir.join(MARKER)).ok();
         let resources = programs.parent().map(|contents| contents.join("Resources"));
@@ -87,7 +91,11 @@ impl Installation {
         let package = Package::named(marker.trim())?;
         let root = match package {
             Package::TarGz | Package::Zip => programs.to_path_buf(),
-            Package::AppImage => image.filter(|image| image.is_file())?.canonicalize().ok()?,
+            Package::AppImage => {
+                let (image, dir) = image.filter(|(image, _)| image.is_file())?;
+                let is_ours = exe.starts_with(dir.canonicalize().ok()?);
+                is_ours.then(|| image.canonicalize().ok())??
+            }
             Package::Dmg if casks.iter().any(|cask| cask.exists()) => return None,
             Package::Dmg => programs
                 .ends_with(APP_PROGRAMS)
@@ -178,11 +186,17 @@ mod tests {
     fn an_appimage_is_the_file_its_runtime_names() {
         let dir = TempDir::new("appimage").unwrap();
         marked(&dir.join("mount"), "appimage");
-        let (exe, image) = (dir.join("mount").join("ferrum"), dir.join("F.AppImage"));
+        let mount = dir.join("mount").canonicalize().unwrap();
+        let (exe, image) = (mount.join("ferrum"), dir.join("F.AppImage"));
+        let ours = Some((image.as_path(), mount.as_path()));
         assert_eq!(Installation::of(&exe, None, &[]), None, "unpacked by hand");
-        assert_eq!(Installation::of(&exe, Some(&image), &[]), None, "no such file");
+        assert_eq!(Installation::of(&exe, ours, &[]), None, "no such file");
         std::fs::write(&image, b"x").unwrap();
-        let found = Installation::of(&exe, Some(&image), &[]).unwrap();
+        let other = dir.join("other");
+        std::fs::create_dir(&other).unwrap();
+        let inherited = Some((image.as_path(), other.as_path()));
+        assert_eq!(Installation::of(&exe, inherited, &[]), None, "another program's image");
+        let found = Installation::of(&exe, ours, &[]).unwrap();
         assert_eq!(found.program(), image.canonicalize().unwrap());
         assert_eq!(found.target(Path::new(APPIMAGE_FILE)), found.program());
     }

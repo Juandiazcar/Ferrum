@@ -5,8 +5,9 @@
 //! for and keeps the rest out of generic code (NFR-SIZE-01).
 //!
 //! For the files of Ferrum the values and the error texts are those of `toml`, except that a
-//! structure must be a table: `toml` also takes an array with its fields in order, which nothing
-//! writes. No file of Ferrum has these shapes, which differ too:
+//! structure must be a table and a project id a text. `toml` also takes an array, with the fields
+//! in order or the 16 bytes of the id, and says other things of an array that is wrong. Nothing
+//! writes either. No file of Ferrum has these shapes, which differ too:
 //! - a variant with several unnamed fields: `toml` also takes a table with the keys `0`, `1`, and
 //!   says other things of a wrong length or a value that is no array;
 //! - a map whose keys are a derived newtype, and a `toml::value::Datetime` field: refused here.

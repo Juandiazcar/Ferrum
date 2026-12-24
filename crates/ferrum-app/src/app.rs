@@ -28,6 +28,7 @@ mod commands;
 mod desktop;
 mod handler;
 mod incoming;
+#[cfg(target_os = "macos")]
 mod menus;
 mod panes;
 mod projects;
@@ -123,13 +124,7 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     // Kept until the end: another window must not take this one's staged files for leftovers.
     let _present: Option<crate::transfer::Presence> = crate::transfer::recover(&dirs);
     let startup = Startup::load(&dirs, options);
-    let mut builder = EventLoop::<UserEvent>::with_user_event();
-    #[cfg(target_os = "macos")]
-    {
-        use winit::platform::macos::EventLoopBuilderExtMacOS as _;
-        builder.with_default_menu(false); // `menu.rs` has it
-    }
-    let event_loop = builder.build().context("no event loop")?;
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("no event loop")?;
     #[cfg(target_os = "macos")]
     crate::menu::listen(event_loop.create_proxy());
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -232,8 +227,6 @@ struct App {
     /// Copies and clipboard reads waiting for answers (WP-11).
     clip: clipboard::Clip,
     ending: closing::Ending,
-    #[cfg(target_os = "macos")]
-    menu: crate::menu::MenuBar,
     desktop: desktop::Desktop,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
     places: settings::Places,
@@ -301,8 +294,6 @@ impl App {
             clip: clipboard::Clip::default(),
             clips_dir,
             desktop: desktop::Desktop::default(),
-            #[cfg(target_os = "macos")]
-            menu: crate::menu::MenuBar::default(),
             places: desk.places,
             settling: settings::Settling::default(),
             default_shell: desk.default_shell,

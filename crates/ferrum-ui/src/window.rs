@@ -16,6 +16,7 @@ mod events;
 mod focus;
 mod incoming;
 mod keys;
+mod menu_bar;
 mod overlays;
 mod paint;
 mod pane_divider;
@@ -65,6 +66,7 @@ pub use bell::BELL_PULSE;
 pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
+pub use menu_bar::Edit;
 pub use settings::SettingsChange;
 use settings::{WindowSettings, first_layout, panes_of};
 

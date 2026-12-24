@@ -13,6 +13,7 @@
 //! | `latency N PATH` | `N` keystrokes [`TYPING_INTERVAL`] apart, each timed until the frame with its echo is ready |
 //! | `ready PATH` | an empty file, as a signal to the test |
 //! | `report PATH` | the process memory at startup stages, with its breakdown |
+//! | `desktop PATH` | what the system has of the window and of the menu bar (`tests/real_window.rs`) |
 //! | `resize W H` | the window's inner size in logical pixels |
 //! | `minimize` | minimizes the window; once it is hidden (its surface released), samples the memory (`Minimized`) |
 //! | `restore` | restores the window; once a frame is presented again, samples the memory (`Restored`) |

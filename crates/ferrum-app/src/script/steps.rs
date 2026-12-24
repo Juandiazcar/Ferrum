@@ -26,6 +26,8 @@ pub(crate) enum Step {
     Ready(PathBuf),
     /// Write the memory report.
     Report(PathBuf),
+    /// Write what the system has of the window and of the menu bar.
+    Desktop(PathBuf),
     /// Resize the window (logical pixels).
     Resize(u32, u32),
     /// Minimize the window and sample the memory once it is hidden.
@@ -67,6 +69,7 @@ impl Step {
             }
             "ready" => Self::Ready(PathBuf::from(rest)),
             "report" => Self::Report(PathBuf::from(rest)),
+            "desktop" => Self::Desktop(PathBuf::from(rest)),
             "resize" => {
                 let (width, height) = rest.split_once(' ')?;
                 Self::Resize(width.parse().ok()?, height.parse().ok()?)
@@ -104,6 +107,7 @@ mod tests {
         assert_eq!(Step::parse("minimize"), Some(Step::Minimize));
         assert_eq!(Step::parse("restore"), Some(Step::Restore));
         assert_eq!(Step::parse("window 2"), Some(Step::Window(2)));
+        assert_eq!(Step::parse("desktop /tmp/d"), Some(Step::Desktop("/tmp/d".into())));
         assert_eq!(Step::parse("windows 1"), Some(Step::Windows(1)));
         assert_eq!(Step::parse("close-window"), Some(Step::CloseWindow));
         assert_eq!(Step::parse("quit"), Some(Step::Quit));

@@ -295,11 +295,7 @@ impl App {
     /// sessions, the meter and the windows follow.
     fn put_in_force(&mut self, settings: Settings, bindings: Keybindings) {
         let before = std::mem::replace(&mut self.settings, settings);
-        let has_new_keys = self.keybindings != bindings;
         self.keybindings = bindings;
-        if has_new_keys {
-            self.show_menu();
-        }
         self.change_theme_file(&before.appearance.theme);
         let after = &self.settings;
         let family = self.theme.fonts.family(&before.appearance).to_owned();

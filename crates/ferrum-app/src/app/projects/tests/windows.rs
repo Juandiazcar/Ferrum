@@ -331,6 +331,22 @@ fn an_app_that_the_system_ends_does_what_closing_does() {
     }
 }
 
+/// The items that need no window of the system; the others are in `menu/tests.rs`.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_items_of_the_menu_bar_do_what_they_say() {
+    use crate::menu::{Entry, Item};
+    let mut h = harness(SETTINGS_MINOR);
+    for (item, command) in [(Item::Quit, Command::Quit), (Item::Settings, Command::Settings)] {
+        h.app.menu_item(item);
+        assert_eq!(std::mem::take(&mut h.app.actions), [Action::Command(command)]);
+    }
+    for expected in [Entry::Secure, Entry::Plain] {
+        h.app.menu_item(Item::SecureEntry);
+        assert_eq!(h.app.desktop.secure.wanted, expected);
+    }
+}
+
 /// `docs/11` §4.1: the platform's titlebar where the user or the window manager calls for it.
 #[test]
 fn windows_have_the_native_titlebar_when_the_window_manager_needs_it() {

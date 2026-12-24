@@ -27,6 +27,8 @@ impl App {
         } else {
             self.refresh_model();
         }
+        #[cfg(target_os = "macos")]
+        self.settle_menu();
     }
 
     /// Runs the actions of the window in hand.

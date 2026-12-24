@@ -1,19 +1,21 @@
-//! The menu bar of macOS (`docs/11` §3: About, Settings, Hide, Quit and an Edit menu; the rest is
-//! in the command palette). It shows the shortcuts in force. The system takes the keys of a menu
-//! item before a window sees them, so an item with a shortcut arrives here instead of the key
-//! press and is handed to the window as that press ([`Item::press`]): a text input, a shortcut
-//! being chosen and a program that gets every key have it as if there were no menu. *Quit* always
-//! quits, for it is also how a program that gets every key is left.
+//! The menu bar of macOS (`docs/11` §3: About, Settings, Secure Keyboard Entry, Hide, Quit and an
+//! Edit menu; the rest is in the command palette). An item does what it says, whatever is open in
+//! the window; one with nothing to act on is disabled.
 //!
-//! `winit`'s own menu is not used: its *Quit* ends the process without asking the app.
+//! It shows the shortcuts in force, and the system takes the keys of an item before a window sees
+//! them. So the items have no keys while every key is for the window: the program's in
+//! pass-through (`docs/09` §7), or a shortcut that is being chosen.
 
 use std::sync::Arc;
 
 use ferrum_ui::input::{Key, KeyEvent, Modifiers, NamedKey};
 use ferrum_ui::strings::menu as text;
-use ferrum_ui::{Command, Keymap};
+use ferrum_ui::{Action, Command, Edit, Keymap, WindowView};
 use muda::accelerator::{self, KeyAccelerator};
-use muda::{AboutMetadata, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{
+    AboutMetadata, CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem,
+    Submenu,
+};
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
@@ -22,56 +24,144 @@ use crate::app::UserEvent;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Item {
     Settings,
+    Hide,
+    HideOthers,
     Quit,
     Copy,
     Paste,
     SelectAll,
     Minimize,
+    /// It has a check mark and no keys.
+    SecureEntry,
+}
+
+/// The items with keys.
+const KEYED: [Item; 8] = [
+    Item::Settings,
+    Item::Hide,
+    Item::HideOthers,
+    Item::Quit,
+    Item::Copy,
+    Item::Paste,
+    Item::SelectAll,
+    Item::Minimize,
+];
+
+/// What has the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Front {
+    /// The window in hand.
+    Window,
+    /// The *About* panel, another app or nothing.
+    Other,
+}
+
+/// Whether the user wants the keystrokes kept from other apps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Entry {
+    Secure,
+    #[default]
+    Plain,
 }
 
 impl Item {
-    const ALL: [Self; 6] =
-        [Self::Settings, Self::Quit, Self::Copy, Self::Paste, Self::SelectAll, Self::Minimize];
-
     fn title(self) -> &'static str {
         match self {
             Self::Settings => text::SETTINGS,
+            Self::Hide => text::HIDE,
+            Self::HideOthers => text::HIDE_OTHERS,
             Self::Quit => text::QUIT,
             Self::Copy => text::COPY,
             Self::Paste => text::PASTE,
             Self::SelectAll => text::SELECT_ALL,
             Self::Minimize => text::MINIMIZE,
-        }
-    }
-
-    /// What it does; *Select All* is not a command but a key of the text inputs.
-    pub(crate) fn command(self) -> Option<Command> {
-        match self {
-            Self::Settings => Some(Command::Settings),
-            Self::Quit => Some(Command::Quit),
-            Self::Copy => Some(Command::Copy),
-            Self::Paste => Some(Command::Paste),
-            Self::SelectAll => None,
-            Self::Minimize => Some(Command::MinimizeWindow),
-        }
-    }
-
-    /// The key press it stands for, if it has a shortcut in `shortcuts`.
-    pub(crate) fn press(self, shortcuts: &Keymap) -> Option<KeyEvent<'static>> {
-        match self.command() {
-            Some(command) => shortcuts.press_for(command),
-            None => Some(KeyEvent::press(Key::Char('a'), Modifiers::SUPER)),
+            Self::SecureEntry => text::SECURE_ENTRY,
         }
     }
 
     fn of(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|item| item.title() == id)
+        KEYED.into_iter().chain([Self::SecureEntry]).find(|item| item.title() == id)
     }
 
-    fn native(self, shortcuts: &Keymap) -> muda::Result<MenuItem> {
-        let item = MenuItem::with_id(self.title(), self.title(), true, None);
-        item.set_key_accelerator(self.press(shortcuts).as_ref().and_then(accelerator))?;
-        Ok(item)
+    /// Its keys: those of its command, or the system's, which a shortcut of the user may have.
+    fn press(self, shortcuts: &Keymap) -> Option<KeyEvent<'static>> {
+        let system = |key, modifiers| {
+            Some(KeyEvent::press(Key::Char(key), modifiers))
+                .filter(|press| shortcuts.lookup(press).is_none())
+        };
+        match self {
+            Self::Settings => shortcuts.press_for(Command::Settings),
+            Self::Quit => shortcuts.press_for(Command::Quit),
+            Self::Copy => shortcuts.press_for(Command::Copy),
+            Self::Paste => shortcuts.press_for(Command::Paste),
+            Self::Minimize => shortcuts.press_for(Command::MinimizeWindow),
+            Self::Hide => system('h', Modifiers::SUPER),
+            Self::HideOthers => system('h', Modifiers::SUPER.with(Modifiers::ALT)),
+            Self::SelectAll => system('a', Modifiers::SUPER),
+            Self::SecureEntry => None,
+        }
+    }
+
+    fn edit(self) -> Option<Edit> {
+        match self {
+            Self::Copy => Some(Edit::Copy),
+            Self::Paste => Some(Edit::Paste),
+            Self::SelectAll => Some(Edit::SelectAll),
+            _ => None,
+        }
+    }
+
+    /// Whether it has something to act on.
+    fn is_enabled(self, view: &mut WindowView, front: Front) -> bool {
+        match (self.edit(), self) {
+            (Some(edit), _) => front == Front::Window && view.can_edit(edit),
+            (None, Self::Minimize) => front == Front::Window,
+            _ => true,
+        }
+    }
+
+    /// Does what it says in the window of `view`.
+    pub(crate) fn act(self, view: &mut WindowView, front: Front, out: &mut Vec<Action>) {
+        if !self.is_enabled(view, front) {
+            return; // the keyboard went elsewhere meanwhile
+        }
+        match (self.edit(), self) {
+            (Some(edit), _) => view.edit(edit, out),
+            (None, Self::Minimize) => out.push(Action::Minimize),
+            _ => {}
+        }
+        out.push(Action::Redraw);
+    }
+}
+
+/// How the menu bar looks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Look {
+    /// The keys of each item of [`KEYED`] and whether it can be chosen.
+    items: [(Option<KeyEvent<'static>>, bool); KEYED.len()],
+    entry: Entry,
+}
+
+impl Look {
+    /// With the window of `view` in hand.
+    pub(crate) fn of(view: &mut WindowView, front: Front, entry: Entry) -> Self {
+        let has_keys = front == Front::Other || !view.takes_every_key();
+        let items = KEYED.map(|item| {
+            let press = item.press(view.keymap()).filter(|_| has_keys);
+            (press, item.is_enabled(view, front))
+        });
+        Self { items, entry }
+    }
+}
+
+/// Each item with its keys, for a test script.
+impl std::fmt::Display for Look {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (item, (press, is_enabled)) in KEYED.iter().zip(&self.items) {
+            let keys = press.map(|press| (press.modifiers, press.key));
+            writeln!(f, "Item {item:?} enabled={is_enabled} keys={keys:?}")?;
+        }
+        writeln!(f, "Entry {:?}", self.entry)
     }
 }
 
@@ -116,26 +206,57 @@ fn named_key(key: NamedKey) -> Option<accelerator::NamedKey> {
     })
 }
 
-/// The menu bar in place; it must live as long as the system shows it.
+/// The menu bar in place, while the system shows it.
 #[derive(Default)]
-pub(crate) struct MenuBar(Option<Menu>);
+pub(crate) struct MenuBar(Option<Shown>);
+
+struct Shown {
+    _menu: Menu,
+    /// Those of [`KEYED`].
+    items: [MenuItem; KEYED.len()],
+    secure_entry: CheckMenuItem,
+    look: Option<Look>,
+}
 
 impl MenuBar {
-    /// Puts the menu bar in place, or another one after a change of `shortcuts`. Without one the
-    /// app still works, by its own keys and the palette.
-    pub(crate) fn show(&mut self, shortcuts: &Keymap) {
-        match menu(shortcuts) {
-            Ok(menu) => {
-                menu.init_for_nsapp();
-                self.0 = Some(menu);
-            }
+    /// Puts the menu bar in place. Without one the app still works, by its own keys and the
+    /// palette.
+    pub(crate) fn show(&mut self) {
+        match Shown::new() {
+            Ok(shown) => self.0 = Some(shown),
             Err(error) => tracing::warn!(%error, "the menu bar could not be made"),
         }
     }
 
-    /// Whether [`Self::show`] put one in place.
-    pub(crate) fn is_shown(&self) -> bool {
-        self.0.is_some()
+    /// Makes it look like `look`.
+    pub(crate) fn update(&mut self, look: Look) {
+        let Some(shown) = self.0.as_mut().filter(|shown| shown.look.as_ref() != Some(&look)) else {
+            return;
+        };
+        for (item, (press, is_enabled)) in shown.items.iter().zip(&look.items) {
+            item.set_enabled(*is_enabled);
+            if let Err(error) = item.set_key_accelerator(press.as_ref().and_then(accelerator)) {
+                tracing::warn!(%error, "an item of the menu bar has no keys");
+            }
+        }
+        shown.secure_entry.set_checked(look.entry == Entry::Secure);
+        shown.look = Some(look);
+    }
+
+    /// How it looks; `None` without one.
+    pub(crate) fn look(&self) -> Option<&Look> {
+        self.0.as_ref()?.look.as_ref()
+    }
+}
+
+impl Shown {
+    fn new() -> muda::Result<Self> {
+        let items = KEYED.map(|item| MenuItem::with_id(item.title(), item.title(), true, None));
+        let title = Item::SecureEntry.title();
+        let secure_entry = CheckMenuItem::with_id(title, title, true, false, None);
+        let menu = menu(&items, &secure_entry)?;
+        menu.init_for_nsapp();
+        Ok(Self { _menu: menu, items, secure_entry, look: None })
     }
 }
 
@@ -148,68 +269,32 @@ pub(crate) fn listen(events: EventLoopProxy<UserEvent>) {
     })));
 }
 
-fn menu(shortcuts: &Keymap) -> muda::Result<Menu> {
+fn menu(items: &[MenuItem; KEYED.len()], secure_entry: &CheckMenuItem) -> muda::Result<Menu> {
     let about = AboutMetadata {
         name: Some(text::APP.into()),
         version: Some(env!("CARGO_PKG_VERSION").into()),
         ..AboutMetadata::default()
     };
     let line = PredefinedMenuItem::separator;
-    let app = Submenu::with_items(
-        text::APP,
-        true,
-        &[
-            &PredefinedMenuItem::about(Some(text::ABOUT), Some(about)),
-            &line(),
-            &Item::Settings.native(shortcuts)?,
-            &line(),
-            &PredefinedMenuItem::hide(Some(text::HIDE)),
-            &PredefinedMenuItem::hide_others(Some(text::HIDE_OTHERS)),
-            &PredefinedMenuItem::show_all(Some(text::SHOW_ALL)),
-            &line(),
-            &Item::Quit.native(shortcuts)?,
-        ],
-    )?;
-    let edit = Submenu::with_items(
-        text::EDIT,
-        true,
-        &[
-            &Item::Copy.native(shortcuts)?,
-            &Item::Paste.native(shortcuts)?,
-            &Item::SelectAll.native(shortcuts)?,
-        ],
-    )?;
-    let window = Submenu::with_items(text::WINDOW, true, &[&Item::Minimize.native(shortcuts)?])?;
+    let [settings, hide, hide_others, quit, copy, paste, select_all, minimize] = items;
+    let app: [&dyn IsMenuItem; 10] = [
+        &PredefinedMenuItem::about(Some(text::ABOUT), Some(about)),
+        &line(),
+        settings,
+        secure_entry,
+        &line(),
+        hide,
+        hide_others,
+        &PredefinedMenuItem::show_all(Some(text::SHOW_ALL)),
+        &line(),
+        quit,
+    ];
+    let app = Submenu::with_items(text::APP, true, &app)?;
+    let edit = Submenu::with_items(text::EDIT, true, &[copy, paste, select_all])?;
+    let window = Submenu::with_items(text::WINDOW, true, &[minimize])?;
     Menu::with_items(&[&app, &edit, &window])
 }
 
 #[cfg(test)]
-mod tests {
-    use ferrum_config::{ActionName, Binding, Chord, Keybindings};
-    use ferrum_ui::layout::Platform;
-
-    use super::*;
-
-    /// What the menu shows for `item`.
-    fn shown(item: Item, shortcuts: &Keymap) -> Option<KeyAccelerator> {
-        item.press(shortcuts).as_ref().and_then(accelerator)
-    }
-
-    #[test]
-    fn the_items_show_the_shortcuts_in_force() {
-        let keys = Keymap::new(Platform::Mac, &Keybindings::default());
-        let expected = ["cmd+,", "cmd+q", "cmd+c", "cmd+v", "cmd+a", "cmd+m"];
-        for (item, chord) in Item::ALL.into_iter().zip(expected) {
-            assert_eq!(shown(item, &keys), Some(chord.parse().unwrap()), "{item:?}");
-            assert_eq!(Item::of(item.title()), Some(item), "the event names it");
-        }
-        let mut user = Keybindings::default();
-        let bind =
-            |name: &str, keys| Binding::new(ActionName::try_from(name.to_owned()).unwrap(), keys);
-        user.bindings.push(bind("quit", None));
-        user.bindings.push(bind("copy", Chord::parse("Ctrl+Shift+F5")));
-        let keys = Keymap::new(Platform::Mac, &user);
-        assert_eq!(shown(Item::Quit, &keys), None);
-        assert_eq!(shown(Item::Copy, &keys), Some("ctrl+shift+f5".parse().unwrap()));
-    }
-}
+#[path = "menu/tests.rs"]
+mod tests;

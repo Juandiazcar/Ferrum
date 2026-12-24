@@ -68,6 +68,7 @@ impl App {
             Step::Latency { count, path } => return self.latency(*count, path),
             Step::Ready(path) => self.ipc.script(Chore::Write(path.clone(), Vec::new())),
             Step::Report(path) => self.report(path),
+            Step::Desktop(path) => self.describe_desktop(path),
             Step::QuickTerminal => {
                 if !self.state.is_synced {
                     return false;
@@ -258,6 +259,24 @@ impl App {
             tracing::warn!("the window was not restored in time; no restored sample");
         }
         true
+    }
+
+    /// What the system has of the window and of the menu bar (`tests/real_window.rs`).
+    fn describe_desktop(&self, path: &std::path::Path) {
+        let mut out = String::new();
+        if let Some(window) = &self.window {
+            let _ = writeln!(out, "Focused {}", window.window.has_focus());
+            #[cfg(target_os = "macos")]
+            {
+                use winit::platform::macos::WindowExtMacOS as _;
+                let _ = writeln!(out, "OptionAsAlt {:?}", window.window.option_as_alt());
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(look) = self.desktop.menu.look() {
+            let _ = write!(out, "{look}");
+        }
+        self.ipc.script(Chore::Write(path.to_owned(), out.into_bytes()));
     }
 
     /// The memory report (`docs/03` §1): the process at each stage, the surface and the glyph

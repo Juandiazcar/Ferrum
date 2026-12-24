@@ -32,6 +32,11 @@ pub(super) struct Desktop {
     pub(super) frames: Frames,
     /// Where answers go; `None` in tests.
     pub(super) events: Option<EventLoopProxy<UserEvent>>,
+    /// The menu bar and what it switches (`menus.rs`).
+    #[cfg(target_os = "macos")]
+    pub(super) menu: crate::menu::MenuBar,
+    #[cfg(target_os = "macos")]
+    pub(super) secure: super::menus::SecureEntry,
 }
 
 impl App {

@@ -1,7 +1,7 @@
 # Keys and signing
 
-What only the maintainer can make. Until then: updates are off, macOS builds are signed ad hoc and
-Windows builds are not signed (`docs/10` §5, `FR-DIST-004`).
+What only the maintainer can make. The update key was made on 2026-12-24. Until the rest exists,
+macOS builds are signed ad hoc and Windows builds are not signed (`docs/10` §5, `FR-DIST-004`).
 
 ## The update key (needed for the first release)
 

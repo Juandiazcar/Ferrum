@@ -32,7 +32,12 @@ struct Running {
 
 impl Updates {
     pub(super) fn new(next: SystemTime, came_from: Option<Update>) -> Self {
-        Self { next: (!keys().is_empty()).then_some(next), running: None, came_from }
+        Self::with_keys(&keys(), next, came_from)
+    }
+
+    /// [`Self::new`] in a build with `keys`.
+    pub(super) fn with_keys(keys: &[&str], next: SystemTime, came_from: Option<Update>) -> Self {
+        Self { next: (!keys.is_empty()).then_some(next), running: None, came_from }
     }
 }
 
@@ -115,7 +120,7 @@ fn news_of(outcome: Outcome) -> UpdateNews {
 impl Updates {
     /// The checks of a build with a key, the next one at `next`.
     pub(super) fn due_at(next: SystemTime) -> Self {
-        Self { next: Some(next), running: None, came_from: None }
+        Self::with_keys(&["a key"], next, None)
     }
 
     /// The token of the check under way.

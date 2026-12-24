@@ -4,8 +4,7 @@ use minisign_verify::{PublicKey, Signature};
 
 use super::error::UpdateError;
 
-/// The maintainer's public keys. Empty until the maintainer makes one
-/// (`docs/release/signing.md`): updates are refused then.
+/// The maintainer's public keys (`docs/release/signing.md`). Updates are refused when it is empty.
 const KEY_FILE: &str = include_str!("../../../../packaging/minisign.pub");
 
 /// How the base64 text of an ed25519 `minisign` public key starts (`docs/10` §5: ed25519; the

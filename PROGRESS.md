@@ -87,7 +87,8 @@ Not verified:
 
 Known gap: `ferrum.exe` has no icon of its own (the shortcut has); it needs a resource, next to WP-16's manifest.
 
-Next: the maintainer makes the update key (`docs/release/signing.md`), then a dry run of `release.yml`.
+The maintainer made the update key on 2026-12-24: its public half is `packaging/minisign.pub`, and the two
+secrets of `docs/release/signing.md` are set. Next: a dry run of `release.yml`.
 
 ## Several windows (`FR-UI-018`), stacked on WP-13
 

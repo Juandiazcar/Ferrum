@@ -30,9 +30,10 @@ impl Harness {
 #[test]
 fn a_check_is_made_once_a_day_and_only_when_wanted() {
     let mut h = harness(PROTOCOL_VERSION.minor);
-    h.app.check_when_due();
-    assert_eq!(h.app.updates.token(), None, "this build has no key");
     let now = SystemTime::now();
+    h.app.updates = Updates::with_keys(&[], now, None);
+    h.app.check_when_due();
+    assert_eq!(h.app.updates.token(), None, "a build without a key");
     h.app.updates = Updates::due_at(now + Duration::from_mins(1));
     h.app.check_when_due();
     assert_eq!(h.app.updates.token(), None, "not due yet");

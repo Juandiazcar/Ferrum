@@ -20,6 +20,8 @@ pub const UPDATE_STUCK: &str =
 
 const CHECKING: &str = "Looking for a new version…";
 const BUSY: &str = "Another Ferrum is looking for a new version. Try again in a minute.";
+const OTHER_CHANNEL: &str = "This channel was not checked yet, but the other one was.";
+const INTERRUPTED: &str = "The last check was stopped before its end.";
 const CURRENT: &str = "This is the newest version.";
 const READY: &str = "Ferrum {a} is ready. It is used the next time Ferrum starts.";
 const AVAILABLE: &str = "Ferrum {a} is available. Update it the way you installed Ferrum.";
@@ -50,6 +52,8 @@ pub(crate) fn update_text(news: &UpdateNews) -> (String, bool) {
         UpdateNews::Checking => (CHECKING, false),
         UpdateNews::Current => (CURRENT, false),
         UpdateNews::Busy => (BUSY, true),
+        UpdateNews::OtherChannel => (OTHER_CHANNEL, false),
+        UpdateNews::Interrupted => (INTERRUPTED, true),
         UpdateNews::NoKey => (NO_KEY, true),
         UpdateNews::Unreachable => (UNREACHABLE, true),
         UpdateNews::Untrusted => (UNTRUSTED, true),

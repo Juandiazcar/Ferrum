@@ -13,8 +13,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
-use ferrum_app::update::CHECK_OPTION;
-use ferrum_config::Channel;
+use ferrum_app::update::{CHECK_OPTION, channel_word};
 use ferrum_platform::child_output::{ChildOutput, Drained};
 use ferrum_platform::ipc::Watch;
 use ferrum_ui::edit::DirInfo;
@@ -295,8 +294,7 @@ fn spawn(exe: &Path, token: u64, task: &Task) -> io::Result<(Child, ChildOutput)
     let mut command = Command::new(exe);
     command.arg(option).arg(token.to_string()).stderr(Stdio::null());
     if let Task::Update(Check { channel, state }) = task {
-        let channel = if *channel == Channel::Beta { "beta" } else { "stable" };
-        command.arg(channel).arg(state);
+        command.arg(channel_word(*channel)).arg(state);
     }
     command.stdin(if job.is_some() { Stdio::piped() } else { Stdio::null() });
     let (mut child, output) = ChildOutput::spawn(command)?;

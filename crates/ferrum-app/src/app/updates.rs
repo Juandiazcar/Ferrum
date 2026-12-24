@@ -129,6 +129,7 @@ fn news_of(outcome: Outcome) -> UpdateNews {
     let text = |version: Version| version.to_string();
     match outcome {
         Outcome::Busy => UpdateNews::Busy,
+        Outcome::OtherChannel => UpdateNews::OtherChannel,
         Outcome::Current => UpdateNews::Current,
         Outcome::Ready(version) => UpdateNews::Ready(text(version)),
         Outcome::Available(version) => UpdateNews::Available(text(version)),
@@ -137,6 +138,7 @@ fn news_of(outcome: Outcome) -> UpdateNews {
         Outcome::Failed(Problem::Untrusted) => UpdateNews::Untrusted,
         Outcome::Failed(Problem::DoesNotRun) => UpdateNews::DoesNotRun,
         Outcome::Failed(Problem::Disk) => UpdateNews::NotStored,
+        Outcome::Failed(Problem::Interrupted) => UpdateNews::Interrupted,
     }
 }
 

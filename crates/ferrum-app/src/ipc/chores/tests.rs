@@ -185,7 +185,7 @@ fn an_update_check_runs_beside_the_other_helpers() {
     for script in [&ferrum, &dir.join("ferrum-update")] {
         std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let check = Check { channel: Channel::Beta, state: "/the state".into() };
+    let check = Check { channel: ferrum_config::Channel::Beta, state: "/the state".into() };
     let task = Task::Update(check);
     let mut picker = HelperPicker::new(ferrum);
     assert_eq!(picker.start(1, &Task::Folders), []);

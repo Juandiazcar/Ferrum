@@ -132,6 +132,8 @@ pub enum UpdateNews {
     Checking,
     /// Another Ferrum is checking.
     Busy,
+    /// The last check was of the other channel.
+    OtherChannel,
     /// There is no newer version.
     Current,
     /// This version is downloaded and used from the next start on.
@@ -148,6 +150,8 @@ pub enum UpdateNews {
     DoesNotRun,
     /// It could not be saved, or the updater did not start.
     NotStored,
+    /// The last check was stopped before its end.
+    Interrupted,
 }
 
 /// What came of a request.

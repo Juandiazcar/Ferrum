@@ -20,6 +20,8 @@ pub enum Problem {
     DoesNotRun,
     /// A file could not be written.
     Disk,
+    /// The check was stopped before its end.
+    Interrupted,
 }
 
 /// What a check found.
@@ -27,6 +29,8 @@ pub enum Problem {
 pub enum Outcome {
     /// Another Ferrum is checking.
     Busy,
+    /// The last check was of the other channel, and the next one is not possible yet.
+    OtherChannel,
     /// There is no newer version.
     Current,
     /// This version is staged; the next start uses it.
@@ -51,18 +55,20 @@ impl From<&UpdateError> for Outcome {
 }
 
 /// The problems and their words.
-const PROBLEMS: [(Problem, &str); 5] = [
+const PROBLEMS: [(Problem, &str); 6] = [
     (Problem::NoKey, "no-key"),
     (Problem::Network, "network"),
     (Problem::Untrusted, "untrusted"),
     (Problem::DoesNotRun, "does-not-run"),
     (Problem::Disk, "disk"),
+    (Problem::Interrupted, "interrupted"),
 ];
 
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Busy => f.write_str("busy"),
+            Self::OtherChannel => f.write_str("other-channel"),
             Self::Current => f.write_str("current"),
             Self::Ready(version) => write!(f, "ready {version}"),
             Self::Available(version) => write!(f, "available {version}"),
@@ -86,6 +92,7 @@ impl FromStr for Outcome {
         let version = |text: &str| text.parse().map_err(|_| NotAnOutcome);
         match text.split_once(' ').unwrap_or((text, "")) {
             ("busy", "") => Ok(Self::Busy),
+            ("other-channel", "") => Ok(Self::OtherChannel),
             ("current", "") => Ok(Self::Current),
             ("ready", text) => version(text).map(Self::Ready),
             ("available", text) => version(text).map(Self::Available),
@@ -135,6 +142,7 @@ mod tests {
         let version = "1.2.3-rc.1".parse().unwrap();
         let mut all = vec![
             Outcome::Busy,
+            Outcome::OtherChannel,
             Outcome::Current,
             Outcome::Ready(version),
             Outcome::Available(version),

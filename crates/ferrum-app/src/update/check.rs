@@ -14,7 +14,7 @@ use super::install::Installation;
 use super::manifest::{Manifest, Payload};
 use super::outcome::{Answer, Outcome, Problem};
 use super::signature::verify;
-use super::stage::{Ready, Stage, next_check};
+use super::stage::{Ready, Stage, UNFINISHED, next_check};
 use super::unpack::unpack;
 use super::version::Version;
 
@@ -57,25 +57,24 @@ impl Updater<'_> {
         let stage = Stage::open(self.state)?;
         let next = next_check(self.state, now);
         if next > now {
-            return Ok(Answer { outcome: self.last(&stage), next });
+            return Ok(Answer { outcome: self.last(&stage, channel), next });
         }
-        stage.note_check(now, None)?;
+        stage.note_check(now, (channel, UNFINISHED))?;
         let outcome = self.look(&stage, channel).unwrap_or_else(|error| Outcome::from(&error));
-        stage.note_check(now, Some(outcome))?;
+        stage.note_check(now, (channel, outcome))?;
         Ok(Answer { outcome, next: next_check(self.state, now) })
     }
 
     /// What the last check found, as far as it still holds.
-    fn last(&self, stage: &Stage) -> Outcome {
-        match stage.last_outcome() {
+    fn last(&self, stage: &Stage, channel: Channel) -> Outcome {
+        match stage.last_outcome(channel) {
             // Installed since.
-            Some(Outcome::Ready(found) | Outcome::Available(found)) if found <= self.version => {
+            Outcome::Ready(found) | Outcome::Available(found) if found <= self.version => {
                 Outcome::Current
             }
             // Dropped since, as it could not be put in place.
-            Some(Outcome::Ready(_)) if stage.ready().is_none() => Outcome::Failed(Problem::Disk),
-            Some(outcome) => outcome,
-            None => Outcome::Failed(Problem::Network), // interrupted
+            Outcome::Ready(_) if stage.ready().is_none() => Outcome::Failed(Problem::Disk),
+            outcome => outcome,
         }
     }
 

@@ -32,7 +32,7 @@ pub use manifest::PLATFORM;
 pub use outcome::{Answer, Outcome, Problem};
 pub use running::{LOOK_EVERY, Next, running, running_again};
 pub use signature::keys;
-pub use stage::{CHECK_EVERY, next_check, waiting};
+pub use stage::{CHECK_EVERY, channel_word, next_check, waiting};
 pub use version::Version;
 
 /// The option of `ferrum-update` that looks for an update: a token, the channel and the

@@ -1,5 +1,5 @@
 //! What the updater keeps in the state directory, in the folder `update`, which only the user can
-//! enter: when it last checked, the update that waits for the next start, the last
+//! enter: when it last checked and what it found, the update that waits for the next start, the last
 //! one put in place, and the files that one replaced (`docs/14` R-12: the copy to go back to).
 
 use std::fs::{self, File, TryLockError};
@@ -7,11 +7,11 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use ferrum_config::store;
+use ferrum_config::{Channel, store};
 
 use super::error::UpdateError;
 use super::install::{Installation, Package, own_program};
-use super::outcome::Outcome;
+use super::outcome::{Outcome, Problem};
 use super::version::Version;
 
 /// How long after a check the next one is, also one the user asks for (`FR-DIST-002`: at most once per 24 h).
@@ -21,6 +21,7 @@ pub(super) const DIR: &str = "update";
 /// The files in it.
 const LOCK: &str = "lock";
 const CHECKED: &str = "checked";
+const CLOCK: &str = "clock-back";
 const READY: &str = "ready";
 const INSTALLED: &str = "installed";
 const DOWNLOAD: &str = "download";
@@ -30,6 +31,14 @@ const PREVIOUS: &str = "previous";
 /// The first line of [`READY`]. Its lines are not TOML, and the time of the last check is that of the
 /// file [`CHECKED`], whose text is what it found: `ferrum` reads both, and the code for two TOML files is 33 KB of its size.
 const READY_FORMAT: &str = "ferrum-staged 1";
+
+/// What is noted of a check until it has ended.
+pub(super) const UNFINISHED: Outcome = Outcome::Failed(Problem::Interrupted);
+
+/// The word for `channel`, also of the option [`super::CHECK_OPTION`].
+pub fn channel_word(channel: Channel) -> &'static str {
+    if channel == Channel::Beta { "beta" } else { "stable" }
+}
 
 /// The update that waits: written last, once every file is on the disk, and removed once every
 /// file is in place.
@@ -92,23 +101,26 @@ impl Stage {
         }
     }
 
-    /// Notes that a check is made at `now`: before it is made, so that a failed one counts too,
-    /// and again with its `outcome`.
+    /// Notes that a check is made at `now`: before it is made, so that one that is
+    /// interrupted counts too, and again with its `outcome`.
     pub(super) fn note_check(
         &self,
         now: SystemTime,
-        outcome: Option<Outcome>,
+        (channel, outcome): (Channel, Outcome),
     ) -> Result<(), UpdateError> {
         let mut file = File::create(self.dir.join(CHECKED))?;
-        if let Some(outcome) = outcome {
-            write!(file, "{outcome}")?;
-        }
+        write!(file, "{} {outcome}", channel_word(channel))?;
         Ok(file.set_modified(now)?)
     }
 
-    /// What the last check found; `None` when it was interrupted.
-    pub(super) fn last_outcome(&self) -> Option<Outcome> {
-        fs::read_to_string(self.dir.join(CHECKED)).ok()?.parse().ok()
+    /// What the last check found on `channel`.
+    pub(super) fn last_outcome(&self, channel: Channel) -> Outcome {
+        let text = fs::read_to_string(self.dir.join(CHECKED)).unwrap_or_default();
+        match text.split_once(' ') {
+            Some((word, _)) if word != channel_word(channel) => Outcome::OtherChannel,
+            Some((_, outcome)) => outcome.parse().unwrap_or(UNFINISHED),
+            None => UNFINISHED,
+        }
     }
 
     /// Where the download goes.
@@ -177,18 +189,28 @@ fn read_ready(path: &Path) -> Option<Ready> {
 }
 
 /// When the next check is possible, from the last one noted in the state directory `state`; now
-/// when there was none. When the last one is in the future the clock was set back, and its real
-/// time is unknown: the day starts again now, which allows no second check and ends.
+/// when there was none. A last check up to a day in the future counts as it is. One further away
+/// means that the clock was set back by more: a day is counted from the first start that saw it, in
+/// a file of its own, as the time of the check holds again once the clock is right.
+///
+/// shortcut: a clock set forward looks like time that passed, as nothing else is known after a
+/// restart; count the time the system runs if that ever matters.
 pub fn next_check(state: &Path, now: SystemTime) -> SystemTime {
-    let path = state.join(DIR).join(CHECKED);
-    let Ok(mut last) = fs::metadata(&path).and_then(|file| file.modified()) else { return now };
-    if last > now {
-        let file = File::options().write(true).open(&path);
-        // Best effort: where it cannot be written no check can be noted, so none is made.
-        let _moved = file.and_then(|file| file.set_modified(now));
-        last = now;
+    let file = |name| state.join(DIR).join(name);
+    let modified = |path: &Path| fs::metadata(path).and_then(|file| file.modified()).ok();
+    let after = |time: SystemTime| time.checked_add(CHECK_EVERY).unwrap_or(now).max(now);
+    let Some(last) = modified(&file(CHECKED)) else { return now };
+    let clock = file(CLOCK);
+    if last <= after(now) {
+        let _none = fs::remove_file(clock);
+        return after(last);
     }
-    last.checked_add(CHECK_EVERY).unwrap_or(now).max(now)
+    if let Some(seen) = modified(&clock).filter(|seen| *seen <= now) {
+        return after(seen);
+    }
+    // Best effort: where it cannot be written no check can be noted, so none is made.
+    let _noted = File::create(clock).and_then(|file| file.set_modified(now));
+    after(now)
 }
 
 /// Whether an update put a newer version than `ours` in the place of `ours`.
@@ -233,27 +255,47 @@ mod tests {
     use super::*;
     use ferrum_testkit::temp::TempDir;
 
+    const CHECK: (Channel, Outcome) = (Channel::Stable, Outcome::Current);
+
     #[test]
     fn a_day_passes_between_checks() {
         let dir = TempDir::new("stage").unwrap();
         let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         assert_eq!(next_check(&dir.join(""), now), now, "never checked");
-        Stage::open(&dir.join("")).unwrap().note_check(now, None).unwrap();
+        Stage::open(&dir.join("")).unwrap().note_check(now, CHECK).unwrap();
         assert_eq!(next_check(&dir.join(""), now), now + CHECK_EVERY);
         assert_eq!(next_check(&dir.join(""), now + CHECK_EVERY), now + CHECK_EVERY);
     }
 
-    /// By a minute or by years: no second check that day, and one a day later.
+    /// By a minute or by years: no second check that day, and an end of the waiting.
     #[test]
     fn a_clock_that_goes_back_neither_allows_a_check_nor_stops_them() {
-        for back in [Duration::from_mins(1), Duration::from_hours(100_000)] {
+        let wrong = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
+        for (back, wait) in [
+            (Duration::from_mins(1), CHECK_EVERY + Duration::from_mins(1)),
+            (Duration::from_hours(100_000), CHECK_EVERY),
+        ] {
             let dir = TempDir::new("stage").unwrap();
-            let wrong = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
-            Stage::open(&dir.join("")).unwrap().note_check(wrong, None).unwrap();
+            Stage::open(&dir.join("")).unwrap().note_check(wrong, CHECK).unwrap();
             let now = wrong - back;
-            assert_eq!(next_check(&dir.join(""), now), now + CHECK_EVERY);
-            let later = now + CHECK_EVERY;
-            assert_eq!(next_check(&dir.join(""), later), later, "it does not move with the clock");
+            assert_eq!(next_check(&dir.join(""), now), now + wait);
+            let later = now + Duration::from_hours(23);
+            assert_eq!(next_check(&dir.join(""), later), now + wait, "it does not move");
+            assert_eq!(next_check(&dir.join(""), now + wait), now + wait);
+        }
+    }
+
+    /// However often: the time of the check is never lost.
+    #[test]
+    fn a_clock_that_goes_back_and_forth_allows_no_second_check() {
+        let dir = TempDir::new("stage").unwrap();
+        let checked = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
+        Stage::open(&dir.join("")).unwrap().note_check(checked, CHECK).unwrap();
+        for back in [60, 30, 100_000, 25] {
+            let wrong = checked - Duration::from_hours(back);
+            assert_eq!(next_check(&dir.join(""), wrong), wrong + CHECK_EVERY, "{back}");
+            let right = checked + Duration::from_mins(10);
+            assert_eq!(next_check(&dir.join(""), right), checked + CHECK_EVERY, "{back}");
         }
     }
 

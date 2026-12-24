@@ -174,8 +174,42 @@ fn one_check_a_day_also_when_it_fails_and_the_last_answer_in_between() {
     Stage::open(&world.state()).unwrap().clear().unwrap();
     assert_eq!(due(&world).outcome, Outcome::Failed(Problem::Disk), "dropped since");
     world.now -= Duration::from_mins(1);
-    assert_eq!(due(&world).next, world.now + CHECK_EVERY, "the clock went back");
+    assert!(due(&world).next > world.now + CHECK_EVERY, "the clock went back");
     assert_eq!(world.server.asked().len(), asked, "no request");
+}
+
+#[test]
+fn the_last_answer_is_of_the_channel_that_is_asked() {
+    let mut world = World::new();
+    world.release("0.1.0", LATEST);
+    world.release("0.2.0-rc.1", BETA);
+    assert_eq!(world.check(), Outcome::Current);
+    let asked = world.server.asked().len();
+    let ask = |world: &World, channel| world.ask(channel, Some(world.installation())).outcome;
+    assert_eq!(ask(&world, Channel::Beta), Outcome::OtherChannel, "it was not looked at");
+    assert_eq!(ask(&world, Channel::Stable), Outcome::Current);
+    assert_eq!(world.server.asked().len(), asked, "no request");
+}
+
+#[test]
+fn a_check_that_was_stopped_is_told_as_such() {
+    let mut world = World::new();
+    world.release("0.2.0", LATEST);
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let public = world.signer.public();
+        let updater = Updater {
+            transport: &world.server,
+            keys: &[&public],
+            state: &world.state(),
+            installation: Some(world.installation()),
+            version: version(OLD),
+            probe: &|_, _| std::panic::resume_unwind(Box::new(())),
+        };
+        updater.check(Channel::Stable, world.now)
+    }));
+    assert!(result.is_err());
+    let answer = world.ask(Channel::Stable, Some(world.installation()));
+    assert_eq!(answer.outcome, Outcome::Failed(Problem::Interrupted));
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
 
-use ferrum_pty::{EnvOp, ExitStatus, PtyError};
+use ferrum_pty::{EnvOp, ExitStatus, PtyChild, PtyError};
 
 use super::{Capture, DEFAULT_COLS, DEFAULT_ROWS, Harness, contains, size};
 
@@ -197,18 +197,30 @@ pub fn kill_is_truthful_and_idempotent(h: &Harness<'_>) {
 /// shares the child's process group or runs in a group of its own.
 pub fn close_ends_descendants(h: &Harness<'_>) {
     for (command, lock) in [("spawn-lock", "pt11.lock"), ("spawn-lock-group", "pt11-group.lock")] {
-        grandchild_ends_at_close(h, command, &h.scratch.join(lock));
+        grandchild_ends_at(|child| child.close().unwrap(), h, (command, lock));
     }
 }
 
-fn grandchild_ends_at_close(h: &Harness<'_>, command: &str, path: &std::path::Path) {
-    let path = path.to_owned();
+/// `docs/02` §10: a child dropped without `close`, as when its owner panics, ends the same
+/// processes.
+pub fn drop_ends_descendants(h: &Harness<'_>) {
+    for (command, lock) in [("spawn-lock", "drop.lock"), ("spawn-lock-group", "drop-group.lock")] {
+        grandchild_ends_at(drop, h, (command, lock));
+    }
+}
+
+fn grandchild_ends_at(
+    end: impl FnOnce(Box<dyn PtyChild>),
+    h: &Harness<'_>,
+    (command, lock): (&str, &str),
+) {
+    let path = h.scratch.join(lock);
     // A fresh file: a lock left by a process of an earlier failed run must not interfere.
     let _absent = std::fs::remove_file(&path);
     let session = h.spawn(&[command, path.to_str().unwrap()]);
     let mut out = Capture::start(session.reader);
     assert!(out.wait_for(b"LOCKED", START), "the grandchild did not take the lock");
-    session.child.close().unwrap();
+    end(session.child);
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();

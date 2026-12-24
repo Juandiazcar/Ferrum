@@ -38,8 +38,8 @@ pub use io::{
     startup_cursor_query_is_answered, startup_output_follows_docs_11,
 };
 pub use lifecycle::{
-    close_does_not_hang_with_unread_output, close_ends_descendants, exit_code_259_is_reported,
-    exit_code_zero_nonzero_and_255, exit_detected_without_reader_eof,
+    close_does_not_hang_with_unread_output, close_ends_descendants, drop_ends_descendants,
+    exit_code_259_is_reported, exit_code_zero_nonzero_and_255, exit_detected_without_reader_eof,
     final_output_survives_fast_exit, kill_is_truthful_and_idempotent, no_panic_on_hostile_input,
     reader_ends_after_close, spawn_applies_cwd, spawn_echo_roundtrip, spawn_env_set_and_remove,
     spawn_missing_program_is_error,

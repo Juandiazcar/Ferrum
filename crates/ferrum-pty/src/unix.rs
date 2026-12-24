@@ -14,6 +14,7 @@ mod terminal;
 
 use std::ffi::OsString;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -47,7 +48,7 @@ impl PtyBackend for UnixBackend {
                 terminal: Arc::clone(&terminal),
                 size: Mutex::new(spec.size),
             }),
-            child: Box::new(UnixChild { process, terminal, tty, pid }),
+            child: Box::new(UnixChild { process, terminal, tty, pid, has_ended: false }),
         })
     }
 }
@@ -218,6 +219,32 @@ struct UnixChild {
     terminal: Arc<Terminal>,
     tty: Tty,
     pid: u32,
+    has_ended: bool,
+}
+
+impl UnixChild {
+    /// Ends the child and what is attached to its terminal, and releases the terminal.
+    fn end(&mut self) -> Result<(), PtyError> {
+        // Listed before the child dies (its exit detaches the terminal from the session), and
+        // while the parent holds its slave descriptor, so no other session can reuse the terminal.
+        // The child itself is ended whatever happens to the list.
+        let list = || self.terminal.with_slave(|_| self.tty.attached_processes());
+        let attached = catch_unwind(AssertUnwindSafe(list)).ok().flatten();
+        let killed = kill(&self.process);
+        processes::kill_all(&attached.unwrap_or_default());
+        self.terminal.close();
+        self.has_ended = true;
+        killed
+    }
+}
+
+impl Drop for UnixChild {
+    fn drop(&mut self) {
+        if !self.has_ended {
+            // Caught: this can run while another panic unwinds.
+            let _best_effort = catch_unwind(AssertUnwindSafe(|| self.end()));
+        }
+    }
 }
 
 impl PtyChild for UnixChild {
@@ -253,14 +280,8 @@ impl PtyChild for UnixChild {
         Box::new(UnixKiller(Arc::clone(&self.process)))
     }
 
-    fn close(self: Box<Self>) -> Result<(), PtyError> {
-        // Listed before the child dies (its exit detaches the terminal from the session), and
-        // while the parent holds its slave descriptor, so no other session can reuse the terminal.
-        let attached = self.terminal.with_slave(|_| self.tty.attached_processes());
-        let killed = kill(&self.process);
-        processes::kill_all(&attached.unwrap_or_default());
-        self.terminal.close();
-        killed
+    fn close(mut self: Box<Self>) -> Result<(), PtyError> {
+        self.end()
     }
 }
 

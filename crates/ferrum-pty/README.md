@@ -17,7 +17,8 @@ poller; on Windows `Readiness::Notify` from the backend's single I/O thread, Q-3
 per session), `PtyWriter` (may block:
 write from your own thread), `PtyResize`, and `PtyChild` (exit status, truthful idempotent `kill`,
 a cloneable `PtyKiller`, and `close`, which ends every process on the terminal and lets the reader
-reach the end of the output).
+reach the end of the output; dropping the child does the same, so a panic of its owner leaves no
+program running).
 
 Behavior is the same on every OS (NFR-PORT-01): one program lookup rule (the child's `PATH`,
 never the current directory; Windows adds `PATHEXT` and runs batch files through `cmd.exe`), the

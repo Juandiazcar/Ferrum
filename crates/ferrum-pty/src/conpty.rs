@@ -22,6 +22,7 @@ mod sys;
 
 use std::ffi::{OsStr, OsString};
 use std::os::windows::ffi::{OsStrExt, OsStringExt};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -187,6 +188,25 @@ struct ConptyChild {
     closed: Arc<AtomicBool>,
 }
 
+impl ConptyChild {
+    /// Ends the child, then every other process on its pseudoconsole; again does nothing.
+    fn end(&self) -> Result<(), PtyError> {
+        // Ending the child first does not depend on how far its startup got; closing the
+        // pseudoconsole then ends every other attached process, descendants included (W3).
+        let killed = self.process.kill();
+        self.closed.store(true, Ordering::Release);
+        drop(lock(&self.console).take());
+        killed
+    }
+}
+
+impl Drop for ConptyChild {
+    fn drop(&mut self) {
+        // Caught: this can run while another panic unwinds.
+        let _best_effort = catch_unwind(AssertUnwindSafe(|| self.end()));
+    }
+}
+
 impl PtyChild for ConptyChild {
     fn pid(&self) -> Option<u32> {
         Some(self.process.process.pid())
@@ -211,12 +231,7 @@ impl PtyChild for ConptyChild {
     }
 
     fn close(self: Box<Self>) -> Result<(), PtyError> {
-        // Ending the child first does not depend on how far its startup got; closing the
-        // pseudoconsole then ends every other attached process, descendants included (W3).
-        let killed = self.process.kill();
-        self.closed.store(true, Ordering::Release);
-        drop(lock(&self.console).take());
-        killed
+        self.end()
     }
 }
 

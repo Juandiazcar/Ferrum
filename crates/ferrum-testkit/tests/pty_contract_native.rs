@@ -39,6 +39,7 @@ contract!(
     final_output_survives_fast_exit,        // PT-09
     kill_is_truthful_and_idempotent,        // PT-10
     close_ends_descendants,                 // PT-11
+    drop_ends_descendants,                  // PT-11, without `close`
     close_does_not_hang_with_unread_output, // PT-12
     startup_cursor_query_is_answered,       // PT-13
     no_output_lost_before_first_reply,      // PT-14

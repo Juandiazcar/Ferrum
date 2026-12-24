@@ -122,6 +122,9 @@ pub trait PtyResize: Send + Sync {
 }
 
 /// Lifecycle of the child.
+///
+/// Dropping it does what `close` does, so no failure of its owner, a panic in the middle of `close`
+/// included, leaves a program running (`docs/02` §10).
 pub trait PtyChild: Send {
     /// Process id of the child, when it has one.
     fn pid(&self) -> Option<u32>;

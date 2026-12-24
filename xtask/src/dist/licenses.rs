@@ -12,6 +12,8 @@ use cargo_metadata::{DependencyKind, Metadata, MetadataCommand, Package, Package
 const SHIPPED: [&str; 2] = ["ferrum-app", "ferrum-daemon"];
 /// How the names of the files with a license start, in lower case.
 const FILES: [&str; 6] = ["license", "licence", "copying", "copyright", "notice", "unlicense"];
+/// Folders of a crate that are not in the programs.
+const NOT_BUILT: [&str; 4] = ["tests", "test", "examples", "benches"];
 const RULE: &str =
     "\n================================================================================\n";
 
@@ -48,7 +50,8 @@ pub(crate) fn run() -> Result<bool> {
 fn render(texts: &BTreeMap<String, Vec<String>>, without: &[String], mit: &str) -> Result<String> {
     let mut out = String::from(
         "The licenses of the Rust crates in Ferrum's programs. Those of the Rust standard library \
-         are MIT\nand Apache-2.0 (https://github.com/rust-lang/rust/blob/main/COPYRIGHT).\n",
+         are MIT\nand Apache-2.0 (https://github.com/rust-lang/rust/blob/main/COPYRIGHT). Where one offers a \
+         choice (zstd: BSD or GPL),\nFerrum takes the permissive license.\n",
     );
     if !without.is_empty() {
         let (_, terms) = mit.split_once("Permission is").context("LICENSE-MIT has no terms")?;
@@ -97,14 +100,22 @@ fn linked(metadata: &Metadata) -> Result<Vec<&Package>> {
     Ok(linked)
 }
 
-/// The license texts in the folder of a crate.
+/// The license texts in the folder of a crate and those in it, where code of others is.
 fn files(dir: &Path) -> Result<Vec<String>> {
     let mut texts = Vec::new();
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            if !NOT_BUILT.iter().any(|name| entry.file_name() == *name) {
+                texts.extend(files(&path)?);
+            }
+            continue;
+        }
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         let name = name.to_lowercase();
-        if path.is_file() && FILES.iter().any(|start| name.starts_with(start)) {
+        let is_code = path.extension().is_some_and(|extension| extension == "rs");
+        if !is_code && FILES.iter().any(|start| name.starts_with(start)) {
             let bytes = std::fs::read(&path)?;
             texts.push(String::from_utf8_lossy(&bytes).replace("\r\n", "\n").trim().to_owned());
         }
@@ -147,7 +158,9 @@ mod tests {
         for name in ["serde_derive ", "criterion ", "ferrum-app "] {
             assert!(!text.contains(name), "{name} is not in them");
         }
+        assert!(text.contains("fiat-crypto"), "code of others inside a crate");
         if cfg!(target_os = "macos") {
+            assert!(text.contains("Microsoft Corporation, Daan Leijen"), "mimalloc, in C");
             assert!(text.contains(", Copyright (c) Mads Marquart"), "a crate without a text");
         }
     }

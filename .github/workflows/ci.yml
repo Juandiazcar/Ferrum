@@ -30,6 +30,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
       pty: ${{ steps.diff.outputs.pty }}
+      packages: ${{ steps.diff.outputs.packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +42,7 @@ jobs:
           files=$(git diff --name-only "$BASE" HEAD 2>/dev/null) || files=.github/
           has() { if printf '%s\n' "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
           echo "code=$(has '^(crates/|xtask/|fixtures/|assets/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "packages=$(has '^(crates/|xtask/|assets/|packaging/|Cargo\.|LICENSE|THIRD_PARTY\.md|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
           echo "pty=$(has '^(crates/ferrum-(pty|testkit)/|Cargo\.lock|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
 
   pr-title:
@@ -209,3 +211,111 @@ jobs:
       - name: Flood isolation, compared with the base commit (AC-PERF-04)
         if: env.HOT == 'true'
         run: cargo xtask flood --against "$BASE"
+
+  packaging-linux:
+    # Packaging smoke (docs/11 §6): every package is built, installed or unpacked, its programs run,
+    # and it is removed. On Debian 11, as in release.yml: the oldest glibc supported (docs/11 §2).
+    name: packaging (linux)
+    needs: changes
+    if: needs.changes.outputs.packages == 'true'
+    runs-on: ubuntu-latest
+    container: debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git ncurses-bin pkg-config rpm squashfs-tools
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/packaging-tools
+      - run: cargo xtask dist
+      - run: cargo xtask dist manifest --partial
+      - name: Install, run and remove
+        run: |
+          runs() { test "$("$1" --version)" = "ferrum $VERSION"; }
+          VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          name="dist/ferrum-$VERSION-linux-x86_64"
+          apt-get install -y --no-install-recommends "./$name.deb"
+          runs /usr/bin/ferrum
+          test -x /usr/bin/ferrumd && test -x /usr/bin/ferrum-update
+          test -s /usr/share/doc/ferrum/OFL.txt && test -s /usr/share/doc/ferrum/LICENSES-CRATES.txt
+          TERM=xterm-ferrum infocmp > /dev/null
+          apt-get remove -y ferrum
+          test ! -e /usr/bin/ferrum
+          rpm -qpl --nosignature "$name.rpm" > "$RUNNER_TEMP/rpm"
+          for file in /usr/bin/{ferrum,ferrumd,ferrum-update} /usr/share/applications/ferrum.desktop; do
+            grep -qx "$file" "$RUNNER_TEMP/rpm"
+          done
+          tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP"
+          runs "$RUNNER_TEMP/ferrum-$VERSION-linux-x86_64/ferrum"
+          # A container has no FUSE.
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          runs "$name.AppImage"
+
+  packaging:
+    # The same on the other systems.
+    name: packaging (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.packages == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macos }
+          - { os: windows-latest, name: windows }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/packaging-tools
+      - run: cargo xtask dist
+      - run: cargo xtask dist manifest --partial
+      - name: Copy from the disk image, run and check the signature
+        if: matrix.name == 'macos'
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" dist/*.dmg
+          app="$RUNNER_TEMP/Ferrum.app"
+          ditto "$RUNNER_TEMP/image/Ferrum.app" "$app"
+          hdiutil detach -quiet "$RUNNER_TEMP/image"
+          codesign --verify --strict --deep "$app"
+          test "$("$app/Contents/MacOS/ferrum" --version)" = "ferrum $version"
+          for file in MacOS/ferrumd MacOS/ferrum-update Resources/OFL.txt Resources/LICENSES-CRATES.txt; do
+            test -s "$app/Contents/$file"
+          done
+      - name: Install, run and remove
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $match = Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1
+          $version = $match.Matches[0].Groups[1].Value
+          # The programs have no console: their output goes to a file.
+          function Test-Folder($folder) {
+            foreach ($file in 'ferrum.exe', 'ferrumd.exe', 'ferrum-update.exe', 'OFL.txt', 'LICENSES-CRATES.txt') {
+              if (-not (Test-Path (Join-Path $folder $file))) { throw "$file is missing" }
+            }
+            $out = Join-Path $env:RUNNER_TEMP version.txt
+            Start-Process (Join-Path $folder ferrum.exe) --version -Wait -RedirectStandardOutput $out
+            $said = (Get-Content $out -Raw).Trim()
+            if ($said -ne "ferrum $version") { throw "it says '$said'" }
+          }
+          function Invoke-Msi($action) {
+            $msi = (Get-Item dist/*.msi).FullName
+            $end = Start-Process msiexec -ArgumentList $action, "`"$msi`"", '/qn' -Wait -PassThru
+            if ($end.ExitCode -ne 0) { throw "msiexec $action ended with $($end.ExitCode)" }
+          }
+          Expand-Archive dist/*.zip $env:RUNNER_TEMP
+          Test-Folder (Get-Item "$env:RUNNER_TEMP/ferrum-*-windows-*").FullName
+          Invoke-Msi '/i'
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs\Ferrum'
+          Test-Folder $folder
+          Invoke-Msi '/x'
+          if (Test-Path (Join-Path $folder ferrum.exe)) { throw 'ferrum.exe is still there' }

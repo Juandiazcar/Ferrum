@@ -62,28 +62,30 @@ impl Runs {
         Self(vec![none; RUNS])
     }
 
-    /// The places a run can have.
-    fn set(text: &Text, style: TextStyle, size_q: u32) -> std::ops::Range<usize> {
+    /// The places a run can have, and which of them it takes when all are in use.
+    fn set(text: &Text, style: TextStyle, size_q: u32) -> (std::ops::Range<usize>, usize) {
         let mut hasher = FxHasher::default();
         (text, style, size_q).hash(&mut hasher);
-        let sets = (RUNS / WAYS) as u64;
+        let (sets, ways) = ((RUNS / WAYS) as u64, WAYS as u64);
         let first = usize::try_from(hasher.finish() % sets).unwrap_or_default() * WAYS;
-        first..first + WAYS
+        let own = usize::try_from(hasher.finish() / sets % ways).unwrap_or_default();
+        (first..first + WAYS, own)
     }
 
     fn get(&self, text: &Text, style: TextStyle, size_q: u32) -> Option<Cells> {
         let is_it = |run: &&Run| run.text == *text && run.style == style && run.size_q == size_q;
-        self.0.get(Self::set(text, style, size_q))?.iter().find(is_it).map(|run| run.cells)
+        self.0.get(Self::set(text, style, size_q).0)?.iter().find(is_it).map(|run| run.cells)
     }
 
-    /// Remembers `run`; the oldest one of its places is forgotten.
+    /// Remembers `run` in a free place, or in its own one. Not in the place of the oldest: a screen
+    /// draws its runs in the same order every time, so with one run too many each would find its
+    /// place taken.
     fn put(&mut self, run: Run) {
-        let places = self.0.get_mut(Self::set(&run.text, run.style, run.size_q));
-        if let Some(places) = places {
-            places.rotate_right(1);
-            if let Some(first) = places.first_mut() {
-                *first = run;
-            }
+        let (places, own) = Self::set(&run.text, run.style, run.size_q);
+        let places = self.0.get_mut(places).unwrap_or_default();
+        let free = places.iter().position(|place| place.size_q == 0);
+        if let Some(place) = places.get_mut(free.unwrap_or(own)) {
+            *place = run;
         }
     }
 }
@@ -182,5 +184,37 @@ impl Glyphs {
     ) {
         let glyph = Glyph { id, ..self.ligature_glyph(ch, style) };
         self.draw(target, glyph, place);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_run_too_many_does_not_push_out_the_others() {
+        let mut runs = Runs::new();
+        let run = |number: u32| {
+            let mut text = [0; MAX_RUN];
+            for (to, from) in text.iter_mut().zip(number.to_le_bytes()) {
+                *to = from;
+            }
+            Run { text, style: TextStyle::REGULAR, size_q: 1, cells: [ITSELF; MAX_RUN] }
+        };
+        let places = |run: &Run| Runs::set(&run.text, run.style, run.size_q).0;
+        let same: Vec<Run> =
+            (0..).map(run).filter(|run| places(run).start == 0).take(WAYS + 1).collect();
+        let mut draw = || {
+            let mut shaped = 0;
+            for run in &same {
+                if runs.get(&run.text, run.style, run.size_q).is_none() {
+                    runs.put(*run);
+                    shaped += 1;
+                }
+            }
+            shaped
+        };
+        assert_eq!(draw(), WAYS + 1);
+        assert_eq!(draw(), 2, "the two that share a place");
     }
 }

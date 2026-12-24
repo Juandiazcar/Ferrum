@@ -6,6 +6,8 @@ use ferrum_vt::ImageRoom;
 
 use super::*;
 
+mod panics;
+
 /// How often each of them ends before the test does.
 const ROUNDS: usize = 2;
 /// Real time for that; with nothing starving it takes a few seconds.

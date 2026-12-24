@@ -4,14 +4,14 @@ use std::io::{Read, Write};
 
 use ferrum_pty::{
     ExitSource, ExitStatus, ExitWatch, Notify, PtyBackend, PtyChild, PtyError, PtyKiller,
-    PtyReader, PtyResize, PtySession, PtySize, PtyWriter, Readiness, SpawnSpec,
+    PtyReader, PtyResize, PtySession, PtySize, PtyWriter, Readiness, ResizeOutput, SpawnSpec,
 };
 use ferrum_scrollback::{SpillError, SpillHandle};
 
 use super::super::*;
 use crate::echo_pty::EchoBackend;
 
-/// Where a panic happens; the last two are not one.
+/// Where a panic happens; the last three are not one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Fault {
     Spawn,
@@ -46,6 +46,8 @@ pub(super) enum Fault {
     Exited,
     /// The PTY takes no input, once.
     Full,
+    /// The PTY writes the visible rows again after a resize, once.
+    Repaints,
 }
 
 /// The daemon's ports. Each fault set strikes once, after as many calls as it is told to let pass.
@@ -216,6 +218,13 @@ impl PtyResize for Part<dyn PtyResize> {
     }
     fn size(&self) -> PtySize {
         self.0.size()
+    }
+    fn output_after_resize(&self) -> ResizeOutput {
+        if self.1.take(Fault::Repaints) {
+            ResizeOutput::VisibleRows
+        } else {
+            self.0.output_after_resize()
+        }
     }
 }
 

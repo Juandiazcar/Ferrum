@@ -399,8 +399,23 @@ pub(crate) fn failed_status(error: &str) -> SessionStatus {
 
 /// Runs `work` on a session's state at the session boundary (`docs/02` §10): a panic is caught
 /// and reported as `None`, after which the caller fails that session only.
+#[track_caller]
 pub(crate) fn guarded<R>(work: impl FnOnce() -> R) -> Option<R> {
-    catch_unwind(AssertUnwindSafe(work)).ok()
+    caught(work).ok()
+}
+
+/// Runs `work` and catches a panic in it. Every guard goes through here, so that the tests can
+/// make each one catch something (`injected.rs`).
+#[track_caller]
+pub(crate) fn caught<R>(work: impl FnOnce() -> R) -> std::thread::Result<R> {
+    #[cfg(test)]
+    let at = std::panic::Location::caller();
+    #[cfg(test)]
+    let work = || {
+        crate::injected::strike(at);
+        work()
+    };
+    catch_unwind(AssertUnwindSafe(work))
 }
 
 #[cfg(test)]

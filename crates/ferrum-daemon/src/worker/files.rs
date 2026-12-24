@@ -1,6 +1,5 @@
 //! The jobs about files: pasted images, project files, and the slices of an export or import.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::SystemTime;
 
 use ferrum_scrollback::ChunkSealer;
@@ -10,11 +9,12 @@ use super::Done;
 use crate::clip_sweep::ClipSweep;
 use crate::history::{Dump, Replay};
 use crate::projects::Write;
+use crate::session::caught;
 use crate::transfer::{self, Import, ImportError};
 
 pub(super) fn run_sweep(sweep: &dyn ClipSweep, now: SystemTime) -> Done {
     let _span = tracing::debug_span!("clip_sweep").entered();
-    let next = catch_unwind(AssertUnwindSafe(|| sweep.sweep(now)));
+    let next = caught(|| sweep.sweep(now));
     if next.is_err() {
         tracing::error!("removing old clips panicked");
     }
@@ -22,7 +22,7 @@ pub(super) fn run_sweep(sweep: &dyn ClipSweep, now: SystemTime) -> Done {
 }
 
 pub(super) fn advance_dump(mut dump: Box<Dump>) -> std::io::Result<Option<Box<Dump>>> {
-    let ended = catch_unwind(AssertUnwindSafe(|| dump.advance())).unwrap_or_else(|_| {
+    let ended = caught(|| dump.advance()).unwrap_or_else(|_| {
         tracing::error!("writing a history panicked");
         Err(std::io::ErrorKind::Other.into())
     })?;
@@ -32,7 +32,7 @@ pub(super) fn advance_dump(mut dump: Box<Dump>) -> std::io::Result<Option<Box<Du
 pub(super) fn advance_import(mut import: Box<Import>) -> Done {
     let _span = tracing::info_span!("import").entered();
     // A panic in the middle leaves the plan of the moves: the next start undoes them.
-    let advanced = catch_unwind(AssertUnwindSafe(|| import.advance())).unwrap_or_else(|_| {
+    let advanced = caught(|| import.advance()).unwrap_or_else(|_| {
         tracing::error!("an import panicked");
         Err(ImportError::Io(std::io::ErrorKind::Other.into()))
     });
@@ -44,7 +44,7 @@ pub(super) fn advance_import(mut import: Box<Import>) -> Done {
 }
 
 pub(super) fn advance_replay(mut replay: Box<Replay>, sealer: &mut ChunkSealer) -> Done {
-    let ended = catch_unwind(AssertUnwindSafe(|| replay.advance(sealer)));
+    let ended = caught(|| replay.advance(sealer));
     if matches!(ended, Ok(Ok(false))) {
         return Done::Replaying(replay);
     }

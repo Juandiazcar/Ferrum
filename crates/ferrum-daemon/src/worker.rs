@@ -27,7 +27,6 @@
 //! `mio::Waker`. The worker may block on that channel; the I/O thread never blocks on the worker (it
 //! uses `try_send` and keeps what did not fit), so they cannot deadlock.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -45,7 +44,7 @@ use crate::history::{Dump, Replay};
 use crate::projects::Write;
 use crate::prompts::{PromptAsk, PromptJob, PromptList};
 use crate::search::Found;
-use crate::session::guarded;
+use crate::session::{caught, guarded};
 use crate::transfer::{self, Import, ImportError, Imported};
 
 mod copying;
@@ -418,10 +417,10 @@ fn reflow(job: ReflowJob) -> Done {
     let _span = tracing::debug_span!("reflow", session = session.0).entered();
     let started = Instant::now();
     let mut stop = || cancel.load(Ordering::Acquire) || started.elapsed() >= budget;
-    let reflowed = catch_unwind(AssertUnwindSafe(|| match target {
+    let reflowed = caught(|| match target {
         ReflowTarget::Resize(size) => term.resize_until(size, &mut stop).map(|(_, done)| done),
         ReflowTarget::Resume => term.reflow_until(&mut stop),
-    }));
+    });
     match reflowed {
         Ok(Ok(reflowed)) => Done::Returned { session, loan: cancel, term: Some(term), reflowed },
         Ok(Err(error)) => {

@@ -14,6 +14,7 @@ mod cleanup;
 mod faults;
 mod lending;
 mod retrying;
+mod terminal;
 
 /// The daemon with two sessions of one client.
 fn two_sessions() -> (Rig, Faults, TestClient, [SessionId; 2]) {

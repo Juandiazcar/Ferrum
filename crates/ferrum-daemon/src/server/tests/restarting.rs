@@ -31,7 +31,7 @@ fn commands(client: &TestClient) -> Vec<bool> {
 }
 
 /// Ends the program of `session` and starts it again.
-fn restart(rig: &mut Rig, client: &mut TestClient, session: SessionId) {
+pub(super) fn restart(rig: &mut Rig, client: &mut TestClient, session: SessionId) {
     rig.daemon.sessions.get_mut(&session).unwrap().status = SessionStatus::Exited { code: Some(0) };
     let before = client.got.len();
     rig.send(client, &ClientMessage::Restart { session_id: session });

@@ -75,6 +75,23 @@ fn a_panel_has_the_text_only_where_the_pane_has_no_room() {
     assert_eq!(PLACES.map(has_panel), [false, false, false, true, true]);
 }
 
+/// The pointer brings the whole text of another pane's card, and takes it with it.
+#[test]
+fn a_panel_follows_the_pointer_over_the_cards() {
+    let (mut pane, _) = painted(PLACES[3], failed("no such file", "fihs"));
+    pane.view.set_model(Model { focused: Some(SessionId(2)), ..pane.view.model().clone() });
+    pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap();
+    assert!(pane.view.ended_details().is_none());
+    let card = pane.view.ended.cards[0].rect();
+    let mut has_panel = |x, y| {
+        let out = pane.event(&UiEvent::PointerMoved(Point::new(x, y)));
+        assert!(out.contains(&Action::Redraw), "{out:?}");
+        pane.view.ended_details().is_some()
+    };
+    assert!(has_panel(card.x + 1, card.y + 1));
+    assert!(!has_panel(card.x + 1, card.y - 30));
+}
+
 #[test]
 fn how_a_program_ended_and_its_code_are_shown() {
     let ended = |state, code| {

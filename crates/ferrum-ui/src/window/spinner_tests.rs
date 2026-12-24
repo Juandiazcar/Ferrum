@@ -7,6 +7,7 @@ use ferrum_config::{DotSize, FocusRing, RowHeight};
 
 use super::ended_tests::{SIZE, change};
 use super::pane_tests::{Pane, side_by_side};
+use super::spinner::Covers;
 use super::*;
 use crate::Command;
 use crate::action::Wake;
@@ -190,10 +191,7 @@ fn a_dot_covered_in_part_beats_and_so_does_one_that_is_seen_again() {
     let mut pane = Pane::new((560, 210), None);
     tell(&mut pane);
     assert_eq!(ticks(&busy_second(&mut pane)), 0);
-    let covers = |x| {
-        let over = |rect| Some(rect);
-        super::spinner::Covers([over(Rect::new(0, 0, x, 50)), None, None, None])
-    };
+    let covers = |x| Covers([Some(Rect::new(0, 0, x, 50)), None, None, None]);
     assert!(covers(17).show(Rect::new(10, 10, 8, 8)) && !covers(18).show(Rect::new(10, 10, 8, 8)));
     let model = Model { set_aside: Vec::new(), ..pane.view.model().clone() };
     pane.view.set_model(model);

@@ -220,7 +220,12 @@ fn every_window_finds_its_project_again_when_the_daemon_restarts() {
     h.app.link = link;
     let _earlier = h.sent();
     h.daemon(&[DaemonMessage::Welcome { protocol_version: PROTOCOL_VERSION }]);
-    for act in acts_on(SessionId(1)) {
+    // As many copies as may wait for the daemon: these wait for none.
+    let copies = (0..crate::ipc::MAX_DESK_CHORES).map(|_| Action::CopySelection {
+        session: SessionId(1),
+        board: ClipboardTarget::Clipboard,
+    });
+    for act in acts_on(SessionId(1)).into_iter().chain(copies) {
         assert_eq!(h.app.dispatch(act), None);
     }
     assert_eq!(h.sent(), [], "session 1 may be another one now");

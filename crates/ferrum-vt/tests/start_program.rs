@@ -2,7 +2,9 @@
 //! screen and history stay, nothing else the last one set does.
 
 use ferrum_scrollback::{Scrollback, ScrollbackConfig};
-use ferrum_vt::{Event, EventSink, KeyboardFlags, Mode, Size, Terminal};
+use ferrum_vt::{
+    DEFAULT_IMAGE_BYTES, Event, EventSink, ImageRoom, KeyboardFlags, Mode, Size, Terminal,
+};
 
 struct Quiet;
 
@@ -58,4 +60,20 @@ fn the_screen_stays_and_the_program_begins_a_row() {
     assert_eq!(term.cursor().y, 3, "at the start of a row already");
     term.parse(b"\x1b[?1049h");
     assert!(term.keyboard_flags().is_empty(), "the other screen's keyboard modes too");
+}
+
+/// An image sent in pieces and the character `REP` repeats are the last program's too.
+#[test]
+fn neither_its_unfinished_image_nor_its_last_character_goes_on() {
+    let mut term = terminal();
+    term.set_image_room(&ImageRoom::new(DEFAULT_IMAGE_BYTES));
+    term.parse(b"\x1b_Ga=T,f=24,s=2,v=2,i=1,m=1;AAAA\x1b\\");
+    assert!(term.image_progress().is_some());
+    term.start_program();
+    assert_eq!(term.image_progress(), None);
+    term.parse(b"x");
+    term.start_program();
+    let before = term.dump();
+    term.parse(b"\x1b[3b");
+    assert_eq!(term.dump(), before);
 }

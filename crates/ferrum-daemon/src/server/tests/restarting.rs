@@ -1,7 +1,7 @@
 //! Sessions that ended or never started, and starting them again (`FR-SESS-006`, `docs/09` §12).
 
 use ferrum_proto::{ProgressState, SESSION_STATE_MINOR, SessionStatus};
-use ferrum_vt::Mode;
+use ferrum_vt::{EventSink as _, Mode};
 
 use super::*;
 
@@ -61,6 +61,20 @@ fn a_restarted_program_has_the_size_shown_and_none_of_the_modes_left_on() {
     let dump = term.dump();
     let rows = ["|kept ", "|part ", "|new "].map(|text| dump.find(text));
     assert!(rows.iter().all(Option::is_some) && rows.is_sorted(), "{dump}");
+}
+
+/// The answers to what the old program asked are not typed into the new one.
+#[test]
+fn a_restarted_program_gets_no_answer_of_the_last_one() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    let term = rig.daemon.sessions.get_mut(&session).unwrap().term.as_deref_mut().unwrap();
+    term.sink_mut().event(ferrum_vt::Event::Reply(b"answer"));
+    restart(&mut rig, &mut client, session);
+    rig.print(&client, session, "new", "new");
+    let dump = rig.daemon.sessions[&session].term.as_deref().unwrap().dump();
+    assert!(!dump.contains("answer"), "{dump}");
 }
 
 /// The terminal comes back from the worker with what the old program left, after the new one began.

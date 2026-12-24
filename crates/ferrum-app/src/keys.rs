@@ -78,15 +78,22 @@ pub(crate) fn convert<'a>(
             out.modifiers = composing(&out, shortcuts);
         }
     }
-    if cfg!(windows)
-        && out.modifiers.contains(Modifiers::CTRL.with(Modifiers::ALT))
-        && printable(out.text)
-    {
-        // AltGr arrives as Ctrl+Alt with the typed character (`docs/11` §4).
-        out.modifiers = out.modifiers.without(Modifiers::CTRL).without(Modifiers::ALT);
+    if cfg!(windows) {
+        out.modifiers = without_altgr(&out);
     }
     out.modifiers = with_own(&out, held);
     Some(out)
+}
+
+/// The modifiers of `event` on Windows, where `AltGr` arrives as Ctrl+Alt with the character it
+/// typed (`docs/11` §4): with one, they are not held; without, they are Ctrl and Alt.
+fn without_altgr(event: &KeyEvent<'_>) -> Modifiers {
+    let altgr = Modifiers::CTRL.with(Modifiers::ALT);
+    if event.modifiers.contains(altgr) && printable(event.text) {
+        event.modifiers.without(altgr)
+    } else {
+        event.modifiers
+    }
 }
 
 /// The modifiers of `event`, pressed with an Option key that composes characters (macOS,
@@ -321,6 +328,26 @@ mod tests {
     use ferrum_ui::layout::Platform;
 
     use super::*;
+
+    /// `docs/11` §4: `AltGr` types `@`, `{` and the like on many layouts, and Ctrl+Alt stays a
+    /// chord where it types nothing.
+    #[test]
+    fn altgr_types_its_character_and_ctrl_alt_stays_a_chord() {
+        let altgr = Modifiers::CTRL.with(Modifiers::ALT);
+        for text in ["@", "{", "\u{20ac}"] {
+            assert_eq!(without_altgr(&KeyEvent::typed(text, altgr)), Modifiers::NONE, "{text}");
+        }
+        let shifted = altgr.with(Modifiers::SHIFT);
+        assert_eq!(without_altgr(&KeyEvent::typed("\u{1e9e}", shifted)), Modifiers::SHIFT);
+        for event in [
+            KeyEvent::press(Key::Named(NamedKey::Down), altgr),
+            KeyEvent::press(Key::Char('q'), altgr),
+            KeyEvent::typed("\u{11}", altgr),
+        ] {
+            assert_eq!(without_altgr(&event), altgr, "{event:?}");
+        }
+        assert_eq!(without_altgr(&KeyEvent::typed("a", Modifiers::ALT)), Modifiers::ALT);
+    }
 
     #[test]
     fn option_composes_text_but_mac_shortcuts_with_option_still_match() {

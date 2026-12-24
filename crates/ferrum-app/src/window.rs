@@ -8,10 +8,10 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use ferrum_config::{Keybindings, OptionAsAlt, Settings, WindowState as SavedWindow};
+use ferrum_config::{OptionAsAlt, Settings, WindowState as SavedWindow};
 use ferrum_platform::present::{PresentError, Presented};
 use ferrum_render::Glyphs;
-use ferrum_ui::layout::{Platform, WindowState};
+use ferrum_ui::layout::WindowState;
 use ferrum_ui::terminal::WindowFocus;
 use ferrum_ui::widgets::{Click, PointerButton};
 use ferrum_ui::{Action, ButtonState, Keymap, Point, UiEvent, WheelDelta, WindowStyle, WindowView};
@@ -25,6 +25,7 @@ use crate::keys::{self, KeyText};
 use crate::paint::{FrameRetry, Presenter, ReleaseCheck};
 
 mod convert;
+mod option;
 mod placement;
 use convert::{attributes, cursor, direction};
 use placement::placed;
@@ -96,6 +97,7 @@ impl AppWindow {
             text: KeyText::default(),
             visibility: Visibility::Visible,
         };
+        this.follow_option();
         this.resized(this.window.inner_size(), glyphs, &mut Vec::new());
         Ok(this)
     }
@@ -166,12 +168,6 @@ impl AppWindow {
         self.release.checked(kept, Instant::now(), self.presenter.refresh_interval());
     }
 
-    /// Follows changed settings and shortcuts.
-    pub(crate) fn follow(&mut self, settings: &Settings, bindings: &Keybindings) {
-        self.option_as_alt = settings.terminal.option_as_alt;
-        self.shortcuts = Keymap::new(Platform::current(), bindings);
-    }
-
     /// Turns a window event into UI events; returns what the application must follow.
     pub(crate) fn event(
         &mut self,
@@ -210,7 +206,10 @@ impl AppWindow {
                     return WindowChange::Focused;
                 }
             }
-            other => self.input(other, out),
+            other => {
+                self.input(other, out);
+                self.follow_option(); // the choice of a shortcut may have begun or ended
+            }
         }
         WindowChange::None
     }
@@ -259,10 +258,7 @@ impl AppWindow {
                 self.view.handle(&UiEvent::Modifiers(keys::modifiers(modifiers.state())), out);
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                // A new shortcut is taken as pressed, Option included.
-                let is_capturing = self.view.is_capturing_keys();
-                let option = if is_capturing { OptionAsAlt::Both } else { self.option_as_alt };
-                let held = (self.modifiers, option);
+                let held = (self.modifiers, self.option());
                 if let Some(key) = keys::convert(event, held, &self.shortcuts, &mut self.text) {
                     self.view.handle(&UiEvent::Key(key), out);
                 }

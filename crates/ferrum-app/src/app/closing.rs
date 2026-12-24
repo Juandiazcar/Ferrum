@@ -125,21 +125,17 @@ impl App {
         self.ipc.stop(); // waits for the thread: the process may end right after this
     }
 
-    /// The sessions that the last launch should have ended and could not, told once it is known
-    /// that there are any.
-    pub(super) fn news_of_sessions(&mut self) -> Option<Notice> {
-        if !self.is_known() || !std::mem::take(&mut self.ending.has_kept_sessions) {
-            return None;
-        }
-        (self.state.session_count() > 0).then_some(Notice::SessionsKept)
-    }
-
-    /// Tells [`Self::news_of_sessions`] in the window, once there is one.
+    /// Tells of the sessions that the last launch should have ended and that go on, once the daemon
+    /// listed them and nothing else is told: a notice stays until the next key or click.
     pub(super) fn tell_kept_sessions(&mut self) {
-        if self.window.is_some()
-            && let Some(notice) = self.news_of_sessions()
-        {
-            self.notify(&notice);
+        if !self.ending.has_kept_sessions || !self.is_known() {
+            return;
+        }
+        if self.state.session_count() == 0 {
+            self.ending.has_kept_sessions = false; // they did end
+        } else if self.window.as_ref().is_some_and(|window| window.view.notice().is_none()) {
+            self.ending.has_kept_sessions = false;
+            self.notify(&Notice::SessionsKept);
         }
     }
 

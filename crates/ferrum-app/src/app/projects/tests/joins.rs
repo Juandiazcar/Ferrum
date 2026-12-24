@@ -11,6 +11,11 @@ use super::seen::{open, settle};
 use super::windows::id;
 use super::*;
 use crate::app::closing::ASK_AGAIN;
+use crate::app::updates::Updates;
+
+fn notice(h: &Harness) -> Option<String> {
+    h.app.window.as_ref().unwrap().view.notice().map(str::to_owned)
+}
 
 /// Running dot (gaps) and hidden windows (WP-17).
 #[test]
@@ -41,6 +46,26 @@ fn a_hidden_window_arms_no_timer_for_the_running_dot() {
     assert!(h.app.deliver(system, &WindowEvent::Occluded(false)));
     settle(&mut h);
     assert!(h.app.pending.spinner_at.is_some(), "shown again: it beats on");
+}
+
+/// Update notices (WP-18) and `SessionsKept` (WP-16).
+#[test]
+fn what_an_update_did_is_told_also_when_sessions_were_kept() {
+    let mut h = harness(PROTOCOL_VERSION.minor);
+    let _asked = open(&mut h.app);
+    h.app.updates =
+        Updates::with_keys(&[], std::time::SystemTime::now(), Some(crate::Update::Halfway));
+    h.app.ending.has_kept_sessions = true;
+    h.app.tell_updated();
+    let told = notice(&h);
+    assert!(told.is_some());
+    h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+    assert_eq!(notice(&h), told, "the user pressed no key: it is still there");
+    let key = Key::Named(NamedKey::Escape);
+    let key = UiEvent::Key(KeyEvent::press(key, Modifiers::NONE));
+    h.app.window.as_mut().unwrap().view.handle(&key, &mut h.app.actions);
+    h.daemon(&[session(2, 1)]);
+    assert_eq!(notice(&h).as_deref(), Some(strings::close::SESSIONS_KEPT), "then the other");
 }
 
 /// Frozen panes (gaps) and *Close session*.

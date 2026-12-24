@@ -37,8 +37,11 @@ impl PtyBackend for UnixBackend {
         let search = Search::new(lookup(&env, "PATH"), None);
         let program = program::resolve(&spec.program, &spec.cwd, &search)?;
         let (master, slave, tty) = open_terminal(spec.size)?;
-        let child = spawn_child(spec, &program, &env, &slave)?;
         let terminal = Arc::new(Terminal::new(master, slave)?);
+        // Last: an error after it would leave the program running with nobody to end it.
+        let child = terminal
+            .with_slave(|slave| spawn_child(spec, &program, &env, slave))
+            .ok_or(PtyError::Closed)??;
         let pid = child.id();
         let process = Arc::new(Mutex::new(Process { child, killed: false }));
         Ok(PtySession {
@@ -324,17 +327,31 @@ mod tests {
 
     use super::*;
 
-    /// A daemon that runs for months closes many sessions.
-    #[test]
-    fn closed_children_are_reaped() {
+    fn cat() -> SpawnSpec {
         let one = NonZeroU16::MIN;
-        let spec = SpawnSpec {
+        SpawnSpec {
             program: "/bin/cat".into(),
             args: Vec::new(),
             cwd: "/".into(),
             env: Vec::new(),
             size: PtySize { cols: one, rows: one, cell: (0, 0) },
-        };
+        }
+    }
+
+    /// Needs a process without other children, as `cargo nextest` gives every test.
+    #[test]
+    fn a_spawn_that_fails_leaves_no_program() {
+        use rustix::process::{WaitId, WaitIdOptions, waitid};
+        terminal::FAILS.set(true);
+        assert!(UnixBackend.spawn(&cat()).is_err());
+        let any = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        assert_eq!(waitid(WaitId::All, any).unwrap_err(), rustix::io::Errno::CHILD);
+    }
+
+    /// A daemon that runs for months closes many sessions.
+    #[test]
+    fn closed_children_are_reaped() {
+        let spec = cat();
         let close_one = || {
             let session = UnixBackend.spawn(&spec).unwrap();
             let pid = i32::try_from(session.child.pid().unwrap()).unwrap();

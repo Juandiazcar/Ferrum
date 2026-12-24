@@ -45,10 +45,20 @@ pub(super) enum Wait {
 /// A zero timeout for `poll`.
 const NO_WAIT: rustix::event::Timespec = rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 };
 
+#[cfg(test)]
+thread_local! {
+    /// Test hook: the next terminal of this thread fails as it does without descriptors left.
+    pub(super) static FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Terminal {
     /// Wraps a master (made non-blocking here) and the parent's slave descriptor.
     pub(super) fn new(master: OwnedFd, slave: OwnedFd) -> Result<Self, PtyError> {
         let error = |source: rustix::io::Errno| PtyError::io("prepare the terminal", source.into());
+        #[cfg(test)]
+        if FAILS.take() {
+            return Err(error(rustix::io::Errno::MFILE));
+        }
         rustix::fs::fcntl_setfl(&master, rustix::fs::OFlags::NONBLOCK).map_err(error)?;
         // `std` pipes are close-on-exec, so no child inherits them.
         let (wake_read, wake_write) =

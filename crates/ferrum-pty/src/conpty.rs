@@ -81,11 +81,12 @@ impl PtyBackend for ConptyBackend {
             environment: &environment,
             cwd: &nul_terminated(spec.cwd.as_os_str()),
         };
-        let process = sys::spawn(&console, &mut launch)
-            .map_err(|error| PtyError::io("create the process", error))?;
         let closed = Arc::new(AtomicBool::new(false));
         let writer = ConptyWriter::new(&driver, input, Arc::clone(&closed))
             .map_err(|error| PtyError::io("register the input", error))?;
+        // Last: an error after it would leave the program running with nobody to end it.
+        let process = sys::spawn(&console, &mut launch)
+            .map_err(|error| PtyError::io("create the process", error))?;
         let process = Arc::new(Child { process, killed: AtomicBool::new(false) });
         let console: SharedConsole = Arc::new(Mutex::new(Some(console)));
         Ok(PtySession {

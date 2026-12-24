@@ -102,6 +102,12 @@ variables move the per-user directories (`docs/11` §1).
   shake's `Action::Animate`, dispatched by `App::dispatch` (what `run_actions` calls), arms one
   wake-up a step (`pending.animation_at`); `step_animation` (what `new_events` calls) consumes it
   and steps the window; a disconnect keeps the armed step, so the shake ends.
+- **Lost connection** (`app/handler.rs`, `docs/09` §12): the windows keep what they show, frozen, until
+  a daemon has told its whole state again (`Synced`); then the panes are attached again. Until then no
+  message about a session goes out, as another daemon may give its number to another one.
+- **Files set aside** (`app/set_aside.rs`, `docs/09` §12): when the settings, the shortcuts or a project
+  file could not be used, the status bar says so until *Open backup folder* (a click, or the command)
+  opens the folder.
 - **Settings** (`app/settings.rs`, `ipc/settings.rs`, WP-13): a change is in force at once, the IPC
   thread writes the file, and then the daemon is told to read it again (`ReloadSettings`, protocol
   1.7; an older daemon keeps its settings until it starts again). The answer has what the

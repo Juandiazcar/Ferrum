@@ -66,6 +66,52 @@ a panic in the UI's `ipc` thread is logged and not recovered from; `fail_session
 Not verified: Windows and Linux (the tests are written for them, CI has not run); the memory cost of the new checks.
 Next: the optimization phase (`size-r2`, `fix/soak-growth`), 1-hour fuzz per target, the soak, `AC-MEM-*`, `AC-PERF-*`.
 
+## Gaps of v1.0 against `docs/01` and `docs/09` §12, stacked on WP-16
+
+Every Must and Should of `docs/01` and the five cases of `docs/09` §12 were compared with what the user can
+reach in the code. What was missing or partial:
+
+| Requirement | Before | Now, and what covers it |
+|---|---|---|
+| `FR-SESS-006`, §12 *Session exited* | the state was shown, nothing in the UI could restart; killed looked like exited | the pane is dimmed over a card with *Restart* and *Close*; the new program gets the size and the history of the old one: `a_restarted_program_has_the_size_shown_and_none_of_the_modes_left_on`, `an_ended_session_has_a_card_under_its_rows_to_restart_or_close_it` |
+| §12 *Shell fails to start* | an empty pane | reason, command, *Edit profile*, *Retry* (protocol 1.8, `StartFailed`): `a_program_that_cannot_start_tells_why_and_can_be_retried`, `a_shell_that_did_not_start_offers_its_profile_and_another_try` |
+| §12 *Daemon unreachable* | the sessions went away | they stay, frozen, until the daemon has told its whole state: `the_panes_are_frozen_until_the_daemon_told_its_state_again`, `every_window_finds_its_project_again_when_the_daemon_restarts` |
+| §12 *Config corrupt* | the file was set aside in silence | the status bar says so and *Open backup folder* opens it: `a_corrupt_settings_file_is_told_with_its_backup`, `a_file_the_daemon_set_aside_is_news` |
+| `FR-UI-015` *process running* dot | missing | the dot beats at 1 Hz while the shell runs a command (protocol 1.8, `Command`): `one_timer_beats_the_dots_while_a_command_runs_in_the_focused_window` |
+| `FR-TERM-009` progress `9;4` | read and never shown | a chip in percent: `what_a_program_does_shows_until_it_ends_and_a_restart_begins_anew` |
+| `FR-TERM-001` `xterm-ferrum` | no file | `assets/terminfo/xterm-ferrum.terminfo`, compiled and read back with `tic` and `infocmp`; installing it is WP-18 |
+
+Also corrected: a session is named after its own profile, not the default one; a new session is shown and focused; the
+settings no longer stay painted behind *New project*; `Cmd` with a letter that runs nothing no longer types the letter
+into the program (`FR-TERM-008`); the help of OSC 52 said that reading always asks.
+
+New commands: `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`; the key is the program's while one runs) and
+`open_backup_folder` (no keys, in the palette). No new settings; `appearance.dim_text` also sets how dim an ended
+session is.
+
+PROVISIONAL (maintainer to confirm):
+
+- The keys of `restart_session`, and that `open_backup_folder` has none.
+- The card takes room below the rows of its pane, at most half of it, so it covers no output.
+- The running dot has the accent color and changes between its whole and half size; with reduced motion or in a window
+  without the keyboard it stands still. Progress without a number shows nothing.
+- The notice of a file set aside stays in the status bar until the folder is opened. `window.toml` is not told: it
+  holds only the size and place of the window.
+
+Gates on the maintainer's Mac, 2026-12-24, at a load of 25 to 60: fmt and clippy with `-D warnings` are clean. Of the
+workspace tests two failed in the whole run and passed alone: `a_flooding_session_does_not_delay_the_other_nineteen`
+(p99 20 ms, and 20 ms without the flood too) and `large_output_integrity` (memory grew by 5.8 MB).
+
+Seen in the real app on the same Mac (debug build, directories of its own, `FERRUM_TEST_SCRIPT` and its snapshots):
+both cards, the restart by its keys with the history above, the beating dot, *42%*, the notice of a corrupt
+`settings.toml`, and a new session after `kill -9` of the daemon. Not seen: the frozen panes, a click on the buttons,
+*Edit profile* and *Open backup folder*; the steps are MV-GAP-1 to MV-GAP-4. Windows and Linux were not compiled, as
+there were no CI runs. Not measured: memory, latency, size.
+
+Open: the manual part of `docs/08` §6 (`vttest`, the list of programs) is not recorded (`FR-TERM-020`). *Quick switch*
+is `Ctrl+P` on Linux and Windows, as `FR-PROJ-006` says and `docs/09` §7 does not. The UI does not tell that the
+history on disk was switched off (`SpillDisabled`, `docs/02` §10).
+
 ## WP-16 Platform polish, stacked on several windows
 
 | Item of `docs/12` | State | Where, and what covers it |

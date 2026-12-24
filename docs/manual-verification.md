@@ -287,6 +287,15 @@ versions with a test key in `packaging/minisign.pub`, never committed.
 | MV-18-10 | Homebrew, Scoop, winget and AUR accept the filled manifests (`brew audit --cask`, `winget validate`, `makepkg`); Ferrum installed by them only tells about a new version | pending | pending | pending |
 | MV-18-11 | With the accounts: the Developer ID and Authenticode steps of `docs/release/signing.md` | n/a | pending | pending |
 
+## Ended sessions, a daemon that goes away, files set aside
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-GAP-1 | `exit 3` in one of two panes: its text is dimmed and a card below it says *Process exited (code 3)*; *Restart* by mouse, by `Ctrl+Shift+Enter` (`Cmd+Shift+R`) and through the chrome's focus starts the shell with the history above it | pending | partial, 2026-12-24: the card and the restart by its keys | pending |
+| MV-GAP-2 | A profile whose command does not exist: the card shows the reason and the command, *Edit profile* opens that profile, and *Retry* works once it is corrected | pending | partial, 2026-12-24: the card | pending |
+| MV-GAP-3 | End `ferrumd` from another terminal: the windows keep their text under *Reconnecting…*, typing does nothing, and the sessions come back in their directories | pending | partial, 2026-12-24: the sessions come back | pending |
+| MV-GAP-4 | Write `x` into `settings.toml` and start: the status bar offers *Open backup folder*, which opens the folder; `sleep 5` in a shell with integration makes its dot beat once a second, and `printf '\033]9;4;1;42\007'` shows *42%* in the sidebar | pending | partial, 2026-12-24: the notice, the dot and *42%* | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior and signing are added with the later work packages

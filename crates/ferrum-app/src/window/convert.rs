@@ -1,11 +1,9 @@
 //! The UI's window style, resize edges and cursors as `winit`'s.
 
+use super::title::TITLE;
 use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle, WindowState};
 use ferrum_ui::{CursorIcon, WindowStyle};
 use winit::window::{CursorIcon as WinitCursor, ResizeDirection, Window, WindowAttributes};
-
-/// The app name in the platform's window list.
-const TITLE: &str = "Ferrum";
 
 pub(super) fn attributes(style: WindowStyle) -> WindowAttributes {
     let attributes = platform(Window::default_attributes().with_title(TITLE));

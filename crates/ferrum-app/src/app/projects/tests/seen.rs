@@ -14,7 +14,7 @@ use ferrum_ui::edit::settings::SettingsRequest;
 use winit::event::WindowEvent;
 use winit::window::WindowId;
 
-use super::windows::{close_window, new_window, open_archive, show, three};
+use super::windows::{close_window, id, new_window, open_archive, show, three};
 use super::*;
 use crate::ipc::{Pasted, Visibility};
 use crate::pick::Picked;
@@ -161,6 +161,21 @@ fn the_window_that_shows_a_project_is_raised() {
     assert_eq!((first.raised.get(), second.raised.get()), (0, 1));
     show(&mut h, 3);
     assert_eq!((first.raised.get(), second.raised.get()), (0, 1), "it opens where the user is");
+}
+
+/// The system's lists of windows tell them apart.
+#[test]
+fn a_window_is_named_after_its_project() {
+    let (mut h, [first, second]) = two(Settings::default());
+    assert_eq!(*first.titles.borrow(), ["one - Ferrum"]);
+    assert_eq!(*second.titles.borrow(), ["two - Ferrum"]);
+    show(&mut h, 3);
+    assert_eq!(first.titles.borrow().last().unwrap(), "three - Ferrum");
+    let removed =
+        |project| DaemonMessage::ProjectEvent(ProjectEvent::Removed { project_id: id(project) });
+    h.daemon(&[closed(1), closed(3), removed(3), removed(1)]);
+    assert_eq!(first.titles.borrow().last().unwrap(), "Ferrum", "no project");
+    assert_eq!(second.titles.borrow().len(), 1, "only when it changes");
 }
 
 /// Its size, the branch of its session and its cursor's next blink are each window's own.

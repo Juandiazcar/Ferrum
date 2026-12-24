@@ -7,6 +7,8 @@ use std::path::PathBuf;
 pub(crate) enum Step {
     /// Wait until the pane shows the text.
     WaitText(String),
+    /// Wait until the window's title is the text.
+    WaitTitle(String),
     /// Type the text.
     Type(String),
     /// Press one key by name.
@@ -59,6 +61,7 @@ impl Step {
         let (name, rest) = line.split_once(' ').unwrap_or((line, ""));
         let step = match name {
             "wait-text" => Self::WaitText(rest.to_owned()),
+            "wait-title" => Self::WaitTitle(rest.to_owned()),
             "type" => Self::Type(rest.to_owned()),
             "key" => Self::Key(rest.to_owned()),
             "chord" => Self::Chord(rest.to_owned()),
@@ -98,6 +101,7 @@ mod tests {
     #[test]
     fn lines_become_steps() {
         assert_eq!(Step::parse("wait-text $ "), Some(Step::WaitText("$".into())));
+        assert_eq!(Step::parse("wait-title a b"), Some(Step::WaitTitle("a b".into())));
         assert_eq!(Step::parse("type vim x"), Some(Step::Type("vim x".into())));
         assert_eq!(Step::parse("resize 800 600"), Some(Step::Resize(800, 600)));
         let latency = Step::parse("latency 30 /tmp/l");

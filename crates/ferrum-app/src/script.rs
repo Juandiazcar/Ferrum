@@ -6,6 +6,7 @@
 //! | Step | Effect |
 //! |---|---|
 //! | `wait-text TEXT` | until the terminal pane shows `TEXT` |
+//! | `wait-title TEXT` | until the window's title is `TEXT` |
 //! | `type TEXT` | each character typed as a key |
 //! | `key NAME` | one key: `Enter`, `Escape`, `Tab`, `Backspace`, `Up`, `Down`, `Left`, `Right`, or `Ctrl+X` |
 //! | `chord MODS+KEY` | a shortcut, through the keymap (`Ctrl+Shift+T`, `Ctrl+Tab`) |

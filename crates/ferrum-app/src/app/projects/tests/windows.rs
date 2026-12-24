@@ -11,7 +11,7 @@ use ferrum_ui::edit::TransferRequest;
 use super::*;
 use crate::pick::{Picked, Task};
 
-fn id(project: u128) -> ProjectId {
+pub(super) fn id(project: u128) -> ProjectId {
     ProjectId(Uuid::from_u128(project))
 }
 

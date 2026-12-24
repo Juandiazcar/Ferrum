@@ -28,6 +28,7 @@ window_trait! {
     /// What the window shows of itself.
     Shown {
         fn id() -> WindowId;
+        fn set_title(title: &str);
         fn request_redraw();
         fn set_cursor(cursor: CursorIcon);
         fn set_ime_cursor_area(position: PhysicalPosition<u32>, size: PhysicalSize<u32>);

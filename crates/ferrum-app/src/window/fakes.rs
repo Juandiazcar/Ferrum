@@ -1,6 +1,6 @@
 //! A window without a display: it notes what the app asks of it, and paints nothing.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use ferrum_config::Keybindings;
 use ferrum_platform::present::{Canvas, WindowPresenter};
@@ -18,6 +18,7 @@ use super::*;
 #[derive(Debug, Default)]
 pub(crate) struct Asked {
     pub(crate) raised: Cell<usize>,
+    pub(crate) titles: RefCell<Vec<String>>,
 }
 
 struct Fake {
@@ -28,6 +29,9 @@ struct Fake {
 impl Shown for Fake {
     fn id(&self) -> WindowId {
         self.id
+    }
+    fn set_title(&self, title: &str) {
+        self.asked.titles.borrow_mut().push(title.to_owned());
     }
     fn request_redraw(&self) {}
     fn set_cursor(&self, _cursor: CursorIcon) {}

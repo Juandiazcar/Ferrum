@@ -29,6 +29,7 @@ pub(crate) mod fakes;
 mod native;
 mod option;
 mod placement;
+mod title;
 use convert::{attributes, cursor, direction, state_of};
 use native::NativeWindow;
 use placement::placed;
@@ -59,6 +60,8 @@ pub(crate) enum WindowChange {
 /// A window and its UI.
 pub(crate) struct AppWindow {
     pub(crate) window: Rc<dyn NativeWindow>,
+    /// The project in the title.
+    project: Option<String>,
     pub(crate) presenter: Presenter,
     /// The frame waiting for a free buffer, if any.
     pub(crate) retry: FrameRetry,
@@ -101,6 +104,7 @@ impl AppWindow {
     ) -> Self {
         let mut this = Self {
             window,
+            project: None,
             presenter,
             retry: FrameRetry::default(),
             release: ReleaseCheck::default(),

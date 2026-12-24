@@ -108,14 +108,15 @@ fn steps(steps: &[&str]) -> Vec<String> {
 }
 
 /// Two windows show two projects at once and each has its keys; a project that is shown is gone
-/// to; closing one window leaves the other one and every session.
+/// to; closing one window leaves the other one and every session. Their titles tell them apart.
 #[test]
 #[ignore = "needs the release binaries and a display: cargo xtask memcheck"]
 fn two_windows_show_two_projects() {
     let script = [
         steps(&["wait-text READY", &format!("chord {NEW_WINDOW}"), "window 2", "wait-text READY"]),
+        steps(&["wait-title bravo - Ferrum"]),
         tell("in-bravo"),
-        steps(&["window 1"]),
+        steps(&["window 1", "wait-title alpha - Ferrum"]),
         tell("in-alpha"),
         steps(&["wait-text OUT:mark-alpha", "window 2", "wait-text OUT:mark-bravo", "window 1"]),
         go_to("bravo"), // it is in window 2, and this one keeps its project

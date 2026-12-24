@@ -339,10 +339,11 @@ impl App {
     /// Hands the model to the window and asks for a frame when it changed.
     fn refresh_model(&mut self) {
         let model = if self.state.is_synced { self.synced_model() } else { self.frozen_model() };
-        if let Some(window) = &mut self.window
-            && window.view.set_model(model)
-        {
-            window.window.request_redraw();
+        if let Some(window) = &mut self.window {
+            window.name_after(model.shown_project().map(|project| project.name.as_str()));
+            if window.view.set_model(model) {
+                window.window.request_redraw();
+            }
         }
     }
 

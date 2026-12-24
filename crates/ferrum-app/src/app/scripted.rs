@@ -50,6 +50,7 @@ impl App {
                 }
                 return screen.contains(text.as_str());
             }
+            Step::WaitTitle(title) => return window.title() == *title,
             Step::Type(text) => {
                 for ch in text.chars() {
                     let typed = ch.to_string();

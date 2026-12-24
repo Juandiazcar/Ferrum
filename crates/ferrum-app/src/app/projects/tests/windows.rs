@@ -185,10 +185,16 @@ fn every_window_finds_its_project_again_when_the_daemon_restarts() {
     new_window(&mut h);
     let link = h.app.link;
     h.app.disconnected();
-    assert_eq!(windows(&h), [(Some(1), None), (Some(2), None)]);
+    let frozen = [(Some(1), Some(1)), (Some(2), Some(2))];
+    assert_eq!(windows(&h), frozen, "`docs/09` §12: sessions shown frozen");
     h.app.link = link;
+    let _earlier = h.sent();
+    h.daemon(&[DaemonMessage::Welcome { protocol_version: PROTOCOL_VERSION }]);
+    let typed = Action::Input { session: SessionId(1), bytes: b"rm".to_vec() };
+    assert_eq!(h.app.dispatch(typed), None);
+    assert_eq!(h.sent(), [], "session 1 may be another one now");
     h.daemon(&[project(1, "one"), project(2, "two"), session(1, 1), session(2, 2)]);
-    assert_eq!(windows(&h), [(Some(1), None), (Some(2), None)], "not before it knows them all");
+    assert_eq!(windows(&h), frozen, "not before it knows them all");
     h.daemon(&[DaemonMessage::Synced]);
     assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(2))]);
 }

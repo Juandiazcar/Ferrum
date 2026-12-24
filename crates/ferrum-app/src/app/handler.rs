@@ -250,16 +250,18 @@ impl App {
 
     pub(super) fn disconnected(&mut self) {
         self.held.clear(); // messages of the connection that ended
-        self.state.clear();
+        self.state.freeze();
         (self.link, self.protocol_minor) = (None, None);
         if self.extras.refused.is_none() {
             self.daemon_pid = None; // a refusing daemon's pid stays, for its restart
         }
         self.each_window(&mut |app| {
-            app.focused = None;
             app.pending.reset();
             app.clipboard_disconnected();
-            app.refresh_model(); // no session focused: the panes go
+            if let Some(window) = &mut app.window {
+                window.view.disconnected();
+            }
+            app.refresh_model();
         });
     }
 

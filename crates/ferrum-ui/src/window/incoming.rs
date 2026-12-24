@@ -4,9 +4,19 @@ use ferrum_proto::{DaemonMessage, ProtoError};
 
 use super::WindowView;
 use crate::action::{Action, Wake};
+use crate::overlay::Overlay;
 use crate::terminal::TerminalView;
 
 impl WindowView {
+    /// The connection ended: the panes stay as they are, frozen, until the daemon told its state
+    /// again (`Synced`). A question about a session is over: another daemon numbers its sessions
+    /// from 1 again.
+    pub fn disconnected(&mut self) {
+        if let Some(Overlay::Confirm(_)) = &self.layers.overlay {
+            self.close_overlay();
+        }
+    }
+
     /// Applies a daemon message to the pane of its session; `true` when a frame is needed.
     /// A pane that must be attached again, or a history to ask for again, pushes its action.
     ///
@@ -17,6 +27,10 @@ impl WindowView {
         message: &DaemonMessage,
         out: &mut Vec<Action>,
     ) -> Result<bool, ProtoError> {
+        if *message == DaemonMessage::Synced {
+            self.panes.reconnect();
+            return Ok(false); // the new model asks for the frame
+        }
         if self.matches_found(message, out) {
             return Ok(true);
         }

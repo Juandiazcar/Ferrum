@@ -114,6 +114,8 @@ pub(crate) struct ClientState {
     naming: Naming,
     /// The daemon sent its whole state (`Synced`).
     pub(crate) is_synced: bool,
+    /// The connection ended and the next one has not told its whole state yet.
+    pub(crate) is_frozen: bool,
     /// The branches of the directories sessions work in (`chips.rs`).
     branches: chips::Branches,
     /// Each project's layout (`layouts.rs`).
@@ -128,9 +130,16 @@ impl ClientState {
         Self { naming, ..Self::default() }
     }
 
-    /// Forgets everything (the daemon went away).
-    pub(crate) fn clear(&mut self) {
-        *self = Self::new(std::mem::take(&mut self.naming));
+    /// The daemon went away: what is known stays, to be shown frozen (`docs/09` §12), until it
+    /// or another one welcomes this UI.
+    pub(crate) fn freeze(&mut self) {
+        (self.is_synced, self.is_frozen) = (false, true);
+    }
+
+    /// Forgets everything.
+    fn clear(&mut self) {
+        let is_frozen = self.is_frozen;
+        *self = Self { is_frozen, ..Self::new(std::mem::take(&mut self.naming)) };
     }
 
     /// Sessions are named with `naming` from now on.
@@ -159,7 +168,9 @@ impl ClientState {
     /// Applies a daemon message.
     pub(crate) fn apply(&mut self, message: &DaemonMessage) {
         match message {
-            DaemonMessage::Synced => self.is_synced = true,
+            // The state of this connection follows: that of the one before is over.
+            DaemonMessage::Welcome { .. } => self.clear(),
+            DaemonMessage::Synced => (self.is_synced, self.is_frozen) = (true, false),
             DaemonMessage::ProjectEvent(event) => self.project_event(event),
             DaemonMessage::LayoutEvent { project_id, layout } => {
                 self.set_wire_layout(*project_id, layout);

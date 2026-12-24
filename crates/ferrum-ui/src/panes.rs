@@ -155,6 +155,13 @@ impl Panes {
         self.list.iter().map(|pane| pane.session)
     }
 
+    /// The connection is another one: the next layout attaches every pane again, and nothing is
+    /// left to detach. What they show stays until then.
+    pub(crate) fn reconnect(&mut self) {
+        self.detached.clear();
+        self.list.iter_mut().for_each(|pane| pane.attached = false);
+    }
+
     /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).
     pub(crate) fn set_protocol_minor(&mut self, minor: u16) {
         self.minor = Some(minor);

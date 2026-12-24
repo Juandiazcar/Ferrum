@@ -116,3 +116,20 @@ fn the_card_is_painted_and_goes_with_the_restart() {
     let _attached = change(&mut pane, |entry| entry.state = SessionState::Running);
     assert_eq!(paint(&mut pane), running, "what it covered is painted again");
 }
+
+/// `docs/09` §12: the panes stay while the daemon is away and are attached again after.
+#[test]
+fn the_panes_are_frozen_until_the_daemon_told_its_state_again() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    pane.view.disconnected();
+    pane.view.set_model(Model { is_connected: false, ..pane.view.model().clone() });
+    let mut out = Vec::new();
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    assert!(!out.iter().any(|a| matches!(a, Action::DetachSession(_))), "{out:?}");
+    assert!(pane.view.pane_view(FIRST).is_some());
+    pane.view.apply(&ferrum_proto::DaemonMessage::Synced, &mut out).unwrap();
+    out.clear();
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    let attached = out.iter().filter(|a| matches!(a, Action::AttachSession { .. })).count();
+    assert_eq!(attached, 2);
+}

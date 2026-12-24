@@ -18,6 +18,7 @@ use ferrum_proto::{ClientMessage, DaemonMessage, ProjectId, SessionId, Viewport}
 use ferrum_render::Glyphs;
 use ferrum_render::font::{Family, Fonts, SystemFonts};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
+use ferrum_ui::model::Model;
 use ferrum_ui::{Action, Theme, WindowStyle};
 use winit::event_loop::{ControlFlow, EventLoop};
 
@@ -169,6 +170,13 @@ fn glyphs(settings: &Settings) -> anyhow::Result<Glyphs> {
     Ok(glyphs)
 }
 
+/// Asks for the system's fonts when the font of `theme` and `settings` is one of them.
+fn scan_family(ipc: &Ipc, theme: &Theme, settings: &Settings) {
+    if theme.fonts.family(&settings.appearance) != ferrum_config::DEFAULT_FONT_FAMILY {
+        ipc.scan_fonts();
+    }
+}
+
 struct App {
     options: Options,
     settings: Settings,
@@ -253,9 +261,7 @@ impl App {
         let theme_file = theme_file.context("the built-in theme is invalid")?;
         let theme = settings::theme(&theme_file, &settings);
         let clips_dir = desk.places.clips_dir(&settings);
-        if theme.fonts.family(&settings.appearance) != ferrum_config::DEFAULT_FONT_FAMILY {
-            ipc.scan_fonts();
-        }
+        scan_family(&ipc, &theme, &settings);
         Ok(Self {
             glyphs: glyphs(&settings)?, // before `settings` moves
             restore: panes::Restore::of(settings.projects.restore_last_layout),
@@ -314,6 +320,9 @@ impl App {
     /// a failed write ends the connection, which the IPC thread then reports.
     fn send(&mut self, message: &ClientMessage) {
         let Some(link) = self.link else { return };
+        if self.state.is_frozen && names_session(message) {
+            return; // another daemon may give that number to another session
+        }
         let mut frame = Vec::new();
         if let Err(error) = ferrum_proto::encode_frame(message, &mut frame) {
             return tracing::warn!(%error, "a message could not be encoded");
@@ -321,11 +330,24 @@ impl App {
         self.ipc.send(link, &frame);
     }
 
+    /// The model of the daemon's state.
+    fn synced_model(&mut self) -> Model {
+        self.note_shown();
+        let model = self.state.model((self.shown, self.focused), self.extras.clone());
+        Model { layout: self.shown_layout(), ..model }
+    }
+
+    /// The model while the daemon is not reached, or told only a part of its state: what the
+    /// window showed last (`docs/09` §12: "sessions shown frozen").
+    fn frozen_model(&self) -> Model {
+        let shown = self.window.as_ref().map(|window| window.view.model().clone());
+        let refused = self.extras.refused.clone();
+        Model { is_connected: false, refused, ..shown.unwrap_or_default() }
+    }
+
     /// Hands the model to the window and asks for a frame when it changed.
     fn refresh_model(&mut self) {
-        self.note_shown();
-        let mut model = self.state.model((self.shown, self.focused), self.extras.clone());
-        model.layout = self.shown_layout();
+        let model = if self.state.is_synced { self.synced_model() } else { self.frozen_model() };
         if let Some(window) = &mut self.window
             && window.view.set_model(model)
         {
@@ -360,4 +382,19 @@ impl App {
             self.ipc.read_branch(dir.to_path_buf());
         }
     }
+}
+
+/// Whether `message` acts on a session the window shows.
+fn names_session(message: &ClientMessage) -> bool {
+    matches!(
+        message,
+        ClientMessage::Input { .. }
+            | ClientMessage::Attach { .. }
+            | ClientMessage::Resize { .. }
+            | ClientMessage::CloseSession { .. }
+            | ClientMessage::Restart { .. }
+            | ClientMessage::RenameSession { .. }
+            | ClientMessage::MoveSession { .. }
+            | ClientMessage::SaveLayout { .. }
+    )
 }

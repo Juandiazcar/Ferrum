@@ -150,6 +150,12 @@ impl<S: EventSink> Terminal<S> {
         self.core.scrollback.take_pending()
     }
 
+    /// Frees the buffers of the history that hold no line ([`Scrollback::release_spare`]): the
+    /// next output grows them again.
+    pub fn release_spare(&mut self) {
+        self.core.scrollback.release_spare();
+    }
+
     /// Puts a chunk sealed by the worker in place of its pending chunk ([`Scrollback::install`]).
     /// A blob whose chunk was dropped meanwhile (eviction, CSI 3 J, RIS, reflow) is ignored.
     ///

@@ -95,6 +95,18 @@ impl Scrollback {
         }
     }
 
+    /// Frees the buffers that a rewrite of the whole history (a reflow) or a long output grew and
+    /// that hold no line (`docs/03` §3 rule 7): the pooled ones, those of the chunks still pending
+    /// once they are sealed, the unused end of the hot chunk and the scratch of the inline seals.
+    /// Without it every session keeps the largest chunk it ever held, several times over. The next
+    /// chunks grow their buffers again, as in a new scrollback.
+    pub fn release_spare(&mut self) {
+        self.pool.clear();
+        self.surplus_chunks = self.pending_chunks;
+        self.hot.trim();
+        self.sealer.release();
+    }
+
     /// Releases what a chunk held. Its buffer goes back to the pool for the next hot chunk, even
     /// when the worker still holds it (evicted or cleared while handed out): it is reused once
     /// the worker drops its handle, so no new buffer is allocated meanwhile.
@@ -104,7 +116,9 @@ impl Scrollback {
         if let Some(buffer) = Arc::get_mut(&mut lines) {
             buffer.clear();
         }
-        if self.pool.len() < MAX_PENDING_CHUNKS {
+        if self.surplus_chunks > 0 {
+            self.surplus_chunks -= 1;
+        } else if self.pool.len() < MAX_PENDING_CHUNKS {
             self.pool.push(lines);
         }
     }

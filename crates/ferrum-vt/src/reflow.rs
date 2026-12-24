@@ -200,6 +200,7 @@ impl<S: EventSink> Core<S> {
         }
         self.install_reflowed(&state, size);
         self.anchor_images(&state.anchors);
+        self.scrollback.release_spare();
         history.map(|()| reflowed)
     }
 

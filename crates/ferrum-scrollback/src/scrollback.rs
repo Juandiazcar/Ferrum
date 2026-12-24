@@ -109,6 +109,9 @@ pub struct Scrollback {
     /// drops its handle.
     pool: Vec<Arc<HotChunk>>,
     pending_chunks: usize,
+    /// How many of the next buffers released are freed instead of pooled: the chunks that were
+    /// pending at the last [`release_spare`](Self::release_spare).
+    surplus_chunks: usize,
     inline_seals: u64,
     /// Lines of the oldest sealed chunk already dropped (the chunk is freed when all are).
     head_skip: usize,
@@ -149,6 +152,7 @@ impl Scrollback {
             chunks: VecDeque::new(),
             pool: Vec::new(),
             pending_chunks: 0,
+            surplus_chunks: 0,
             inline_seals: 0,
             head_skip: 0,
             hot_skip: 0,

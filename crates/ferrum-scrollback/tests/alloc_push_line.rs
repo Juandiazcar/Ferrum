@@ -97,6 +97,21 @@ fn push_line_and_sealing_allocate_nothing_but_the_blob_in_steady_state() {
     assert_eq!(store.memory_report().inline_seals, 0);
     assert_eq!(store.len(), RETAINED_LINES);
 
+    // After a reflow gave the spare buffers back, they grow once more, then pushes allocate nothing.
+    store.release_spare();
+    for _ in 0..HOT_CHUNK_LINES * 4 {
+        feeder.push(&mut store);
+        seal_pending(&mut store, &mut sealer);
+    }
+    let mut push_blocks = 0;
+    for _ in 0..HOT_CHUNK_LINES * 4 {
+        let before = blocks();
+        feeder.push(&mut store);
+        push_blocks += blocks() - before;
+        seal_pending(&mut store, &mut sealer);
+    }
+    assert_eq!(push_blocks, 0, "steady state again after the spare buffers were freed");
+
     // Nobody seals (the inline fallback): after its own warm-up (the pooled buffer becomes the
     // pending chunk), the pushes that seal allocate the blob and nothing else.
     for _ in 0..HOT_CHUNK_LINES * usize::try_from(MEASURED_CHUNKS).expect("fits") {

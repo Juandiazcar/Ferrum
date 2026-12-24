@@ -33,6 +33,50 @@ Found in the code while writing, not changed:
   gone after the next full repaint.
 - With no release published, or on any other error status, *Check now* says that the page of releases did not answer.
 
+## Memory of the two processes (branch `memory`, on tag `int-12`)
+
+Reference scenario on the maintainer's Mac (Apple M2), release builds, `phys_footprint` in decimal MB, median of 3 paired runs,
+old and new in turn:
+
+| Window | UI | Daemon | Together | Without the surface |
+|---|---|---|---|---|
+| 1440×900 pixels (scale 1) | 27.17, now 26.84 | 12.60, now 11.39 | **39.73, now 38.19** | 34.5, now 33.0 |
+| 2880×1800 pixels (scale 2) | 43.29, now 42.70 | 12.39, now 11.44 | **55.67, now 54.13** | 34.9, now 33.4 |
+
+At scale 2 the total is above 50 MB: one buffer of the window is 20.7 MB. The gate there is `AC-MEM-04` (below 42 MB without
+the surface). `cargo xtask memcheck` now runs the scenario on a Mac at scale 1 (an app bundle without Retina resolution) and
+`cargo xtask memcheck --hidpi` at the display's scale; both print the scale and both numbers.
+
+What was changed: freed memory goes back once, 1 s after the last large work, in both processes (`ReleaseTimer`). Before, the
+daemon's only release was at its start, before the sessions were filled, and the window had none. With it the daemon frees the
+spare chunk buffers and the unused input buffers. A reflow frees what it grew (from `fix/soak-growth`).
+
+Owners, KB (`footprint -v`, one run):
+
+| Window process | 1x before | 1x now | 2x before | 2x now |
+|---|---|---|---|---|
+| Window surface | 5072 | 5072 | 20480 | 20480 |
+| AppKit's heap (Malloc Small, Tiny, metadata) | 10672 | 10800 | 10576 | 10768 |
+| Data of the system's libraries | 4671 | 4671 | 4527 | 4527 |
+| Ferrum's heap (mimalloc, shown as IOAccelerator) | 3264 | 2512 | 3168 | 2512 |
+| CoreUI images | 416 | 416 | 1120 | 1120 |
+| Page table, stacks, the rest | 2513 | 2449 | 2305 | 2369 |
+
+| Daemon | before | now |
+|---|---|---|
+| Ferrum's heap (mimalloc) | 10240 to 11264 | 9648 to 9952 |
+| Everything else | 1488 | 1488 |
+
+- Not kept after use, measured at scale 2 in release: settings opened and closed, zoom, resizes, 200 000 lines, three restarts of
+  an ended session. All stay at 40 to 42 MB, plus one buffer (20.7 MB) for 15 to 40 % of the time while the cursor blinks.
+- `window_created` in the `UI-BASE` line varies from 15 to 36 MB: the first frame is painted while that sample is taken. The
+  window costs about 4 MB, and the rest is its first buffer.
+- A minimized window keeps its buffer charged: the system holds the last frame although Ferrum released it.
+- Speed, old and new binaries in ABBA order, 6 runs each, median: push +0.2 %, seal +0.4 %, parse ASCII -0.1 %, parse SGR +1.3 %,
+  reflow 0.0 %; the read bench, whose code did not change, +2.0 %. Flood: the echo and the throughput are equal within the noise.
+- Open: `AC-MEM-02` asks for less than 22 MB for the window with one session; it is about 25 MB at scale 1, before and now, and no
+  gate measures it. A bare AppKit window with a menu takes about 19 MB without its surface.
+
 ## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
 
 ## WP-17 Hardening, code part (branch `wp17-fix3`, on tag `int-10`)
@@ -74,10 +118,10 @@ Why each thread wakes up (read in the code, not measured):
 
 | Thread | Wakes for |
 |---|---|
-| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer. Memory release only when already awake |
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, and one memory release 1 s after large work |
 | `daemon-worker` | a job (blocks in `recv`) |
 | Exit watchers, ConPTY driver | the system's event, no timeout |
-| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell |
+| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, one memory release 1 s after the daemon's last message |
 | UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer |
 
 Fuzz, 2026-12-24, the maintainer's Mac (Apple M2, load 35 to 68, so the runs per second say little), 60 s each, no crash, hang or

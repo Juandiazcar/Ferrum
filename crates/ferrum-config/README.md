@@ -118,4 +118,5 @@ depth 8) stay constants, with their reason in the code.
 - `fuzz/` (own workspace, nightly): target `load` parses arbitrary bytes as `settings.toml` and
   checks that anything that loads saves and reloads to the same value. Run with
   `cargo +nightly fuzz run load` from this directory; the nightly workflow runs it 10 minutes. Target
-  `theme` (WP-13) does the same with arbitrary bytes as a theme file of each format.
+  `theme` (WP-13) does the same with arbitrary bytes as a theme file of each format. Their bodies are in
+  `tests/support/fuzz_body.rs`; `tests/fuzz_seeds.rs` replays the committed corpora in the ordinary run.

@@ -2,6 +2,70 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-17 Hardening, code part (branch `wp17`, stacked on WP-16)
+
+Memory, allocator, start, size, latency, the 1-hour fuzz runs and the soak are the next phase and were **not measured**
+here; WP-17 is not finished.
+
+What was there and what was missing:
+
+| Item of `docs/12` | Was there | Was missing, now done |
+|---|---|---|
+| Panic isolation (`NFR-REL-01`, `docs/02` §10) | `session.rs` `guarded` around the terminal state; `server/lifecycle.rs` `fail_session`; five kinds of worker jobs. No test injected a panic | PTY read, write, resize, directory, start, exit and spill (`server/lifecycle.rs` `isolate`); a request (`server/clients.rs`); every worker job (`worker.rs`). `server/tests/isolation.rs` |
+| `kill -9` (`NFR-REL-02`, `FR-SESS-001`, `FR-SESS-008`) | `tests/sessions.rs`, one kill each; stale lock, socket and spill cleaned at the start; the UI reconnects and says so | five kills in a row of the daemon, the UI and both, with a check of what is left: `tests/kills.rs`; the real `ferrum`: `tests/ui_kills.rs`, in `cargo xtask memcheck` |
+| Fuzz (`docs/08` §2) | `parse`, `decode`, `decode_chunk`, `load`, `theme` | `payload` (OSC, kitty, sixel, iTerm2), also in the nightly workflow; the corpora of `ferrum-config` and `ferrum-scrollback` run in the ordinary tests as those of `ferrum-vt` and `ferrum-proto` did |
+| Idle wake-ups (`NFR-PERF-06`) | no periodic timer | the audit below; two defects |
+
+Defects found. D1 to D4: the test failed before the fix. D5 was found by reading; its test checks the new function:
+
+| | Defect | Fix and test |
+|---|---|---|
+| D1 | A panic in a session's PTY or start, or over a request, ended the daemon with all sessions | `a_panic_in_one_session_fails_it_and_the_rest_goes_on`, `a_panic_while_a_session_starts_leaves_the_others`, `a_panic_over_a_request_ends_that_client_only` |
+| D2 | A panic while a session closed (or a file was written or a chunk sealed) ended the worker: no history sealed or project saved after it | `a_panic_while_a_session_closes_leaves_the_worker` |
+| D3 | A daemon killed during a write left its `.tmp` file in the data directory for ever | `ferrum-config` `store::remove_unfinished`, called by `projects.rs` `load`; `a_daemon_killed_again_and_again_starts_clean_and_restores_its_sessions` |
+| D4 | With the worker's queue full, the loop turned without sleeping until there was room | the worker wakes it (`worker.rs` `tell_room`); `a_full_worker_does_not_keep_the_loop_awake` |
+| D5 | The cursor's blink timer kept waking a hidden window that has the keyboard | `ferrum-app` `app/handler.rs` `blink_interval`; `an_unfocused_idle_window_waits_for_events_only` |
+
+Why each thread wakes up (read in the code, not measured):
+
+| Thread | Wakes for |
+|---|---|
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer. Memory release only when already awake |
+| `daemon-worker` | a job (blocks in `recv`) |
+| Exit watchers, ConPTY driver | the system's event, no timeout |
+| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell |
+| UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer |
+
+Fuzz, 2026-12-24, the maintainer's Mac (Apple M2, load 35 to 68, so the runs per second say little), 60 s each, no crash, hang or
+leak. The seeds are the repository's fixtures; only inputs that add coverage were kept:
+
+| Target | Runs in 60 s | Corpus before, after |
+|---|---|---|
+| `parse` | 12 428 | 369, 492 |
+| `payload` | 56 536 | none, 241 |
+| `decode` | 5 141 210 | 59, 141 |
+| `decode_chunk` | 8 376 478 | 4, 157 (from its own run) |
+| `load` | 725 034 | 4, 6 |
+| `theme` | 435 952 | 7, 36 |
+
+Real window (release, the same Mac): after `kill -9` of the daemon a new one served 50 / 42 / 33 ms later (3 runs) and the
+window worked on with the restored session. Both release binaries are **over `NFR-SIZE-01`**: `ferrum`
+6 197 168 bytes (limit 6 MB), `ferrumd` 3 422 512 (limit 3 MB; it was 3 241 120, over too, before WP-16). What this work
+adds to them was not measured; the size work is in the next phase.
+
+Gate on macOS: `fmt`, `clippy -D warnings`, doctests, `deny` and `doc` pass; 1 646 tests passed, 24 skipped. `check-deps`,
+`hack` and Rust 1.97 were not run; `typos` ran on the changed files only.
+
+PROVISIONAL (the spec does not say):
+- A panic over a request that is about no session disconnects that client; the UI connects again.
+- A session that failed this way reports *internal error*; it stays listed until closed or restarted.
+
+Known limits: a `.tmp` file that a killed *UI* left in the config directory stays, as several processes may write there;
+a panic in the UI's `ipc` thread is logged and not recovered from; `fail_session` itself is not guarded.
+
+Not verified: Windows and Linux (the tests are written for them, CI has not run); the memory cost of the new checks.
+Next: the optimization phase (`size-r2`, `fix/soak-growth`), 1-hour fuzz per target, the soak, `AC-MEM-*`, `AC-PERF-*`.
+
 ## WP-16 Platform polish, stacked on several windows
 
 | Item of `docs/12` | State | Where, and what covers it |

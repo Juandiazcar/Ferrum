@@ -82,5 +82,6 @@ against its insta snapshot; every sequence has a positive and a malformed case),
 `tests/alacritty_ref.rs` (43 imported Alacritty reference tests), `tests/unicode_vectors.rs`,
 `tests/reflow.rs` (AC-TERM-02 property), `tests/chunking.rs` (the state does not depend on how the
 stream is cut), `tests/alloc_parse.rs` and `tests/alloc_extras.rs` (`dhat`: zero allocations in steady state; the first use of a new grapheme cluster or hyperlink allocates once, bounded by the table caps (`MAX_GRAPHEMES`, `MAX_EXTRAS`, `MAX_LINK_TABLE_BYTES`); a full extras table under a hostile SGR 58 / OSC 8 stream allocates nothing; with the scrollback push on and the history past its limit, full chunks sealed between 64 KiB reads as the daemon worker does),
-`tests/strings.rs`, `tests/extras.rs`, `tests/fuzz_seeds.rs`. Fuzz: `crates/ferrum-vt/fuzz` (`cargo +nightly fuzz run parse`). Benches:
+`tests/strings.rs`, `tests/extras.rs`, `tests/fuzz_seeds.rs`. Fuzz: `crates/ferrum-vt/fuzz` (`cargo +nightly fuzz run parse`: whole streams; `payload`: what is inside OSC, kitty, sixel and iTerm2
+sequences, images included). `tests/fuzz_seeds.rs` replays both committed corpora in the ordinary run. Benches:
 `cargo bench -p ferrum-vt` or `cargo xtask bench`. Deviations from xterm: `docs/user/compat.md`.

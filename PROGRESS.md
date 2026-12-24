@@ -183,12 +183,12 @@ Measured on the maintainer's Mac (Apple M2, macOS arm64, release), 2026-12-24:
 
 | Measurement | Result |
 |---|---|
-| `ferrum` | 6 230 352 bytes: **33 184 more** than the 6 197 168 of `7ab9d6ba`, before this package; 230 352 over the 6 MB |
+| `ferrum` | 6 230 368 bytes: **33 200 more** than the 6 197 168 of `7ab9d6ba`, before this package; 230 368 over the 6 MB |
 | `ferrumd` | 3 405 984 bytes, the same as before |
-| `ferrum-update` (new) | 2 130 304 bytes |
-| Test suite | 1 701 passed, 0 failed, 22 skipped |
-| `.dmg`, download of an update | 5 814 482 and 5 747 729 bytes |
-| Updates of `Ferrum.app` with these programs, staged by hand | a normal one; one stopped after the first file and finished by the second start; the same with a second start that fails, which put every file back; one that waited for a running `ferrum`. The signature was valid and the daemon ran each time |
+| `ferrum-update` (new) | 2 146 896 bytes |
+| Test suite | 1 713 passed, 0 failed, 22 skipped |
+| `.dmg`, download of an update | 5 830 802 and 5 763 630 bytes |
+| Updates of `Ferrum.app` with these programs, staged by hand | a normal one; one stopped after the first file and finished by the second start; the same with a second start that fails, which put every file back; one that waited for a running `ferrum`; one that could not be undone, was told, and was finished by the next start; a start that met a held lock went on after 15 s; one of the version before an update started over once. The signature was valid and the daemon ran each time |
 | A request to `github.com` with the system's certificates | 200, and 302 for the latest release |
 
 **Size (`NFR-SIZE-01`)**: with the code for HTTPS in `ferrum` it would grow by 1.15 MB, so it is a program of its
@@ -214,6 +214,10 @@ Not verified:
 - The `gh` commands of `docs/release/signing.md`: the maintainer runs them. Until then a tag is refused.
 - Memory, latency and start time with the updater: not measured. A start reads two small files more.
 - `MV-18-1` to `MV-18-11` in `docs/manual-verification.md`.
+
+**For the maintainer**: on Linux `winit` builds in `wayland-protocols-plasma`, declared MIT, whose files of KDE's protocols
+(`blur.xml` among them, which `winit` uses) say LGPL-2.1-or-later. That license is not in the list of `deny.toml`, which
+reads only what a crate declares. The packages carry its text; whether that is enough is not decided.
 
 Known gap: `ferrum.exe` has no icon of its own (the shortcut has); it needs a resource, next to WP-16's manifest.
 

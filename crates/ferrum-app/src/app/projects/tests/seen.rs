@@ -135,6 +135,31 @@ fn files_set_aside_are_named_in_every_window_until_dismissed() {
     assert_eq!(named(&mut h), [Vec::<String>::new(), Vec::new()]);
 }
 
+/// `docs/02` §10: "user notified once" that a session keeps no history on disk, in every window.
+#[test]
+fn a_session_without_history_on_disk_is_named_until_dismissed() {
+    let (mut h, _windows) = two(Settings::default());
+    let named = |h: &mut Harness| {
+        settle(h);
+        let mut named = Vec::new();
+        h.app.each_window(&mut |app| {
+            named.push(app.window.as_ref().unwrap().view.model().unspilled.clone());
+        });
+        named
+    };
+    let name = h.app.state.session_name(SessionId(1)).unwrap();
+    h.daemon(&[DaemonMessage::SessionEvent {
+        session_id: SessionId(1),
+        event: SessionEvent::SpillDisabled,
+    }]);
+    assert_eq!(named(&mut h), [[name.clone()], [name.clone()]]);
+    h.app.disconnected();
+    assert_eq!(named(&mut h), [[name.clone()], [name]], "while the daemon is away too");
+    h.app.actions.push(Action::Command(ferrum_ui::Command::DismissNotice));
+    settle(&mut h);
+    assert_eq!(named(&mut h), [Vec::<String>::new(), Vec::new()]);
+}
+
 /// The daemon went away and is back.
 fn reconnect(h: &mut Harness) {
     let link = h.app.link;

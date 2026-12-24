@@ -1,11 +1,12 @@
 //! Files that could not be used and were set aside (`docs/02` §10, `docs/09` §12 "Config corrupt →
 //! notification with *Open backup folder*"): the settings and shortcuts as this process read them,
 //! and those the daemon tells of. The window names them until the user opens the folder or
-//! dismisses the notification.
+//! dismisses the notification. The same one tells of the sessions whose history can no longer be
+//! kept on disk (`docs/02` §10 "user notified once"), until it is dismissed.
 
 use std::path::{Path, PathBuf};
 
-use ferrum_proto::DaemonMessage;
+use ferrum_proto::{DaemonMessage, SessionEvent};
 use ferrum_ui::model::SetAsideFile;
 
 use super::App;
@@ -18,17 +19,19 @@ pub(super) struct Backup {
     pub(super) backup: PathBuf,
 }
 
-/// The unusable files.
+/// The unusable files, and the sessions without history on disk.
 #[derive(Debug, Default)]
 pub(super) struct SetAside {
     files: Vec<Backup>,
     /// How many of them, from the first, the user has seen.
     seen: usize,
+    /// The names of the sessions the user has not dismissed.
+    unspilled: Vec<String>,
 }
 
 impl SetAside {
     pub(super) fn new(files: Vec<Backup>) -> Self {
-        Self { files, seen: 0 }
+        Self { files, ..Self::default() }
     }
 
     /// The files the user has not seen yet, as the window names them (for display only: lossy
@@ -42,6 +45,11 @@ impl SetAside {
         self.files.iter().skip(self.seen).map(shown).collect()
     }
 
+    /// The names of the sessions whose history is no longer kept on disk.
+    pub(super) fn unspilled(&self) -> Vec<String> {
+        self.unspilled.clone()
+    }
+
     /// Notes a file the daemon tells of, which it does again at each connection.
     fn note(&mut self, file: Backup) {
         if !self.files.contains(&file) {
@@ -49,9 +57,10 @@ impl SetAside {
         }
     }
 
-    /// The user has seen them all.
+    /// The user has seen it all.
     pub(super) fn dismiss(&mut self) {
         self.seen = self.files.len();
+        self.unspilled.clear();
     }
 
     /// The folders of the backups not seen yet, else of all, once each; they are seen now.
@@ -61,16 +70,22 @@ impl SetAside {
         let mut folders: Vec<PathBuf> = backups.map(Path::to_path_buf).collect();
         folders.sort();
         folders.dedup();
-        self.dismiss();
+        self.seen = self.files.len();
         folders
     }
 }
 
 impl App {
     pub(super) fn set_aside_message(&mut self, message: &DaemonMessage) {
-        if let DaemonMessage::FileSetAside { path, backup } = message {
-            let (path, backup) = (path.as_str().into(), backup.as_str().into());
-            self.set_aside.note(Backup { path, backup });
+        match message {
+            DaemonMessage::FileSetAside { path, backup } => {
+                let (path, backup) = (path.as_str().into(), backup.as_str().into());
+                self.set_aside.note(Backup { path, backup });
+            }
+            DaemonMessage::SessionEvent { session_id, event: SessionEvent::SpillDisabled } => {
+                self.set_aside.unspilled.extend(self.state.session_name(*session_id));
+            }
+            _ => {}
         }
     }
 
@@ -106,7 +121,10 @@ mod tests {
         files.note(file("/e/q"));
         assert_eq!(files.take_folders(), [PathBuf::from("/e")], "the new one only");
         files.note(file("/e/r"));
+        files.unspilled.push("a session".to_owned());
+        assert_eq!(files.take_folders(), [PathBuf::from("/e")]);
+        assert_eq!(files.unspilled(), ["a session"], "the folder does not tell of it");
         files.dismiss();
-        assert_eq!(files.news(), []);
+        assert!(files.news().is_empty() && files.unspilled().is_empty());
     }
 }

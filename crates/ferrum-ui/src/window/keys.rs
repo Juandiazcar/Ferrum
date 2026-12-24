@@ -59,7 +59,8 @@ impl WindowView {
         match command {
             Command::ScrollToBottom => self.terminal().is_none_or(|view| view.offset() == 0),
             Command::RestartSession => !self.is_focused_ended(),
-            Command::OpenBackupFolder | Command::DismissNotice => self.set_aside.card.is_none(),
+            Command::OpenBackupFolder => self.model.set_aside.is_empty(),
+            Command::DismissNotice => self.set_aside.card.is_none(),
             command => self.is_search_only(command),
         }
     }

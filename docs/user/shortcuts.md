@@ -80,11 +80,11 @@ Every command, with its default keys. All of them are also in the command palett
 | Import from a file | `Ctrl+Shift+I` | `Cmd+Shift+I` | `import_data` |
 | Restart daemon | none | none | `restart_daemon` |
 | Open backup folder | `Ctrl+Shift+F7` | `Cmd+Shift+F7` | `open_backup_folder` |
-| Dismiss the notice of files set aside | `Ctrl+Shift+F8` | `Cmd+Shift+F8` | `dismiss_notice` |
+| Dismiss the notice | `Ctrl+Shift+F8` | `Cmd+Shift+F8` | `dismiss_notice` |
 
 *Find next*, *Find previous* and the two search options act only while the search bar is open, and
 *Scroll to bottom* only while you look at older lines. *Restart ended session* acts only on a session whose
-[program ended](projects.md#when-a-program-ends), and *Open backup folder* and *Dismiss the notice of files set aside*
+[program ended](projects.md#when-a-program-ends), and *Open backup folder* and *Dismiss the notice*
 only while [that notice](settings.md#the-file) shows. At other times the program gets those keys.
 
 **On macOS, `Cmd+Opt+Esc` opens the system's *Force Quit* and never reaches Ferrum.** On Windows, `Ctrl+Shift+Esc` is the Task Manager's. To use *Pass keys through to the

@@ -1,4 +1,5 @@
-//! The notification of files set aside (`docs/09` §12 "Config corrupt") in the window: the
+//! The notification of files set aside (`docs/09` §12 "Config corrupt") and of sessions without
+//! history on disk (`docs/02` §10) in the window: the
 //! pointer, the chrome's focus and two commands reach its buttons.
 
 use super::WindowView;
@@ -19,12 +20,15 @@ pub(super) struct SetAside {
 impl WindowView {
     /// Makes the card anew: the model changed.
     pub(super) fn follow_set_aside(&mut self) {
-        self.set_aside.card = SetAsideCard::of(&self.model.set_aside);
-        if self.set_aside.card.is_none() {
-            self.set_aside.state = Interaction::default();
-            if matches!(self.focus, Some(FocusStop::SetAside(_))) {
-                self.set_focus(None);
-            }
+        let card = SetAsideCard::of(&self.model.set_aside, &self.model.unspilled);
+        let has = |command| card.iter().flat_map(SetAsideCard::buttons).any(|of| of == command);
+        let state = &mut self.set_aside.state;
+        state.hovered = state.hovered.filter(|command| has(*command));
+        state.pressed = state.pressed.filter(|command| has(*command));
+        let is_lost = matches!(self.focus, Some(FocusStop::SetAside(command)) if !has(command));
+        self.set_aside.card = card;
+        if is_lost {
+            self.set_focus(None);
         }
     }
 

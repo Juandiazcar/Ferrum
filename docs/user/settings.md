@@ -124,7 +124,9 @@ answer; `ask` is the value that asks you.
 **Option as Alt** (macOS): the Option keys you choose send `Alt` to programs; the others type accents and
 symbols.
 
-Of the scrollback, only the lines past *Lines in memory* (Performance & memory) are on disk.
+Of the scrollback, only the lines past *Lines in memory* (Performance & memory) are on disk. When they
+cannot be written, a full disk for example, a card at the bottom right names the session once: from then
+on it keeps in memory what fits there and drops its oldest lines.
 
 ## Shells & profiles
 

@@ -79,6 +79,7 @@ fn model() -> Model {
         is_connected: true,
         refused: None,
         set_aside: Vec::new(),
+        unspilled: Vec::new(),
     }
 }
 

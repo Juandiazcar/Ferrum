@@ -156,7 +156,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   quick switch (`fuzzy` subsequence matching over projects and sessions). The empty state's card
   shows while there is no project. The overlays emit `Action`s carrying the `edit` values.
 - **Sessions with no program** (`window/ended.rs`, `widgets::ended`, `panes/footer.rs`,
-  `FR-SESS-006`, `docs/09` §12): the pane's colors are as dim as dim text (`appearance.dim_text`) and
+  `FR-SESS-006`, `docs/09` §12): the pane's colors, images and cursor are as dim as dim text
+  (`appearance.dim_text`) and
   a card takes room below its rows, so it covers none: *Process exited (code N)* with *Restart* and
   *Close*, or why the shell did not start, its command, *Edit profile* and *Retry*. The
   `restart_session` command (`Ctrl+Shift+Enter`, `Cmd+Shift+R`) does the same; while a program runs
@@ -165,9 +166,10 @@ pattern) and gives `WindowView::paint` the window buffer.
 - **Files set aside** (`window/set_aside.rs`, `widgets::set_aside`, `docs/02` §10, `docs/09` §12): a card
   at the bottom right of the panes names each file and its backup, up to four of them, with *Open
   backup folder* and *Dismiss* (`open_backup_folder`, `Ctrl+Shift+F7`; `dismiss_notice`,
-  `Ctrl+Shift+F8`; with `Cmd` on macOS). Without the card the keys are the program's.
+  `Ctrl+Shift+F8`; with `Cmd` on macOS). It also names the sessions whose history could not be written
+  to disk (`SessionEvent::SpillDisabled`), once each. Without the card the keys are the program's.
 - **Running dot** (`window/spinner.rs`, `FR-UI-015`): the dot of a session that runs a command (marks
-  of `OSC 133`) beats once a second with one timer, only in a focused window; with animations off it
+  of `OSC 133`) beats once a second with one timer, only in a focused window and while something of the dot can be seen; with animations off it
   only has the accent color. The progress of `OSC 9;4` is a chip in percent.
 - **Export and import** (WP-14, `overlay::export`, `overlay::import`, on `overlay::page`: rows of
   text, fields and buttons walked with Tab, that scroll when they do not fit, by wheel, focus or Page Up and Page Down; `docs/09` §8):

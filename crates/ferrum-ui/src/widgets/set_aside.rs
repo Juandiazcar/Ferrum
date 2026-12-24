@@ -1,6 +1,7 @@
 //! The notification of files that could not be used and were set aside (`docs/02` §10 "UI
 //! notification with path", `docs/09` §12 "Config corrupt"): a card over the end of the panes
-//! that names each file and its backup, with *Open backup folder* and *Dismiss*.
+//! that names each file and its backup, with *Open backup folder* and *Dismiss*. It also names the
+//! sessions whose history could not be kept on disk (`docs/02` §10 "user notified once").
 
 use ferrum_render::Rect;
 
@@ -13,47 +14,60 @@ use crate::tokens;
 use crate::widgets::form::{self, ButtonLook, Focus, Interaction};
 use crate::wrap::{cells, wrapped};
 
-/// The files a card names; it says how many more there are.
-const MOST_FILES: usize = 4;
+/// The files, and the sessions, a card names; it says how many more there are.
+const MOST_NAMES: usize = 4;
 /// Its width in logical pixels where there is room: a path of a home directory in one row.
 const WIDTH: u32 = 560;
+
+/// How a line looks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Tone {
+    Title,
+    Name,
+    Detail,
+}
 
 /// The card.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SetAsideCard {
-    lines: Vec<String>,
+    lines: Vec<(Tone, String)>,
     /// Its buttons, by the command each runs.
-    buttons: [(Command, &'static str, Rect); 2],
+    buttons: Vec<(Command, &'static str, Rect)>,
     rect: Rect,
     /// The rows of the text: where, the cells of one and its height.
     text: (Rect, usize, u32),
 }
 
 impl SetAsideCard {
-    /// The card of `files`; `None` for none.
-    pub fn of(files: &[SetAsideFile]) -> Option<Self> {
-        if files.is_empty() {
+    /// The card of `files` and of the sessions `unspilled`; `None` for none of them.
+    pub fn of(files: &[SetAsideFile], unspilled: &[String]) -> Option<Self> {
+        let (mut lines, mut buttons) = (Vec::new(), Vec::new());
+        if !files.is_empty() {
+            lines.push((Tone::Title, strings::SET_ASIDE.to_owned()));
+            for file in files.iter().take(MOST_NAMES) {
+                let backup = strings::SET_ASIDE_BACKUP.replace(strings::NAME, &file.backup);
+                lines.extend([(Tone::Name, file.path.clone()), (Tone::Detail, backup)]);
+            }
+            lines.extend(more_than(files.len()));
+            let label = strings::OPEN_BACKUP_FOLDER;
+            buttons.push((Command::OpenBackupFolder, label, Rect::default()));
+        }
+        if !unspilled.is_empty() {
+            lines.push((Tone::Title, strings::UNSPILLED.to_owned()));
+            let names = unspilled.iter().take(MOST_NAMES);
+            lines.extend(names.map(|name| (Tone::Name, name.clone())));
+            lines.extend(more_than(unspilled.len()));
+        }
+        if lines.is_empty() {
             return None;
         }
-        let mut lines = vec![strings::SET_ASIDE.to_owned()];
-        for file in files.iter().take(MOST_FILES) {
-            lines.push(file.path.clone());
-            lines.push(strings::SET_ASIDE_BACKUP.replace(strings::NAME, &file.backup));
-        }
-        if let Some(more) = files.len().checked_sub(MOST_FILES).filter(|more| *more > 0) {
-            lines.push(strings::SET_ASIDE_MORE.replace(strings::COUNT, &more.to_string()));
-        }
-        let button = |command, label| (command, label, Rect::default());
-        let buttons = [
-            button(Command::OpenBackupFolder, strings::OPEN_BACKUP_FOLDER),
-            button(Command::DismissNotice, strings::DISMISS),
-        ];
+        buttons.push((Command::DismissNotice, strings::DISMISS, Rect::default()));
         Some(Self { lines, buttons, rect: Rect::default(), text: Default::default() })
     }
 
     /// What it says.
-    pub fn lines(&self) -> &[String] {
-        &self.lines
+    pub fn lines(&self) -> impl Iterator<Item = &str> {
+        self.lines.iter().map(|(_, line)| line.as_str())
     }
 
     /// Places it at the bottom right of `panes`, or of the whole window `area` when it has no
@@ -98,10 +112,10 @@ impl SetAsideCard {
             .saturating_add(pad.saturating_mul(3))
     }
 
-    /// Its text in rows of `cols` cells, each with the number of its line.
-    fn rows(&self, cols: usize) -> impl Iterator<Item = (usize, &str)> {
-        let lines = self.lines.iter().enumerate();
-        lines.flat_map(move |(line, text)| wrapped(text, cols).map(move |row| (line, row)))
+    /// Its text in rows of `cols` cells, each as its line looks.
+    fn rows(&self, cols: usize) -> impl Iterator<Item = (Tone, &str)> {
+        let lines = self.lines.iter();
+        lines.flat_map(move |(tone, text)| wrapped(text, cols).map(move |row| (*tone, row)))
     }
 
     /// Where it is.
@@ -125,19 +139,19 @@ impl SetAsideCard {
         let chrome = canvas.theme.chrome;
         let (area, cols, height) = self.text;
         let mut rows = form::Rows::new(area, height, 0);
-        for (line, part) in self.rows(cols) {
+        for (tone, part) in self.rows(cols) {
             let row = rows.next_row();
             if row.bottom() > area.bottom() {
                 break; // a window too low for it: the folder has the rest
             }
-            let color = match line {
-                0 => chrome.warning,
-                line if line % 2 == 1 => chrome.text,
-                _ => chrome.muted,
+            let color = match tone {
+                Tone::Title => chrome.warning,
+                Tone::Name => chrome.text,
+                Tone::Detail => chrome.muted,
             };
             canvas.text(part, row.x, row, form::body(color));
         }
-        for (command, label, rect) in self.buttons {
+        for &(command, label, rect) in &self.buttons {
             let is_main = command == Command::OpenBackupFolder;
             let base = if is_main { ButtonLook::Primary } else { ButtonLook::Plain };
             form::button(canvas, rect, label, state.look(command, base));
@@ -146,6 +160,12 @@ impl SetAsideCard {
             }
         }
     }
+}
+
+/// The line that says how many of `count` are not named, if any.
+fn more_than(count: usize) -> Option<(Tone, String)> {
+    let more = count.checked_sub(MOST_NAMES).filter(|more| *more > 0)?;
+    Some((Tone::Detail, strings::SET_ASIDE_MORE.replace(strings::COUNT, &more.to_string())))
 }
 
 /// The height of a row of text.

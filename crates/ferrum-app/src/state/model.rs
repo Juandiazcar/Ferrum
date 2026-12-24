@@ -38,7 +38,14 @@ impl ClientState {
             is_connected: self.is_synced,
             refused,
             set_aside: Vec::new(), // the app knows
+            unspilled: Vec::new(), // and these
         }
+    }
+
+    /// The name of session `id`, as the sidebar shows it.
+    pub(crate) fn session_name(&self, id: SessionId) -> Option<String> {
+        let project = self.projects.iter().find(|project| project.sessions.contains(&id))?;
+        Some(name_of(project, self.sessions.get(&id)?, &self.naming))
     }
 
     fn entry(&self, project: &Project) -> ProjectEntry {

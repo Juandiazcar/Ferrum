@@ -153,6 +153,9 @@ pub struct Model {
     /// The files that could not be used and were set aside, until the user dismisses them or
     /// opens the folder of their backups (`docs/02` §10, `docs/09` §12).
     pub set_aside: Vec<SetAsideFile>,
+    /// The names of the sessions whose history could not be kept on disk, until the user dismisses
+    /// them (`docs/02` §10 "user notified once").
+    pub unspilled: Vec<String>,
 }
 
 impl Model {

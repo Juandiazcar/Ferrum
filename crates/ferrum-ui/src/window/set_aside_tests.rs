@@ -26,6 +26,11 @@ fn card(pane: &Pane) -> &SetAsideCard {
     pane.view.set_aside.card.as_ref().unwrap()
 }
 
+/// What the card of `files` and of the sessions `unspilled` says.
+fn of(files: &[SetAsideFile], unspilled: &[String]) -> Vec<String> {
+    SetAsideCard::of(files, unspilled).unwrap().lines().map(str::to_owned).collect()
+}
+
 /// Presses and releases the middle of the first place where `is_it`, on the card.
 fn click(pane: &mut Pane, is_it: impl Fn(Option<Command>) -> bool) -> Vec<Action> {
     let area = card(pane).rect();
@@ -50,8 +55,8 @@ fn painted(pane: &mut Pane, size: (u32, u32), age: u8) -> Vec<u32> {
 #[test]
 fn it_names_each_file_and_its_backup_up_to_four() {
     let files = ["a", "b", "c", "d", "e", "f"].map(file);
-    let lines = |count: usize| SetAsideCard::of(&files[..count]).unwrap().lines().to_vec();
-    assert_eq!(SetAsideCard::of(&[]), None);
+    let lines = |count: usize| of(&files[..count], &[]);
+    assert_eq!(SetAsideCard::of(&[], &[]), None);
     assert_eq!(lines(1)[1..], ["/home/somebody/.config/ferrum/a", "kept as a.bad-1700000000"]);
     assert_eq!(lines(4).len(), 9);
     assert_eq!(lines(6).len(), 10);
@@ -139,4 +144,53 @@ fn its_buttons_are_reached_by_pointer_focus_and_keys_and_the_panes_under_it_are_
     assert!(pane.event(&UiEvent::Key(enter)).contains(&Action::Command(Command::DismissNotice)));
     told(&mut pane, &[]);
     assert_eq!(pane.view.chrome_focus(), None, "the keyboard is the terminal's again");
+}
+
+/// `docs/02` §10: "Spill disabled for that session; oldest lines are dropped; user notified once".
+#[test]
+fn it_names_the_sessions_without_history_on_disk() {
+    let names = ["one", "two", "three", "four", "five"].map(str::to_owned);
+    let title = crate::strings::UNSPILLED;
+    assert_eq!(of(&[], &names[..2]), [title, "one", "two"]);
+    assert_eq!(of(&[], &names)[4..], ["four", "and 1 more"]);
+    let both = of(&[file("a")], &names[..1]);
+    assert_eq!((both.len(), &both[3..]), (5, &[title.to_owned(), "one".to_owned()][..]));
+
+    let mut pane = Pane::new(SIZE, None);
+    let show = |pane: &mut Pane, files: &[SetAsideFile], names: &[String]| {
+        let model = Model { unspilled: names.to_vec(), ..pane.view.model().clone() };
+        pane.view.set_model(model);
+        told(pane, files);
+    };
+    show(&mut pane, &[file("a")], &names);
+    pane.view.set_focus(Some(FocusStop::SetAside(Command::OpenBackupFolder)));
+    show(&mut pane, &[], &names);
+    assert_eq!(pane.view.chrome_focus(), None, "its button went with the files");
+    assert!(card(&pane).buttons().eq([Command::DismissNotice]));
+    let run = |pane: &mut Pane, command| {
+        pane.event(&UiEvent::Key(press(command))).contains(&Action::Command(command))
+    };
+    assert!(!run(&mut pane, Command::OpenBackupFolder), "the key is the program's");
+    assert!(run(&mut pane, Command::DismissNotice));
+    pane.view.set_focus(Some(FocusStop::SetAside(Command::DismissNotice)));
+    show(&mut pane, &[], &names[..1]);
+    assert!(pane.view.chrome_focus().is_some(), "that button is still there");
+    show(&mut pane, &[], &[]);
+    assert!(pane.view.set_aside.card.is_none() && pane.view.chrome_focus().is_none());
+}
+
+/// Neither the pane under the card nor its scrollbar follows a pointer that is over the card.
+#[test]
+fn the_pointer_over_it_is_not_the_panes() {
+    let mut pane = Pane::new(SIZE, None);
+    told(&mut pane, &[file("a")]);
+    let viewport = pane.view.terminal().unwrap().grid_size().unwrap();
+    let modes = ferrum_proto::Modes::MOUSE_ANY;
+    let screen = tests::snapshot(SessionId(1), viewport, modes);
+    pane.view.apply(&screen, &mut Vec::new()).unwrap();
+    let at = card(&pane).rect();
+    let out = pane.event(&UiEvent::PointerMoved(Point::new(at.x + 2, at.y + 2)));
+    assert_eq!(out, [Action::SetCursor(crate::CursorIcon::Default)]);
+    let out = pane.event(&UiEvent::PointerMoved(Point::new(at.x - 20, at.y + 2)));
+    assert!(out.len() > 1, "the program under it hears of the pointer elsewhere: {out:?}");
 }

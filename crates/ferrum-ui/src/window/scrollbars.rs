@@ -170,7 +170,7 @@ impl WindowView {
             std::hash::Hash::hash(&details.rect, &mut look);
         }
         if let Some(card) = &self.set_aside.card {
-            std::hash::Hash::hash(&(card.rect(), card.lines()), &mut look);
+            std::hash::Hash::hash(card, &mut look);
         }
         look.finish()
     }

@@ -49,14 +49,18 @@ pub const SET_ASIDE: &str = "Files that could not be read were set aside, and Fe
      without them:";
 /// Where a file of [`SET_ASIDE`] is now; [`NAME`] stands for the backup's name.
 pub const SET_ASIDE_BACKUP: &str = "kept as {name}";
-/// The files of [`SET_ASIDE`] not named ([`COUNT`]).
+/// Notification: the history of the sessions named next is not kept on disk any more
+/// (`docs/02` §10).
+pub const UNSPILLED: &str = "The history of these sessions could not be written to disk. Only \
+     what fits in memory is kept, and older lines are dropped:";
+/// The files of [`SET_ASIDE`] or sessions of [`UNSPILLED`] not named ([`COUNT`]).
 pub const SET_ASIDE_MORE: &str = "and {n} more";
 /// Button and command title.
 pub const OPEN_BACKUP_FOLDER: &str = "Open backup folder";
 /// Button that closes a notification.
 pub const DISMISS: &str = "Dismiss";
 /// Command title of [`DISMISS`].
-pub const DISMISS_NOTICE: &str = "Dismiss the notice of files set aside";
+pub const DISMISS_NOTICE: &str = "Dismiss the notice";
 /// Command title.
 pub const RESTART_DAEMON: &str = "Restart daemon";
 

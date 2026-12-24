@@ -64,6 +64,9 @@ impl Projects {
     /// [`ConfigError`] when the directory cannot be listed (a missing one is empty).
     pub(crate) fn load(data_dir: &Path) -> Result<Self, ConfigError> {
         let dir = data_dir.join(PROJECTS_DIR);
+        // What a killed daemon was writing; this one holds the instance lock.
+        store::remove_unfinished(&dir, "");
+        store::remove_unfinished(data_dir, ORDER_FILE);
         legacy::migrate(&dir);
         let order_path = data_dir.join(ORDER_FILE);
         let mut items = HashMap::new();

@@ -155,6 +155,22 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     })
 }
 
+/// Removes the temporary files [`write_atomic`] left in `dir` for the files whose name starts with
+/// `name` when its process was killed in the middle. Only for the one process that writes those
+/// files, before its first write. Best effort: a leftover only costs disk space.
+pub fn remove_unfinished(dir: &Path, name: &str) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.filter_map(Result::ok) {
+        let is_leftover = entry.file_name().to_str().is_some_and(|file| {
+            file.ends_with(TEMP_SUFFIX)
+                && file.strip_prefix('.').is_some_and(|f| f.starts_with(name))
+        });
+        if is_leftover {
+            let _removed = fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Opens the regular file `path` for reading. A pipe, a socket or a device is refused without
 /// being opened: opening a pipe waits for somebody who writes into it.
 ///

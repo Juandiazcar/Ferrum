@@ -33,6 +33,25 @@ fn default_settings_round_trip_through_a_file() {
     assert_eq!(names, ["settings.toml"], "the temporary file must be gone after the rename");
 }
 
+/// What a process killed in the middle of a write leaves, and nothing else.
+#[test]
+fn only_the_unfinished_writes_of_the_named_files_are_removed() {
+    let dir = TempDir::new("config-store").unwrap();
+    let names =
+        ["a.toml", ".a.toml", "a.tmp", ".b.toml.7-0.tmp", ".a.toml.7-0.tmp", ".a.toml.8-31.tmp"];
+    for name in names {
+        std::fs::write(dir.join(name), b"x").unwrap();
+    }
+    store::remove_unfinished(dir.path(), "a.toml");
+    let mut left: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, [".a.toml", ".b.toml.7-0.tmp", "a.tmp", "a.toml"]);
+    store::remove_unfinished(&dir.join("missing"), "a.toml");
+}
+
 #[test]
 fn save_replaces_an_existing_file() {
     let dir = TempDir::new("config-store").unwrap();

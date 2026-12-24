@@ -56,6 +56,8 @@
   a window that asks (`_NET_WM_MOVERESIZE`), so that the native titlebar is used. The server is asked on a
   thread and has 500 ms; without an answer the native titlebar is used
   (`docs/11` §4.1). `can_ask` is `false` elsewhere.
+- `secure_input::SecureInput` (macOS, WP-16, `docs/11` §3): keeps the keystrokes from other apps while it is
+  held; let go when dropped, and by the system when the process ends.
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.
@@ -113,7 +115,7 @@
 |---|---|
 | Allowed internal dependencies | none (leaf service) |
 | Must never depend on | any other ferrum crate; pure crates never import it |
-| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` and `LOCAL_PEERPID` in `src/ipc/unix.rs`, `src/shells/passwd.rs`, `src/memory.rs`, the `setsid` and `TerminateProcess` of `src/autostart.rs`, the `kevent` (macOS) and waitable timer (Windows) of `src/wake_timer.rs`, and `src/present/layer.rs` and `src/present/surface.rs` (macOS), each block with `// SAFETY:` |
+| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` and `LOCAL_PEERPID` in `src/ipc/unix.rs`, `src/shells/passwd.rs`, `src/memory.rs`, the `setsid` and `TerminateProcess` of `src/autostart.rs`, the `kevent` (macOS) and waitable timer (Windows) of `src/wake_timer.rs`, `src/pointer.rs`, `src/bell.rs`, `src/secure_input.rs` (macOS), and `src/present/layer.rs` and `src/present/surface.rs` (macOS), each block with `// SAFETY:` |
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

@@ -29,6 +29,8 @@ pub mod memory;
 pub mod pointer;
 pub mod present;
 pub mod private_fs;
+#[cfg(target_os = "macos")]
+pub mod secure_input;
 mod shells;
 pub mod wake_timer;
 #[cfg(windows)]

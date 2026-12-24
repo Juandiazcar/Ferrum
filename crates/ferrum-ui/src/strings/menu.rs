@@ -8,6 +8,8 @@ pub const APP: &str = "Ferrum";
 pub const ABOUT: &str = "About Ferrum";
 /// Opens the settings.
 pub const SETTINGS: &str = "Settings\u{2026}";
+/// Keeps the keystrokes from other apps; checked while it is on.
+pub const SECURE_ENTRY: &str = "Secure Keyboard Entry";
 /// Hides the app.
 pub const HIDE: &str = "Hide Ferrum";
 /// Hides the other apps.

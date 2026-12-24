@@ -317,13 +317,13 @@ impl App {
         self.ipc.set_visibility(if is_any { Visibility::Visible } else { Visibility::Hidden });
     }
 
-    /// The deadlines of every window and of the test script.
+    /// The deadlines of every window, of the test script and of the return of freed memory.
     pub(super) fn timers(&self) -> impl Iterator<Item = Instant> {
         let own = timers_of(self.window.as_ref(), &self.pending, self.next_blink);
         let parked =
             |other: &Parked| timers_of(other.window.as_ref(), &other.pending, other.next_blink);
         let script = self.script.as_ref().and_then(|script| script.resume_at);
-        own.chain(self.others.iter().flat_map(parked)).chain(script)
+        own.chain(self.others.iter().flat_map(parked)).chain(script).chain(self.release.deadline())
     }
 
     /// Whether a window has something to do.

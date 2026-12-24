@@ -15,6 +15,7 @@ use anyhow::Context as _;
 use ferrum_app::update::{Installation, Package, own_program};
 use ferrum_config::{Keybindings, Settings, Theme as ThemeFile, WindowState};
 use ferrum_platform::Dirs;
+use ferrum_platform::memory::ReleaseTimer;
 use ferrum_proto::{ClientMessage, DaemonMessage, ProjectId, SessionId, Viewport};
 use ferrum_render::Glyphs;
 use ferrum_render::font::{Family, Fonts, SystemFonts};
@@ -218,6 +219,8 @@ struct App {
     /// Whether stored layouts show in this launch (`panes.rs`).
     restore: panes::Restore,
     has_system_fonts: bool,
+    /// When freed memory is given back.
+    release: ReleaseTimer,
     actions: Vec<Action>,
     /// When the cursor blinks next (`appearance.cursor_blink_ms`, only while it blinks).
     next_blink: Option<Instant>,
@@ -291,6 +294,7 @@ impl App {
             updates: updates::Updates::new(desk.next_check, options.update),
             transfer: transfer::Transfer::default(),
             has_system_fonts: false,
+            release: ReleaseTimer::default(),
             actions: Vec::new(),
             next_blink: None,
             script,

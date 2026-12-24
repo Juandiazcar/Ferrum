@@ -5,6 +5,7 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_config::WindowState;
+use ferrum_platform::memory::{MemoryRelease as _, SystemMemory};
 use ferrum_ui::layout::Platform;
 use ferrum_ui::{Action, Keymap, WindowView};
 use winit::application::ApplicationHandler;
@@ -22,6 +23,9 @@ impl ApplicationHandler<UserEvent> for App {
         let StartCause::ResumeTimeReached { .. } = cause else { return };
         let now = Instant::now();
         self.each_window(&mut |app| app.wake_up(now));
+        if self.release.take_due(now) {
+            SystemMemory.release();
+        }
         if self.has_actions() {
             self.run_actions(event_loop); // a blink alone is a frame
         }
@@ -50,7 +54,10 @@ impl ApplicationHandler<UserEvent> for App {
                 (self.daemon_pid, self.link) = (Some(daemon_pid), Some(link));
             }
             UserEvent::Daemon(message) if self.sampling() => self.held.push(*message),
-            UserEvent::Daemon(message) => self.daemon_message(&message),
+            UserEvent::Daemon(message) => {
+                self.daemon_message(&message);
+                self.release.worked(Instant::now());
+            }
             UserEvent::Disconnected => self.disconnected(),
             UserEvent::Memory(bytes) => {
                 self.extras.memory = Some(bytes);

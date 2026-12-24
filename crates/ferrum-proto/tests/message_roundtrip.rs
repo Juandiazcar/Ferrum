@@ -389,6 +389,12 @@ fn session_event() -> impl Strategy<Value = SessionEvent> {
         }),
         text().prop_map(|error| SessionEvent::Failed { error }),
         Just(SessionEvent::SpillDisabled),
+        (text(), text()).prop_map(|(reason, command)| SessionEvent::StartFailed {
+            profile: Some(command.clone()),
+            reason,
+            command
+        }),
+        any::<bool>().prop_map(|is_running| SessionEvent::Command { is_running }),
     ]
 }
 

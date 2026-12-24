@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use ferrum_project::{Project, ProjectId as ProjectKey, SessionEntry};
 use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
-use ferrum_pty::{PtySize, shell_integration};
+use ferrum_pty::{PtyError, PtySize, shell_integration};
 use ferrum_scrollback::Scrollback;
 use ferrum_vt::{Size, Terminal};
 use mio::Interest;
@@ -20,12 +20,25 @@ use crate::error::DaemonError;
 use crate::os_source::{self, Slot};
 use crate::session::pictures::Pictures;
 use crate::session::sink::{PerClipboard, Sink};
-use crate::session::spawn::{Launch, spawn_spec};
-use crate::session::{Parts, Pty, Session, SessionKind, failed_status, guarded};
+use crate::session::spawn::{Launch, command_line, spawn_spec};
+use crate::session::{Parts, Pty, Session, SessionKind, StartFailure, failed_status, guarded};
 use crate::worker::Job;
 
-/// What a session that failed outside its terminal reports (`SessionEvent::Failed`).
+/// What a session that failed outside its terminal reports (`SessionEvent::Failed`), also as the
+/// reason why it did not start.
 const FAILED_INSIDE: &str = "internal error";
+
+/// Why a session whose output cannot be read did not start.
+const NOT_CONNECTED: &str = "the terminal could not be read";
+
+/// `error` in words for the user, with the system's own when it has any (no user data: see
+/// [`PtyError`]).
+fn reason_of(error: &PtyError) -> String {
+    match error {
+        PtyError::Io { source, .. } => format!("{error}: {source}"),
+        _ => error.to_string(),
+    }
+}
 
 /// Where and how a session's child starts.
 pub(super) struct Start {
@@ -34,6 +47,8 @@ pub(super) struct Start {
     pub(super) kind: SessionKind,
     pub(super) profile: Option<String>,
     pub(super) cwd: PathBuf,
+    /// The size of its terminal; a client that shows it asks for another.
+    pub(super) size: Size,
 }
 
 impl Start {
@@ -50,6 +65,7 @@ impl Start {
                 kind: SessionKind::Terminal,
                 profile: entry.profile.clone(),
                 cwd: cwd.unwrap_or_else(|| root.to_path_buf()),
+                size: Size::default(),
             }
         };
         project.sessions().iter().map(start).collect()
@@ -108,9 +124,11 @@ impl Daemon {
     /// A session with a running child, or, when the spawn fails, an exited one.
     pub(super) fn start_session(&mut self, start: &Start) -> Session {
         let _span = tracing::info_span!("session_start", session = start.id.0).entered();
-        let size = Size::default();
-        let term = self.new_term(start.id, size);
-        let pty = self.spawn_pty(start, size);
+        let term = self.new_term(start.id, start.size);
+        let (pty, mut failure) = match self.spawn_pty(start) {
+            Ok(pty) => (Some(pty), None),
+            Err(reason) => (None, Some(reason)),
+        };
         let parts = Parts { id: start.id, project: start.project, kind: start.kind, term };
         let mut session = Session::new(parts, pty);
         let is_connected = |daemon: &mut Self, session: &mut Session| {
@@ -120,7 +138,13 @@ impl Daemon {
             self.release_pty(&mut session);
             session.pty = None;
             session.status = SessionStatus::Exited { code: None };
+            failure = Some(NOT_CONNECTED.to_owned());
         }
+        session.start_failure = failure.map(|reason| StartFailure {
+            reason: Text::new(reason),
+            command: Text::new(command_line(&self.config, start.profile.as_deref())),
+            profile: start.profile.as_deref().map(Text::new),
+        });
         session
     }
 
@@ -136,7 +160,7 @@ impl Daemon {
         term
     }
 
-    fn spawn_pty(&self, start: &Start, size: Size) -> Option<Pty> {
+    fn spawn_pty(&self, start: &Start) -> Result<Pty, String> {
         let one = NonZeroU16::MIN;
         let smallest = PtySize { cols: one, rows: one, cell: (0, 0) };
         let launch = Launch {
@@ -144,16 +168,16 @@ impl Daemon {
             project: ProjectKey(start.project.0).to_string(),
             profile: start.profile.as_deref(),
             cwd: start.cwd.clone(),
-            size: pty_size(size, self.cell_size).unwrap_or(smallest),
+            size: pty_size(start.size, self.cell_size).unwrap_or(smallest),
         };
         let spec = spawn_spec(&self.config, &launch);
-        match guarded(|| self.ports.pty.spawn(&spec))? {
-            Ok(session) => Some(Pty::new(session)),
-            Err(error) => {
-                tracing::warn!(%error, "a session could not start");
-                None
-            }
-        }
+        let Some(spawned) = guarded(|| self.ports.pty.spawn(&spec)) else {
+            return Err(FAILED_INSIDE.to_owned());
+        };
+        spawned.map(Pty::new).map_err(|error| {
+            tracing::warn!(%error, "a session could not start");
+            reason_of(&error)
+        })
     }
 
     /// Registers the session's output, input room and exit with the loop; false when that fails.
@@ -283,12 +307,14 @@ impl Daemon {
     pub(super) fn fail_session(&mut self, id: SessionId, error: &'static str) {
         let _span = tracing::error_span!("session_failed", session = id.0).entered();
         tracing::error!(error, "a session's terminal failed; the session is stopped");
-        let term = self.new_term(id, Size::default());
+        let Some(size) = self.sessions.get(&id).map(|session| session.size) else { return };
+        let term = self.new_term(id, size);
         let Some(mut session) = self.sessions.remove(&id) else { return };
         self.drop_pty(&mut session);
         session.term = Some(term);
         session.pictures = Pictures::default();
         session.status = failed_status(error);
+        (session.is_busy, session.pending_size) = (false, None);
         session.pending_reads = PerClipboard::default(); // its program ended
         session.pending_answers = PerClipboard::default();
         self.sessions.insert(id, session);

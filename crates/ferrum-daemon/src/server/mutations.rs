@@ -11,10 +11,13 @@ use ferrum_proto::{
     SessionId, SessionStatus, Text,
 };
 
+use ferrum_vt::Size;
+
 use super::Daemon;
 use super::lifecycle::Start;
 use crate::layout;
 use crate::session::SessionKind;
+use crate::session::restart::Continued;
 use crate::worker::Job;
 
 fn key(id: ProjectId) -> ProjectKey {
@@ -119,7 +122,8 @@ impl Daemon {
             return None;
         }
         self.next_session = self.next_session.saturating_add(1);
-        let start = Start { id, project: project_id, kind, profile: None, cwd };
+        let size = Size::default();
+        let start = Start { id, project: project_id, kind, profile: None, cwd, size };
         self.launch(&start, None);
         Some(id)
     }
@@ -168,7 +172,8 @@ impl Daemon {
             .or(root)
             .unwrap_or_else(|| project.default_root().to_path_buf());
         let (project, kind) = (session.project, session.kind);
-        Some(Start { id, project, kind, profile: entry.profile.clone(), cwd })
+        let size = session.size;
+        Some(Start { id, project, kind, profile: entry.profile.clone(), cwd, size })
     }
 
     fn restart_session(&mut self, id: SessionId) {
@@ -176,16 +181,9 @@ impl Daemon {
         let Some(mut old) = self.sessions.remove(&id) else { return };
         self.drop_pty(&mut old);
         let mut fresh = self.start_session(&start);
-        fresh.numbering = old.numbering;
-        // A client waits for the answer.
-        (fresh.searching, fresh.pending_search) = (old.searching.take(), old.pending_search.take());
-        // The screen and history stay: the new shell continues below the old output.
-        let kept = old.term.take().filter(|_| !old.has_failed());
-        let is_new = kept.is_none();
-        fresh.term = kept.or(fresh.term);
-        fresh.pictures.adopt(old.pictures);
+        let continued = fresh.continue_from(old);
         self.sessions.insert(id, fresh);
-        if is_new {
+        if continued == Continued::Blank {
             self.renumbered(id);
         }
         self.start_search(id);

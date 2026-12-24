@@ -10,6 +10,7 @@
 
 pub(crate) mod pictures;
 mod pty;
+pub(crate) mod restart;
 pub(crate) mod sink;
 pub(crate) mod spawn;
 pub(crate) mod writer;
@@ -42,7 +43,7 @@ pub(crate) const FAIRNESS_QUANTUM_BYTES: usize = READ_CHUNK_BYTES;
 pub(crate) const FAIRNESS_READS_PER_TURN: usize = 8;
 
 /// Most events held before a session's `Created` went out: one per kind of `SessionEvent`
-/// (twelve kinds today), so a hold never has to drop one.
+/// (fifteen kinds today), so a hold never has to drop one.
 pub(crate) const MAX_HELD_EVENTS: usize = 16;
 
 /// What runs in a session (`docs/02` §9: `Terminal` now, agent sessions in Phase 2).
@@ -127,9 +128,15 @@ pub(crate) struct Session {
     pub(crate) readable: bool,
     /// The PTY reported room for input.
     pub(crate) writable: bool,
+    /// Its shell runs a command (`OSC 133`), as the clients know it.
+    pub(crate) is_busy: bool,
+    /// Why it has no process, when that could not be started.
+    pub(crate) start_failure: Option<StartFailure>,
     pub(crate) notified: Arc<Notified>,
     /// An `Activity` event was sent since the session was last attached.
     pub(crate) activity_sent: bool,
+    /// The size asked for last.
+    pub(crate) size: Size,
     /// A resize waiting for the terminal (lent to the worker) or not applied yet.
     pub(crate) pending_size: Option<Size>,
     /// Stops the reflow running on the worker when a newer size arrives.
@@ -169,6 +176,14 @@ pub(crate) struct Session {
     pub(crate) numbering: u32,
 }
 
+/// Why a session's process could not be started (`SessionEvent::StartFailed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StartFailure {
+    pub(crate) reason: Text,
+    pub(crate) command: Text,
+    pub(crate) profile: Option<Text>,
+}
+
 /// An OSC 52 read of a program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClipboardRead {
@@ -205,6 +220,7 @@ impl Session {
             id: parts.id,
             project: parts.project,
             kind: parts.kind,
+            size: parts.term.size(),
             term: Some(parts.term),
             pty,
             status,
@@ -213,6 +229,8 @@ impl Session {
             held: Vec::new(),
             readable: true,
             writable: false,
+            is_busy: false,
+            start_failure: None,
             notified: Arc::new(Notified::default()),
             activity_sent: false,
             pending_size: None,
@@ -322,6 +340,7 @@ impl Session {
 
     /// Records the exit status of the child.
     pub(crate) fn exited(&mut self, status: ExitStatus) {
+        self.is_busy = false;
         self.status = match status {
             // Windows codes such as 0xC000013A keep their bits, as the OS tools show them.
             ExitStatus::Exited(code) => SessionStatus::Exited { code: Some(code.cast_signed()) },

@@ -160,6 +160,12 @@ impl Daemon {
             let value = Percent::try_from(value.min(100)).unwrap_or_default();
             self.publish(id, SessionEvent::Progress { state: progress(state), value });
         }
+        if let Some(is_running) = changes.command
+            && let Some(session) = self.sessions.get_mut(&id)
+            && std::mem::replace(&mut session.is_busy, is_running) != is_running
+        {
+            self.publish(id, SessionEvent::Command { is_running });
+        }
         if changes.spill_disabled {
             // docs/02 §10: spill disabled for this session, oldest lines dropped, user notified
             // once (the scrollback reports it once).

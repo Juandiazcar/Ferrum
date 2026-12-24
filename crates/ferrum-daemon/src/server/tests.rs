@@ -26,6 +26,7 @@ mod images;
 mod isolation;
 mod osc52;
 mod recipes;
+mod restarting;
 mod selecting;
 mod settings;
 mod syncing;

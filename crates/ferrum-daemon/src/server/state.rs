@@ -11,13 +11,14 @@
 use ferrum_project::Project;
 use ferrum_proto::{
     CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
-    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SETTINGS_MINOR, SessionEvent, SessionId,
-    SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
+    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SESSION_STATE_MINOR, SETTINGS_MINOR,
+    SessionEvent, SessionId, SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
 };
 
 use super::Daemon;
 use crate::layout;
 use crate::projects::Projects;
+use crate::session::StartFailure;
 
 /// The minor version that added `Failed`, `SpillDisabled`, `FileSetAside` and `SearchResults`.
 pub(super) const MINOR_WITH_FAILED: u16 = 1;
@@ -106,9 +107,13 @@ impl Daemon {
         }
     }
 
-    /// `SessionEvent::Started` of a session whose process runs: its pid, start and profile.
+    /// How a session's process started: `SessionEvent::Started` with its pid, start and profile
+    /// while it runs, or `StartFailed`.
     fn started_event(&self, id: SessionId) -> Option<SessionEvent> {
         let session = self.sessions.get(&id)?;
+        if let Some(StartFailure { reason, command, profile }) = session.start_failure.clone() {
+            return Some(SessionEvent::StartFailed { reason, command, profile });
+        }
         let (pid, started_at) = session.pty.as_ref()?.started?;
         let project = self.projects.get(ferrum_project::ProjectId(session.project.0));
         let entry = project.and_then(|p| p.sessions().iter().find(|entry| entry.key.0 == id.0));
@@ -148,7 +153,8 @@ impl Daemon {
                 let event = SessionEvent::Created(info);
                 messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 let cwd = session.cwd.uri.clone().map(SessionEvent::CwdChanged);
-                for event in self.started_event(id).into_iter().chain(cwd) {
+                let busy = session.is_busy.then_some(SessionEvent::Command { is_running: true });
+                for event in self.started_event(id).into_iter().chain(cwd).chain(busy) {
                     messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 }
             }
@@ -184,7 +190,12 @@ pub(super) fn project_info(project: &Project) -> ProjectInfo {
 
 /// The form of `event` a client at `version` understands; `None` when it has none.
 fn downgrade_event(event: &SessionEvent, version: ProtocolVersion) -> Option<SessionEvent> {
-    if matches!(event, SessionEvent::Started { .. }) && version.minor < PROJECTS_MINOR {
+    let needed = match event {
+        SessionEvent::Started { .. } => PROJECTS_MINOR,
+        SessionEvent::StartFailed { .. } | SessionEvent::Command { .. } => SESSION_STATE_MINOR,
+        _ => 0,
+    };
+    if version.minor < needed {
         return None;
     }
     if version.minor >= MINOR_WITH_FAILED {

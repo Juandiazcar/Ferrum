@@ -146,6 +146,7 @@ impl Daemon {
                 kind: SessionKind::Terminal,
                 profile,
                 cwd,
+                size: ferrum_vt::Size::default(),
             };
             self.launch(&start, launch.command.as_deref());
         }

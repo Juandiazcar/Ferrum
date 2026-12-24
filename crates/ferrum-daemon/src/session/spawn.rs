@@ -31,21 +31,34 @@ fn find_profile<'a>(config: &'a DaemonConfig, name: Option<&str>) -> Option<&'a 
     name.and_then(by_name).or_else(|| shells.default_profile.as_deref().and_then(by_name))
 }
 
+/// The program and arguments of `profile`, else the login shell.
+fn command_of(config: &DaemonConfig, profile: Option<&Profile>) -> (OsString, Vec<OsString>) {
+    match profile {
+        Some(profile) => {
+            (OsString::from(&profile.command), profile.args.iter().map(OsString::from).collect())
+        }
+        None => (config.default_shell.clone(), Vec::new()),
+    }
+}
+
+/// The command of the profile named `profile` as the user wrote it, to show (never to run).
+pub(crate) fn command_line(config: &DaemonConfig, profile: Option<&str>) -> String {
+    let (program, args) = command_of(config, find_profile(config, profile));
+    let mut line = program.to_string_lossy().into_owned();
+    for arg in &args {
+        line.push(' ');
+        line.push_str(&arg.to_string_lossy());
+    }
+    line
+}
+
 /// The spawn request for `launch`.
 pub(crate) fn spawn_spec(config: &DaemonConfig, launch: &Launch<'_>) -> SpawnSpec {
     let profile = find_profile(config, launch.profile);
     let mut env = session_env(&launch.session.to_string(), &launch.project);
-    let (program, args) =
-        match profile {
-            Some(profile) => {
-                env.extend(profile.env.iter().map(|(name, value)| {
-                    (OsString::from(name), EnvOp::Set(OsString::from(value)))
-                }));
-                let args = profile.args.iter().map(OsString::from).collect();
-                (OsString::from(&profile.command), args)
-            }
-            None => (config.default_shell.clone(), Vec::new()),
-        };
+    let own = profile.into_iter().flat_map(|profile| &profile.env);
+    env.extend(own.map(|(name, value)| (name.into(), EnvOp::Set(value.into()))));
+    let (program, args) = command_of(config, profile);
     let cwd = profile_cwd(profile, &launch.cwd);
     let mut spec = SpawnSpec { program, args, cwd, env, size: launch.size };
     if profile.is_none_or(|profile| profile.shell_integration) {

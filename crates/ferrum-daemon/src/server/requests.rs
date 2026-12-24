@@ -133,6 +133,7 @@ impl Daemon {
     fn resize(&mut self, id: SessionId, viewport: Viewport) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let size = Size::new(viewport.cols, viewport.rows);
+        session.size = size;
         let current = session.term.as_deref().map(ferrum_vt::Terminal::size);
         if current != Some(size) || session.pending_size.is_some() {
             session.pending_size = Some(size);

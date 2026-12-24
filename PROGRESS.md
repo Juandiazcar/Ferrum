@@ -226,7 +226,7 @@ measurements and tests by hand.
 
 ## Several windows (`FR-UI-018`), stacked on WP-13
 
-A second window is a window of the same `ferrum` process, with its own project. The spec does not say
+A second window is a window of the same `ferrum` process, with its own project, whose name is in its title. The spec does not say
 "process", but `docs/03` §2 budgets one process and one glyph cache and `docs/02` §5 one IPC thread; a second
 process would add its own of each. That alternative was not measured. The connection, threads, glyphs,
 settings and theme are shared, so a changed setting is in force in every window with no message between them.
@@ -236,13 +236,18 @@ settings and theme are shared, so a changed setting is in force in every window 
 | Where a project opens | `window.open_project_in`, from the sidebar, the quick switch, the recent projects, *New project* and the quick terminal; *New window* is `Ctrl+Shift+S` / `Cmd+N` | `a_project_opens_where_the_setting_says`, `a_new_project_opens_where_the_setting_says` |
 | A project another window shows | that window comes to the front; no session is in two windows, so sizes, input, focus, questions and bells are one window's | `a_project_that_is_shown_is_gone_to`, `a_bell_rings_in_one_window` |
 | Answers and helpers | go to the window that asked | `an_answer_goes_to_the_window_that_asked`, `a_window_does_not_end_the_transfer_of_another` |
-| Closing | only the last window asks or ends sessions | `only_the_last_window_asks_about_the_sessions` |
+| Closing | only the last window asks or ends sessions; the sessions of one that closed get no frames | `only_the_last_window_asks_about_the_sessions`, `a_closed_window_leaves_its_sessions` |
+| Images | one request for pixels at a time in the whole process, as the daemon remembers one; the answer goes to the window that asked. The windows that show images share the cap, and get it back | `two_windows_load_their_images_with_one_request_a_piece`, `the_windows_that_show_images_share_the_room_for_them` |
+| What an import unpacked | is removed when its dialog or its window closes, whatever the other windows do and also without a daemon | `what_a_window_unpacked_is_removed_with_its_dialog`, `an_import_of_a_closed_window_ends_by_itself` |
+| What each window has by itself | events, title, size, branch, blink, paste, drop, visibility: tested with two windows that need no display (`window/fakes.rs`) | `app/projects/tests/seen.rs` |
 | The daemon restarts | each window finds its project again | `every_window_finds_its_project_again_when_the_daemon_restarts` |
 | Two real windows and a real daemon | `cargo xtask memcheck` runs them | `ferrum-daemon` `tests/ui_windows.rs` |
 
 Writers: a setting or shortcut is read, compared and written under the lock an import takes
-(`.import-config.lock`), at most half a second, then refused as not saved. Before, two processes lost changes:
-in the test all 40 of one. `window.toml` is merged under a lock of its own. The layouts have one writer, the daemon.
+(`.import-config.lock`). Before, two processes lost changes: in the test all 40 of one. The IPC thread never waits
+for the lock: it tries again every 10 ms while it does its other work, keeps the order of the changes, and after half
+a second tells the user of each one that was not saved. (`docs/02` §5 allows no other thread.) `window.toml` is merged
+under a lock of its own, without the projects the daemon no longer has. The layouts have one writer, the daemon.
 
 Measured on the maintainer's Mac (Apple M2), macOS, 2026-12-23:
 
@@ -262,9 +267,14 @@ PROVISIONAL (the spec does not say):
 - With *New window* as the setting, a window without a project is used first.
 - Closing one of several windows never asks and keeps its sessions.
 - Ferrum starts with one window; `window.toml` has the size and place of the last one closed.
-- The image cache's cap is shared in equal parts by the windows.
+- The image cache's cap is shared in equal parts by the windows that show images.
+- After a restart of the daemon that left no session, one window opens its project, as at startup, not each of them.
+- `CASCADE` (48 px) and `CONFIG_WAIT` (500 ms) are constants, recorded in `docs/14` Q-30, not settings.
+- A window's title is `<project> - Ferrum`, or `Ferrum` without a project.
 
 Open items / not verified:
+- **Two documents disagree on the key of *Quick switch* on Linux and Windows**: `FR-PROJ-006` says `Ctrl+P`, which the
+  code has since #122, and `docs/09` §6 and §7 say `Ctrl+Shift+O`. For the maintainer.
 - **Flood latency (`NFR-PERF-04`): 2 of 10 runs were over 10 ms** (12.42 and 21.19 ms) on a machine other
   builds shared; WP-13 had 5 of 5 under 0.3 ms. The cause is not known. This change leaves the daemon's sources as they
   were: it reaches the daemon only in the name of the temporary file of a project that is written. Alternating

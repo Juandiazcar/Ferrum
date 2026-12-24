@@ -5,7 +5,7 @@
 //! (`docs/03` §2).
 
 use ferrum_proto::{ImageHold, ImagePlacement};
-use ferrum_render::{Highlight, ImageLayer, ImageStrip, Picture, Row, Rows};
+use ferrum_render::{Fade, Highlight, ImageLayer, ImageStrip, Picture, Row, Rows};
 
 /// Bytes of a pixel.
 const PIXEL: usize = 4;
@@ -268,6 +268,8 @@ pub(crate) struct ImageRows<'a, R: ?Sized> {
     pub(crate) cell: (u32, u32),
     /// Columns of the view.
     pub(crate) cols: u16,
+    /// How pale they are.
+    pub(crate) fade: Option<Fade>,
 }
 
 impl<R: Rows + ?Sized> Rows for ImageRows<'_, R> {
@@ -300,7 +302,7 @@ impl<R: Rows + ?Sized> Rows for ImageRows<'_, R> {
         let chosen = chosen.iter().take(top).enumerate().rev().filter(|(_, chosen)| **chosen);
         for (strip, held) in chosen.filter_map(|(depth, _)| on_line(top - 1 - depth)) {
             let Held { size, original, ref pixels, .. } = *held;
-            draw(&strip, Picture { pixels, size, original });
+            draw(&strip, Picture { pixels, size, original, fade: self.fade });
         }
     }
 }

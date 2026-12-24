@@ -4,6 +4,8 @@
 #![cfg(not(miri))] // tiny-skia, as the other paint tests
 
 use ferrum_project::{Axis, Layout, SessionKey, Side};
+use ferrum_proto::DaemonMessage;
+use ferrum_render::Rgb;
 
 use super::ended_tests::change;
 use super::pane_tests::Pane;
@@ -92,4 +94,76 @@ fn how_a_program_ended_and_its_code_are_shown() {
         let unknown = panes(ended(SessionState::Exited, None));
         assert!(exited != unknown && unknown != panes(ended(SessionState::Killed, None)));
     }
+}
+
+/// `docs/09` §12 "Session exited → dim terminal": every pixel of the rows, those of the images
+/// and the cursor too, and nothing of it blinks.
+#[test]
+fn the_whole_terminal_is_dimmed() {
+    const SIZE: (u32, u32) = (1_000, 700);
+    let show = |state| {
+        let mut pane = Pane::new(SIZE, None);
+        let _asked = change(&mut pane, |entry| entry.state = state);
+        let viewport = pane.view.terminal().unwrap().grid_size().unwrap();
+        let mut screen = tests::snapshot(SessionId(1), viewport, ferrum_proto::Modes::default());
+        if let DaemonMessage::Snapshot(screen) = &mut screen {
+            screen.cursor.is_blinking = true;
+        }
+        for message in image().into_iter().chain([screen]) {
+            pane.view.apply(&message, &mut Vec::new()).unwrap();
+        }
+        let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
+        let mut target = ferrum_render::Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
+        pane.view.paint(&mut pane.glyphs, &mut target, 0);
+        (pane, pixels)
+    };
+    let (running, bright) = show(SessionState::Running);
+    let (ended, dim) = show(SessionState::Exited);
+    assert!(running.view.cursor_blink().is_some() && ended.view.cursor_blink().is_none());
+    let background = running.view.panes.background();
+    let area = ended.view.terminal().unwrap().pane();
+    let (mut colors, mut wrong) = (std::collections::HashSet::new(), 0);
+    for (x, y) in (area.y..area.bottom()).flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+    {
+        let at = (y * SIZE.0 + x) as usize;
+        let [_, r, g, b] = bright[at].to_be_bytes();
+        let wanted = crate::theme::blend(Rgb::new(r, g, b), background, 66).pixel().to_be_bytes();
+        let is_near = |(a, b): (u8, u8)| a.abs_diff(b) <= 2; // rounded twice
+        wrong += usize::from(!wanted.into_iter().zip(dim[at].to_be_bytes()).all(is_near));
+        colors.insert(bright[at]);
+    }
+    assert_eq!(wrong, 0, "pixels not as dim as dim text");
+    for color in [IMAGE, running.view.theme.terminal.cursor.pixel()] {
+        assert!(colors.contains(&color), "{color:x} was there");
+    }
+}
+
+/// The color of the image of [`image`].
+const IMAGE: u32 = 0x00_C8_64_0A;
+
+/// An image over two cells of the third row, and the numbering it needs.
+fn image() -> [DaemonMessage; 3] {
+    let session_id = SessionId(1);
+    let place = ferrum_proto::ImagePlacement {
+        image: 1,
+        line: 2,
+        col: 4,
+        cols: 2,
+        rows: 1,
+        skip: (0, 0),
+        offset: (0, 0),
+        size: (20, 20),
+        cell: (10, 20),
+        source: [0, 0, 1, 1],
+        z: 0,
+        hold: ferrum_proto::ImageHold::Line,
+    };
+    let placements = ferrum_proto::List::new(vec![place]).unwrap();
+    let bytes = ferrum_proto::Bytes::new([0xC8, 0x64, 0x0A, 0xFF].as_slice());
+    let size = (1, 1);
+    [
+        DaemonMessage::ScreenTop { session_id, numbering: 0, line: 0 },
+        DaemonMessage::Images { session_id, numbering: 0, placements },
+        DaemonMessage::ImageData { session_id, image: 1, size, original: size, offset: 0, bytes },
+    ]
 }

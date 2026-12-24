@@ -77,7 +77,8 @@ impl TerminalView {
         let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
         let rows = LinkRows::new(&rows, underlined, &mut self.link_rows);
         let rows = MatchRows { inner: &rows, marks };
-        let rows = ImageRows { inner: &rows, images: &self.images, first, cell, cols: grid.cols };
+        let (images, fade) = (&self.images, self.resolver.fade());
+        let rows = ImageRows { inner: &rows, images, first, cell, cols: grid.cols, fade };
         let frame = Frame { grid, rows: &rows, overlay, buffer_age };
         self.painter.paint(glyphs, target, &frame)
     }

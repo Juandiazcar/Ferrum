@@ -19,7 +19,7 @@ mod row;
 use std::hash::{Hash, Hasher};
 
 pub use cell::{Cell, CellText, CellWidth, Highlight, Row, Rows, Strokes};
-pub use image::{ImageLayer, ImageStrip, Picture};
+pub use image::{Fade, ImageLayer, ImageStrip, Picture};
 pub use overlay::{Cursor, CursorShape, Overlay, Selection, SelectionKind};
 use rustc_hash::FxHasher;
 
@@ -178,7 +178,7 @@ fn row_hash<R: Rows + ?Sized>(frame: &Frame<'_, R>, y: u16, highlights: &[Highli
         row.clusters.hash(&mut hasher);
     }
     highlights.hash(&mut hasher);
-    frame.rows.images(y, &mut |strip, _| strip.hash(&mut hasher));
+    frame.rows.images(y, &mut |strip, picture| (strip, picture.fade).hash(&mut hasher));
     overlay.cursor.filter(|cursor| cursor.row == y).hash(&mut hasher);
     if let Some(selection) = overlay.selection
         && let Some(columns) = selection.columns(y, cols)

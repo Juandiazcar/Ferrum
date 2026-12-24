@@ -113,7 +113,10 @@ impl Rows for Matches<'_> {
                 columns: (0, screens::COLS),
                 layer,
             };
-            draw(&strip, Picture { pixels: &PIXELS, size: (64, 64), original: (64, 64) });
+            draw(
+                &strip,
+                Picture { pixels: &PIXELS, size: (64, 64), original: (64, 64), fade: None },
+            );
         }
     }
 }

@@ -4,7 +4,7 @@
 
 use ferrum_proto::{Attrs, Color, ColorKind, Style, Underline as ProtoUnderline};
 use ferrum_render::font::{BOLD_WEIGHT, REGULAR_WEIGHT, Slant, TextStyle};
-use ferrum_render::{Rgb, Strokes, Underline};
+use ferrum_render::{Fade, Rgb, Strokes, Underline};
 
 use crate::theme::{TerminalColors, blend, config, rgb};
 
@@ -90,6 +90,16 @@ impl Resolver {
         Self { is_ended: true, ..self }
     }
 
+    /// How pale the colors of a session that ended are; `None` while it has a program.
+    pub(crate) fn fade(&self) -> Option<Fade> {
+        self.is_ended.then(|| Fade { toward: self.background(), percent: self.dim_percent })
+    }
+
+    /// `color` as [`Self::fade`] says.
+    pub(crate) fn faded(&self, color: Rgb) -> Rgb {
+        self.fade().map_or(color, |fade| blend(color, fade.toward, fade.percent))
+    }
+
     /// The same with `background` as the default one (`appearance.project_tint`).
     #[must_use]
     pub(crate) fn with_background(mut self, background: Rgb) -> Self {
@@ -160,10 +170,8 @@ impl Resolver {
             ColorKind::Default => fg,
             _ => self.color(style.underline_color, fg),
         };
-        if self.is_ended {
-            for color in [&mut fg, &mut bg, &mut underline_color] {
-                *color = blend(*color, bg_default, self.dim_percent);
-            }
+        for color in [&mut fg, &mut bg, &mut underline_color] {
+            *color = self.faded(*color);
         }
         let mut strokes = Strokes::NONE;
         if attrs.contains(Attrs::STRIKE) {

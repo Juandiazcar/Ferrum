@@ -161,7 +161,7 @@ impl WindowView {
 
     /// Paints the titlebar, the sidebar and the status bar where they changed.
     fn paint_bars(&mut self, glyphs: &mut Glyphs, target: &mut Target<'_>, repaint: Repaint) {
-        let layout = self.layout;
+        let (layout, covers) = (self.layout, self.sidebar_covers());
         let (pass_through, status) = self.status_parts();
         let pointer = self.pass_through_pointer();
         let mut canvas = Canvas {
@@ -184,7 +184,10 @@ impl WindowView {
             self.sidebar.paint(&mut canvas, place, &self.model, self.spec.sidebar);
             self.damage.push(layout.sidebar);
         } else if repaint.has(Region::Beats) && self.spec.sidebar != SidebarMode::Rail {
-            self.sidebar.paint_beats(&mut canvas, (&self.model, place), &mut self.damage);
+            // One that is covered stays: when it can be seen again, all is painted.
+            let is_seen = |dot| covers.show(dot);
+            let dots = (&self.model, place);
+            self.sidebar.paint_beats(&mut canvas, dots, is_seen, &mut self.damage);
         }
         if repaint.has(Region::Status) {
             if let Some(version) = &self.model.refused {

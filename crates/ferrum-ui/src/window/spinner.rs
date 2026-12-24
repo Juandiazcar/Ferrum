@@ -1,6 +1,6 @@
 //! The *process running* dot of the sidebar (`FR-UI-015`, `docs/09` §10): it beats once a second
 //! while a command runs and the window has the keyboard, with one timer for all, which stops
-//! while no such dot is on screen; with transitions off it only has its color.
+//! while no such dot can be seen; with transitions off it only has its color.
 
 use std::time::Duration;
 
@@ -9,12 +9,26 @@ use ferrum_render::Rect;
 use super::WindowView;
 use super::settings::Motion;
 use crate::action::{Action, Wake};
+use crate::geometry::Point;
 use crate::layout::SidebarMode;
 use crate::terminal::WindowFocus;
+use crate::widgets::set_aside::SetAsideCard;
 use crate::widgets::sidebar::Beat;
 
 /// The time between two steps (`docs/09` §10: "1 Hz tick").
 const TICK: Duration = Duration::from_secs(1);
+
+/// Where something is drawn over the sidebar.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Covers(pub(super) [Option<Rect>; 4]);
+
+impl Covers {
+    /// Whether a pixel of `rect` can be seen.
+    pub(super) fn show(&self, rect: Rect) -> bool {
+        let is_seen = |x, y| !self.0.iter().flatten().any(|over| Point::new(x, y).is_in(*over));
+        (rect.y..rect.bottom()).any(|y| (rect.x..rect.right()).any(|x| is_seen(x, y)))
+    }
+}
 
 impl WindowView {
     /// Whether the dots beat now.
@@ -25,20 +39,29 @@ impl WindowView {
             && self.are_dots_shown()
     }
 
-    /// Whether a dot that beats is on screen: the rail has none.
+    /// Whether a part of a dot that beats can be seen: the rail has none, and what is drawn over
+    /// the sidebar may cover them.
     fn are_dots_shown(&self) -> bool {
-        let over = self.layers.overlay.as_ref().map(crate::overlay::Overlay::rect);
-        let is_covered = |row: Rect| {
-            over.is_some_and(|o| {
-                let is_across = o.x <= row.x && row.right() <= o.right();
-                is_across && o.y <= row.y && row.bottom() <= o.bottom()
-            })
-        };
-        self.spec.sidebar != SidebarMode::Rail
-            && self
-                .sidebar
-                .beating(&self.model, self.sidebar_place())
-                .any(|(_, row)| !is_covered(row))
+        if self.spec.sidebar == SidebarMode::Rail {
+            return false;
+        }
+        let size = (self.spec.scale, &self.settings.chrome);
+        let mut dots = self.sidebar.beating(&self.model, self.sidebar_place(), size).peekable();
+        if dots.peek().is_none() {
+            return false;
+        }
+        let covers = self.sidebar_covers();
+        dots.any(|(_, _, dot)| covers.show(dot))
+    }
+
+    /// What is drawn over the sidebar.
+    pub(super) fn sidebar_covers(&self) -> Covers {
+        Covers([
+            self.layers.overlay.as_ref().map(crate::overlay::Overlay::rect),
+            self.layers.tooltip.as_ref().map(|(_, rect)| *rect),
+            self.set_aside.card.as_ref().map(SetAsideCard::rect),
+            self.ended_details().map(|(_, details)| details.rect),
+        ])
     }
 
     /// Asks for the next step when the dots beat and none is asked for.
@@ -58,7 +81,9 @@ impl WindowView {
         };
         if next != self.sidebar.beat() {
             self.sidebar.set_beat(next);
-            out.push(Action::Redraw);
+            if self.are_dots_shown() {
+                out.push(Action::Redraw);
+            }
         }
         self.sync_spinner(out);
     }

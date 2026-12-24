@@ -1,14 +1,17 @@
 //! The dots of the sessions that run a command (`FR-UI-015`): when they beat, and what a step
 //! paints (NFR-PERF-06: no timer while nothing on screen changes).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use ferrum_config::{DotSize, FocusRing, RowHeight};
 
 use super::ended_tests::{SIZE, change};
 use super::pane_tests::Pane;
 use super::*;
 use crate::Command;
 use crate::action::Wake;
-use crate::model::{SessionEntry, SessionState};
+use crate::model::{SessionEntry, SessionState, SetAsideFile, StartFailure};
+use crate::widgets::Click;
 use crate::widgets::sidebar::SidebarRow;
 
 /// How many next steps `out` asks for.
@@ -111,11 +114,148 @@ fn a_step_paints_the_dot_and_nothing_else() {
     let row = SidebarRow::Session(0, 0);
     let row = pane.view.sidebar.rect_of(pane.view.model(), pane.view.sidebar_place(), row).unwrap();
     let [dot] = damage[..] else { panic!("only the dot of the one busy session: {damage:?}") };
-    assert!(dot.y == row.y && dot.height == row.height && dot.width == 8, "{dot:?}");
+    assert_eq!((dot.width, dot.height, dot.y), (8, 8, row.y + (row.height - 8) / 2));
     assert_ne!(full, small, "it is smaller");
     let _next = step(&mut pane);
     let (_dot, again) = paint(&mut pane, 1);
     assert!(again == full, "and back over the same background");
     let _next = step(&mut pane);
     assert!(paint(&mut pane, 0).1 == small, "painting everything gives the same");
+}
+
+/// Tells of a file set aside.
+fn tell(pane: &mut Pane) {
+    let file = SetAsideFile { path: "/home/somebody/settings.toml".into(), backup: "bad-1".into() };
+    let model = Model { set_aside: vec![file; 4], ..pane.view.model().clone() };
+    pane.view.set_model(model);
+    pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap();
+}
+
+fn fail(entry: &mut SessionEntry) {
+    entry.state = SessionState::Failed;
+    let (reason, command) = ("no such file ".repeat(20), "fihs -l".to_owned());
+    entry.details.start_failure = Some(StartFailure { reason, command });
+}
+
+fn dot(pane: &Pane) -> Rect {
+    let size = (pane.view.spec.scale, &pane.view.settings.chrome);
+    let place = pane.view.sidebar_place();
+    pane.view.sidebar.beating(pane.view.model(), place, size).next().unwrap().2
+}
+
+/// The second session of the model runs a command.
+fn busy_second(pane: &mut Pane) -> Vec<Action> {
+    let mut model = pane.view.model().clone();
+    busy(&mut model.projects[0].sessions[1]);
+    pane.view.set_model(model);
+    let mut out = Vec::new();
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    out
+}
+
+/// NFR-PERF-06: whatever lies over the dot ends the beat, and its last step paints nothing.
+#[test]
+fn a_covered_dot_does_not_beat() {
+    let menu = |pane: &mut Pane| {
+        let place = pane.view.sidebar_place();
+        let row = pane.view.sidebar.rect_of(pane.view.model(), place, SidebarRow::Project(0));
+        let point = Point::new(4, row.unwrap().y + 4);
+        let click =
+            Click { button: crate::widgets::PointerButton::Right, point, at: Instant::now() };
+        pane.event(&UiEvent::Button(click, ButtonState::Pressed));
+    };
+    let panel = |pane: &mut Pane| drop(change(pane, fail));
+    let notice: fn(&mut Pane) = tell;
+    let covers: [((u32, u32), &dyn Fn(&mut Pane)); 6] = [
+        (SIZE, &menu),
+        ((560, 210), &notice),
+        ((480, 300), &notice),
+        ((400, 300), &notice),
+        ((560, 210), &panel),
+        ((480, 260), &panel),
+    ];
+    for (size, cover) in covers {
+        let mut pane = Pane::new(size, None);
+        assert_eq!(ticks(&busy_second(&mut pane)), 1, "{size:?}");
+        assert_eq!(step(&mut pane), (1, true), "{size:?}: it is small");
+        let at = dot(&pane);
+        cover(&mut pane);
+        assert!(!pane.view.sidebar_covers().show(at), "{size:?} {at:?}");
+        assert_eq!(step(&mut pane), (0, false), "{size:?}");
+    }
+}
+
+#[test]
+fn a_dot_covered_in_part_beats_and_so_does_one_that_is_seen_again() {
+    let mut pane = Pane::new((560, 210), None);
+    tell(&mut pane);
+    assert_eq!(ticks(&busy_second(&mut pane)), 0);
+    let covers = |x| {
+        let over = |rect| Some(rect);
+        super::spinner::Covers([over(Rect::new(0, 0, x, 50)), None, None, None])
+    };
+    assert!(covers(17).show(Rect::new(10, 10, 8, 8)) && !covers(18).show(Rect::new(10, 10, 8, 8)));
+    let model = Model { set_aside: Vec::new(), ..pane.view.model().clone() };
+    pane.view.set_model(model);
+    let mut out = Vec::new();
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    assert_eq!(ticks(&out), 1);
+}
+
+/// `docs/09` §12: the window is frozen while the daemon is away.
+#[test]
+fn no_dot_beats_while_the_daemon_is_away() {
+    let mut pane = Pane::new(SIZE, None);
+    let _asked = change(&mut pane, busy);
+    pane.view.set_model(Model { is_connected: false, ..pane.view.model().clone() });
+    assert_eq!(step(&mut pane), (0, false));
+}
+
+/// What a frame paints over the last one, which must look as painted from nothing.
+#[cfg(not(miri))]
+struct Screen((u32, u32), Vec<u32>);
+
+#[cfg(not(miri))]
+impl Screen {
+    fn new(pane: &mut Pane, size: (u32, u32)) -> Self {
+        let mut screen = Self(size, vec![0; (size.0 * size.1) as usize]);
+        screen.paint(pane, 0);
+        screen
+    }
+
+    fn paint(&mut self, pane: &mut Pane, age: u8) -> Vec<Rect> {
+        let Self(size, pixels) = self;
+        let mut target = ferrum_render::Target::new(pixels, size.0, size.1).unwrap();
+        pane.view.paint(&mut pane.glyphs, &mut target, age).to_vec()
+    }
+
+    /// Paints a frame and compares it with all of it painted anew; gives its damage.
+    fn next(&mut self, pane: &mut Pane, what: &str) -> Vec<Rect> {
+        let damage = self.paint(pane, 1);
+        let anew = Self::new(pane, self.0);
+        let differ = self.1.iter().zip(&anew.1).filter(|(now, anew)| now != anew).count();
+        assert_eq!(differ, 0, "{what}: pixels unlike a fresh paint, damage {damage:?}");
+        damage
+    }
+}
+
+/// `docs/09` §10: the ring of the keyboard's row stays whole.
+#[test]
+#[cfg(not(miri))]
+fn a_beat_leaves_the_focus_ring_whole() {
+    let mut settings = Settings::default();
+    for dot_size in [8, 16] {
+        settings.appearance.chrome.dot_size = DotSize::new(dot_size).unwrap();
+        settings.appearance.chrome.row_height = RowHeight::new(20).unwrap();
+        settings.appearance.chrome.focus_ring = FocusRing::new(4).unwrap();
+        let mut pane = Pane::with(&settings, SIZE, None);
+        let _asked = change(&mut pane, busy);
+        pane.view.set_focus(Some(FocusStop::Row(SidebarRow::Session(0, 0))));
+        let mut screen = Screen::new(&mut pane, SIZE);
+        for _ in 0..2 {
+            assert_eq!(step(&mut pane), (1, true));
+            let dot = dot(&pane);
+            assert_eq!(screen.next(&mut pane, "the ring"), [dot]);
+        }
+    }
 }

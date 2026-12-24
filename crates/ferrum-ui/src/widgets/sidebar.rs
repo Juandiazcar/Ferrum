@@ -21,7 +21,7 @@ use ferrum_render::Rect;
 
 use crate::action::{Action, Command, CursorIcon};
 use crate::geometry::{Point, Scale, split_bottom, split_top};
-use crate::model::{Model, SessionEntry};
+use crate::model::Model;
 
 pub(crate) use rename::RenameTarget;
 
@@ -140,17 +140,20 @@ impl Sidebar {
         self.beat
     }
 
-    /// The sessions on screen whose dots beat, and their rows, in the expanded sidebar at
-    /// `place`.
+    /// The sessions whose dots beat in the expanded sidebar at `place`, with their rows and dots,
+    /// drawn at `size`. A dot its row has no room for keeps still.
     pub(crate) fn beating<'a>(
         &'a self,
         model: &'a Model,
         place: Place,
-    ) -> impl Iterator<Item = (SidebarRow, Rect)> + 'a {
-        self.rows(model, place.area, place.height).filter(|(row, rect)| {
-            let SidebarRow::Session(project, session) = *row else { return false };
-            let entry = model.projects.get(project).and_then(|p| p.sessions.get(session));
-            rect.height > 0 && entry.is_some_and(SessionEntry::is_beating)
+        size: (Scale, &'a Chrome),
+    ) -> impl Iterator<Item = (SidebarRow, Rect, Rect)> + 'a {
+        let rows = self.rows(model, place.area, place.height);
+        rows.filter_map(move |(row, rect)| {
+            let SidebarRow::Session(project, session) = row else { return None };
+            let entry = model.projects.get(project)?.sessions.get(session)?;
+            let dot = paint::dot_rect(size, rect);
+            (entry.is_beating() && dot.bottom() <= rect.bottom()).then_some((row, rect, dot))
         })
     }
 

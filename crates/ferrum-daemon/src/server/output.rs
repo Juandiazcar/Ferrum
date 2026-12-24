@@ -34,24 +34,28 @@ impl Daemon {
             }
         }
         for &id in &ready {
-            let ends = self.update_ends(id);
-            let Some(session) = self.sessions.get_mut(&id) else { continue };
-            match session.pump(&mut self.read_buf, ends) {
-                Pump::Drained | Pump::More => {
-                    self.after_output(id);
-                    self.decode_image(id);
-                }
-                Pump::Ended => {
-                    self.after_output(id);
-                    if let Some(mut session) = self.sessions.remove(&id) {
-                        self.drop_pty(&mut session);
-                        self.sessions.insert(id, session);
-                    }
-                }
-                Pump::Panicked => self.fail_session(id, FAILED_IN_PARSER),
-            }
+            self.isolate(id, |daemon| daemon.pump_session(id));
         }
         self.scratch_ids = ready;
+    }
+
+    fn pump_session(&mut self, id: SessionId) {
+        let ends = self.update_ends(id);
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        match session.pump(&mut self.read_buf, ends) {
+            Pump::Drained | Pump::More => {
+                self.after_output(id);
+                self.decode_image(id);
+            }
+            Pump::Ended => {
+                self.after_output(id);
+                if let Some(mut session) = self.sessions.remove(&id) {
+                    self.drop_pty(&mut session);
+                    self.sessions.insert(id, session);
+                }
+            }
+            Pump::Panicked => self.fail_session(id, FAILED_IN_PARSER),
+        }
     }
 
     /// Whether the end of a synchronized update of session `id` can be shown at once.
@@ -74,17 +78,19 @@ impl Daemon {
         ids.clear();
         ids.extend(self.sessions.values().filter(|session| session.writable).map(|s| s.id));
         for &id in &ids {
-            let Some(session) = self.sessions.get_mut(&id) else { continue };
-            session.writable = false;
-            let Some(input) = session.pty.as_mut().and_then(|pty| pty.input.as_mut()) else {
-                continue;
-            };
-            if input.flush() == Err(InputRefused::Closed) {
-                tracing::debug!(session = id.0, "input to a closed session was dropped");
-            }
-            self.watch_input(id);
+            self.isolate(id, |daemon| daemon.flush_input(id));
         }
         self.scratch_ids = ids;
+    }
+
+    fn flush_input(&mut self, id: SessionId) {
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        session.writable = false;
+        let Some(input) = session.pty.as_mut().and_then(|pty| pty.input.as_mut()) else { return };
+        if input.flush() == Err(InputRefused::Closed) {
+            tracing::debug!(session = id.0, "input to a closed session was dropped");
+        }
+        self.watch_input(id);
     }
 
     /// Acts on what parsing the last output produced.

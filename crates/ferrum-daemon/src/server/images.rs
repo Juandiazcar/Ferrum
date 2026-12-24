@@ -20,7 +20,7 @@ use super::Daemon;
 use super::lend::pty_size;
 use crate::client::Client;
 use crate::encode::Term;
-use crate::session::guarded;
+use crate::session::{Session, guarded};
 use crate::view::View;
 use crate::worker::{DecodeJob, Job};
 
@@ -61,19 +61,22 @@ impl Daemon {
             return;
         }
         self.fit_all_images();
-        for session in self.sessions.values() {
-            let Some(size) = session.term.as_deref().map(ferrum_vt::Terminal::size) else {
-                continue;
-            };
-            let (Some(pty), Some(size)) = (&session.pty, pty_size(size, Some(cell))) else {
-                continue;
-            };
-            // ConPTY has no pixels to tell, and would repaint.
-            if pty.resize.output_after_resize() == ResizeOutput::Nothing
-                && let Err(error) = pty.resize.resize(size)
-            {
-                tracing::debug!(%error, "a session's PTY was not told the size of the cells");
-            }
+        let ids: Vec<SessionId> = self.sessions.keys().copied().collect();
+        for id in ids {
+            self.isolate(id, |daemon| daemon.tell_cells(id, cell));
+        }
+    }
+
+    fn tell_cells(&self, id: SessionId, cell: (u16, u16)) {
+        let Some(session) = self.sessions.get(&id) else { return };
+        let size = session.term.as_deref().map(ferrum_vt::Terminal::size);
+        let size = size.and_then(|size| pty_size(size, Some(cell)));
+        let (Some(pty), Some(size)) = (&session.pty, size) else { return };
+        // ConPTY has no pixels to tell, and would repaint.
+        if pty.resize.output_after_resize() == ResizeOutput::Nothing
+            && let Err(error) = pty.resize.resize(size)
+        {
+            tracing::debug!(%error, "a session's PTY was not told the size of the cells");
         }
     }
 
@@ -109,7 +112,7 @@ impl Daemon {
         let holders = self.sessions.values().filter(|session| !session.pictures.is_unused());
         let holders: Vec<SessionId> = holders.map(|session| session.id).collect();
         for id in holders {
-            self.sync_images(id);
+            self.isolate(id, |daemon| daemon.sync_images(id));
             self.schedule_frame(id);
         }
     }
@@ -117,13 +120,14 @@ impl Daemon {
     /// Gives up the images whose next piece did not come in time.
     pub(super) fn expire_transfers(&mut self) {
         let now = self.ports.clock.now();
-        for session in self.sessions.values_mut() {
-            if session.transfer_deadline().is_some_and(|at| at <= now)
-                && let Some(term) = session.term.as_deref_mut()
-            {
-                term.abandon_image();
-                session.pictures.sent(None, now);
-            }
+        let late = |session: &Session| session.transfer_deadline().is_some_and(|at| at <= now);
+        while let Some(id) = self.sessions.values().find(|s| late(s)).map(|s| s.id) {
+            let Some(session) = self.sessions.get_mut(&id) else { return };
+            session.pictures.sent(None, now); // first: a panic below does not find it again
+            self.isolate(id, |daemon| {
+                let term = daemon.sessions.get_mut(&id).and_then(|s| s.term.as_deref_mut());
+                term.into_iter().for_each(Term::abandon_image);
+            });
         }
     }
 

@@ -23,6 +23,7 @@ mod clips;
 mod cwd;
 mod finding;
 mod images;
+mod isolation;
 mod osc52;
 mod recipes;
 mod selecting;

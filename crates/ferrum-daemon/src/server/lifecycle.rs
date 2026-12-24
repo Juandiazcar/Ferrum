@@ -21,8 +21,11 @@ use crate::os_source::{self, Slot};
 use crate::session::pictures::Pictures;
 use crate::session::sink::{PerClipboard, Sink};
 use crate::session::spawn::{Launch, spawn_spec};
-use crate::session::{Parts, Pty, Session, SessionKind, failed_status};
+use crate::session::{Parts, Pty, Session, SessionKind, failed_status, guarded};
 use crate::worker::Job;
+
+/// What a session that failed outside its terminal reports (`SessionEvent::Failed`).
+const FAILED_INSIDE: &str = "internal error";
 
 /// Where and how a session's child starts.
 pub(super) struct Start {
@@ -110,7 +113,10 @@ impl Daemon {
         let pty = self.spawn_pty(start, size);
         let parts = Parts { id: start.id, project: start.project, kind: start.kind, term };
         let mut session = Session::new(parts, pty);
-        if session.pty.is_some() && !self.connect_pty(&mut session) {
+        let is_connected = |daemon: &mut Self, session: &mut Session| {
+            guarded(|| daemon.connect_pty(session)).unwrap_or_default()
+        };
+        if session.pty.is_some() && !is_connected(self, &mut session) {
             self.release_pty(&mut session);
             session.pty = None;
             session.status = SessionStatus::Exited { code: None };
@@ -120,7 +126,8 @@ impl Daemon {
 
     fn new_term(&self, id: SessionId, size: Size) -> Box<Term> {
         let config = self.config.scrollback();
-        let scrollback = match self.ports.spill.create(id.0, self.config.spill_cap_bytes()) {
+        let cap = self.config.spill_cap_bytes();
+        let scrollback = match guarded(|| self.ports.spill.create(id.0, cap)).flatten() {
             Some(spill) => Scrollback::with_spill(config, spill),
             None => Scrollback::new(config),
         };
@@ -140,7 +147,7 @@ impl Daemon {
             size: pty_size(size, self.cell_size).unwrap_or(smallest),
         };
         let spec = spawn_spec(&self.config, &launch);
-        match self.ports.pty.spawn(&spec) {
+        match guarded(|| self.ports.pty.spawn(&spec))? {
             Ok(session) => Some(Pty::new(session)),
             Err(error) => {
                 tracing::warn!(%error, "a session could not start");
@@ -234,7 +241,7 @@ impl Daemon {
             tracing::error!(%error, "the exit watcher failed");
         }
         for key in keys {
-            self.child_exited(SessionId(key));
+            self.isolate(SessionId(key), |daemon| daemon.child_exited(SessionId(key)));
         }
     }
 
@@ -261,6 +268,14 @@ impl Daemon {
         self.release_pty(&mut session);
         self.sessions.insert(id, session);
         self.publish(id, event);
+    }
+
+    /// Runs `work`, which is about session `id` only: a panic in it fails that session and the loop
+    /// goes on (`NFR-REL-01`, `docs/02` §10).
+    pub(super) fn isolate(&mut self, id: SessionId, work: impl FnOnce(&mut Self)) {
+        if guarded(|| work(self)).is_none() {
+            self.fail_session(id, FAILED_INSIDE);
+        }
     }
 
     /// Fails a session after a panic in its terminal: its processes end, it keeps a blank screen

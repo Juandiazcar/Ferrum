@@ -23,7 +23,9 @@ impl Daemon {
                 self.attach(client, session_id, viewport, want_scrollback_rows);
             }
             ClientMessage::Detach { session_id } => self.detach(client, session_id),
-            ClientMessage::Input { session_id, bytes } => self.input(session_id, bytes.as_slice()),
+            ClientMessage::Input { session_id, bytes } => {
+                self.isolate(session_id, |daemon| daemon.input(session_id, bytes.as_slice()));
+            }
             ClientMessage::Resize { session_id, viewport } => self.resize(session_id, viewport),
             ClientMessage::Scroll { session_id, offset } => self.scroll(client, session_id, offset),
             ClientMessage::Search { .. }

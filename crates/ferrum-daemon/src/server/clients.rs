@@ -9,6 +9,7 @@ use mio::Interest;
 
 use super::{Daemon, MAX_CLIENTS, client_token};
 use crate::client::{Client, FRAMES_PER_TURN, Phase, Received};
+use crate::session::guarded;
 
 impl Daemon {
     /// Accepts every pending connection.
@@ -89,7 +90,13 @@ impl Daemon {
                     return;
                 }
             };
-            self.handle_message(id, message);
+            // What belongs to one session was caught before (`isolate`).
+            if guarded(|| self.handle_message(id, message)).is_none()
+                && let Some(client) = self.clients.get_mut(&id)
+            {
+                tracing::error!("a request failed inside the daemon; its client is disconnected");
+                client.phase = Phase::Closing;
+            }
         }
     }
 

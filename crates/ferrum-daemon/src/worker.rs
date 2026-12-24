@@ -22,10 +22,10 @@
 //!   (`crate::transfer`, `crate::history`); all but the first go in slices.
 //! - **Write**: atomic writes of project files (`docs/02` §8).
 //!
-//! Reflow and search run under `catch_unwind`, so a bug fails that session only. Results come
-//! back on a bounded channel and wake the I/O thread through its `mio::Waker`. The worker may
-//! block on that channel; the I/O thread never blocks on the worker (it uses `try_send` and keeps
-//! what did not fit), so they cannot deadlock.
+//! Every job runs under `catch_unwind`: a bug fails its session or is logged, and the worker goes on
+//! (`NFR-REL-01`). Results come back on a bounded channel and wake the I/O thread through its
+//! `mio::Waker`. The worker may block on that channel; the I/O thread never blocks on the worker (it
+//! uses `try_send` and keeps what did not fit), so they cannot deadlock.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -45,6 +45,7 @@ use crate::history::{Dump, Replay};
 use crate::projects::Write;
 use crate::prompts::{PromptAsk, PromptJob, PromptList};
 use crate::search::Found;
+use crate::session::guarded;
 use crate::transfer::{self, Import, ImportError, Imported};
 
 mod copying;
@@ -323,33 +324,43 @@ pub(crate) fn read_settings(file: &std::path::Path) -> Option<ferrum_config::Set
 
 fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
     match job {
-        Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: sealer.seal(chunk) }),
+        Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: seal(sealer, chunk) }),
         Job::Reflow(job) => Some(reflow(*job)),
         Job::Prompts(job) => Some(crate::prompts::list(*job)),
         Job::Copy(job) => Some(copy(*job)),
         Job::Walk(job) => Some(walk(*job)),
         Job::Sweep(sweep, now) => Some(run_sweep(&*sweep, now)),
-        Job::Settings(file) => Some(Done::Settings(read_settings(&file).map(Box::new))),
-        Job::Stage { files, dir } => Some(Done::Staged(transfer::stage(&files, &dir))),
+        Job::Settings(file) => {
+            Some(Done::Settings(guarded(|| read_settings(&file)).flatten().map(Box::new)))
+        }
+        Job::Stage { files, dir } => {
+            let staged = guarded(|| transfer::stage(&files, &dir));
+            Some(Done::Staged(staged.unwrap_or_else(|| Err(std::io::ErrorKind::Other.into()))))
+        }
         Job::Dump(dump) => Some(Done::Dumped(advance_dump(dump))),
         Job::Import(import) => Some(advance_import(import)),
         Job::Replay(replay) => Some(advance_replay(replay, sealer)),
         Job::Announce(message) => Some(Done::Announced(message)),
         Job::Reply { client, message } => Some(Done::Replied { client, message }),
-        Job::Close(child) => {
-            close(child);
-            None
-        }
-        Job::Write(write) => {
-            save(&write);
-            None
-        }
-        Job::Remove(path) => {
-            remove(&path);
-            None
-        }
+        Job::Close(child) => finish(|| close(child)),
+        Job::Write(write) => finish(|| save(&write)),
+        Job::Remove(path) => finish(|| remove(&path)),
         Job::Search(_) | Job::Decode(_) => None, // `Desk::perform`
     }
+}
+
+/// Does a job without a result; a panic in it was logged by the hook of `ferrumd`.
+fn finish(job: impl FnOnce()) -> Option<Done> {
+    let _logged = guarded(job);
+    None
+}
+
+/// Compresses a chunk; after a panic it stays uncompressed, as when the compression fails.
+fn seal(sealer: &mut ChunkSealer, chunk: PendingChunk) -> Result<SealedBlob, ScrollbackError> {
+    guarded(|| sealer.seal(chunk)).unwrap_or_else(|| {
+        *sealer = ChunkSealer::new(); // its buffers are as the panic left them
+        Err(ScrollbackError::Compress)
+    })
 }
 
 /// Reflows a lent terminal until it is done, `cancel` is set or the budget is spent.

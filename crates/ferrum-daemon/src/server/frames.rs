@@ -38,12 +38,14 @@ impl Daemon {
             }
         }
         for &id in &due {
-            if self.collect_damage(id) {
-                if let Some(session) = self.sessions.get_mut(&id) {
-                    session.last_frame = Some(now);
+            self.isolate(id, |daemon| {
+                if daemon.collect_damage(id) {
+                    if let Some(session) = daemon.sessions.get_mut(&id) {
+                        session.last_frame = Some(now);
+                    }
+                    daemon.send_views(id);
                 }
-                self.send_views(id);
-            }
+            });
         }
         self.scratch_ids = due;
     }

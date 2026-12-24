@@ -40,7 +40,7 @@ impl Daemon {
         });
         ids.extend(waiting.map(|s| s.id));
         for &id in &ids {
-            self.dispatch_resize(id);
+            self.isolate(id, |daemon| daemon.dispatch_resize(id));
         }
         self.scratch_ids = ids;
     }
@@ -111,13 +111,17 @@ impl Daemon {
     pub(super) fn drain_worker(&mut self) {
         while let Ok(done) = self.worker.done.try_recv() {
             match done {
-                Done::Sealed { session, blob } => self.sealed(session, blob),
+                Done::Sealed { session, blob } => {
+                    self.isolate(session, |daemon| daemon.sealed(session, blob));
+                }
                 Done::Returned { session, term, reflowed } => {
                     self.transfer.replayed(session);
-                    self.returned(session, term, reflowed);
+                    self.isolate(session, |daemon| daemon.returned(session, term, reflowed));
                 }
                 Done::Searched { session, asker, found, cancel } => {
-                    self.searched(session, asker, found, &cancel);
+                    self.isolate(session, |daemon| {
+                        daemon.searched(session, asker, found, &cancel);
+                    });
                 }
                 Done::Prompts { client, session, ask, stamp, list } => {
                     self.prompts_listed((client, session), ask, (stamp, list));
@@ -129,7 +133,7 @@ impl Daemon {
                     self.walked((client, session), line, &cancel);
                 }
                 Done::Decoded { session, result, cancel } => {
-                    self.decoded(session, result, &cancel);
+                    self.isolate(session, |daemon| daemon.decoded(session, result, &cancel));
                 }
                 Done::Swept(next) => self.swept(next),
                 Done::Settings(settings) => self.settings_read(settings),

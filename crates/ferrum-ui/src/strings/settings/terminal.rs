@@ -83,7 +83,7 @@ pub(super) const CLIPBOARD: Group = Group {
         set(
             "terminal.osc52",
             "Clipboard access (OSC 52)",
-            "Whether programs may use the clipboard. Reading always asks you.",
+            "Whether programs may use the clipboard. Reading is refused unless you choose Ask to read.",
             Choice(&[("deny", "Deny"), ("write_only", "Write only"), ("ask", "Ask to read")]),
         ),
     ],

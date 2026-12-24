@@ -282,7 +282,8 @@ settings and theme are shared, so a changed setting is in force in every window 
 | Answers and helpers | go to the window that asked | `an_answer_goes_to_the_window_that_asked`, `a_window_does_not_end_the_transfer_of_another` |
 | Closing | only the last window asks or ends sessions; the sessions of one that closed get no frames | `only_the_last_window_asks_about_the_sessions`, `a_closed_window_leaves_its_sessions` |
 | Images | one request for pixels at a time in the whole process, as the daemon remembers one; the answer goes to the window that asked. The windows that show images share the cap, and get it back | `two_windows_load_their_images_with_one_request_a_piece`, `the_windows_that_show_images_share_the_room_for_them` |
-| What an import unpacked | is removed when its dialog or its window closes, whatever the other windows do and also without a daemon | `what_a_window_unpacked_is_removed_with_its_dialog`, `an_import_of_a_closed_window_ends_by_itself` |
+| What an import unpacked | is removed when its dialog or its window closes, whatever the other windows do and also without a daemon; the last window and *Quit* too, by helpers that go on after the app. Only an import under way at the exit keeps it, for the next start to finish or undo | `what_a_window_unpacked_is_removed_with_its_dialog`, `an_import_of_a_closed_window_ends_by_itself`, `the_end_of_the_app_removes_what_its_windows_unpacked`, `an_exit_starts_every_removal_but_that_of_the_import_it_ends` |
+| The daemon is away | the text, the projects and the title stay as they were; a new titlebar style waits, as a window made then would be empty | `the_title_stays_while_the_daemon_is_away`, `windows_are_not_made_again_while_the_daemon_is_away` |
 | What each window has by itself | events, title, size, branch, blink, paste, drop, visibility: tested with two windows that need no display (`window/fakes.rs`) | `app/projects/tests/seen.rs` |
 | The daemon restarts | each window finds its project again | `every_window_finds_its_project_again_when_the_daemon_restarts` |
 | Two real windows and a real daemon | `cargo xtask memcheck` runs them | `ferrum-daemon` `tests/ui_windows.rs` |
@@ -322,6 +323,7 @@ PROVISIONAL (the spec does not say):
 - Ferrum starts with one window; `window.toml` has the size and place of the last one closed.
 - The image cache's cap is shared in equal parts by the windows that show images.
 - After a restart of the daemon that left no session, one window opens its project, as at startup, not each of them.
+- A titlebar style changed while the daemon is away is in force when it is back.
 - `CASCADE` (48 px) and `CONFIG_WAIT` (500 ms) are constants, recorded in `docs/14` Q-30, not settings.
 - A window's title is `<project> - Ferrum`, or `Ferrum` without a project.
 
@@ -342,13 +344,16 @@ Open items / not verified:
   `ferrum-daemon` `os_source.rs` 35, 56 and 67, and `ferrum-app` `pick.rs` 119.
 - **The 50 MB gate is of one window**, as `docs/03` §1 defines the scenario. With two at the reference size the
   sum of the numbers above can be over it, by the second surface: the maintainer decides whether to budget it.
+- What the last window unpacked stays until the next start of Ferrum if the daemon does not read at the exit: the IPC
+  thread, which starts the removal, waits for it. The exit was tested with helpers and windows of the tests, not in the
+  real app: MV-WIN-7.
 - A crash of `ferrum` takes all its windows. The sessions go on in the daemon.
 - The daemon knows one cell size, so with windows on displays of different scale images can be less sharp in one.
 - Wayland lets no program raise its window: the compositor is asked to mark it.
 - Two `ferrum` processes started by hand can show one project; the daemon keeps the last size and layout sent.
 - While an import runs, a changed setting is refused after half a second, in which the IPC thread passes on no frames.
 - Seen in renders of both windows on macOS (scale 1), not as they lie on the desktop. The raising, the Dock, tabs and *Quit*:
-  MV-WIN-1 to MV-WIN-6. Nothing ran on Linux or Windows.
+  MV-WIN-1 to MV-WIN-7. Nothing ran on Linux or Windows.
 
 ## WP-13 Settings UI, themes, keybindings (stacked PRs: config → themes → ui → daemon → platform → app → bell → tint → close → recipes → recent → ligatures → docs)
 

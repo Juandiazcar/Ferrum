@@ -245,6 +245,7 @@ script: `ferrum-daemon` `tests/ui_windows.rs` (`cargo xtask memcheck`). What nee
 | MV-WIN-4 | macOS: `Cmd+backquote` goes through the windows; none opens as a tab with *Prefer tabs: Always*, also in fullscreen; *Quit*: MV-16-1 | n/a | pending | n/a |
 | MV-WIN-5 | Two windows on displays of different scale: text and sizes are right in both, also after moving one across; images can be less sharp in one, as the daemon knows one cell size | pending | pending | pending |
 | MV-WIN-6 | Switching the titlebar (custom, native) with two windows: both keep their place and what is open, and the one with the keyboard keeps it | pending | pending | pending |
+| MV-WIN-7 | An archive opened for import and not imported: after closing the last window, *Quit*, and on macOS *Quit* in the Dock and a logout, the data directory has no `.transfer-*` directory a few seconds later, and the exit takes no longer than without one | pending | pending | pending |
 
 ## Platform polish (WP-16)
 

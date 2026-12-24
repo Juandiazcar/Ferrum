@@ -75,16 +75,15 @@
 ## Keys that a program needs
 
 If a program wants a key that Ferrum uses, turn on *Pass keys through to the terminal*: every key goes to the
-program, except the shortcut that turns it off again. It is for one window, and Ferrum shows no sign of it.
+program, except the shortcut that turns it off again. It is for one window.
+While it is on, the status bar starts with *Pass-through on · click to end*: a click there turns it off.
 
 - **Linux**: `Ctrl+Shift+Esc`, and the same to turn it off.
 - **Windows**: `Ctrl+Shift+Esc` is also how Windows opens its Task Manager, and Ferrum has not been tried
   with it there. Choose other keys in Settings → Keybindings.
 - **macOS: the default does not work.** macOS keeps `Cmd+Opt+Esc` for *Force Quit*, so Ferrum never sees
-  it. **Choose another shortcut first**, in Settings → Keybindings. You can also turn the mode on in the command
-  palette, but without a shortcut of your own no key turns it off: click *Search or run a command...* in the
-  titlebar and choose it again. With the system's titlebar, which has no such box, click *Settings* in the
-  sidebar and choose a shortcut there.
+  it. Choose another shortcut in Settings → Keybindings, or turn the mode on in the command palette and off with
+  a click in the status bar.
 - While it is on, `Cmd+Q`, `Cmd+H` and the other keys of the menu bar are the program's too. The menu
   still works with the mouse.
 

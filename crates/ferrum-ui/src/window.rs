@@ -25,6 +25,7 @@ mod pane_events;
 mod pane_input;
 mod pane_paint;
 mod pane_state;
+mod pass_through;
 mod scrollbars;
 mod search;
 mod set_aside;

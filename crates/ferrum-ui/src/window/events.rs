@@ -80,7 +80,7 @@ impl WindowView {
             }
             UiEvent::PointerMoved(point) => self.pointer_moved(point, out),
             UiEvent::PointerLeft => {
-                self.pointer = None;
+                self.move_pointer(None, out);
                 let _left = self.hover_set_aside(None, out);
                 self.unhover_others(None, out);
                 self.hover_divider(None, out);
@@ -148,7 +148,7 @@ impl WindowView {
     }
 
     fn pointer_moved(&mut self, point: Point, out: &mut Vec<Action>) {
-        self.pointer = Some(point);
+        self.move_pointer(Some(point), out);
         if self.pointer_taken(point, out) {
             return self.unhover_others(None, out);
         }
@@ -270,11 +270,12 @@ impl WindowView {
         }
     }
 
-    /// A left press on a window edge, the status bar's offer, the sidebar's edge or a
+    /// A left press on a window edge, the status bar's item of the pass-through mode or offer, the sidebar's edge or a
     /// divider; `false` elsewhere.
     fn edge_pressed(&mut self, point: Point, out: &mut Vec<Action>) -> bool {
         if let Some(edge) = layout::resize_edge(&self.spec, point) {
             out.push(Action::ResizeWindow(edge));
+        } else if self.press_pass_through(point, out) {
         } else if self.model.refused.is_some() && point.is_in(self.layout.status) {
             out.push(Action::Command(Command::RestartDaemon));
         } else if layout::on_sidebar_grip(&self.layout, &self.spec, point) {

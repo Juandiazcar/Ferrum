@@ -247,6 +247,8 @@ pub const FULLSCREEN: &str = "Fullscreen";
 pub const PROMPT_PREVIOUS: &str = "Previous prompt";
 /// Command title.
 pub const PROMPT_NEXT: &str = "Next prompt";
+/// Status bar, while the mode is on (`docs/09` §7); a click there ends it.
+pub const PASS_THROUGH_ON: &str = "Pass-through on · click to end";
 /// Command title.
 pub const PASS_THROUGH: &str = "Pass keys through to the terminal";
 /// Command title.

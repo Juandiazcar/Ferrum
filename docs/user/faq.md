@@ -67,8 +67,8 @@ the settings where the command is; then *Retry*.
 **`Cmd+Opt+Esc` opens *Force Quit*.** That is macOS, and Ferrum cannot have those keys; `Ctrl+Shift+Esc` is likewise the Task Manager's on Windows. Choose others: see
 [Keys that a program needs](terminal.md#keys-that-a-program-needs).
 
-**The check for updates finds nothing.** There is no release yet, so *Check now* says that the page of releases
-did not answer.
+**The check for updates finds nothing.** There is no release yet, so *Check now* says that yours is the newest
+version.
 
 **Is there a light theme?** No, only dark ones in this version.
 

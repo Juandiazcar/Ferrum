@@ -14,6 +14,7 @@ use crate::terminal::TerminalView;
 use crate::tokens;
 use crate::widgets::RegionHistory;
 use crate::widgets::sidebar::{Beat, Place, row_height};
+use crate::widgets::status_bar::StatusBar;
 
 /// A chrome region with its own damage history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -161,6 +162,8 @@ impl WindowView {
     /// Paints the titlebar, the sidebar and the status bar where they changed.
     fn paint_bars(&mut self, glyphs: &mut Glyphs, target: &mut Target<'_>, repaint: Repaint) {
         let layout = self.layout;
+        let (pass_through, status) = self.status_parts();
+        let pointer = self.pass_through_pointer();
         let mut canvas = Canvas {
             target,
             glyphs,
@@ -185,17 +188,20 @@ impl WindowView {
         }
         if repaint.has(Region::Status) {
             if let Some(version) = &self.model.refused {
-                self.status.paint_refused(&mut canvas, layout.status, version);
+                self.status.paint_refused(&mut canvas, status, version);
             } else if self.model.is_connected {
-                let status = (&self.model.status, self.settings.status);
+                let line = (&self.model.status, self.settings.status);
                 let message = super::clipboard::status_message(
                     &self.panes,
                     (self.model.focused, self.pointer),
                     self.notice.as_deref(),
                 );
-                self.status.paint(&mut canvas, layout.status, status, message);
+                self.status.paint(&mut canvas, status, line, message);
             } else {
-                paint_warning(&mut canvas, layout.status, strings::RECONNECTING);
+                paint_warning(&mut canvas, status, strings::RECONNECTING);
+            }
+            if pass_through.width > 0 {
+                StatusBar::paint_pass_through(&mut canvas, pass_through, pointer);
             }
             self.damage.push(layout.status);
         }
@@ -247,7 +253,8 @@ impl WindowView {
                     self.notice.as_deref(),
                 );
                 let offers = (model.is_connected, &model.refused);
-                hash_of((base, &model.status, offers, message))
+                let mode = (self.pass_through, self.pass_through_pointer());
+                hash_of((base, &model.status, offers, message, mode))
             }
             Region::PaneBorder => {
                 let geometry = &self.panes.geometry;

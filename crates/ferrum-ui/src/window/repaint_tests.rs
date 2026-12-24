@@ -325,7 +325,11 @@ impl Twins {
     /// Something the user does.
     fn user(&mut self, random: &mut Random) -> &'static str {
         let key = |key| UiEvent::Key(KeyEvent::press(Key::Named(key), Modifiers::NONE));
-        match random.below(14) {
+        match random.below(15) {
+            13 => {
+                (self.each(|pane| pane.view.command(Command::PassThrough, &mut Vec::new())), "mode")
+                    .1
+            }
             12 => (self.event(&UiEvent::Key(press(Command::SplitRight))), "split").1,
             0 | 1 => (self.event(&UiEvent::Focus(WindowFocus::Focused)), "focus").1,
             2 => (self.event(&UiEvent::Focus(WindowFocus::Unfocused)), "focus lost").1,

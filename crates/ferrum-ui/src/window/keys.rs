@@ -71,12 +71,7 @@ impl WindowView {
             command if self.pane_command(command, out) => {}
             command if self.search_command(command, out) => {}
             command if self.scroll_command(command, out) => {}
-            Command::PassThrough => {
-                self.pass_through = match self.pass_through {
-                    PassThrough::On => PassThrough::Off,
-                    PassThrough::Off => PassThrough::On,
-                };
-            }
+            Command::PassThrough => self.toggle_pass_through(),
             Command::ScrollPageUp => self.page(ScrollDirection::Up, out),
             Command::ScrollPageDown => self.page(ScrollDirection::Down, out),
             Command::WindowMenu => {

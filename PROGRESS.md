@@ -33,6 +33,45 @@ Found in the code while writing, not changed:
   gone after the next full repaint.
 - With no release published, or on any other error status, *Check now* says that the page of releases did not answer.
 
+## Idle memory and returned memory (branch `memory-2`, on tag `int-17`)
+
+`docs/08` §5 names `memcheck --idle` (`AC-MEM-02`) and `memcheck --release` (`AC-MEM-03`), and neither existed. Both do now, with the
+spec's numbers, in the CI job on the three OS. Results on the maintainer's Mac (Apple M2), release, `phys_footprint`, scale 1:
+
+| Gate | Limit | Measured | Result |
+|---|---|---|---|
+| `AC-MEM-02` daemon, one empty session | below 8 MB | 3.36 to 3.39 MB, 6 runs | passes |
+| `AC-MEM-02` window, one empty session | below 22 MB | 25.79, 23.41, 23.12, 22.89, 23.28, 23.46 MB | **fails** |
+| `AC-MEM-03` returned within 10 s | 70 % at least | before 2 and 6 %; now 87, 91, 86 and 91 % | passes, it failed before |
+
+`AC-MEM-03`: the limit of one release in 30 s also held for closed sessions, so their memory waited. It is back 1 s after the last
+one closes. On Linux rule 7 of `docs/03` §3 limits `malloc_trim` to once in 30 s, so there the release after other work waits
+30 s instead, to leave the call for a session that closes. **Open for the maintainer:** on Linux a session closed less than 20 s
+after a release can miss the 10 s; `AC-MEM-03` and rule 7 cannot both hold then. Not run on Linux or Windows.
+
+`AC-MEM-02` on macOS: **the limit is below what an empty window costs, so the gate stays red until the maintainer decides.**
+`crates/ferrum-app/examples/window_floor.rs` opens the same `winit` window with a `muda` menu and nothing of Ferrum, and paints
+nothing. MB, 3 runs each, 1440×900 at scale 1:
+
+| | Active window | Behind another app |
+|---|---|---|
+| Floor without a surface | 18.81, 18.53, 18.71 | 16.42, 16.40, 16.22 |
+| One buffer of the window (5.19 MB) added | **23.9** | **21.6** |
+| Ferrum | 25.79 | 22.89 to 23.46 |
+
+The gate prints whether the window has the keyboard, which explains the two levels. The run of 25.79 was before it did; that its
+window was active is inferred from other runs at 25 to 26 MB whose cursor blinked, which only an active window's does. A window that
+another one covers gives its surface back and measured 18.1 MB, under the limit: the gate now refuses such a run.
+
+What Ferrum adds behind another app, KB: its heap 1280 (about 500 in use, the rest kept by `mimalloc`), data of its program 240,
+stacks 80, page table 64. Nothing in it reaches 22 MB: without any of it an active window is still at 23.9. Options:
+
+- a limit for macOS that excludes the window's surface, as `AC-MEM-04` does (Ferrum: 20.6 active, 17.9 behind), or one above the floor;
+- the system's allocator in the window process: at most 0.8 MB, against ADR 0016, and not enough alone;
+- a window without the native titlebar: about 5.4 MB in a bare AppKit program, against `docs/11` §4.1 (native traffic lights).
+
+Gates of `docs/08` §5 that still do not exist: `xtask startup` (`AC-PERF-05`) and `xtask idle` (`AC-PERF-06`).
+
 ## Memory of the two processes (branch `memory`, on tag `int-12`)
 
 Reference scenario on the maintainer's Mac (Apple M2), release builds, `phys_footprint` in decimal MB, median of 3 paired runs,
@@ -74,8 +113,7 @@ Owners, KB (`footprint -v`, one run):
 - A minimized window keeps its buffer charged: the system holds the last frame although Ferrum released it.
 - Speed, old and new binaries in ABBA order, 6 runs each, median: push +0.2 %, seal +0.4 %, parse ASCII -0.1 %, parse SGR +1.3 %,
   reflow 0.0 %; the read bench, whose code did not change, +2.0 %. Flood: the echo and the throughput are equal within the noise.
-- Open: `AC-MEM-02` asks for less than 22 MB for the window with one session; it is about 25 MB at scale 1, before and now, and no
-  gate measures it. A bare AppKit window with a menu takes about 19 MB without its surface.
+- `AC-MEM-02` was not measured by any gate; see the section above.
 
 ## Release size (branch `size-final`, on tag `int-10`)
 

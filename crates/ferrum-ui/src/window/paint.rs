@@ -12,7 +12,6 @@ use super::ended::Ended;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::layout::SidebarMode;
 use crate::strings;
-use crate::terminal::TerminalView;
 use crate::tokens;
 use crate::widgets::RegionHistory;
 use crate::widgets::ended::Details;
@@ -153,13 +152,10 @@ impl WindowView {
         super::overlays::paint_layers(&self.layers, &mut canvas, &mut self.damage);
     }
 
-    /// Whether a panel or a button lies over the regions whose round corners blend with what is
-    /// under them, which must be painted again with it. The cards have a background of their own.
+    /// Whether a panel lies over the regions whose round corners blend with what is under them,
+    /// which must be painted again with it. What lies over a terminal has a background of its own.
     fn has_panel(&self) -> bool {
-        self.layers.overlay.is_some()
-            || self.layers.tooltip.is_some()
-            || self.search.bar.is_some()
-            || self.panes.shown().any(TerminalView::has_chip)
+        self.layers.overlay.is_some() || self.layers.tooltip.is_some()
     }
 
     /// Counts the frame just painted, unless it has no damage: such a frame is not presented, so

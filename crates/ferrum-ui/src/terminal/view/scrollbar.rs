@@ -301,11 +301,6 @@ impl TerminalView {
         (track.map(|track| track.rect), self.scrollbar.chip.rect).hash(look);
     }
 
-    /// Whether the chip is shown.
-    pub(crate) fn has_chip(&self) -> bool {
-        self.scrollbar.chip.rect.is_some()
-    }
-
     /// Paints the bar and the chip over the pane, adding them to `damage`.
     pub(crate) fn paint_over(&self, canvas: &mut Canvas<'_, '_>, damage: &mut Vec<Rect>) {
         if let Some(track) = self.track(canvas.scale).filter(|_| self.is_bar_wanted()) {
@@ -314,6 +309,7 @@ impl TerminalView {
         }
         if let Some(chip) = self.scrollbar.chip.rect {
             let look = Look { base: ButtonLook::Plain, pointer: self.scrollbar.chip.pointer };
+            canvas.fill(chip, self.resolver.background()); // for the round corners, painted again
             form::button(canvas, chip, strings::SCROLL_TO_BOTTOM, look);
             damage.push(chip);
         }

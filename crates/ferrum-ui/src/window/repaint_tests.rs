@@ -129,7 +129,11 @@ struct Twins {
 
 impl Twins {
     fn new(kind: Buffers) -> Self {
-        let pane = || Pane::new(SIZES[0], Some(side_by_side()));
+        let pane = || {
+            let mut pane = Pane::new(SIZES[0], Some(side_by_side()));
+            pane.view.set_protocol_minor(ferrum_proto::PROTOCOL_VERSION.minor); // or the find bar never opens
+            pane
+        };
         Self { partial: pane(), whole: pane(), screen: Screen::new(kind, SIZES[0]), size: 0 }
     }
 
@@ -478,4 +482,30 @@ fn a_lost_frame_is_painted_again() {
     assert_eq!(paint(&mut pane), 0);
     pane.view.frame_lost();
     assert_eq!(paint(&mut pane), whole);
+}
+
+/// What lies over a terminal has a background of its own, so output under it repaints its rows
+/// only, not the whole window.
+#[test]
+#[cfg(not(miri))]
+fn output_beside_the_find_bar_repaints_little() {
+    let mut pane = Pane::new(SIZES[0], None);
+    pane.view.set_protocol_minor(ferrum_proto::PROTOCOL_VERSION.minor);
+    let viewport = pane.view.pane_view(SESSIONS[0]).unwrap().grid_size().unwrap();
+    let snapshot = tests::snapshot(SESSIONS[0], viewport, Modes::default());
+    let _needs_frame = pane.view.apply(&snapshot, &mut Vec::new()).unwrap();
+    let _opened = pane.event(&UiEvent::Key(press(Command::Find)));
+    assert!(pane.view.search.bar.is_some());
+    let mut pixels = vec![0; (SIZES[0].0 * SIZES[0].1) as usize];
+    let mut paint = |pane: &mut Pane, age| {
+        pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap();
+        let mut target = Target::new(&mut pixels, SIZES[0].0, SIZES[0].1).unwrap();
+        pane.view.paint(&mut pane.glyphs, &mut target, age).to_vec()
+    };
+    let _whole = paint(&mut pane, 0);
+    let _settled = paint(&mut pane, 1);
+    let _needs_frame = pane.view.apply(&cursor_at(9), &mut Vec::new()).unwrap();
+    let damage = paint(&mut pane, 1);
+    let area: u32 = damage.iter().map(|rect| rect.width * rect.height).sum();
+    assert!(!damage.is_empty() && area < SIZES[0].0 * SIZES[0].1 / 4, "{damage:?}");
 }

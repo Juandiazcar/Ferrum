@@ -98,14 +98,14 @@ fn a_new_shortcut_ends_the_mode_too() {
     let mut pane = pane();
     let mut bindings = Keybindings::default();
     let action = ActionName::try_from("pass_through".to_owned()).unwrap();
-    bindings.bindings.push(Binding::new(action, Chord::parse("Ctrl+Shift+F9")));
+    bindings.bindings.push(Binding::new(action, Chord::parse("Ctrl+Shift+F12")));
     let settings = Settings::default();
     let change = SettingsChange { before: &settings, after: &settings, bindings: &bindings };
     pane.view.apply_settings(change, crate::Theme::ferrum_dark().unwrap());
     let _old = pane.event(&UiEvent::Key(press(Command::PassThrough)));
     assert!(is_on(&pane), "the old one is the program's now");
     let modifiers = Modifiers::CTRL.with(Modifiers::SHIFT);
-    let key = KeyEvent::press(Key::Named(NamedKey::F(9)), modifiers);
+    let key = KeyEvent::press(Key::Named(NamedKey::F(12)), modifiers);
     let _new = pane.event(&UiEvent::Key(key));
     assert!(!is_on(&pane));
 }

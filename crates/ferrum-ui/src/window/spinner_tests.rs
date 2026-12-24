@@ -327,9 +327,15 @@ fn a_beat_paints_only_the_dots_that_can_be_seen() {
     let tooltip = Tooltip::new(entry, Point::new(row.x, row.y), 0);
     pane.view.layers.tooltip = Some((tooltip, row));
     let mut screen = Screen::new(&mut pane, SIZE);
+    let before = screen.1.clone();
     assert_eq!(step(&mut pane), (1, true));
-    let damage = screen.paint(&mut pane, 1);
-    assert!(damage.contains(&shown) && !damage.contains(&covered), "{damage:?}");
+    let _damage = screen.next(&mut pane, "a beat beside a tooltip");
+    let changed = |dot: Rect| {
+        let rows = (dot.y..dot.bottom()).map(|y| (y * SIZE.0 + dot.x) as usize);
+        let width = dot.width as usize;
+        rows.map(|at| at..at + width).any(|row| before[row.clone()] != screen.1[row])
+    };
+    assert!(changed(shown) && !changed(covered));
 }
 
 /// A presenter that swaps two buffers hands over the one before the last.

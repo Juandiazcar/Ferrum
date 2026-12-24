@@ -1,0 +1,87 @@
+# 0030. Own packaging command, and an updater in a program of its own
+
+- Status: accepted (the choices marked PROVISIONAL are the maintainer's to confirm)
+- Date: 2026-12-24
+
+## Context
+
+`FR-DIST-001` lists the packages; `docs/12` WP-18 asks for a decision between `cargo-dist` and
+`cargo-packager`. `FR-DIST-002` asks for a check for updates, which needs HTTPS and signatures. `ferrum`
+on Linux x86_64 had about 54 KB left under its 6 MB (`docs/03`).
+
+## Decision: packaging
+
+`cargo xtask dist` packs with the tools of each system. Read on 2026-12-24:
+
+| Candidate | Missing for `FR-DIST-001` |
+|---|---|
+| `cargo-dist` 0.34.0 | `.deb`, `.rpm`, AppImage, `.dmg` |
+| `cargo-packager` 0.11.8 | `.rpm`; it brings its own updater format |
+
+- Linux: `cargo-deb` 3.8.0 and `cargo-generate-rpm` 0.21.1 from the metadata in
+  `crates/ferrum-app/Cargo.toml`. An AppImage is its runtime and a squashfs: `mksquashfs` makes it, and
+  the runtime (release `20251108`) is pinned by SHA-256. Built on Debian 11 for glibc 2.31; the command
+  refuses a program that needs a newer one.
+- macOS: `iconutil`, `codesign` (ad hoc) and `hdiutil`.
+- Windows: WiX **5.0.2** (PROVISIONAL). From version 6 on the project asks those who earn money with it
+  for a maintenance fee; the maintainer decides whether a newer one is worth it. One `.msi` installs for
+  the user or, with two properties, for everyone; *Add to PATH* is a feature that is off.
+
+## Decision: the updater is `ferrum-update`
+
+A second program of `ferrum-app`, started for a check and gone after it. Measured on macOS arm64
+(optimized for size, fat LTO, stripped), added to an empty program:
+
+| Dependencies | Added |
+|---|---|
+| `minisign-verify` 0.3.2 + `sha2` 0.11.3 | 33 KB |
+| those + `ureq` 3.6.0 with its default `rustls` (aws-lc-rs, webpki-roots) | 1.66 MB |
+| those + `ureq` + `rustls` 0.23.49 with `ring`, the system's certificates | 1.15 MB (chosen) |
+
+- No option fits in 54 KB, so none is linked into `ferrum`. This also keeps the memory of HTTPS out of the
+  processes that stay (`docs/03` §2).
+- `webpki-roots` has a license that `deny.toml` does not allow; the system's certificates need no such list.
+  `rustls` calls `ring` deprecated because it has no post-quantum key exchange; what is fetched is public,
+  and the signature is what is trusted.
+
+## Decision: how an update is made
+
+1. A window gets the keyboard, a day has passed since the last check, and the setting allows it: `ferrum`
+   starts `ferrum-update --check`. No timer runs (`NFR-PERF-06`). *Check now* does not wait for the day
+   (PROVISIONAL: the user asked).
+2. The helper notes the time **before** the request, so a failing server is not asked again that day. It
+   reads `update.toml` and `update.toml.minisig` from the latest GitHub release, or for the beta channel
+   from the release `channel-beta` (PROVISIONAL), which `release.yml` rewrites.
+3. A version that is not newer ends it, and drops a staged one that was withdrawn. So does a pre-release on
+   the stable channel.
+4. The payload is a `.tar.gz` for every system. Its size and SHA-256 are in the signed manifest. It is
+   unpacked in the state directory, and its `ferrum --version` is run: a build that does not start here is
+   never installed.
+5. The next start, when no other `ferrum` runs, hands over to the staged `ferrum-update --apply` (Unix: the
+   same process). Every file is copied beside its target and flushed, then renamed, the program first. The
+   mark of the update goes last, so a start after a crash finishes it. A failed rename takes back the others.
+   The replaced files are kept in `update/previous` (R-12).
+
+What comes from the network is hostile until the signature says otherwise: three hosts, HTTPS only, at most
+three redirects, and limits on the size of the manifest, the download, the unpacked files and their number;
+only plain files with plain names.
+
+Several windows are one process: the update waits until the last one closes and Ferrum starts again. The
+daemon keeps running with the sessions. It stays the old version until it ends, and the protocol's versions
+decide whether the new UI can talk to it (`docs/06` §7).
+
+A package updates itself only when it carries the file `ferrum-package` (`.tar.gz`, AppImage, `.dmg`,
+`.zip`). `.deb`, `.rpm`, `.msi` (PROVISIONAL: Windows Installer counts as a package manager), AUR, winget,
+Scoop, a Homebrew cask and a build from source are told about a version and left to what installed them.
+
+## Decision: keys
+
+`packaging/minisign.pub` is empty. While it is, a build makes **no** request and refuses updates; `release.yml`
+refuses a tag. The key is ed25519 (`docs/10` §5), although `minisign` 2 makes another kind by default.
+`docs/release/signing.md` says how the maintainer makes it.
+
+## Consequences
+
+- Each package has a third program; its size is in `PROGRESS.md`.
+- A file that a later version no longer has stays in the folder (`shortcut:` in `update/apply.rs`).
+- On macOS the signature of the application is that of the files, so replacing all of them keeps it valid.

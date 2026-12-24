@@ -100,6 +100,8 @@
 - `wake_timer` (WP-11): `WakeTimer`, one wake-up of an event loop at a wall-clock time, also when
   the computer slept past it: `timerfd` on `CLOCK_BOOTTIME`, a `kqueue` timer with
   `NOTE_MACH_CONTINUOUS_TIME`, a waitable timer at an absolute time (Windows). No thread.
+- `launch::become_program` and `private_fs::share` (WP-18): how `ferrum` and `ferrum-update` hand over to each
+  other, and the permissions of the files an update installs.
 - `launch` (WP-11): `Launcher` opens URLs with the platform's opener (`open`, `xdg-open`,
   `url.dll`) and runs the editor command template, both as argv arrays (`docs/10` §3 item 7),
   at most 16 processes not yet reaped; `host_name` for `file://` links.

@@ -13,12 +13,13 @@ stored while running. Several windows (`FR-UI-018`).
 |---|---|
 | Allowed internal dependencies | ferrum-vt, ferrum-scrollback, ferrum-proto, ferrum-pty, ferrum-daemon, ferrum-render, ferrum-ui, ferrum-config, ferrum-project, ferrum-platform |
 | Used | ferrum-ui, ferrum-render, ferrum-proto, ferrum-config, ferrum-project, ferrum-platform, ferrum-daemon (its rotating log file only) |
-| External dependencies | `winit`, `interprocess` (the UI's IPC client, Q-32), `rfd` (the folder-picker helper only, ADR 0025), `muda` (the menu bar, macOS), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
+| External dependencies | `winit`, `interprocess` (the UI's IPC client, Q-32), `rfd` (the folder-picker helper only, ADR 0025), `muda` (the menu bar, macOS), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016); in `ferrum-update` only: `ureq`, `rustls`, `minisign-verify`, `sha2`, `tar`, `flate2` |
 | Must never depend on | ferrum-testkit (except as a dev-dependency) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
-Binary: `ferrum` (`src/main.rs`, no library target). Options `--native-titlebar` and, for the
-helpers the UI starts, `--pick-folder`, `--pick-archive`, `--pick-theme`, `--pick-shortcuts`, `--transfer` and `--list-installed`, each with a `<token>`; the `FERRUM_*_DIR`
+Binaries: `ferrum` (`src/main.rs`) and `ferrum-update` (`src/updater/main.rs`, ADR 0030), which share the library
+`src/update.rs`: how an update is found, checked, staged and put in place. Options `--native-titlebar` and, for the
+helpers the UI starts, `--pick-folder`, `--pick-archive`, `--pick-theme`, `--pick-shortcuts`, `--transfer` and `--list-installed`, each with a `<token>`; `--version`; `--updated` and `--not-updated` from `ferrum-update`; the `FERRUM_*_DIR`
 variables move the per-user directories (`docs/11` §1).
 
 ## Model

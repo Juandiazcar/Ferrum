@@ -33,6 +33,62 @@ start, flood latency, and the size of `ferrum`, which was 53 KB under its limit 
 
 Not done: *Secure Keyboard Entry* (`docs/11` §3) is in neither `docs/01` nor the list of WP-16.
 
+## WP-18 Packaging, updates, releases (stacked on the several windows)
+
+Decisions: ADR 0030. **Nothing was published, no release tag, account or key was made, and `release.yml` has
+never run.**
+
+| Requirement | What there is | Covered by |
+|---|---|---|
+| `FR-DIST-001` | `cargo xtask dist`: `.dmg` on macOS; `.deb`, `.rpm`, AppImage, `.tar.gz` on Linux; `.msi`, `.zip` on Windows | the macOS package was built, opened and run; the others are not (below) |
+| `FR-DIST-002` | `ferrum-update` checks once a day at most, when the setting allows it; checks signature, size, hash and that the version runs; the next start uses it | `ferrum-app` `src/update/`, `app/projects/tests/updates.rs` |
+| `FR-DIST-003` | templates of winget, Homebrew, Scoop and AUR, filled in by `cargo xtask dist manifest` | `every_manifest_of_a_package_manager_is_filled` |
+| `FR-DIST-004` | `docs/user/install.md` (warnings, sums), `docs/release/signing.md` (what is off and what it needs) | by reading |
+| `FR-DATA-005` | the check is the only request; with no key in the build it makes none | `without_a_key_there_is_no_update_and_no_request` |
+| `docs/06` §8 | `release.yml` (tag, or a dry run by hand) and `cargo xtask release prepare [--dry-run]` | syntax only |
+
+Hostile input, each with a test: another key, a changed comment, file or manifest, an older version, a withdrawn one,
+unknown hosts, `http`, endless redirects, files over their size, archives that unpack to too much, paths that leave
+the folder, links, a version that does not run, a stop after every replaced file, a file that cannot be replaced.
+
+Measured on the maintainer's Mac (Apple M2, macOS arm64, release), 2026-12-24:
+
+| Measurement | Result |
+|---|---|
+| `ferrum` | 6 078 432 bytes: **33 120 more** than the 6 045 312 of `wp13-r3`; 78 432 over the 6 MB |
+| `ferrumd` | 3 389 456 bytes, the same as before |
+| `ferrum-update` (new) | 2 113 776 bytes |
+| Test suite | 1 661 passed, 0 failed, 22 skipped |
+| `.dmg`, download of an update | 5 695 418 and 5 616 423 bytes |
+| An update of `Ferrum.app` with these programs, staged by hand (before the last change, which finds the programs through a link) | same process, all files replaced, signature valid, the window opened and the daemon started |
+| A request to `github.com` with the system's certificates | 200, and 302 for the latest release |
+
+**Size (`NFR-SIZE-01`)**: with the code for HTTPS in `ferrum` it would grow by 1.15 MB, so it is a program of its
+own. The 33 KB that stay fit in the 54 KB Linux x86_64 had, but that was before the other packages of this
+stack: not measured there. The gate was not touched.
+
+**PROVISIONAL**, the maintainer's to confirm:
+
+- WiX 5.0.2, not 7: later ones ask for a maintenance fee.
+- The `.msi` counts as a package manager, so it does not update itself.
+- *Check now* does not wait for the day to pass.
+- The beta channel is a GitHub release called `channel-beta` that each release rewrites.
+- The identifiers `io.github.juandiazcar.ferrum` (macOS, AppStream) and `Ferrum.Ferrum` (winget); the names `ferrum` for
+  the `.deb`, `.rpm`, AUR package and cask.
+- The libraries the `.deb` and `.rpm` recommend.
+
+Not verified:
+
+- Linux and Windows packages: no such system here. The layout of the `.deb` was looked at with empty programs; the `.rpm`, the
+  AppImage and the `.msi` were never made. The code was type-checked for both systems.
+- `release.yml` on GitHub, signing with accounts, and the manifests with the package managers' own tools.
+- Memory, latency and start time with the updater: not measured. A start reads two small files more.
+- `MV-18-1` to `MV-18-11` in `docs/manual-verification.md`.
+
+Known gap: `ferrum.exe` has no icon of its own (the shortcut has); it needs a resource, next to WP-16's manifest.
+
+Next: the maintainer makes the update key (`docs/release/signing.md`), then a dry run of `release.yml`.
+
 ## Several windows (`FR-UI-018`), stacked on WP-13
 
 A second window is a window of the same `ferrum` process, with its own project. The spec does not say

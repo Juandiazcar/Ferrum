@@ -4,6 +4,8 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
 
 **Filled by:** WP-19 (documentation); `compat.md` grows with WP-02.
 
+[Installing and updating Ferrum](install.md)
+
 ## Selection, clipboard and links
 
 - **Selecting in a program that uses the mouse** (`htop`, `vim`, `tmux`): hold `Shift`. The mouse
@@ -77,8 +79,7 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
 - **Ligatures** (Appearance): off until you turn them on for the font in use. Each font keeps its own
   choice, and the character under the cursor shows as it is.
 - **Bell**: Terminal chooses a flash, a flash with a sound, or nothing. There is no sound on Wayland.
-- **Kept but without effect in this version**: the automatic check for updates with its channel. *Check now* opens the page of
-  releases in your browser.
+- **Updates**: *Check automatically*, the channel and *Check now*; see [Installing and updating](install.md).
 
 ## Several windows
 

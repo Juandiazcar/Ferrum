@@ -267,7 +267,27 @@ What needs a person or the system:
 | MV-16-11 | IME: MV-08-5 again, and in each text input (search, settings, quick switch); on Wayland on-screen keyboards show their terminal layout | pending | pending | pending |
 | MV-16-12 | Primary selection (MV-11-3) between Ferrum and another program, on X11 and Wayland, with two windows open | pending | n/a | n/a |
 
+## Packages and updates (WP-18, ADR 0030)
+
+The updater is tested without a network, against a key made by the test (`ferrum-app` `src/update/`). `release.yml`
+has not run yet. A dry run (*Run workflow*) makes the packages these rows need. For the update rows, build two
+versions with a test key in `packaging/minisign.pub`, never committed.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-18-1 | `release.yml` by hand ends well, publishes nothing, and its artifact `release` has the 20 files of the packages, the signatures, the SBOM and the notes | pending | pending | pending |
+| MV-18-2 | `AC-DIST-01`: each package installs on a clean system, Ferrum starts from the menu or Finder with its icon, a session works, and removing it leaves only the user's data | pending | pending | pending |
+| MV-18-3 | A downloaded, unsigned package opens after the steps of `docs/user/install.md` | n/a | pending | pending |
+| MV-18-4 | An update from one version to the next: the notice, the next start shows the new version and says so, and the sessions are still there | pending | pending | pending |
+| MV-18-5 | The same with the AppImage, on a system without `libfuse2`; the daemon still runs after the window is closed and the image replaced | pending | n/a | n/a |
+| MV-18-6 | The same in `/Applications`: macOS does not stop Ferrum from changing itself (App Management) and opens it afterwards without a warning | n/a | pending | n/a |
+| MV-18-7 | The same with the `.zip` while `ferrumd.exe` runs; the next update removes the file that was moved away | n/a | n/a | pending |
+| MV-18-8 | The `.msi`: for the user without administrator rights; for everyone with `ALLUSERS=1 MSIINSTALLPERUSER=""`; *Add to PATH*; an upgrade while the daemon runs; x86_64 and aarch64 | n/a | n/a | pending |
+| MV-18-9 | `TERM=xterm-ferrum infocmp` works after installing the `.deb`, `.rpm` | pending | n/a | n/a |
+| MV-18-10 | Homebrew, Scoop, winget and AUR accept the filled manifests (`brew audit --cask`, `winget validate`, `makepkg`); Ferrum installed by them only tells about a new version | pending | pending | pending |
+| MV-18-11 | With the accounts: the Developer ID and Authenticode steps of `docs/release/signing.md` | n/a | pending | pending |
+
 ## Later work packages
 
-Rows for installers and signing are added with the later work packages
+Rows for IME, compositor behavior and signing are added with the later work packages
 (`docs/spec/docs/12-build-order.md`); HiDPI rows are in the renderer section.

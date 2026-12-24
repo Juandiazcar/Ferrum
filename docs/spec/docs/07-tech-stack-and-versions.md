@@ -79,10 +79,10 @@ Versions below were **verified on 2026-11-20** against crates.io (`max_stable_ve
 | Error context (bins) | `anyhow` | 1.0.105 (bumped 2026-11-24, latest stable; `default-features = false`, `std`) | app, daemon, xtask | `ferrumd` (`src/main.rs`) only in the daemon crate |
 | Logging | `tracing` | 0.1.44 (2026-11-23, latest stable) | all | `default-features = false`, `std` and `release_max_level_warn` (the `max_level_*` features compile out debug/trace in release) |
 | Log sink | `tracing-subscriber` | 0.3.23 (re-verified 2026-11-24, latest stable) | app, daemon | `default-features = false`, `fmt` + `std`; own tiny rotating file writer (`ferrum_daemon::logging`, 1 MB x 3) |
-| Update download | `ureq` | 3.5.2 | app (updater) | blocking, small; `rustls` backend |
-| TLS | `rustls` | 0.23.46 | app (updater) | no OpenSSL |
-| Signature verify | `minisign-verify` | 0.3.0 | app (updater) | verify update manifests/artifacts |
-| Hash | `sha2` | 0.11.1 | updater | |
+| Update download | `ureq` | 3.6.0 (2026-12-24, latest stable; `default-features = false`, `rustls-no-provider`, `platform-verifier`) | app (updater) | blocking, small; `rustls` backend; only in `ferrum-update` (ADR 0030) |
+| TLS | `rustls` | 0.23.49 (2026-12-24, latest stable; `default-features = false`, `ring`, `std`) | app (updater) | no OpenSSL; `ring` is 0.5 MB smaller than aws-lc-rs |
+| Signature verify | `minisign-verify` | 0.3.2 (2026-12-24, latest stable; `default-features = false`) | app (updater) | verify update manifests/artifacts; `minisign` 0.11.0 signs those of its tests |
+| Hash | `sha2` | 0.11.3 (2026-12-24, latest stable; `default-features = false`) | updater, xtask | |
 | Allocator (ADR 0016) | system allocator on Linux and Windows; `mimalloc` 0.1.52 on macOS only (target dependency of app and daemon); re-verified 2026-11-24, `default-features = false` as in spike S2; `tikv-jemallocator` 0.7.0 evaluated, not chosen (not applicable on Windows MSVC) | — | app, daemon | decided by spike S2 per OS |
 
 ### Spike-only dependencies (never in product crates)

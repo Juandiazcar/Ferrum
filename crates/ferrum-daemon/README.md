@@ -68,7 +68,7 @@ W6); `transfer.rs`: exports, replaces and merges with live sessions, a refused i
 `clipboard.rs`: selections, copies, OSC 52 and the removal of clips at the start and the exit; `memcheck.rs`: the reference
 scenario run by `cargo xtask memcheck --daemon-only`; `memcheck_ui.rs`: the same scenario with the
 real `ferrum` showing a session, on the three OS with their own metric (`cargo xtask memcheck`,
-`AC-MEM-01`), and the UI's process base without the window surface and the glyph cache
+`AC-MEM-01`; `--hidpi`, `AC-MEM-04`; `--idle`, `AC-MEM-02`; `--release`, `AC-MEM-03`), and the UI's process base without the window surface and the glyph cache
 (`UI-BASE`, `docs/03` §2); `ui_windows.rs`: `ferrum` with several windows and what a second one
 adds (`FR-UI-018`, `cargo xtask memcheck` too); `latency.rs`: keystroke to frame-ready of the real `ferrum` against
 `ferrumd` on the fake PTY echo (`cargo xtask latency [--against <rev>]`, `NFR-PERF-01`,

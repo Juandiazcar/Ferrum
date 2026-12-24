@@ -168,7 +168,7 @@ jobs:
     # One job per OS builds the release binaries once for the three measurements of docs/03 §6:
     # memory (AC-MEM-01, ADR 0022: --daemon-only, then the reference scenario with the UI; PSS under
     # Xvfb on Linux, phys_footprint on macOS, Private Working Set on Windows; the UI-BASE line
-    # reports the process base), latency (NFR-PERF-01: 6 interleaved runs per revision against the
+    # reports the process base; then AC-MEM-02 and AC-MEM-03), latency (NFR-PERF-01: 6 interleaved runs per revision against the
     # base, +10 % with 95 % confidence, 2x ceiling, Q-45) and the daemon flood (NFR-PERF-04, p50
     # against the base, p99 at most 10 ms, Q-34). Skipped, and green, when the change cannot affect
     # them (docs only).
@@ -215,6 +215,12 @@ jobs:
           wc -c "target/release/ferrumd$ext" "target/release/ferrum$ext"
           test "$(wc -c < "target/release/ferrumd$ext")" -le 3000000
           test "$(wc -c < "target/release/ferrum$ext")" -le 6000000
+      - name: One empty session (AC-MEM-02)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask memcheck --idle
+      - name: Memory returned by closed sessions (AC-MEM-03)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask memcheck --release
       - name: Latency, compared with the base commit (AC-PERF-01)
         if: env.HOT == 'true'
         run: ${{ matrix.run }} cargo xtask latency --against "$BASE"

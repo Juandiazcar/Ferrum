@@ -284,6 +284,8 @@ impl App {
         let surface = self.window.as_ref().map_or(0, |w| w.presenter.surface_bytes());
         let scale = self.window.as_ref().map_or(1.0, |w| w.window.scale_factor());
         let _ = writeln!(out, "ScalePercent {:.0}", scale * 100.0);
+        let has_focus = self.window.as_ref().is_some_and(|w| w.window.has_focus());
+        let _ = writeln!(out, "Focused {}", u8::from(has_focus));
         let _ = writeln!(out, "Surface {surface}");
         let _ = writeln!(out, "GlyphCache {}", self.glyphs.cache_bytes());
         self.ipc.script(Chore::Report(path.to_owned(), out));

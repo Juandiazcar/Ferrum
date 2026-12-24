@@ -74,6 +74,12 @@ enum Command {
         /// Only the scenario, at the scale of a `HiDPI` display (`AC-MEM-04`).
         #[arg(long, conflicts_with = "daemon_only")]
         hidpi: bool,
+        /// Only both processes with one empty session (`AC-MEM-02`).
+        #[arg(long, conflicts_with_all = ["daemon_only", "hidpi"])]
+        idle: bool,
+        /// Only the memory that comes back when sessions close (`AC-MEM-03`).
+        #[arg(long, conflicts_with_all = ["daemon_only", "hidpi", "idle"])]
+        release: bool,
     },
     /// The flood-isolation gate (NFR-PERF-04) against a release `ferrumd`, and with `--against`
     /// the comparison with the daemon of an earlier revision on this machine (`docs/08` §8).
@@ -159,11 +165,15 @@ fn main() -> ExitCode {
                 (false, None) => bench::Mode::Compare,
             },
         ),
-        Command::Memcheck { daemon_only, hidpi } => memcheck::run(match (daemon_only, hidpi) {
-            (true, _) => memcheck::Scope::DaemonOnly,
-            (false, true) => memcheck::Scope::Hidpi,
-            (false, false) => memcheck::Scope::Full,
-        }),
+        Command::Memcheck { daemon_only, hidpi, idle, release } => {
+            memcheck::run(match (daemon_only, hidpi, idle, release) {
+                (true, ..) => memcheck::Scope::DaemonOnly,
+                (_, true, ..) => memcheck::Scope::Hidpi,
+                (_, _, true, _) => memcheck::Scope::Idle,
+                (.., true) => memcheck::Scope::Release,
+                _ => memcheck::Scope::Full,
+            })
+        }
         Command::Flood { against } => flood::run(against.as_deref()),
         Command::Latency { against } => latency::run(against.as_deref()),
         Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),

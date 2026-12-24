@@ -39,7 +39,7 @@ Which crate a change belongs in: [`docs/spec/docs/04`](docs/spec/docs/04-reposit
 | `cargo xtask check` | format, lints, tests, licenses, crate rules, typos and docs; `--fast` for the short one |
 | `cargo xtask check-deps` | only the crate rules |
 | `cargo xtask bench` | benchmarks, compared with a saved baseline |
-| `cargo xtask memcheck` | memory in the reference scenario; `--daemon-only` without a window |
+| `cargo xtask memcheck` | memory in the reference scenario; `--daemon-only` without a window, `--hidpi` at the display's scale, `--idle` with one empty session, `--release` after sessions close |
 | `cargo xtask flood`, `latency` | response while a session floods, and per keystroke |
 | `cargo xtask soak --minutes N` | looks for leaks in a long run |
 | `cargo xtask dist` | builds the packages of the system you are on into `dist/`; uploads nothing ([what it needs](packaging/linux/README.md) on Linux, [on Windows](packaging/windows/README.md)) |

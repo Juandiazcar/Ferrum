@@ -32,4 +32,6 @@ and print no numbers, and branch protection does not require `memcheck (linux)`.
 - `docs/06` §5 and §6 carry a note pointing here; the `docs/14` §3 index has the row.
 - `ci.yml` cites this ADR where the `memcheck` job would be.
 - The `xtask soak` stub names WP-08 (it previously said WP-17).
+- The modes `memcheck --idle` (`AC-MEM-02`) and `--release` (`AC-MEM-03`) of `docs/08` §5 did not land
+  with WP-08. They came on 2026-12-24 (branch `memory-2`); until then nothing measured the two.
 - No gate is loosened: each job, once added, uses the budgets of `docs/03` unchanged.

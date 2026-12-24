@@ -12,6 +12,8 @@
 //!   On a Mac the scenario's window has 1440×900 real pixels on any display ([`at_scale_one`]).
 //! - `--hidpi`: the scenario alone at the display's own scale, 1.5 or more, against the gate
 //!   without the window surface (`AC-MEM-04`).
+//! - `--idle`: both processes with one empty session (`AC-MEM-02`), and `--release`: what comes
+//!   back when nine of ten loaded sessions close (`AC-MEM-03`), with the window of the first mode.
 //!
 //! The tests hold the gates and print the `MEMCHECK` and `UI-BASE` lines with the numbers.
 
@@ -28,6 +30,8 @@ const DAEMON_CASES: &[&str] = &["daemon_memory_in_the_reference_scenario"];
 /// The scenario with the UI.
 const UI_TEST: &str = "memcheck_ui";
 const UI_CASES: &[&str] = &["ui_and_daemon_memory_in_the_reference_scenario"];
+const IDLE_CASES: &[&str] = &["idle_memory_with_one_empty_session"];
+const RELEASE_CASES: &[&str] = &["memory_returns_after_closing_nine_of_ten_sessions"];
 
 /// Several windows.
 const WINDOWS_TEST: &str = "ui_windows";
@@ -51,6 +55,10 @@ pub(crate) enum Scope {
     DaemonOnly,
     /// `--hidpi`.
     Hidpi,
+    /// `--idle`.
+    Idle,
+    /// `--release`.
+    Release,
 }
 
 /// Release binaries of the workspace.
@@ -151,6 +159,8 @@ pub(crate) fn run(scope: Scope) -> Result<bool> {
     let (label, ui, test, cases) = match scope {
         Scope::Full => ("memcheck", crate::Ui::With, UI_TEST, UI_CASES),
         Scope::Hidpi => ("memcheck --hidpi", crate::Ui::With, UI_TEST, UI_CASES),
+        Scope::Idle => ("memcheck --idle", crate::Ui::With, UI_TEST, IDLE_CASES),
+        Scope::Release => ("memcheck --release", crate::Ui::With, UI_TEST, RELEASE_CASES),
         Scope::DaemonOnly => {
             ("memcheck --daemon-only", crate::Ui::Without, DAEMON_TEST, DAEMON_CASES)
         }
@@ -158,7 +168,9 @@ pub(crate) fn run(scope: Scope) -> Result<bool> {
     let binaries = build(ui)?;
     out::info(&format!("xtask {label}: {}", binaries.ui.as_deref().unwrap_or(&binaries.daemon)));
     let mut passed = match scope {
-        Scope::Full => run_cases(test, cases, &at_scale_one(&binaries)?, &[])?,
+        Scope::Full | Scope::Idle | Scope::Release => {
+            run_cases(test, cases, &at_scale_one(&binaries)?, &[])?
+        }
         Scope::Hidpi => run_cases(test, cases, &binaries, &[("FERRUM_TEST_HIDPI", "1")])?,
         Scope::DaemonOnly => run_cases(test, cases, &binaries, &[])?,
     };

@@ -12,6 +12,9 @@
 //! Set). The window is the reference 1440×900 at the scale of the display (Linux CI: Xvfb at 1.0)
 //! or, on a Mac, the one `xtask` chooses; the scale is printed and decides the gate.
 //!
+//! `--idle` (`AC-MEM-02`) measures the two processes with one empty session, and `--release`
+//! (`AC-MEM-03`) what comes back when nine of the ten loaded sessions close.
+//!
 //! The UI runs a test script (`ui_script`): after the first frame it writes its startup memory
 //! report (`report`: the process at each startup stage, the surface and the glyph cache) and
 //! signals the test through the session's helper (a title); once the test has filled every
@@ -41,11 +44,14 @@ mod memory;
 mod ui_process;
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use ferrum_proto::{ClientMessage, DaemonMessage, SessionEvent, SessionId, Text, Viewport};
-use harness::{Client, Home, kill};
+use ferrum_proto::{
+    ClientMessage, DaemonMessage, ProjectId, SessionEvent, SessionId, Text, Viewport,
+};
+use harness::{Client, Guard, Home, kill};
+use memory::Measured;
 use ui_process::{start_ui, ui_executable, wait_for_title_in, wait_for_ui_session, write_script};
 
 /// The session child, with the `fixture <seed> <lines>` command; ignored when run directly.
@@ -86,6 +92,12 @@ const HIDPI_PERCENT: u64 = 150;
 const HIDPI_GATE_BYTES: u64 = 42_000_000;
 /// A buffer of the reference window at 1x: 1440×900 pixels of 4 bytes.
 const SURFACE_BYTES_AT_1X: u64 = 1_440 * 900 * 4;
+/// `AC-MEM-02`: one empty session.
+const IDLE_UI_GATE_BYTES: u64 = 22_000_000;
+const IDLE_DAEMON_GATE_BYTES: u64 = 8_000_000;
+/// `AC-MEM-03`: how much of the closed sessions' share is back, and when.
+const RETURN_PERCENT: u64 = 70;
+const RETURN_WITHIN: Duration = Duration::from_secs(10);
 /// Set by `cargo xtask memcheck --hidpi`: the display must have that scale.
 const HIDPI_VAR: &str = "FERRUM_TEST_HIDPI";
 /// Fill one session: a long fixture at test speed.
@@ -114,6 +126,13 @@ fn ui_script(startup: &Path, filled: &Path) -> Vec<String> {
         format!("type title {FILLED_TITLE}"),
         "key Enter".to_owned(),
     ]
+}
+
+/// The script of the idle window: as [`ui_script`], with the window left as it is.
+fn idle_script(startup: &Path, end: &Path) -> Vec<String> {
+    let mut steps = ui_script(startup, end);
+    steps.retain(|step| step != "minimize" && step != "restore");
+    steps
 }
 
 /// The UI's memory report (`ferrum-app` `script.rs`, step `report`): `<Line> <bytes>` lines.
@@ -157,12 +176,11 @@ fn print_ui_base(startup: &Path, filled: &Path, metric: &str) {
 
 /// Prints both numbers of `docs/03` §1 and holds the gate of the window's scale: the total
 /// (`AC-MEM-01`), or the total without the window surface on a `HiDPI` display (`AC-MEM-04`).
-fn check_gate(filled: &Path, combined: u64) {
-    let filled = std::fs::read_to_string(filled).unwrap();
-    let scale = report_value(&filled, "ScalePercent");
+fn check_gate(filled: &str, combined: u64) {
+    let scale = report_value(filled, "ScalePercent");
     // One buffer at most: the report also counts spare ones, which are not charged at rest.
     let buffer = SURFACE_BYTES_AT_1X * scale * scale / 10_000;
-    let without_surface = combined - report_value(&filled, "Surface").min(buffer);
+    let without_surface = combined - report_value(filled, "Surface").min(buffer);
     println!(
         "MEMCHECK scale {scale} %: combined {combined} bytes, without the window surface \
          {without_surface} bytes"
@@ -202,35 +220,137 @@ fn wait_filled(client: &mut Client, sessions: &[SessionId]) {
     }
 }
 
+/// Both processes, the test's client and the session the UI made and shows.
+struct Scene {
+    home: Home,
+    daemon: Guard,
+    ui: Guard,
+    client: Client,
+    project: ProjectId,
+    shown: SessionId,
+    startup: PathBuf,
+    filled: PathBuf,
+}
+
+impl Scene {
+    /// Starts both; returns once the UI painted its session and reported its startup memory.
+    fn start(name: &str, steps: fn(&Path, &Path) -> Vec<String>) -> Self {
+        let home = Home::new(name);
+        let daemon = home.start_daemon();
+        let mut client = home.connect();
+        let (startup, filled) = (home.dir("report-startup.txt"), home.dir("report-filled.txt"));
+        let script = write_script(&home, &steps(&startup, &filled));
+        let ui = start_ui(&ui_executable(), &home, &home.run_dir(), &script);
+        let (project, shown) = wait_for_ui_session(&mut client);
+        wait_for_title_in(&home, &mut client, (shown, STARTUP_TITLE));
+        Self { home, daemon, ui, client, project, shown, startup, filled }
+    }
+
+    /// Creates the hidden sessions.
+    fn add_sessions(&mut self) -> Vec<SessionId> {
+        (1..SESSIONS).map(|_| self.client.create_session(self.project)).collect()
+    }
+
+    /// The memory of both processes after `idle`: (UI, daemon).
+    fn measure(&mut self, idle: Duration) -> (Measured, Measured) {
+        self.client.drain_until(Instant::now() + idle);
+        (memory::process_memory(self.ui.id()), memory::process_memory(self.daemon.id()))
+    }
+
+    /// The UI's report of now, after a measurement. A window that another one covers has given its
+    /// surface back, and its memory is not that of a window in view: the run is void.
+    fn window(&mut self) -> String {
+        self.client.type_line(self.shown, FILLED_MARK);
+        wait_for_title_in(&self.home, &mut self.client, (self.shown, FILLED_TITLE));
+        let report = std::fs::read_to_string(&self.filled).unwrap();
+        assert!(report_value(&report, "Surface") > 0, "the window was covered: run it again");
+        report
+    }
+
+    fn end(mut self) {
+        kill(&mut self.ui);
+        kill(&mut self.daemon);
+    }
+}
+
 #[test]
 #[ignore = "the reference-scenario measurement run by cargo xtask memcheck"]
 fn ui_and_daemon_memory_in_the_reference_scenario() {
-    let home = Home::new("memui");
-    let mut daemon = home.start_daemon();
-    let mut client = home.connect();
-    let (startup, filled) = (home.dir("report-startup.txt"), home.dir("report-filled.txt"));
-    let script = write_script(&home, &ui_script(&startup, &filled));
-    let mut ui = start_ui(&ui_executable(), &home, &home.run_dir(), &script);
-    let (project, shown) = wait_for_ui_session(&mut client);
-    wait_for_title_in(&home, &mut client, (shown, STARTUP_TITLE));
-    let mut sessions = vec![shown];
-    sessions.extend((1..SESSIONS).map(|_| client.create_session(project)));
+    let mut scene = Scene::start("memui", ui_script);
+    let mut sessions = vec![scene.shown];
+    sessions.extend(scene.add_sessions());
     for (seed, &session) in (1..).zip(&sessions) {
-        fill(&mut client, session, seed);
+        fill(&mut scene.client, session, seed);
     }
-    wait_filled(&mut client, &sessions);
-    client.type_line(shown, FILLED_MARK);
-    wait_for_title_in(&home, &mut client, (shown, FILLED_TITLE));
-    client.drain_until(Instant::now() + IDLE);
-    let ui_memory = memory::process_memory(ui.id());
-    let daemon_memory = memory::process_memory(daemon.id());
-    let combined = ui_memory.bytes + daemon_memory.bytes;
+    wait_filled(&mut scene.client, &sessions);
+    scene.client.type_line(scene.shown, FILLED_MARK);
+    wait_for_title_in(&scene.home, &mut scene.client, (scene.shown, FILLED_TITLE));
+    let (ui, daemon) = scene.measure(IDLE);
+    let combined = ui.bytes + daemon.bytes;
     println!(
         "MEMCHECK ui {} bytes, daemon {} bytes, combined {combined} bytes ({})",
-        ui_memory.bytes, daemon_memory.bytes, ui_memory.metric
+        ui.bytes, daemon.bytes, ui.metric
     );
-    print_ui_base(&startup, &filled, ui_memory.metric);
-    kill(&mut ui);
-    kill(&mut daemon);
+    print_ui_base(&scene.startup, &scene.filled, ui.metric);
+    let filled = std::fs::read_to_string(&scene.filled).unwrap();
+    scene.end();
     check_gate(&filled, combined);
+}
+
+/// `AC-MEM-02`: both processes with one empty session.
+#[test]
+#[ignore = "the idle measurement run by cargo xtask memcheck --idle"]
+fn idle_memory_with_one_empty_session() {
+    let mut scene = Scene::start("memidle", idle_script);
+    let (ui, daemon) = scene.measure(IDLE);
+    let window = scene.window();
+    // An active window costs macOS 2 to 3 MB more than one behind another app.
+    println!(
+        "MEMCHECK idle, scale {} %, focused {}, surface {}: ui {} bytes (gate \
+         {IDLE_UI_GATE_BYTES}), daemon {} bytes (gate {IDLE_DAEMON_GATE_BYTES}) ({})",
+        report_value(&window, "ScalePercent"),
+        report_value(&window, "Focused"),
+        report_value(&window, "Surface"),
+        ui.bytes,
+        daemon.bytes,
+        ui.metric
+    );
+    scene.end();
+    assert!(daemon.bytes < IDLE_DAEMON_GATE_BYTES, "AC-MEM-02: the idle daemon is at 8 MB or more");
+    assert!(ui.bytes < IDLE_UI_GATE_BYTES, "AC-MEM-02: the idle UI is at 22 MB or more");
+}
+
+/// `AC-MEM-03`: nine of ten loaded sessions close. Their share is what the two processes grew by
+/// when the nine were loaded beside the first.
+#[test]
+#[ignore = "the measurement of returned memory run by cargo xtask memcheck --release"]
+fn memory_returns_after_closing_nine_of_ten_sessions() {
+    let mut scene = Scene::start("memback", idle_script);
+    let total = |(ui, daemon): (Measured, Measured)| ui.bytes + daemon.bytes;
+    fill(&mut scene.client, scene.shown, 1);
+    wait_filled(&mut scene.client, &[scene.shown]);
+    let one = total(scene.measure(IDLE));
+    let others = scene.add_sessions();
+    for (seed, &session) in (2..).zip(&others) {
+        fill(&mut scene.client, session, seed);
+    }
+    wait_filled(&mut scene.client, &others);
+    let ten = total(scene.measure(IDLE));
+    for &session_id in &others {
+        scene.client.send(&ClientMessage::CloseSession { session_id });
+    }
+    let (ui, daemon) = scene.measure(RETURN_WITHIN);
+    let (metric, closed) = (ui.metric, total((ui, daemon)));
+    let (share, returned) = (ten.saturating_sub(one), ten.saturating_sub(closed));
+    let window = scene.window();
+    println!(
+        "MEMCHECK release, scale {} %, surface {}: one loaded session {one} bytes, \
+         ten {ten}, nine closed {closed}: {returned} of their {share} bytes returned (gate \
+         {RETURN_PERCENT} %) ({metric})",
+        report_value(&window, "ScalePercent"),
+        report_value(&window, "Surface"),
+    );
+    scene.end();
+    assert!(share > 0, "the sessions took no memory: nothing was measured");
+    assert!(returned * 100 >= share * RETURN_PERCENT, "AC-MEM-03: less than 70 % came back");
 }

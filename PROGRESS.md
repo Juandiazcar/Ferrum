@@ -129,11 +129,12 @@ are corrected here, with what covers them now.
 
 | Requirement | Before | Now, and what covers it |
 |---|---|---|
-| `FR-SESS-006`, §12 *Session exited* | nothing in the UI could restart; killed looked like exited; at `gaps-r1` most exits were not told on macOS (audit: 3 of 32 were) | the exit is told whichever of the end of the output and the exit is seen first; the pane is dimmed over a card with *Restart* and *Close*; the new program has the size, history and images of the old one and nothing else it set: `an_exit_seen_after_the_end_of_the_output_is_told`, `an_exit_seen_before_the_end_of_the_output_is_told_and_the_output_read`, `nothing_the_last_program_set_is_left`, `a_program_restarted_during_a_reflow_goes_on_with_the_terminal_that_comes_back`, `the_card_of_a_pane_hidden_by_a_zoom_takes_no_focus` |
+| `FR-SESS-006`, §12 *Session exited* | nothing in the UI could restart; killed looked like exited; at `gaps-r1` most exits were not told on macOS (audit: 3 of 32 were) | the exit is told whichever of the end of the output and the exit is seen first; the whole pane, images and cursor included, is as dim as dim text, nothing in it blinks, and a card below its rows has *Restart* and *Close*; a status that never comes wakes the daemon once a second at most; the new program has the size, history and images of the old one and nothing else it set: `an_exit_seen_after_the_end_of_the_output_is_told`, `an_exit_seen_before_the_end_of_the_output_is_told_and_the_output_read`, `nothing_the_last_program_set_is_left`, `a_program_restarted_during_a_reflow_goes_on_with_the_terminal_that_comes_back`, `the_card_of_a_pane_hidden_by_a_zoom_takes_no_focus`, `the_whole_terminal_is_dimmed`, `a_status_that_does_not_come_wakes_the_daemon_ever_less_often` |
 | §12 *Shell fails to start* | an empty pane; at `gaps-r1` the reason was cut in a narrow pane | the whole reason and command, *Edit profile*, *Retry* (protocol 1.8, `StartFailed`): `a_failed_start_has_the_reason_of_the_system_and_its_profile`, `the_whole_reason_and_command_are_shown` (five sizes of pane) |
 | §12 *Daemon unreachable* | the sessions went away; at `gaps-r1` old images stayed, a search was lost, the focus moved and some messages went out | they stay, frozen, until the daemon has told its whole state: `every_window_finds_its_project_again_when_the_daemon_restarts`, `the_images_of_the_daemon_before_are_not_taken_for_those_of_the_next`, `a_search_without_an_answer_is_asked_again_after_a_reconnect`, `what_was_asked_while_away_moves_no_focus_after_the_recovery` |
 | §12 *Config corrupt*, `docs/02` §10, `FR-UI-005` | set aside in silence; at `gaps-r1` without a path, over the status bar, and not for `window.toml` nor the daemon's settings | a card names each file and its backup, with *Open backup folder* and *Dismiss*; the status bar keeps its items: `every_corrupt_file_is_told_with_its_path_and_backup`, `files_set_aside_are_named_in_every_window_until_dismissed`, `the_status_bar_is_not_its_place` |
-| `FR-UI-015` *process running* dot | missing; at `gaps-r1` it went on after the exit and woke the app with no dot on screen | it beats at 1 Hz while the shell runs a command and a dot is on screen, and a step paints the dots only (protocol 1.8, `Command`): `no_timer_runs_while_no_dot_is_on_screen`, `an_ended_session_does_not_beat_whatever_its_shell_said_last`, `a_step_paints_the_dot_and_nothing_else` |
+| `docs/02` §10 *Spill disabled*, `FR-TERM-011` | told by the daemon, shown nowhere; to nobody when no window was open | the card of files set aside names those sessions too, once, in every window, until *Dismiss*; with no window open the next one is told: `the_next_client_is_told_when_none_was_there`, `a_session_without_history_on_disk_is_named_until_dismissed`, `it_names_the_sessions_without_history_on_disk` |
+| `FR-UI-015` *process running* dot | missing; at `gaps-r1` it went on after the exit and woke the app with no dot on screen, at `gaps-r2` also for a dot under a menu or a card, and a step cut the focus ring and painted the cards | it beats at 1 Hz while the shell runs a command and a pixel of a dot can be seen, and a step paints and damages the squares of the dots only (protocol 1.8, `Command`): `no_timer_runs_while_no_dot_is_on_screen`, `a_covered_dot_does_not_beat`, `no_dot_beats_while_the_daemon_is_away`, `a_beat_leaves_the_focus_ring_whole`, `a_beat_paints_no_card`, `an_ended_session_does_not_beat_whatever_its_shell_said_last`, `a_step_paints_the_dot_and_nothing_else` |
 | `FR-TERM-009` progress `9;4` | read and never shown; at `gaps-r1` not told to a window that connects later | a chip in percent: `the_progress_is_told_once_and_to_clients_that_come_later`, `the_progress_is_painted_in_percent` |
 | `FR-TERM-012` after a reconnect | at `gaps-r1` the image of another daemon was shown | see *Daemon unreachable* |
 | `FR-TERM-001` `xterm-ferrum` | no file; at `gaps-r1` it claimed what xterm does | the entry is whole and has only what Ferrum does; its answers, modes and all its keys are compared with the code: `ferrum-vt` `tests/terminfo.rs`, `ferrum-ui` `every_key_of_the_entry_sends_what_it_says`; `tic -x` of ncurses 6.0 (macOS) and 6.6 accept it and give the same |
@@ -156,10 +157,12 @@ write to a daemon that was gone ended it (`a_closed_socket_is_an_error_after_a_p
 The 33 changes the audit broke the code with were run again, each against the tests of its own crate: all 33 are caught
 (28 were not at `gaps-r1`), and so is one more, the text of the card in its panel. One had shown that
 `an_image_survives_a_restart_and_a_resize_of_its_session` never restarted anything, which is corrected.
+The verification of `gaps-r2` found nine more removals that no test saw; each has one now. They were run again at
+`gaps-r3` with 20 of the code of that round: 29 of 29 are caught, one of them only after a test was added for it.
 
 New commands: `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`),
 `open_backup_folder` (`Ctrl+Shift+F7`, `Cmd+Shift+F7`) and `dismiss_notice` (`Ctrl+Shift+F8`, `Cmd+Shift+F8`). The key
-of the first is the program's while one runs, those of the last two while no file is told. No new settings;
+of the first is the program's while one runs, that of the third while no file is told and that of the last while no notice shows. No new settings;
 `appearance.dim_text` also sets how dim an ended session is.
 
 PROVISIONAL (maintainer to confirm):
@@ -170,9 +173,10 @@ PROVISIONAL (maintainer to confirm):
 - The running dot has the accent color and changes between its whole and half size; with reduced motion or in a window
   without the keyboard it stands still. Progress without a number shows nothing.
 - The card of files set aside is at the bottom right of the panes, 560 px wide, and names up to four files; more are
-  counted. An app started later is told again of the ones that the running daemon set aside.
-- An exit that is told before its status can be read is asked for again after 1 ms, and after a failure of the exit
-  watcher every program is asked at once and again after 1 s.
+  counted. An app started later is told again of the ones that the running daemon set aside. The same card names the
+  sessions without history on disk, up to four as well.
+- An exit that is told before its status can be read is asked for again after 1 ms, then after as long as it has been
+  waited for, up to 1 s. After a failure of the exit watcher every program is asked at once and again after 1 s.
 
 Seen in the real app on the maintainer's Mac at `gaps-r1` (debug build, directories of its own,
 `FERRUM_TEST_SCRIPT` and its snapshots): both cards, the restart by its keys with the history above, the beating dot,
@@ -182,14 +186,18 @@ backup folder*; the steps are MV-GAP-1 to MV-GAP-4. Windows and Linux were not c
 measured: memory, latency, size.
 
 Open: the manual part of `docs/08` §6 (`vttest`, the list of programs) is not recorded (`FR-TERM-020`). *Quick switch*
-is `Ctrl+P` on Linux and Windows, as `FR-PROJ-006` says and `docs/09` §7 does not. The UI does not tell that the
-history on disk was switched off (`SpillDisabled`, `docs/02` §10). Images and the cursor of an ended pane are not dimmed.
+is `Ctrl+P` on Linux and Windows, as `FR-PROJ-006` says and `docs/09` §7 does not; `Ctrl+Shift+O`, its key there, is
+free until the maintainer chooses. The search bar, the chip and the scrollbars of the panes, the menus and the dialogs are
+still painted in each frame while they show, as before this work, and a card that lies over one of them with it.
 
-Gates on macOS, load average 9 to 10: `fmt`, `clippy --workspace --all-targets -D warnings`, `cargo doc` with
+Gates on macOS at `gaps-r3`, load average 4 to 9: `fmt`, `clippy --workspace --all-targets -D warnings`, `cargo doc` with
 `-D warnings`, `check-deps`, `typos` and the doctests (10) pass; `cargo nextest run --workspace` without
-`real_window`, which opens windows: 1 859 passed, 26 skipped. `cargo deny` was not run. With `cargo test`,
+`real_window`, which opens windows: 1 905 passed, 26 skipped. `cargo deny --offline check` passes with the
+advisories on this machine. With `cargo test`,
 `large_output_integrity` (PT-18) fails whenever its neighbors run in the same process, whose memory it measures; it
-passes alone and with nextest, which gives each test a process and is what the gate runs.
+passes alone and with nextest, which gives each test a process and is what the gate runs. Also with `cargo test` only,
+`a_change_made_while_the_files_are_taken_is_stored_later_and_in_order` failed in 2 of 17 runs of the app's tests: the lock it
+lets go of may be inherited for a moment by a process that another test starts. That cause was not proved.
 
 ## WP-16 Platform polish, stacked on several windows
 

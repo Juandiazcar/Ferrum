@@ -77,8 +77,7 @@ At most once in 24 hours, when a window gets the keyboard, Ferrum asks GitHub wh
 - ***Check now*** works either way, but within the same 24 hours: sooner, it makes no request and shows the last
   result and when the next check is possible. A check that failed counts too.
 - **Channel**: *Stable*, or *Beta*, which also offers versions that are not finished.
-- **Until the first release** there is nothing to find: *Check now* says that the page of releases did not
-  answer.
+- **Until the first release** there is nothing to find: *Check now* says that yours is the newest version.
 
 ### What happens with a new version
 

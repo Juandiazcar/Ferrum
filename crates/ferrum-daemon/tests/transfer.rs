@@ -204,3 +204,36 @@ fn an_older_client_is_not_answered() {
     let seen = session_barrier(&mut client, session);
     assert!(!seen.iter().any(|m| matches!(m, DaemonMessage::Transferred { .. })));
 }
+
+/// The user ends the sessions while an import runs, also those of another window, and removes a
+/// project: the sessions end at once, the project goes after the import.
+#[test]
+fn sessions_closed_during_an_import_end() {
+    const COUNT: usize = 40;
+    let home = Home::new("t-close");
+    let (_daemon, mut client, first) = with_history(&home);
+    staging(&home, 7);
+    assert_eq!(export(&mut client, 7), TransferResult::Done);
+    hand_over(&home, 7, 8);
+    let mut other = home.connect(); // its creations are not counted against the import
+    let project_id = other.create_project(&home.dir("state"));
+    let mut open: std::collections::HashSet<SessionId> =
+        (1..COUNT).map(|_| other.create_session(project_id)).chain([first]).collect();
+    let mode = ImportMode::Merge;
+    let mut asked = vec![ClientMessage::ImportProjects { request: 1, transfer: 8, mode }];
+    asked.extend(open.iter().map(|&session_id| ClientMessage::CloseSession { session_id }));
+    asked.push(ClientMessage::RemoveProject { project_id });
+    client.send_together(&asked.iter().collect::<Vec<_>>());
+    let removed = DaemonMessage::ProjectEvent(ProjectEvent::Removed { project_id });
+    let seen = collect(&mut client, "the end of the project", |seen| {
+        if let Some(DaemonMessage::SessionEvent { session_id, event: SessionEvent::Closed }) =
+            seen.last()
+        {
+            open.remove(session_id);
+        }
+        seen.last() == Some(&removed)
+    });
+    assert!(open.is_empty(), "{open:?}");
+    let done = DaemonMessage::Transferred { request: 1, result: TransferResult::Done };
+    assert!(seen.contains(&done), "and the import happened");
+}

@@ -2,11 +2,14 @@
 //! and end in a card, whose buttons the pointer, the chrome's focus and the *Restart ended
 //! session* command reach.
 
+use ferrum_proto::SessionId;
+
 use super::WindowView;
 use super::focus::FocusStop;
 use crate::action::Action;
 use crate::geometry::Point;
-use crate::widgets::ended::{EndedButton, EndedCard, EndedId};
+use crate::layout::panes::Sizes;
+use crate::widgets::ended::{Details, EndedButton, EndedCard, EndedId};
 use crate::widgets::form::Interaction;
 
 /// The cards of the panes and what the pointer and the keyboard do on them.
@@ -14,6 +17,8 @@ use crate::widgets::form::Interaction;
 pub(super) struct Ended {
     pub(super) cards: Vec<EndedCard>,
     pub(super) state: Interaction<EndedId>,
+    /// The session whose card the pointer is on.
+    over: Option<SessionId>,
 }
 
 impl Ended {
@@ -31,15 +36,25 @@ impl WindowView {
     }
 
     /// Gives the panes of ended sessions their look and the room of their card; before the panes
-    /// are laid out.
-    pub(super) fn reserve_ended(&mut self) {
-        let (scale, row) = (self.spec.scale, self.row_height());
+    /// are laid out with `sizes` and `border`.
+    pub(super) fn reserve_ended(&mut self, sizes: Sizes, border: u32) {
+        let (size, text) = ((self.spec.scale, self.row_height()), &self.text);
         let cards = &self.ended.cards;
         let height =
-            |id| cards.iter().find(|card| card.session() == id).map(|card| card.height(scale, row));
-        if self.panes.set_footers(height) {
+            |id, room| cards.iter().find(|c| c.session() == id).map(|c| c.height(room, size, text));
+        if self.panes.set_footers((self.layout.terminal, sizes, border), height) {
             self.layers.repaint_all = true;
         }
+    }
+
+    /// The card whose text its pane has no room for and is shown in a panel over the window, and
+    /// that panel: the one the pointer or the keyboard is on, else the focused pane's.
+    pub(super) fn ended_details(&self) -> Option<(&EndedCard, Details)> {
+        let focused = self.ended.state.focused.map(|(session, _)| session);
+        let session = self.ended.over.or(focused).or(self.model.focused)?;
+        let card = self.ended.shown().find(|card| card.session() == session)?;
+        let size = (self.spec.scale, self.row_height());
+        (!card.is_whole()).then(|| (card, card.details(self.layout.window, size, &self.text)))
     }
 
     /// Places the cards under the panes' rows.
@@ -57,13 +72,14 @@ impl WindowView {
 
     /// The pointer moved to `point`, or left; whether a card has it.
     pub(super) fn hover_ended(&mut self, point: Option<Point>, out: &mut Vec<Action>) -> bool {
-        let cards = &self.ended.cards;
-        let hovered = point.and_then(|point| cards.iter().find_map(|card| card.hit(point)));
-        if hovered != self.ended.state.hovered {
-            self.ended.state.hovered = hovered;
+        let card = point.and_then(|point| self.ended.cards.iter().find(|c| c.contains(point)));
+        let hovered = card.zip(point).and_then(|(card, point)| card.hit(point));
+        let over = card.map(EndedCard::session);
+        if (hovered, over) != (self.ended.state.hovered, self.ended.over) {
+            (self.ended.state.hovered, self.ended.over) = (hovered, over);
             out.push(Action::Redraw);
         }
-        point.is_some_and(|point| cards.iter().any(|card| card.contains(point)))
+        over.is_some()
     }
 
     /// A left press on a card; `false` elsewhere.

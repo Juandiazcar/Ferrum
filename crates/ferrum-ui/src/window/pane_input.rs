@@ -38,10 +38,9 @@ impl WindowView {
 
     /// Lays the panes out again with the last sizes (a zoom changed what is shown).
     pub(super) fn relayout_panes(&mut self, out: &mut Vec<Action>) {
-        if let Some((sizes, cell)) = self.pane_state.laid_out
-            && self.panes.lay_out(self.layout.terminal, sizes, cell, out)
-        {
-            self.layers.repaint_all = true;
+        if let Some((sizes, cell)) = self.pane_state.laid_out {
+            self.reserve_ended(sizes, cell.border);
+            self.layers.repaint_all |= self.panes.lay_out(self.layout.terminal, sizes, cell, out);
         }
         self.place_ended();
     }

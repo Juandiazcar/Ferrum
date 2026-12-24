@@ -263,12 +263,7 @@ impl Panes {
         out: &mut Vec<Action>,
     ) -> bool {
         self.tell_cells(cell.metrics, out);
-        if let Some(tree) = &self.tree {
-            self.geometry.lay_out(tree, area, sizes, self.zoomed);
-        } else {
-            self.geometry.frames.clear();
-            self.geometry.dividers.clear();
-        }
+        self.place(area, sizes);
         // Before the attachments: a session left and shown again since the last layout is in both.
         out.extend(self.detached.drain(..).map(Action::DetachSession));
         self.list.iter_mut().for_each(|pane| pane.shown = false);
@@ -290,6 +285,16 @@ impl Panes {
         self.ask_for_pixels(out); // a pane that went may have left room
         let look = hash_of((&self.geometry.frames, &self.geometry.dividers));
         std::mem::replace(&mut self.look, look) != look
+    }
+
+    /// Places the frames and dividers over `area`.
+    fn place(&mut self, area: Rect, sizes: Sizes) {
+        if let Some(tree) = &self.tree {
+            self.geometry.lay_out(tree, area, sizes, self.zoomed);
+        } else {
+            self.geometry.frames.clear();
+            self.geometry.dividers.clear();
+        }
     }
 
     /// Panes a zoom hides are detached and drop their rows (`docs/03` §3 rule 2: "Hidden

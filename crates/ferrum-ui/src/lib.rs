@@ -41,6 +41,7 @@ mod theme;
 pub mod tokens;
 pub mod widgets;
 mod window;
+mod wrap;
 
 pub use action::{Action, COMMANDS, Command, CommandInfo, CursorIcon, Direction, Leaving, Wake};
 pub use error::UiError;

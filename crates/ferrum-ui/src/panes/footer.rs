@@ -5,7 +5,8 @@ use ferrum_proto::SessionId;
 use ferrum_render::Rect;
 
 use super::{Pane, Panes};
-use crate::geometry::split_bottom;
+use crate::geometry::{inset, split_bottom};
+use crate::layout::panes::Sizes;
 use crate::terminal::Resolver;
 
 impl Pane {
@@ -17,9 +18,9 @@ impl Pane {
         self.attached = false;
     }
 
-    /// Takes the room of its card off `area`, at most half of it; the rest is for the rows.
+    /// Takes the room of its card off `area`; the rest is for the rows.
     pub(super) fn take_footer(&mut self, area: Rect) -> Rect {
-        let height = self.footer_height.unwrap_or(0).min(area.height / 2);
+        let height = self.footer_height.unwrap_or(0).min(area.height);
         let (footer, rows) = split_bottom(area, height);
         self.footer = footer;
         rows
@@ -27,12 +28,19 @@ impl Pane {
 }
 
 impl Panes {
-    /// The panes of the sessions `height_of` knows, whose program ended, are dimmed and leave that
-    /// height below their rows; `true` when one changed.
-    pub(crate) fn set_footers(&mut self, height_of: impl Fn(SessionId) -> Option<u32>) -> bool {
+    /// The panes of the sessions `height_of` knows, whose program ended, are dimmed and leave the
+    /// height it gives for their rectangle in `area` below their rows; `true` when one changed.
+    pub(crate) fn set_footers(
+        &mut self,
+        (area, sizes, border): (Rect, Sizes, u32),
+        height_of: impl Fn(SessionId, Rect) -> Option<u32>,
+    ) -> bool {
+        self.place(area, sizes);
         let mut has_changed = false;
         for pane in &mut self.list {
-            let height = height_of(pane.session);
+            let frame = self.geometry.frame_of(pane.session);
+            let room = frame.map_or(Rect::default(), |frame| inset(frame.rect, border, border));
+            let height = height_of(pane.session, room);
             let before = std::mem::replace(&mut pane.footer_height, height);
             has_changed |= before != height;
             if before.is_some() != height.is_some() {

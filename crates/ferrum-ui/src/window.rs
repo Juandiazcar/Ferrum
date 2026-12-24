@@ -355,7 +355,7 @@ impl WindowView {
         let cell = self.cell_layout(metrics);
         let sizes = self.pane_sizes(cell);
         self.pane_state.laid_out = Some((sizes, cell));
-        self.reserve_ended();
+        self.reserve_ended(sizes, cell.border);
         if self.panes.lay_out(self.layout.terminal, sizes, cell, out) {
             self.layers.repaint_all = true; // panes moved: every row is somewhere else
         }
@@ -378,6 +378,8 @@ impl WindowView {
 mod clipboard_tests;
 #[cfg(test)]
 mod ended_tests;
+#[cfg(test)]
+mod ended_text_tests;
 #[cfg(test)]
 mod keyboard_tests;
 #[cfg(test)]

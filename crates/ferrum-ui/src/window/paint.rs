@@ -70,6 +70,7 @@ impl WindowView {
         let buffer_age = if moved { 0 } else { buffer_age };
         let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
         let card = self.empty_card();
+        let details = self.ended_details().map(|(card, details)| (card.session(), details));
         self.paint_bars(glyphs, target, repaint);
         self.paint_borders(target, repaint);
         if self.panes.geometry.frames.is_empty() {
@@ -94,6 +95,12 @@ impl WindowView {
         }
         for card in self.ended.shown() {
             self.damage.push(card.paint(&mut canvas, &self.ended.state));
+        }
+        if let Some((session, details)) = details
+            && let Some(card) = self.ended.shown().find(|card| card.session() == session)
+        {
+            card.paint_details(&mut canvas, details);
+            self.damage.push(details.rect);
         }
         if let Some(panel) = &self.search.bar {
             panel.paint(&mut canvas);

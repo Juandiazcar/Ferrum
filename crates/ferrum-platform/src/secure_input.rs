@@ -2,25 +2,58 @@
 //! other apps cannot observe the keystrokes. The system counts the calls of each process and
 //! lets go of what a process held when it ends, also in a crash.
 
-use std::marker::PhantomData;
-
 use crate::pointer::symbol;
 
 type Call = unsafe extern "C" fn() -> i32;
 
+/// The two calls of the system, each `true` when it succeeded; a test has its own, for whether
+/// the system's is on depends on every process.
+pub trait SecureEventInput: std::fmt::Debug {
+    /// One more hold of this process.
+    fn enable(&mut self) -> bool;
+    /// One less.
+    fn disable(&mut self) -> bool;
+}
+
+/// Those of Carbon. They are looked up, not linked, as `symbol` explains: the UI has them through
+/// `AppKit`.
+#[derive(Debug)]
+struct Carbon;
+
+impl SecureEventInput for Carbon {
+    fn enable(&mut self) -> bool {
+        call(symbol(c"EnableSecureEventInput"))
+    }
+
+    fn disable(&mut self) -> bool {
+        call(symbol(c"DisableSecureEventInput"))
+    }
+}
+
 /// The hold of this process, let go when it is dropped. It stays on the thread that made it, the
 /// main one, as the calls ask.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SecureInput {
     is_held: bool,
-    main_thread: PhantomData<*const ()>,
+    system: Box<dyn SecureEventInput>,
+}
+
+impl Default for SecureInput {
+    fn default() -> Self {
+        Self::with(Box::new(Carbon))
+    }
 }
 
 impl SecureInput {
+    /// Not held yet, by the calls of `system`.
+    pub fn with(system: Box<dyn SecureEventInput>) -> Self {
+        Self { is_held: false, system }
+    }
+
     /// Holds it; `false` when the system refused.
     pub fn hold(&mut self) -> bool {
         if !self.is_held {
-            self.is_held = call(symbol(c"EnableSecureEventInput"));
+            self.is_held = self.system.enable();
         }
         self.is_held
     }
@@ -28,7 +61,7 @@ impl SecureInput {
     /// Lets go of it.
     pub fn release(&mut self) {
         if self.is_held {
-            self.is_held = !call(symbol(c"DisableSecureEventInput"));
+            self.is_held = !self.system.disable();
         }
     }
 
@@ -44,8 +77,6 @@ impl Drop for SecureInput {
     }
 }
 
-/// Calls one of the two functions; `true` when it succeeded. They are looked up, not linked, as
-/// `symbol` explains: the UI has them through `AppKit`.
 #[allow(unsafe_code, reason = "docs/05 §4: two Carbon calls with SAFETY")]
 fn call(function: Option<*mut std::ffi::c_void>) -> bool {
     let Some(function) = function else { return false };
@@ -61,32 +92,55 @@ fn call(function: Option<*mut std::ffi::c_void>) -> bool {
 }
 
 #[cfg(test)]
-#[allow(unsafe_code, reason = "test code: asks the system")]
+#[allow(unsafe_code, reason = "test code: links the framework that has the calls")]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
     use super::*;
 
-    #[link(name = "Carbon", kind = "framework")]
-    unsafe extern "C" {
-        fn IsSecureEventInputEnabled() -> u8;
-    }
+    /// The holds of the process, as the system counts them; `None` when it refuses.
+    #[derive(Debug, Default, Clone)]
+    struct Count(Rc<Cell<Option<u32>>>);
 
-    fn is_on() -> bool {
-        // SAFETY: it takes nothing and returns a `Boolean`.
-        unsafe { IsSecureEventInputEnabled() != 0 }
+    impl SecureEventInput for Count {
+        fn enable(&mut self) -> bool {
+            self.0.set(self.0.get().map(|count| count + 1));
+            self.0.get().is_some()
+        }
+
+        fn disable(&mut self) -> bool {
+            self.0.set(self.0.get().map(|count| count.checked_sub(1).unwrap()));
+            self.0.get().is_some()
+        }
     }
 
     #[test]
-    fn the_system_holds_it_until_it_is_released_or_dropped() {
-        let before = is_on(); // another app may hold it
-        let mut input = SecureInput::default();
-        assert!(!input.is_held(), "off by default");
-        assert!(input.hold() && input.hold());
-        assert!(is_on());
+    fn it_is_held_once_until_it_is_released_or_dropped() {
+        let count = Count(Rc::new(Cell::new(Some(0))));
+        let mut input = SecureInput::with(Box::new(count.clone()));
         input.release();
-        assert!(!input.is_held());
-        assert_eq!(is_on(), before, "held twice, released once");
+        assert_eq!((input.is_held(), count.0.get()), (false, Some(0)), "off by default");
+        assert!(input.hold() && input.hold());
+        assert_eq!(count.0.get(), Some(1), "held once");
+        input.release();
+        assert_eq!((input.is_held(), count.0.get()), (false, Some(0)));
         assert!(input.hold());
         drop(input);
-        assert_eq!(is_on(), before);
+        assert_eq!(count.0.get(), Some(0));
+        let mut refused = SecureInput::with(Box::new(Count::default()));
+        assert!(!refused.hold() && !refused.is_held());
+    }
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {}
+
+    /// What the two calls answer, not whether secure input is on: any process can hold it.
+    #[test]
+    fn the_system_has_both_calls() {
+        let mut input = SecureInput::default();
+        assert!(input.hold());
+        input.release();
+        assert!(!input.is_held());
     }
 }

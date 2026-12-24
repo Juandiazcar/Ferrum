@@ -18,6 +18,9 @@ use super::*;
 #[derive(Debug, Default)]
 pub(crate) struct Asked {
     pub(crate) raised: Cell<usize>,
+    pub(crate) minimized: Cell<usize>,
+    /// Something else has the keyboard: what the test sets, not what the app asked.
+    pub(crate) is_behind: Cell<bool>,
     pub(crate) titles: RefCell<Vec<String>>,
 }
 
@@ -75,9 +78,11 @@ impl Raised for Fake {
     fn is_minimized(&self) -> Option<bool> {
         Some(false)
     }
-    fn set_minimized(&self, _minimized: bool) {}
+    fn set_minimized(&self, _minimized: bool) {
+        self.asked.minimized.set(self.asked.minimized.get() + 1);
+    }
     fn has_focus(&self) -> bool {
-        true
+        !self.asked.is_behind.get()
     }
     fn focus_window(&self) {
         self.asked.raised.set(self.asked.raised.get() + 1);

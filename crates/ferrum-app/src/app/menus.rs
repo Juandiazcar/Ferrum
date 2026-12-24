@@ -69,25 +69,3 @@ impl App {
         if has_focus { Front::Window } else { Front::Other }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_secure_entry_is_held_only_when_wanted_in_front() {
-        let mut secure = SecureEntry::default();
-        secure.follow(Front::Window);
-        assert!(!secure.input.is_held(), "off by default");
-        secure.toggle();
-        secure.follow(Front::Window);
-        assert!(secure.input.is_held());
-        secure.follow(Front::Other);
-        assert!(!secure.input.is_held(), "the keyboard went elsewhere");
-        secure.follow(Front::Window);
-        assert!(secure.input.is_held(), "and came back");
-        secure.toggle();
-        secure.follow(Front::Window);
-        assert!(!secure.input.is_held());
-    }
-}

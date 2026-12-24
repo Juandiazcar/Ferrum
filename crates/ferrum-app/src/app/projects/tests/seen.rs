@@ -22,7 +22,7 @@ use crate::window::AppWindow;
 use crate::window::fakes::Asked;
 
 /// Gives the window in hand a view without a display.
-fn open(app: &mut App) -> Rc<Asked> {
+pub(super) fn open(app: &mut App) -> Rc<Asked> {
     let keymap = Keymap::new(Platform::current(), &app.keybindings);
     let mut view = WindowView::new(app.style(), &app.settings, app.theme.clone(), keymap);
     view.set_protocol_minor(app.protocol_minor.unwrap());

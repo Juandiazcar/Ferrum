@@ -266,7 +266,7 @@ impl App {
     /// Makes the windows again when the titlebar's style changed: a window's frame cannot change
     /// on every platform. A new one takes over what is open and the sizes of the old one.
     fn settle_titlebar(&mut self, event_loop: &ActiveEventLoop) {
-        if !self.settling.needs_window || self.waits_for_frames(event_loop) {
+        if !self.can_renew_windows() || self.waits_for_frames(event_loop) {
             return;
         }
         self.settling.needs_window = false;
@@ -276,6 +276,12 @@ impl App {
                 window.raise(); // the one with the keyboard keeps it
             }
         }
+    }
+
+    /// Whether the windows have to be made again and can be now. While the daemon is away nothing
+    /// could fill a new one: the text and the projects shown frozen would be lost.
+    pub(super) fn can_renew_windows(&self) -> bool {
+        self.settling.needs_window && !self.state.is_frozen
     }
 
     fn renew_window(&mut self, event_loop: &ActiveEventLoop) {

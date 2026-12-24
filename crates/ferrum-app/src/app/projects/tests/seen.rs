@@ -510,3 +510,18 @@ fn a_window_gives_up_room_before_another_gets_images() {
     h.daemon(&[images(2, 1)]);
     assert!(taken(&h) <= 256 * 1024);
 }
+
+/// `docs/09` §12: what is shown stays while the daemon is away, also when the titlebar's style
+/// changes meanwhile: the windows are made again once their text can come again.
+#[test]
+fn windows_are_not_made_again_while_the_daemon_is_away() {
+    let (mut h, _) = two(Settings::default());
+    h.app.disconnected();
+    let change = Change::set("window.titlebar", SettingValue::Text("native".into()));
+    h.app.settings_request(SettingsRequest::Change(vec![change]));
+    assert!(h.app.settling.needs_window && !h.app.can_renew_windows());
+    reconnect(&mut h);
+    assert!(!h.app.can_renew_windows());
+    h.daemon(&[DaemonMessage::Synced]);
+    assert!(h.app.can_renew_windows());
+}

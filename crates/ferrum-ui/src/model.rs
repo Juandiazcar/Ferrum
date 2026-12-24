@@ -16,8 +16,19 @@ pub enum SessionState {
     Bell,
     /// The program exited.
     Exited,
+    /// A signal ended the program.
+    Killed,
     /// The session failed (`docs/02` §10).
     Failed,
+}
+
+/// Why a session's program did not start (`docs/09` §12).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StartFailure {
+    /// The reason, as the daemon told it.
+    pub reason: String,
+    /// The command that did not start.
+    pub command: String,
 }
 
 /// What a session item's tooltip shows besides its name (`docs/09` §2: "full name, cwd,
@@ -30,6 +41,8 @@ pub struct SessionDetails {
     pub profile: String,
     /// The process id and its start in seconds since the Unix epoch, when known.
     pub process: Option<(u32, u64)>,
+    /// Set when its program did not start: its pane shows it (`docs/09` §12).
+    pub start_failure: Option<StartFailure>,
 }
 
 /// The chips after a session item's name (`docs/09` §2: "git branch (if different from

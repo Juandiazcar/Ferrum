@@ -2,6 +2,7 @@
 //! localization; no sentence is built by concatenation).
 
 pub mod close;
+pub mod ended;
 pub mod menu;
 pub mod settings;
 pub mod transfer;

@@ -224,7 +224,7 @@ impl Sidebar {
             SessionState::Running => chrome.muted,
             SessionState::Activity => chrome.success,
             SessionState::Bell => chrome.warning,
-            SessionState::Exited => chrome.border,
+            SessionState::Exited | SessionState::Killed => chrome.border,
             SessionState::Failed => chrome.danger,
         };
         canvas.dot(dot, diameter, color);

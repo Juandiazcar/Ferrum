@@ -14,6 +14,8 @@ pub enum Command {
     NewWindow,
     /// Close the focused session.
     CloseSession,
+    /// Start the program of the focused session again, once it ended (`FR-SESS-006`).
+    RestartSession,
     /// Focus the next session.
     NextSession,
     /// Focus the previous session.

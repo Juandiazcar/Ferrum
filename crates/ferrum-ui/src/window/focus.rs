@@ -4,7 +4,7 @@
 //! The terminal has the keyboard until the `focus_chrome` command gives it to the chrome, at its
 //! first stop. Then Tab and Shift+Tab walk the stops in reading order (the titlebar's palette
 //! button and window controls, the sidebar's projects, sessions and *New project*, then the
-//! empty state's buttons, wrapping), Enter or Space acts on the focused stop as a click does (on
+//! empty state's buttons and those of ended sessions, wrapping), Enter or Space acts on the focused stop as a click does (on
 //! macOS Enter renames a focused project or session, `docs/09` §7), the Menu key or `Shift+F10`
 //! opens the focused project's menu, and `Esc` or any pointer press gives the keyboard back to
 //! the terminal. The focused stop shows the focus ring.
@@ -13,6 +13,7 @@ use super::WindowView;
 use crate::action::Action;
 use crate::input::{Key, KeyEvent, KeyState, Modifiers, NamedKey};
 use crate::widgets::empty::EmptyButton;
+use crate::widgets::ended::{EndedCard, EndedId};
 use crate::widgets::sidebar::SidebarRow;
 use crate::widgets::titlebar::TitleHit;
 
@@ -28,6 +29,8 @@ pub enum FocusStop {
     Row(SidebarRow),
     /// A button of the empty state's card (`docs/09` §2).
     Empty(EmptyButton),
+    /// A button of an ended session's card (`docs/09` §12).
+    Ended(EndedId),
 }
 
 /// Which way Tab moves the focus.
@@ -108,6 +111,10 @@ impl WindowView {
             Some(FocusStop::Empty(button)) => Some(button),
             _ => None,
         };
+        self.ended.state.focused = match stop {
+            Some(FocusStop::Ended(id)) => Some(id),
+            _ => None,
+        };
     }
 
     /// The project whose menu the keyboard opens: the focused row's, else the shown one's.
@@ -138,6 +145,7 @@ impl WindowView {
             .map(|hit| FocusStop::Title(*hit))
             .chain(self.sidebar.stops(&self.model).map(FocusStop::Row))
             .chain(empty.into_iter().flatten().map(FocusStop::Empty))
+            .chain(self.ended.cards.iter().flat_map(EndedCard::buttons).map(FocusStop::Ended))
     }
 
     fn step(&mut self, step: Step) {
@@ -160,6 +168,7 @@ impl WindowView {
             Some(FocusStop::Title(hit)) => self.titlebar.activate(hit, out),
             Some(FocusStop::Row(row)) => self.sidebar.click(&self.model, row, out),
             Some(FocusStop::Empty(button)) => self.empty_activate(button, out),
+            Some(FocusStop::Ended(id)) => Self::ended_activate(id, out),
             None => {}
         }
     }

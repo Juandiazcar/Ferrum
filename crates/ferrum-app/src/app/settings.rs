@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use ferrum_config::{ActionName, Change, Keybindings, Rebind, Settings, Theme as ThemeFile};
 use ferrum_platform::Dirs;
-use ferrum_proto::{ClientMessage, SETTINGS_MINOR};
+use ferrum_proto::{ClientMessage, SETTINGS_MINOR, SessionId};
 use ferrum_render::Antialias;
 use ferrum_ui::edit::settings::{Act, RecipeEdit, SettingsNews, SettingsRequest};
 use ferrum_ui::{Notice, SettingsChange, Theme};
@@ -96,6 +96,16 @@ impl App {
     pub(super) fn open_settings(&mut self) {
         if let Some(window) = &mut self.window {
             window.view.open_settings(&self.settings, &self.keybindings, &mut self.actions);
+        }
+    }
+
+    /// Opens the settings at the profile `session` starts with.
+    pub(super) fn edit_profile(&mut self, session: SessionId) {
+        let name = self.state.profile_of(session);
+        let name = name.or(self.settings.shells.default_profile.as_deref());
+        if let Some(window) = &mut self.window {
+            let settings = (&self.settings, &self.keybindings);
+            window.view.open_profile(settings, name, &mut self.actions);
         }
     }
 

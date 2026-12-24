@@ -37,6 +37,8 @@ const fn info(
 /// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled back.
 /// So is that of `new_window` (`FR-UI-018`): `Cmd+N`, the platform's chord, and `Ctrl+Shift+S`
 /// ("show another"), as `Ctrl+Shift+N` is *New project*.
+/// So is that of `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), which acts only on a session
+/// whose program ended.
 /// So are `quit` (`Cmd+Q`) and `minimize_window` (`Cmd+M`) on macOS, the platform's chords (`docs/07`
 /// §2, `muda`); elsewhere they have none, for the window manager has its own.
 /// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
@@ -45,6 +47,12 @@ pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
     info(Command::NewWindow, "new_window", strings::NEW_WINDOW, ("Ctrl+Shift+S", "Cmd+N")),
     info(Command::CloseSession, "close_session", strings::CLOSE_SESSION, ("Ctrl+Shift+W", "Cmd+W")),
+    info(
+        Command::RestartSession,
+        "restart_session",
+        strings::ended::RESTART_SESSION,
+        ("Ctrl+Shift+Enter", "Cmd+Shift+R"),
+    ),
     info(Command::NextSession, "next_session", strings::NEXT_SESSION, ("Ctrl+Tab", "Ctrl+Tab")),
     info(
         Command::PreviousSession,

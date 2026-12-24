@@ -100,6 +100,10 @@ pub enum Action {
     },
     /// Close a session (`docs/09` §2: middle-click).
     CloseSession(SessionId),
+    /// Start the program of an ended session again (`FR-SESS-006`).
+    RestartSession(SessionId),
+    /// Open the settings at the profile of this session (`docs/09` §12).
+    EditProfile(SessionId),
     /// Move a session to `index` in `project`'s sessions (`FR-UI-003`).
     MoveSession {
         /// The session.

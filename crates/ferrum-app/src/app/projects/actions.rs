@@ -75,6 +75,10 @@ impl App {
             Action::CloseSession(session_id) => {
                 self.send(&ClientMessage::CloseSession { session_id });
             }
+            Action::RestartSession(session_id) => {
+                self.send(&ClientMessage::Restart { session_id });
+            }
+            Action::EditProfile(session) => self.edit_profile(session),
             Action::MoveSession { session, project, index } => {
                 let message =
                     ClientMessage::MoveSession { session_id: session, project_id: project, index };

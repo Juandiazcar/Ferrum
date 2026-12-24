@@ -60,7 +60,7 @@ pub(super) const TEXT: Group = Group {
         set(
             "appearance.dim_text",
             "Dim text",
-            "How strong faint text is, in percent of its color.",
+            "How strong faint text and ended sessions are, in percent of their color.",
             whole!(DimText, 5),
         ),
         set(

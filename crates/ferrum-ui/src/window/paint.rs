@@ -73,6 +73,11 @@ impl WindowView {
         for view in self.panes.shown() {
             view.paint_over(&mut canvas, &mut self.damage);
         }
+        for card in &self.ended.cards {
+            if !card.is_hidden() {
+                self.damage.push(card.paint(&mut canvas, &self.ended.state));
+            }
+        }
         if let Some(panel) = &self.search.bar {
             panel.paint(&mut canvas);
             self.damage.push(panel.rect());

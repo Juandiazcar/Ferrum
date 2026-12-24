@@ -108,11 +108,12 @@ impl WindowView {
         Some(jumped != Jumped::Ignored)
     }
 
-    /// The pointer moved to `point`, or left; `true` when a bar or a chip has it.
+    /// The pointer moved to `point`, or left; `true` when a bar, a chip or the card of an ended
+    /// session has it.
     pub(super) fn hover_scrollbars(&mut self, point: Option<Point>, out: &mut Vec<Action>) -> bool {
         let pane = point.and_then(|point| self.pane_at(point));
         let scale = self.spec.scale;
-        let (mut changed, mut has_pointer) = (false, false);
+        let (mut changed, mut has_pointer) = (false, self.hover_ended(point, out));
         for (session, view) in self.panes.views_mut() {
             changed |= view.hover_scrollbar(point.filter(|_| pane == Some(session)), scale);
             has_pointer |= view.has_pointer_over();

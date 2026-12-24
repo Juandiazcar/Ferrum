@@ -250,7 +250,9 @@ impl WindowView {
             self.titlebar.press(hit, click, self.settings.double_click, out);
             return;
         }
-        if click.button == PointerButton::Left && self.empty_press(point, out) {
+        if click.button == PointerButton::Left
+            && (self.empty_press(point, out) || self.ended_press(point, out))
+        {
             return;
         }
         if let Some(row) = self.sidebar.hit(&self.model, layout.sidebar, self.row_height(), point) {

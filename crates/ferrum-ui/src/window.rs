@@ -10,6 +10,7 @@
 mod bell;
 mod clipboard;
 mod empty_state;
+mod ended;
 mod events;
 mod focus;
 mod incoming;
@@ -138,6 +139,8 @@ pub struct WindowView {
     minor: u16,
     /// The timer of the scrollbars' marks runs.
     marks_armed: bool,
+    /// The cards of the panes whose session has no program.
+    ended: ended::Ended,
     /// The user's home directory (`transfer.rs`).
     home: std::path::PathBuf,
 }
@@ -209,6 +212,7 @@ impl WindowView {
             search: search::Search::default(),
             minor: 0,
             marks_armed: false,
+            ended: ended::Ended::default(),
             home: std::path::PathBuf::new(),
         }
     }
@@ -278,6 +282,7 @@ impl WindowView {
         }
         self.model = model;
         if changed {
+            self.follow_ended();
             self.tint_panes();
             self.close_orphan_dialog();
             self.layout_overlay();
@@ -341,9 +346,11 @@ impl WindowView {
         let cell = self.cell_layout(metrics);
         let sizes = self.pane_sizes(cell);
         self.pane_state.laid_out = Some((sizes, cell));
+        self.reserve_ended();
         if self.panes.lay_out(self.layout.terminal, sizes, cell, out) {
             self.layers.repaint_all = true; // panes moved: every row is somewhere else
         }
+        self.place_ended();
         self.panes.sync_focus(self.model.focused, self.window_focus, out);
         self.sync_search(out);
         self.sync_scrollbars(out);
@@ -359,6 +366,8 @@ impl WindowView {
 
 #[cfg(test)]
 mod clipboard_tests;
+#[cfg(test)]
+mod ended_tests;
 #[cfg(test)]
 mod keyboard_tests;
 #[cfg(test)]

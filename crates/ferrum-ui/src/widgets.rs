@@ -2,6 +2,7 @@
 //! pointer buttons, clicks and the damage history of a chrome region.
 
 pub mod empty;
+pub mod ended;
 pub mod form;
 pub(crate) mod search_bar;
 pub mod sidebar;

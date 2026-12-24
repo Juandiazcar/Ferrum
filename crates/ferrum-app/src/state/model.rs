@@ -51,6 +51,7 @@ impl ClientState {
                     cwd: shown_path(session.cwd.as_deref()),
                     profile: profile.clone(),
                     process: session.process,
+                    start_failure: session.start_failure.clone(),
                 };
                 Some(SessionEntry {
                     id: *id,

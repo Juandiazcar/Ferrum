@@ -53,10 +53,11 @@ impl WindowView {
     }
 
     /// Whether `command` has nothing to act on, so its key is the program's: a search bar's with no
-    /// bar open, *Scroll to bottom* on the live screen.
+    /// bar open, *Scroll to bottom* on the live screen, *Restart* while the program runs.
     fn is_idle(&self, command: Command) -> bool {
         match command {
             Command::ScrollToBottom => self.terminal().is_none_or(|view| view.offset() == 0),
+            Command::RestartSession => !self.is_focused_ended(),
             command => self.is_search_only(command),
         }
     }
@@ -91,6 +92,7 @@ impl WindowView {
                 let _copied = self.copy(ferrum_proto::ClipboardTarget::Clipboard, out);
             }
             Command::OpenLink => self.pick_link(),
+            Command::RestartSession => self.restart_focused(out),
             Command::Paste => self.paste_board(ferrum_proto::ClipboardTarget::Clipboard, out),
             command => out.push(Action::Command(command)),
         }

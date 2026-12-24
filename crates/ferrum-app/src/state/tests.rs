@@ -215,3 +215,27 @@ fn rows_and_damage_allocate_nothing_on_the_chips_path() {
     let blocks = dhat::HeapStats::get().total_blocks - before;
     assert_eq!(blocks, 0, "{blocks} allocations over 200 rows and damage messages");
 }
+
+/// The first session's entry in the model.
+fn first(state: &ClientState) -> ferrum_ui::model::SessionEntry {
+    state.model((Some(PROJECT), None), Extras::default()).projects[0].sessions[0].clone()
+}
+
+#[test]
+fn a_start_that_failed_is_kept_and_its_profile_names_the_session() {
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    let failed = SessionEvent::StartFailed {
+        reason: Text::new("not found"),
+        command: Text::new("fihs"),
+        profile: Some(Text::new("Fish")),
+    };
+    for message in [project(&[]), session(1, None, ""), event(1, failed)] {
+        state.apply(&message);
+    }
+    let entry = first(&state);
+    let failure = StartFailure { reason: "not found".into(), command: "fihs".into() };
+    assert_eq!(entry.details.start_failure, Some(failure));
+    assert_eq!(entry.name, "Fish · work", "`docs/09` §2: the session's own profile");
+    state.apply(&session(1, None, ""));
+    assert_eq!(first(&state).details.start_failure, None);
+}

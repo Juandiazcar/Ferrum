@@ -43,6 +43,7 @@ impl WindowView {
         {
             self.layers.repaint_all = true;
         }
+        self.place_ended();
     }
 
     /// Ends a zoom, if one is on, and lays the panes out again.

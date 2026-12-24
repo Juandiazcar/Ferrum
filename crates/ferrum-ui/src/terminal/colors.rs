@@ -52,6 +52,8 @@ pub struct Resolver {
     dim_percent: u8,
     /// Smallest contrast of text against its background (`appearance.minimum_contrast`).
     min_contrast: f32,
+    /// Whether the session has a program: the colors of one that ended are dimmed.
+    is_ended: bool,
 }
 
 impl Resolver {
@@ -59,7 +61,14 @@ impl Resolver {
     pub fn new(colors: TerminalColors, bold_is_bright: BoldIsBright) -> Self {
         let dim_percent = ferrum_config::DimText::default().get();
         let min_contrast = ferrum_config::MinimumContrast::default().get();
-        Self { colors, bold_is_bright, video: ScreenVideo::Normal, dim_percent, min_contrast }
+        Self {
+            colors,
+            bold_is_bright,
+            video: ScreenVideo::Normal,
+            dim_percent,
+            min_contrast,
+            is_ended: false,
+        }
     }
 
     /// The same with dim text at `percent` of its color (`appearance.dim_text`).
@@ -73,6 +82,12 @@ impl Resolver {
     #[must_use]
     pub fn with_min_contrast(self, ratio: f32) -> Self {
         Self { min_contrast: ratio, ..self }
+    }
+
+    /// The same with the colors of a session that ended (`docs/09` §12): all as dim as dim text.
+    #[must_use]
+    pub(crate) fn ended(self) -> Self {
+        Self { is_ended: true, ..self }
     }
 
     /// The same with `background` as the default one (`appearance.project_tint`).
@@ -141,10 +156,15 @@ impl Resolver {
         if attrs.contains(Attrs::HIDDEN) {
             fg = bg;
         }
-        let underline_color = match style.underline_color.kind() {
+        let mut underline_color = match style.underline_color.kind() {
             ColorKind::Default => fg,
             _ => self.color(style.underline_color, fg),
         };
+        if self.is_ended {
+            for color in [&mut fg, &mut bg, &mut underline_color] {
+                *color = blend(*color, bg_default, self.dim_percent);
+            }
+        }
         let mut strokes = Strokes::NONE;
         if attrs.contains(Attrs::STRIKE) {
             strokes = strokes.with(Strokes::STRIKEOUT);

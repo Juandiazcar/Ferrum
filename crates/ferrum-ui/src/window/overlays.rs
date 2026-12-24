@@ -175,7 +175,7 @@ impl WindowView {
 
     /// The left button went up: the overlay's held control, or the empty state's, lets go.
     pub(super) fn overlay_release(&mut self, out: &mut Vec<Action>) {
-        if self.layers.empty.pressed.take().is_some() {
+        if self.layers.empty.pressed.take().is_some() | self.ended.state.pressed.take().is_some() {
             out.push(Action::Redraw);
         }
         if let Some(overlay) = self.layers.overlay.as_mut()
@@ -257,6 +257,20 @@ impl WindowView {
             panel.refresh(settings, bindings);
             self.layout_overlay();
         }
+    }
+
+    /// Opens the settings at the profile `name`, or at the profiles when none has it.
+    pub fn open_profile(
+        &mut self,
+        (settings, bindings): (&ferrum_config::Settings, &ferrum_config::Keybindings),
+        name: Option<&str>,
+        out: &mut Vec<Action>,
+    ) {
+        self.open_settings(settings, bindings, out);
+        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.show_profile(name);
+        }
+        self.layout_overlay();
     }
 
     /// Whether the settings are open.

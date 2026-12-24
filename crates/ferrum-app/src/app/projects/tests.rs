@@ -228,6 +228,16 @@ fn a_request_shows_its_own_session_only() {
     assert_eq!(h.app.focused, Some(SessionId(8)), "a refused request waits for nothing more");
 }
 
+/// `FR-SESS-006`.
+#[test]
+fn an_ended_session_restarts() {
+    let mut h = harness(PROTOCOL_VERSION.minor);
+    h.daemon(&[project(1, "work"), session(1, 1), DaemonMessage::Synced]);
+    let _earlier = h.sent();
+    h.act(Action::RestartSession(SessionId(1)));
+    assert_eq!(h.sent(), [ClientMessage::Restart { session_id: SessionId(1) }]);
+}
+
 #[test]
 fn a_new_session_gets_the_focus() {
     let mut h = harness(PROTOCOL_VERSION.minor);

@@ -17,6 +17,7 @@ use crate::layout::panes::{Geometry, Sizes};
 use crate::terminal::view::changes_rows;
 use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
 
+mod footer;
 mod images;
 
 /// Where a dragged session lands on a pane (`docs/09` §2: "left/right/top/bottom/center swap").
@@ -47,6 +48,10 @@ pub(crate) struct Pane {
     focus: WindowFocus,
     /// It has a frame (not hidden by a zoomed pane).
     shown: bool,
+    /// The height of the card its session wants below the rows; `None` while its program runs.
+    footer_height: Option<u32>,
+    /// Where that card is; empty without one.
+    footer: Rect,
 }
 
 /// The panes of the shown layout.
@@ -141,9 +146,13 @@ impl Panes {
     fn recolor(&mut self, resolver: Resolver) {
         self.resolver = resolver;
         for pane in &mut self.list {
-            pane.view.set_resolver(self.resolver.clone());
-            pane.attached = false;
+            pane.recolor(&self.resolver);
         }
+    }
+
+    /// The sessions with a pane.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.list.iter().map(|pane| pane.session)
     }
 
     /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).
@@ -204,7 +213,15 @@ impl Panes {
         if let Some(minor) = self.minor {
             view.set_protocol_minor(minor);
         }
-        Pane { session, view, attached: false, focus: WindowFocus::Unfocused, shown: false }
+        Pane {
+            session,
+            view,
+            attached: false,
+            focus: WindowFocus::Unfocused,
+            shown: false,
+            footer_height: None,
+            footer: Rect::default(),
+        }
     }
 
     /// The zoomed pane, if any.
@@ -247,7 +264,7 @@ impl Panes {
                 continue;
             };
             pane.shown = true;
-            let rect = inset(frame.rect, cell.border, cell.border);
+            let rect = pane.take_footer(inset(frame.rect, cell.border, cell.border));
             out.extend(pane.view.set_layout(rect, cell.metrics, cell.padding));
             if !pane.attached
                 && let Some(viewport) = pane.view.grid_size()

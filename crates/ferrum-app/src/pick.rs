@@ -115,11 +115,8 @@ pub(crate) fn encode(paths: &[PathBuf]) -> Vec<u8> {
 #[cfg(windows)]
 pub(crate) fn decode(bytes: &[u8]) -> Vec<PathBuf> {
     use std::os::windows::ffi::OsStringExt as _;
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .filter_map(|pair| <[u8; 2]>::try_from(pair).ok())
-        .map(u16::from_le_bytes)
-        .collect();
+    let units: Vec<u16> =
+        bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
     units
         .split(|&unit| unit == 0)
         .filter(|path| !path.is_empty())

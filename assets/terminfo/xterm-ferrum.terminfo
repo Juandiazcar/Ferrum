@@ -1,10 +1,15 @@
-# Ferrum: xterm-256color and what it can do beyond it (FR-TERM-001). Compile with `tic -x`.
+# xterm-ferrum: what Ferrum adds to xterm-256color, and without what it does not do
+# (printing, memory lock). Install with `tic -x xterm-ferrum.terminfo`.
 xterm-ferrum|Ferrum terminal emulator,
+	am, bce, ccc, mir, msgr, npc, xenl, mc5i@,
+	mc0@, mc4@, mc5@, meml@, memu@, smm@, rmm@, km@,
+	sitm=\E[3m, ritm=\E[23m, smxx=\E[9m, rmxx=\E[29m,
 	Tc, Su,
 	Ms=\E]52;%p1%s;%p2%s\007,
 	Se=\E[2 q, Ss=\E[%p1%d q,
-	Setulc=\E[58:2::%p1%{65536}%/%d:%p1%{256}%/%{255}%&%d:%p1%{255}%&%dm,
-	Smulx=\E[4:%p1%dm,
+	Smulx=\E[4\:%p1%dm,
+	Setulc=\E[58\:2\:\:%p1%{65536}%/%d\:%p1%{256}%/%{255}%&%d\:%p1%{255}%&%dm,
 	Sync=\E[?2026%?%p1%{1}%-%tl%eh%;,
-	smxx=\E[9m, rmxx=\E[29m,
+	BE=\E[?2004h, BD=\E[?2004l, PS=\E[200~, PE=\E[201~,
+	fe=\E[?1004h, fd=\E[?1004l, kxIN=\E[I, kxOUT=\E[O,
 	use=xterm-256color,

@@ -2,7 +2,7 @@
 //! the windows' events are handled, the actions they produce are run, and the loop's deadlines are
 //! those of [`App::timers`], each armed only while something waits for it (`NFR-PERF-06`).
 
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_config::WindowState;
 use ferrum_platform::window_manager::wants_native_frames;
@@ -15,6 +15,7 @@ use winit::raw_window_handle::HasDisplayHandle as _;
 use winit::window::WindowId;
 
 use super::{App, UserEvent};
+use crate::ipc::Visibility;
 use crate::script::Stage;
 use crate::window::{AppWindow, WindowChange};
 
@@ -115,7 +116,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.run_actions(event_loop);
         }
         self.each_window(&mut |app| {
-            let interval = app.window.as_ref().and_then(|window| window.view.cursor_blink());
+            let interval = app
+                .window
+                .as_ref()
+                .and_then(|window| blink_interval(window.visibility, window.view.cursor_blink()));
             app.next_blink =
                 interval.map(|after| app.next_blink.unwrap_or_else(|| Instant::now() + after));
         });
@@ -127,6 +131,12 @@ impl ApplicationHandler<UserEvent> for App {
 /// (`NFR-PERF-06`: an idle app has no wake-ups).
 fn control_flow(timers: impl Iterator<Item = Instant>) -> ControlFlow {
     timers.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+}
+
+/// How often the cursor blinks: nobody sees it in a hidden window, which can keep the keyboard
+/// (a locked screen, another desktop).
+fn blink_interval(seen: Visibility, blink: Option<Duration>) -> Option<Duration> {
+    blink.filter(|_| seen == Visibility::Visible)
 }
 
 impl App {
@@ -284,8 +294,6 @@ impl App {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use ferrum_config::{Keybindings, Settings};
     use ferrum_ui::layout::TitlebarStyle;
     use ferrum_ui::terminal::WindowFocus;
@@ -305,6 +313,9 @@ mod tests {
             control_flow(view.cursor_blink().map(|_| Instant::now()).into_iter()),
             ControlFlow::Wait
         );
+        let blink = Some(Duration::from_millis(500));
+        assert_eq!(blink_interval(Visibility::Hidden, blink), None, "nor while hidden");
+        assert_eq!(blink_interval(Visibility::Visible, blink), blink);
         let at = Instant::now() + Duration::from_millis(1);
         assert_eq!(control_flow([at].into_iter()), ControlFlow::WaitUntil(at));
     }

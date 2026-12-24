@@ -305,7 +305,9 @@ fn cycle(rig: &mut Rig) {
 /// Freed memory is given back in the next cycle.
 fn release_is_due(rig: &mut Rig) {
     rig.daemon.release = ReleaseTimer::default();
-    rig.daemon.release.worked(rig.clock.now().checked_sub(Duration::from_secs(1)).unwrap());
+    rig.daemon.release.session_closed();
+    let _is_due =
+        rig.daemon.release.start(rig.clock.now().checked_sub(Duration::from_secs(1)).unwrap());
 }
 
 /// Whatever a panic of the clock interrupts in a cycle of the loop, the next one goes on; without

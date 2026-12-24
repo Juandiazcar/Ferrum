@@ -138,7 +138,7 @@ impl Daemon {
         }
         let project = session.project;
         let _dropped = guarded(|| drop(session)); // the terminal and its spill file go now
-        self.release.work_ended();
+        self.release.session_closed();
         self.forget_session(project, id);
         self.announce(DaemonMessage::SessionEvent { session_id: id, event: SessionEvent::Closed });
     }

@@ -16,36 +16,54 @@ use std::time::{Duration, Instant};
 /// Least time between two returns of freed memory to the OS (`docs/03` §3 rule 7): a call walks
 /// the allocator's heaps (about a millisecond for a large heap).
 const RELEASE_INTERVAL: Duration = Duration::from_secs(30);
-/// How long after the last large operation freed memory goes back: longer than the pauses within
-/// one (a burst of output, a drag that resizes), so it is returned once, at the end.
-const RELEASE_QUIET: Duration = Duration::from_secs(1);
+/// The same for closed sessions, whose memory is back within 10 s (`AC-MEM-03`). Rule 7 limits
+/// `malloc_trim` only, so the interval holds for them where that is the call.
+const CLOSE_INTERVAL: Duration =
+    if cfg!(target_os = "linux") { RELEASE_INTERVAL } else { Duration::ZERO };
+/// How long after the last session closed its memory goes back: once for several.
+const CLOSE_QUIET: Duration = Duration::from_secs(1);
+/// How long after the last other large operation: longer than the pauses within one (a burst of
+/// output, a drag that resizes). Where the interval holds for closed sessions too, it is as long
+/// as that, so that what little a burst leaves does not make a closed session wait.
+const WORK_QUIET: Duration =
+    if cfg!(target_os = "linux") { RELEASE_INTERVAL } else { Duration::from_secs(1) };
 
-/// When an event loop gives freed memory back: [`RELEASE_QUIET`] after the last large operation,
-/// at most once per [`RELEASE_INTERVAL`]. One shot: after it nothing is armed until the next
-/// operation, so an idle process has no wake-ups (`NFR-PERF-06`).
+/// When an event loop gives freed memory back: once after large work, and nothing is armed until
+/// the next, so an idle process has no wake-ups (`NFR-PERF-06`).
 #[derive(Debug, Default)]
 pub struct ReleaseTimer {
     has_worked: bool,
-    due: Option<Instant>,
+    has_closed: bool,
+    work_due: Option<Instant>,
+    close_due: Option<Instant>,
     released: Option<Instant>,
 }
 
 impl ReleaseTimer {
-    /// A large operation ended, at the time the loop next asks [`take_due`](Self::take_due): for
-    /// work that must not stop for a clock.
+    /// A large operation ended, at the time the loop next asks [`start`](Self::start): for work
+    /// that must not stop for a clock.
     pub fn work_ended(&mut self) {
         self.has_worked = true;
     }
 
+    /// A session closed, at the time the loop next asks [`start`](Self::start).
+    pub fn session_closed(&mut self) {
+        self.has_closed = true;
+    }
+
     /// A large operation ended at `now`: what it freed goes back later.
     pub fn worked(&mut self, now: Instant) {
-        let next = self.released.map(|at| at + RELEASE_INTERVAL);
-        self.due = next.into_iter().chain([now + RELEASE_QUIET]).max();
+        self.work_due = self.after(RELEASE_INTERVAL, now + WORK_QUIET);
+    }
+
+    /// `quiet`, or later when `interval` has not passed since the last release.
+    fn after(&self, interval: Duration, quiet: Instant) -> Option<Instant> {
+        self.released.map(|at| at + interval).into_iter().chain([quiet]).max()
     }
 
     /// When memory is to be given back; `None` when nothing was freed since the last time.
     pub fn deadline(&self) -> Option<Instant> {
-        self.due
+        self.work_due.into_iter().chain(self.close_due).min()
     }
 
     /// Whether memory is to be given back at `now`, which it is then taken to be.
@@ -58,21 +76,24 @@ impl ReleaseTimer {
     }
 
     /// Whether memory is to be given back at `now`. Until [`finish`](Self::finish) says that it
-    /// was, it is due again after [`RELEASE_QUIET`].
+    /// was, it is due again after [`CLOSE_QUIET`].
     pub fn start(&mut self, now: Instant) -> bool {
         if std::mem::take(&mut self.has_worked) {
             self.worked(now);
         }
-        let is_due = self.due.is_some_and(|at| at <= now);
+        if std::mem::take(&mut self.has_closed) {
+            self.close_due = self.after(CLOSE_INTERVAL, now + CLOSE_QUIET);
+        }
+        let is_due = self.deadline().is_some_and(|at| at <= now);
         if is_due {
-            self.due = Some(now + RELEASE_QUIET);
+            (self.work_due, self.close_due) = (None, Some(now + CLOSE_QUIET));
         }
         is_due
     }
 
     /// Memory was given back at `now`.
     pub fn finish(&mut self, now: Instant) {
-        self.due = None;
+        (self.work_due, self.close_due) = (None, None);
         self.released = Some(now);
     }
 }
@@ -367,14 +388,34 @@ mod tests {
         let mut timer = ReleaseTimer::default();
         assert_eq!(timer.deadline(), None);
         timer.worked(start);
-        timer.worked(start + RELEASE_QUIET / 2);
-        assert!(!timer.take_due(start + RELEASE_QUIET), "the work went on");
+        timer.worked(start + WORK_QUIET / 2);
+        assert!(!timer.take_due(start + WORK_QUIET), "the work went on");
         let first = timer.deadline().unwrap();
-        assert_eq!(first, start + RELEASE_QUIET / 2 + RELEASE_QUIET);
+        assert_eq!(first, start + WORK_QUIET / 2 + WORK_QUIET);
         assert!(timer.take_due(first));
         assert_eq!(timer.deadline(), None, "nothing armed at rest");
         timer.worked(first);
-        assert_eq!(timer.deadline(), Some(first + RELEASE_INTERVAL), "not twice in an interval");
+        let next = first + RELEASE_INTERVAL.max(WORK_QUIET);
+        assert_eq!(timer.deadline(), Some(next), "not twice in an interval");
+    }
+
+    #[test]
+    fn a_closed_session_does_not_wait_for_the_work_before_or_after_it() {
+        let start = Instant::now(); // a fake clock
+        let mut timer = ReleaseTimer::default();
+        timer.worked(start);
+        timer.session_closed();
+        assert!(!timer.start(start));
+        timer.worked(start + CLOSE_QUIET / 2);
+        assert!(timer.start(start + CLOSE_QUIET));
+        let again = timer.deadline();
+        assert_eq!(again, Some(start + CLOSE_QUIET * 2), "a release that failed is tried again");
+        timer.finish(start + CLOSE_QUIET);
+        assert_eq!(timer.deadline(), None, "one release for all");
+        timer.session_closed();
+        assert!(!timer.start(start + CLOSE_QUIET));
+        let next = timer.deadline().unwrap() - start;
+        assert_eq!(next, CLOSE_QUIET + CLOSE_INTERVAL.max(CLOSE_QUIET));
     }
 
     #[test]

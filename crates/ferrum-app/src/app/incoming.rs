@@ -14,6 +14,9 @@ impl App {
         if matches!(message, DaemonMessage::ImageData { .. }) {
             return self.image_piece(message);
         }
+        let is_restart = matches!(message,
+            DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(_) }
+                if self.state.has_session(*session_id));
         self.state.apply(message);
         self.keep_leaving(message);
         self.tell_kept_sessions();
@@ -33,7 +36,15 @@ impl App {
         self.make_room(message);
         match one_window(message) {
             Some(session) => self.in_window_of(session, |app| app.follow(message)),
-            None => self.each_window(&mut |app| app.follow(message)),
+            None => self.each_window(&mut |app| {
+                // Before `Synced`, `Created` tells of what was there; of a session that was here
+                // it tells of a restart. No window waits for either.
+                if app.state.is_synced && !is_restart {
+                    app.project_message(message);
+                    app.pane_message(message);
+                }
+                app.follow(message);
+            }),
         }
         if self.state.is_synced && !self.ending.is_leaving && crate::state::changes_dirs(message) {
             self.read_branches();
@@ -42,11 +53,6 @@ impl App {
 
     /// The window in hand follows a daemon message.
     fn follow(&mut self, message: &DaemonMessage) {
-        if self.state.is_synced {
-            // Before it, `Created` tells of what was there, not of what a window waits for.
-            self.project_message(message);
-            self.pane_message(message);
-        }
         if let DaemonMessage::Welcome { protocol_version } = message {
             if let Some(window) = &mut self.window {
                 window.view.set_protocol_minor(protocol_version.minor);

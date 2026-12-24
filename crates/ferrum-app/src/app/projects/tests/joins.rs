@@ -68,6 +68,27 @@ fn what_an_update_did_is_told_also_when_sessions_were_kept() {
     assert_eq!(notice(&h).as_deref(), Some(strings::close::SESSIONS_KEPT), "then the other");
 }
 
+/// Restart (gaps) and split / new session (WP-10).
+#[test]
+fn a_restarted_session_is_not_taken_for_the_new_one() {
+    let asks: [fn(&mut Harness); 2] = [
+        |h| assert_eq!(h.app.dispatch(Action::Command(Command::NewSession)), None),
+        |h| {
+            let axis = ferrum_project::Axis::Horizontal;
+            assert_eq!(h.app.dispatch(Action::SplitPane { session: SessionId(1), axis }), None);
+        },
+    ];
+    for (at, ask) in asks.into_iter().enumerate() {
+        let mut h = harness(PROTOCOL_VERSION.minor);
+        h.daemon(&[project(1, "one"), session(1, 1), session(3, 1), DaemonMessage::Synced]);
+        h.app.focus(SessionId(1));
+        h.act(Action::RestartSession(SessionId(3)));
+        ask(&mut h);
+        h.daemon(&[session(3, 1), session(2, 1)]);
+        assert_eq!(h.app.focused, Some(SessionId(2)), "ask {at}");
+    }
+}
+
 /// Frozen panes (gaps) and *Close session*.
 #[test]
 fn closing_while_away_moves_no_focus_after_the_recovery() {

@@ -77,6 +77,54 @@ Owners, KB (`footprint -v`, one run):
 - Open: `AC-MEM-02` asks for less than 22 MB for the window with one session; it is about 25 MB at scale 1, before and now, and no
   gate measures it. A bare AppKit window with a menu takes about 19 MB without its surface.
 
+## Release size (branch `size-final`, on tag `int-10`)
+
+Both programs are under `NFR-SIZE-01` on macOS arm64 and, linked on the maintainer's Mac, on Linux x86_64. **Windows and Linux
+arm64 are not measured on this tree**; the size step of the `memcheck` job checks the three systems of CI. The sizes in the
+sections of the packages below are older.
+
+Stripped bytes after each commit, `ferrumd` (limit 3 000 000) and `ferrum` (limit 6 000 000):
+
+| Commit | macOS arm64 `ferrumd` | `ferrum` | Linux x86_64 `ferrumd` | `ferrum` |
+|---|---|---|---|---|
+| `int-10` | 3 439 104 | 6 362 816 | 4 066 816 | 8 909 200 |
+| `perf(render)`: repaint loops for a binary built for size | 3 439 104 | 6 329 776 | 4 066 816 | 8 866 896 |
+| `perf(config)`: own decoder (`decode.rs`) | 2 843 904 | 5 817 328 | 3 298 560 | 8 205 984 |
+| `build`: release at `opt-level = "s"` outside the hot crates | 2 614 048 | 4 567 760 | 2 959 240 | 6 186 312 |
+| `perf(config)`: archive names without the compatibility tables | 2 614 048 | 4 501 680 | 2 959 240 | 6 121 176 |
+| `build`: zstd without the compressors above level 3 | 2 614 048 | 4 484 944 | 2 959 240 | 6 087 256 |
+| `refactor(app)`: answers of the helpers as structures | 2 614 048 | 4 451 840 | 2 959 240 | 6 051 160 |
+| `perf(config)`: own encoder (`encode.rs`) | 2 614 064 | 4 418 736 | 2 962 272 | 6 012 568 |
+| `refactor(ui)`: hits kept in order, not sorted | 2 614 064 | 4 402 192 | 2 962 272 | 5 999 768 |
+| `build`: `skrifa` and `toml` at `"z"` | 2 597 968 | 4 321 104 | 2 961 848 | 5 979 720 |
+| `perf(render)`: shaped runs of a full screen kept | 2 597 968 | 4 321 104 | 2 961 848 | 5 979 784 |
+| `build`: paths of the crates without their folder | 2 581 456 | 4 288 080 | 2 953 144 | 5 954 568 |
+| `refactor(config)`: tables and themes without a sort | 2 581 440 | 4 271 520 | 2 944 736 | 5 935 896 |
+
+`ferrum-update`, which has no limit: 2 146 896 to 1 800 752 (macOS), 2 600 016 to 2 125 088 (Linux). The Linux programs are
+linked with `rust-lld` against the libraries of Debian 12; an earlier tree built this way differed by less than 0.1 % from the
+runner's.
+
+What it costs. Apple M2, a busy computer, `int-10` and this branch in turns, 3 rounds, change of the best median. The
+branch was then at its `skrifa` commit; the ligatures were measured again after theirs:
+
+| Bench | Change |
+|---|---|
+| `vt_parse`, seven cases | -6.0 % to +4.5 % (`sgr_heavy_8mib`, the largest) |
+| `vt_reflow`, `proto_encode`, `daemon_search`, `scrollback_*` | -6.5 % to +2.1 % |
+| `render_repaint` `typical`, `dense`, `dense_2x` | +3.6 %, +1.9 %, +8.0 % (medians of the pairs: -2.8 %, -1.5 %, +1.3 %) |
+| `render_repaint/damage_4_rows` | +4.8 %, and -1.4 % when repeated with 5 rounds |
+| `render_repaint/dense_ligatures_200x60` | +14 % at first, over the 10 % of the gate; with the runs kept 1.06 ms instead of 1.72 ms, -39 % |
+| First paint of a dense screen, each glyph rasterized once (scratch program) | about 200 µs; 184 µs with the font crates at level 3 |
+
+On the tree without WP-12 to WP-18, before and after the profile: on the Linux x86_64 runner the reference memory was 22.63 /
+22.52 / 22.69 MB and 20.99 / 21.32 / 21.25 MB, the latency ratios (6 pairs) 0.996 at p50 and 1.021 at p99, the flood p50
+ratio (16 pairs) 1.041. The largest slowdowns inside the programs were 4.7 % (Unicode) and 3.8 % (SGR). **On this tree memory,
+latency and flood are not measured.** zstd has its feature `thin`: 240 / 723 MB/s instead of 300 / 1 238.
+
+Only the builds of `cargo xtask` leave the folder of the crates out of the paths; a plain `cargo build --release` is larger by
+the difference of that row.
+
 ## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
 
 ## WP-17 Hardening, code part (branch `wp17-fix3`, on tag `int-10`)

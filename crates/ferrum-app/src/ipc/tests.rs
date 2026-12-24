@@ -292,3 +292,25 @@ fn the_nonce_is_read_after_connecting() {
     assert!(connector.connect().is_err(), "there is no nonce to read");
     assert!(listener.accept().unwrap().is_some(), "it gave up before connecting");
 }
+
+/// NFR-PERF-01, 04: the frames and answers of the sessions go on while an import has the files of
+/// the settings, and a change made meanwhile is stored though the app ends.
+#[test]
+fn a_change_that_has_to_wait_holds_up_nothing() {
+    let dir = ferrum_testkit::temp::TempDir::new("busy").unwrap();
+    let held = ferrum_config::lock_config(dir.path()).unwrap();
+    let (ipc, events) = start(&[welcomed()], MeterSetting::Off);
+    assert_eq!(names(&events, 2), ["connected", "welcome"]);
+    let value = ferrum_config::SettingValue::Int(20);
+    let change = ferrum_config::Change::set("appearance.font_size", value);
+    let chore = SettingsChore::Change(vec![change]);
+    assert!(ipc.desk(DeskChore::Settings(dir.path().to_owned(), chore)));
+    while !ipc.is_desk_queue_empty() {
+        std::thread::yield_now();
+    }
+    ipc.inspect(vec!["relative".into()]);
+    assert_eq!(next(&events), "inspected", "before the change is stored or refused");
+    drop(held);
+    drop(ipc);
+    assert!(dir.join(ferrum_config::SETTINGS_FILE).exists());
+}

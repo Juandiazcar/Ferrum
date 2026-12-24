@@ -167,10 +167,6 @@ fn all_shortcuts_are_replaced_only_as_they_were_seen() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }
 
-fn is_busy(error: &ConfigError) -> bool {
-    matches!(error, ConfigError::Io { source, .. } if source.kind() == io::ErrorKind::WouldBlock)
-}
-
 /// Two Ferrums (here two threads: the lock is of the open file) change the files at once: every
 /// change that was accepted is there, and one that had to wait too long was refused.
 #[test]
@@ -184,14 +180,14 @@ fn no_change_of_two_writers_at_once_is_lost() {
         for round in 0..ROUNDS {
             let change = [Change::set(format!("{writer}.{round}"), SettingValue::Int(round))];
             while let Err(error) = patch_settings(&settings, &change) {
-                assert!(is_busy(&error), "{error:?}");
+                assert!(error.is_busy(), "{error:?}");
             }
         }
         // The shortcuts are compared: a stale writer is refused, reads them and tries again.
         let to = [(action(name), Rebind::To(Chord::parse(chord).unwrap()))];
         let mut was = Keybindings::default();
         while let Err(error) = patch_keybindings(&keys, &was, &to) {
-            assert!(matches!(error, ConfigError::Changed) || is_busy(&error), "{error:?}");
+            assert!(matches!(error, ConfigError::Changed) || error.is_busy(), "{error:?}");
             was = store::load(&keys, &KEYBINDINGS_SCHEMA).unwrap().value;
         }
     };
@@ -208,14 +204,14 @@ fn no_change_of_two_writers_at_once_is_lost() {
     assert_eq!(bound.bindings.len(), 2);
 }
 
-/// While an import replaces the files, a change is refused in a bounded time, not lost in it.
+/// While an import replaces the files, a change is refused at once, not lost in it.
 #[test]
 fn a_change_is_refused_while_an_import_holds_the_files() {
     let dir = TempDir::new("edit").unwrap();
     let path = dir.path().join("settings.toml");
     let held = swap::lock(dir.path(), CONFIG_PART, Duration::ZERO).unwrap().unwrap();
     let change = [Change::set("appearance.font_size", SettingValue::Int(20))];
-    assert!(is_busy(&patch_settings(&path, &change).unwrap_err()));
+    assert!(patch_settings(&path, &change).unwrap_err().is_busy());
     assert!(!path.exists());
     drop(held);
     assert_eq!(patch_settings(&path, &change).unwrap().appearance.font_size.get(), 20.0);

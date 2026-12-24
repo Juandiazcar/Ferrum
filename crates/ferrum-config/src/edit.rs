@@ -26,8 +26,8 @@ mod path;
 
 /// The part of an import ([`swap::Swap`]) that is the configuration directory's.
 pub const CONFIG_PART: &str = "config";
-/// How long a writer waits for another one, which takes milliseconds. Short: the thread that
-/// writes the settings also passes on the frames of the sessions.
+/// How long a writer goes on trying while another one has the files, which takes milliseconds:
+/// past it the user is told that the change was not stored.
 pub const CONFIG_WAIT: Duration = Duration::from_millis(500);
 
 /// The list of `keybindings.toml`.
@@ -157,12 +157,12 @@ impl Keybindings {
 /// missing: another Ferrum, or an import. Dropping the file releases it.
 ///
 /// # Errors
-/// [`ConfigError::Io`]: of the lock file, or `WouldBlock` when it is still held after
-/// [`CONFIG_WAIT`].
+/// [`ConfigError::Io`]: of the lock file, or `WouldBlock` ([`ConfigError::is_busy`]) at once when
+/// it is held: who may wait tries again, up to [`CONFIG_WAIT`].
 pub fn lock_config(config: &Path) -> Result<File, ConfigError> {
     let failed = |error| ConfigError::io(config, error);
     std::fs::create_dir_all(config).map_err(failed)?;
-    let lock = swap::lock(config, CONFIG_PART, CONFIG_WAIT).map_err(failed)?;
+    let lock = swap::lock(config, CONFIG_PART, Duration::ZERO).map_err(failed)?;
     lock.ok_or_else(|| failed(io::ErrorKind::WouldBlock.into()))
 }
 

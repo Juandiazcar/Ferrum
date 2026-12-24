@@ -4,6 +4,11 @@ use ferrum_testkit::temp::TempDir;
 
 use super::*;
 
+/// The answers to a chore while no other process has the files.
+fn run(config: &Path, chore: SettingsChore) -> Vec<SettingsAnswer> {
+    super::run(config, &chore).unwrap()
+}
+
 const ALACRITTY: &str = "[colors.primary]\nbackground = \"#101010\"\nforeground = \"#e0e0e0\"\n";
 
 fn news(answers: Vec<SettingsAnswer>) -> Vec<SettingsNews> {
@@ -138,4 +143,64 @@ fn an_import_leaves_out_the_keys_another_action_has() {
     let names: Vec<_> = files.keys.unwrap().bindings.into_iter().map(|b| b.action).collect();
     assert_eq!(names, [ActionName::try_from("zoom_pane".to_owned()).unwrap()]);
     assert_eq!(news(answers.collect()), [SettingsNews::KeysImported(1)]);
+}
+
+fn font_size(size: i64) -> SettingsChore {
+    let value = ferrum_config::SettingValue::Int(size);
+    SettingsChore::Change(vec![Change::set("appearance.font_size", value)])
+}
+
+/// Every kind of chore that writes, while another process has the files.
+fn busy(name: &str) -> (TempDir, std::fs::File, Queue, Instant) {
+    let dir = TempDir::new(name).unwrap();
+    let held = ferrum_config::lock_config(dir.path()).unwrap();
+    let (mine, keys) = (dir.join("Mine.toml"), dir.join("wanted.toml"));
+    std::fs::write(&mine, theme("Mine")).unwrap();
+    std::fs::write(&keys, "schema_version = 1\n").unwrap();
+    let mut queue = Queue::default();
+    for chore in [
+        font_size(20),
+        font_size(21),
+        SettingsChore::ImportTheme(mine),
+        SettingsChore::ImportKeys(Keybindings::default(), keys),
+    ] {
+        assert!(queue.push(dir.path().to_owned(), chore).is_empty());
+    }
+    let now = Instant::now();
+    assert!(queue.advance(now).is_empty(), "not refused, and nobody waited");
+    assert_eq!(queue.deadline(), Some(now + RETRY_FIRST));
+    (dir, held, queue, now)
+}
+
+#[test]
+fn a_change_made_while_the_files_are_taken_is_stored_later_and_in_order() {
+    let (dir, held, mut queue, now) = busy("later");
+    drop(held);
+    assert!(queue.advance(now).is_empty(), "not before the deadline");
+    let answers = queue.advance(now + RETRY_FIRST);
+    let sizes: Vec<f32> = answers
+        .iter()
+        .filter_map(|answer| match answer {
+            SettingsAnswer::Files(files) => files.settings.as_ref(),
+            _ => None,
+        })
+        .map(|settings| settings.appearance.font_size.get())
+        .collect();
+    assert_eq!(sizes, [20.0, 21.0]);
+    let told = news(answers);
+    assert!(told.contains(&SettingsNews::ThemesImported(vec!["Mine".into()])), "{told:?}");
+    assert_eq!(told.last(), Some(&SettingsNews::KeysImported(0)));
+    assert_eq!(on_disk(dir.path()).settings.unwrap().appearance.font_size.get(), 21.0);
+    assert_eq!(queue.deadline(), None, "no timer once nothing waits");
+}
+
+/// The user is told of each one at once, not after a wait for each.
+#[test]
+fn changes_that_cannot_be_stored_in_time_are_told() {
+    let (dir, _held, mut queue, now) = busy("refused");
+    let told = news(queue.advance(now + CONFIG_WAIT));
+    let (settings, theme) = (SettingsNews::NotSaved, SettingsNews::NotWritten);
+    assert_eq!(told, [settings.clone(), settings.clone(), theme, settings]);
+    assert!(!dir.join(SETTINGS_FILE).exists() && !dir.join(THEMES_DIR).exists());
+    assert_eq!(queue.deadline(), None);
 }

@@ -7,7 +7,7 @@
 use std::ffi::OsString;
 use std::io;
 use std::path::PathBuf;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 use ferrum_platform::clipboard::{Board, Clipboard, Content, Images};
 use ferrum_platform::clips;
@@ -90,15 +90,27 @@ pub(crate) struct Desk {
     /// The reads waiting for the clipboard's owner, by token, and where their images go. Bounded
     /// by the clipboard, which answers at once past `clipboard::MAX_READS`.
     waiting: Vec<(u64, Option<PathBuf>)>,
+    settings: super::settings::Queue,
 }
 
 impl Desk {
     /// The desk of `clipboard`.
     pub(crate) fn new(clipboard: Box<dyn Clipboard>) -> Self {
-        Self { clipboard, launcher: Launcher::default(), waiting: Vec::new() }
+        let (waiting, settings) = (Vec::new(), super::settings::Queue::default());
+        Self { clipboard, launcher: Launcher::default(), waiting, settings }
     }
 
-    /// Serves the clipboard; the events of the reads that finished.
+    /// When to call [`Self::advance`] at the latest.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        self.clipboard.deadline().into_iter().chain(self.settings.deadline()).min()
+    }
+
+    /// Whether a change of the settings waits for another process.
+    pub(crate) fn owes_settings(&self) -> bool {
+        self.settings.deadline().is_some()
+    }
+
+    /// Serves the clipboard and stores the settings; the events of what finished.
     pub(crate) fn advance(&mut self) -> Vec<UserEvent> {
         let finished = self.clipboard.advance();
         let answer = |(token, content)| {
@@ -106,14 +118,16 @@ impl Desk {
             let (_, clips) = self.waiting.swap_remove(index);
             Some(pasted(token, content, clips))
         };
-        finished.into_iter().filter_map(answer).collect()
+        let pasted = finished.into_iter().filter_map(answer);
+        let stored = self.settings.advance(Instant::now());
+        pasted.chain(stored.into_iter().map(UserEvent::Settings)).collect()
     }
 
     /// Does `chore`; the events for the main thread.
     pub(crate) fn run(&mut self, chore: DeskChore) -> Vec<UserEvent> {
         self.launcher.reap();
         if let DeskChore::Settings(config, chore) = chore {
-            let answers = super::settings::run(&config, chore);
+            let answers = self.settings.push(config, chore); // `advance` follows
             return answers.into_iter().map(UserEvent::Settings).collect();
         }
         self.run_one(chore).into_iter().collect()

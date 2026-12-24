@@ -108,6 +108,11 @@ impl<E: Events> Worker<E> {
             self.pause(Some(next));
         }
         self.script_chores(); // the files of a script that ended with `quit`
+        self.desk_chores();
+        while self.desk.owes_settings() {
+            std::thread::sleep(super::pacing::RETRY_FIRST); // no connection to serve any more
+            self.desk_chores();
+        }
         let _exiting = self.picker.abort();
     }
 
@@ -139,7 +144,7 @@ impl<E: Events> Worker<E> {
         let clipboard = &self.desk.clipboard;
         let [helper, updater] = self.picker.watches();
         let watches = [helper, updater, clipboard.watch()];
-        Until { watches, deadline: clipboard.deadline() }
+        Until { watches, deadline: self.desk.deadline() }
     }
 
     /// Connects and sends `Hello` (`docs/05` §8: a span around the IPC handshake).

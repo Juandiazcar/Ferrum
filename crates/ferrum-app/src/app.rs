@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context as _;
+use ferrum_app::update::{Installation, Package, own_program};
 use ferrum_config::{Keybindings, Settings, Theme as ThemeFile, Titlebar, WindowState};
 use ferrum_platform::Dirs;
 use ferrum_proto::{ClientMessage, DaemonMessage, ProjectId, SessionId, Viewport};
@@ -35,6 +36,7 @@ mod search;
 mod settings;
 mod startup;
 mod transfer;
+mod updates;
 mod windows;
 
 use crate::Options;
@@ -112,6 +114,8 @@ pub(crate) enum UserEvent {
 pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     let dirs = Dirs::resolve().context("the per-user directories are unknown")?;
     crate::logging::init(&dirs.state);
+    // Kept until the end: another start leaves this one's programs in place (`FR-DIST-002`).
+    let _running = ferrum_app::update::running(&dirs.state);
     // Kept until the end: another window must not take this one's staged files for leftovers.
     let _present: Option<crate::transfer::Presence> = crate::transfer::recover(&dirs);
     let startup = Startup::load(&dirs, options);
@@ -125,10 +129,10 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     crate::menu::listen(event_loop.create_proxy());
     event_loop.set_control_flow(ControlFlow::Wait);
-    let daemon = daemon_path().context("the ferrumd executable is not next to ferrum")?;
+    let daemon = daemon_program().context("the ferrumd executable is not next to ferrum")?;
     let connector = DaemonConnector { runtime: dirs.runtime.clone(), daemon, started: None };
     let meter = settings::meter(&startup.settings);
-    let exe = std::env::current_exe().context("the ferrum executable is unknown")?;
+    let exe = own_program().context("the ferrum executable is unknown")?;
     let picker = HelperPicker::new(exe);
     let clipboard = Box::new(ferrum_platform::clipboard::SystemClipboard::default());
     let services: crate::ipc::Services = (Box::new(connector), Box::new(picker), clipboard);
@@ -143,10 +147,17 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     result
 }
 
-/// `ferrumd` next to this executable.
-fn daemon_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    Some(exe.parent()?.join(format!("ferrumd{}", std::env::consts::EXE_SUFFIX)))
+/// `ferrumd` next to this executable and its arguments. Inside an `AppImage` it is the image
+/// itself, told to run `ferrumd` (`packaging/linux/AppRun`): what this one mounted goes away with
+/// it, and the daemon stays.
+fn daemon_program() -> Option<(PathBuf, &'static [&'static str])> {
+    if let Some(here) = Installation::find()
+        && here.package == Package::AppImage
+    {
+        return Some((here.root, &["--ferrumd"]));
+    }
+    let exe = own_program()?;
+    Some((exe.parent()?.join(format!("ferrumd{}", std::env::consts::EXE_SUFFIX)), &[]))
 }
 
 /// The glyphs of the embedded font, drawn as `settings` say.
@@ -191,6 +202,8 @@ struct App {
     last_id: u64,
     /// What the window waits for from the daemon (`projects.rs`).
     pending: projects::Pending,
+    /// The checks for updates (`updates.rs`).
+    updates: updates::Updates,
     /// The export or import under way (`transfer.rs`).
     transfer: transfer::Transfer,
     /// Whether stored layouts show in this launch (`panes.rs`).
@@ -240,12 +253,12 @@ impl App {
         let theme_file = theme_file.context("the built-in theme is invalid")?;
         let theme = settings::theme(&theme_file, &settings);
         let clips_dir = desk.places.clips_dir(&settings);
-        let restore = panes::Restore::of(settings.projects.restore_last_layout);
         if theme.fonts.family(&settings.appearance) != ferrum_config::DEFAULT_FONT_FAMILY {
             ipc.scan_fonts();
         }
         Ok(Self {
             glyphs: glyphs(&settings)?, // before `settings` moves
+            restore: panes::Restore::of(settings.projects.restore_last_layout),
             options,
             settings,
             keybindings,
@@ -268,8 +281,8 @@ impl App {
             extras: Extras::default(),
             last_id: 0,
             pending: projects::Pending::default(),
+            updates: updates::Updates::new(desk.next_check, options.update),
             transfer: transfer::Transfer::default(),
-            restore,
             has_system_fonts: false,
             actions: Vec::new(),
             next_blink: None,

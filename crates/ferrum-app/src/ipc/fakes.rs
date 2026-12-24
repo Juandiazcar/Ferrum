@@ -146,8 +146,8 @@ impl Picker for FakePicker {
         Vec::new()
     }
 
-    fn watch(&self) -> Option<Watch<'_>> {
-        None
+    fn watches(&self) -> [Option<Watch<'_>>; 2] {
+        [None, None]
     }
 
     fn collect(&mut self) -> Option<(u64, Picked)> {

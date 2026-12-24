@@ -10,6 +10,7 @@ use ferrum_proto::{ClipboardRequest, ClipboardTarget, Modes, SessionId};
 
 use super::WindowView;
 use crate::action::Action;
+use crate::edit::settings::UpdateNews;
 use crate::input::{Key, KeyEvent, KeyState, Modifiers};
 use crate::overlay::{Confirm, Confirmed, Overlay};
 use crate::paste::{self, BracketedSetting, Bracketing, Check, Confirmation};
@@ -84,6 +85,12 @@ pub enum Notice {
     Imported(Vec<Part>),
     /// An export or import did not happen.
     TransferFailed(TransferFailure),
+    /// A version newer than this one was found (`FR-DIST-002`).
+    Update(UpdateNews),
+    /// This start put this version in place.
+    Updated(String),
+    /// This start could not put the staged version in place.
+    NotUpdated,
 }
 
 impl WindowView {
@@ -114,6 +121,11 @@ impl WindowView {
             Notice::Exported(files) => filled(strings::transfer::EXPORTED, files),
             Notice::Imported(parts) => strings::transfer::imported(parts),
             Notice::TransferFailed(why) => strings::transfer::failure(*why).to_owned(),
+            Notice::Update(news) => strings::settings::update_text(news).0,
+            Notice::Updated(version) => {
+                strings::settings::UPDATED.replace(strings::settings::A, version)
+            }
+            Notice::NotUpdated => strings::settings::NOT_UPDATED.to_owned(),
         });
     }
 

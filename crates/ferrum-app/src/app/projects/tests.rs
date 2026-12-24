@@ -32,6 +32,7 @@ use ferrum_ui::edit::{DraftArrangement, ProjectDraft, ProjectEdit};
 
 mod settings;
 mod transfer;
+mod updates;
 
 const MARK: SessionId = SessionId(u64::MAX);
 
@@ -83,6 +84,7 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
             places: Places::of(&dirs),
             default_shell: "/bin/sh".into(),
             host: "test".into(),
+            next_check: std::time::SystemTime::now(),
         },
         theme: ferrum_ui::builtin_theme(ferrum_config::DEFAULT_THEME),
     };

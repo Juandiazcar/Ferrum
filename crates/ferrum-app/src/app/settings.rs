@@ -16,8 +16,6 @@ use crate::ipc::{DeskChore, Files, MeterSetting, SettingsAnswer, SettingsChore, 
 use crate::pick::Task;
 use crate::state::Naming;
 
-/// The page of the released versions.
-const RELEASES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 /// The notices of what Ferrum includes: beside the program, else in the repository.
 const NOTICES_FILE: &str = "THIRD_PARTY.md";
 const NOTICES_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/THIRD_PARTY.md");
@@ -31,6 +29,8 @@ pub(super) struct Places {
     log: PathBuf,
     /// The window's size, place and projects.
     window_state: PathBuf,
+    /// Where the updater keeps its folder.
+    pub(super) state: PathBuf,
     /// Where pasted images go unless a setting says otherwise.
     clips: PathBuf,
 }
@@ -41,6 +41,7 @@ impl Places {
             config: dirs.config.clone(),
             log: dirs.state.join(crate::logging::LOG_FILE),
             window_state: dirs.state.join(ferrum_config::WINDOW_STATE_FILE),
+            state: dirs.state.clone(),
             clips: dirs.runtime.join(ferrum_platform::clips::CLIPS_DIR),
         }
     }
@@ -352,7 +353,7 @@ impl App {
         let chore = match act {
             Act::OpenLog => DeskChore::Show(Shown::File(self.places.log.clone())),
             Act::OpenConfigFolder => DeskChore::Show(Shown::Folder(self.places.config.clone())),
-            Act::CheckUpdates => DeskChore::Open(RELEASES_URL.to_owned()),
+            Act::CheckUpdates => return self.check_for_updates(),
             Act::OpenNotices => match startup::beside_program(NOTICES_FILE) {
                 Some(file) => DeskChore::Show(Shown::File(file)),
                 None => DeskChore::Open(NOTICES_URL.to_owned()),

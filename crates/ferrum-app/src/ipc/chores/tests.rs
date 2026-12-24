@@ -31,7 +31,8 @@ fn answer(picker: &mut HelperPicker) -> (u64, Picked) {
         if let Some(answer) = picker.collect() {
             return answer;
         }
-        ferrum_platform::child_output::wait(picker.watch().unwrap()).unwrap();
+        ferrum_platform::child_output::wait(picker.watches().into_iter().flatten().next().unwrap())
+            .unwrap();
     }
 }
 
@@ -92,7 +93,7 @@ fn helpers_that_end_without_an_answer_are_reported() {
     let mut aborted = HelperPicker::new(PathBuf::from("/bin/cat"));
     assert_eq!(aborted.start(4, &Task::Folders), []);
     assert_eq!(aborted.abort(), Some((4, Picked::Failed)));
-    assert!(aborted.watch().is_none(), "nothing runs");
+    assert!(aborted.watches().iter().all(Option::is_none), "nothing runs");
 }
 /// The job reaches the helper's standard input and its outcome comes back; a second one is
 /// refused while it runs, and a `Discard` ends it first.
@@ -159,4 +160,32 @@ fn a_discard_reports_the_picker_it_ends() {
     let told = picker.start(5, &Task::Transfer(job));
     assert_eq!(told.first(), Some(&(4, Picked::Failed)));
     let _ended = picker.abort();
+}
+
+/// The updater is the program beside `ferrum`. It runs beside another helper, takes what it needs
+/// as arguments, one at a time, and is not ended with the other helpers.
+#[cfg(unix)]
+#[test]
+fn an_update_check_runs_beside_the_other_helpers() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new("updater").unwrap();
+    let ferrum = dir.join("ferrum");
+    std::fs::write(&ferrum, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    let body =
+        "#!/bin/sh\n[ \"$*\" = \"--check 2 beta now /the state\" ] && printf 'ready 1.2.3'\n";
+    std::fs::write(dir.join("ferrum-update"), body).unwrap();
+    for script in [&ferrum, &dir.join("ferrum-update")] {
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let check = Check { channel: Channel::Beta, when: When::Now, state: "/the state".into() };
+    let task = Task::Update(check);
+    let mut picker = HelperPicker::new(ferrum);
+    assert_eq!(picker.start(1, &Task::Folders), []);
+    assert_eq!(picker.start(2, &task), []);
+    assert_eq!(picker.start(3, &task), [(3, Picked::Failed)], "one check at a time");
+    assert_eq!(picker.abort(), Some((1, Picked::Failed)));
+    let found = ferrum_app::update::Outcome::Ready("1.2.3".parse().unwrap());
+    assert_eq!(answer(&mut picker), (2, Picked::Update(found)));
+    let mut alone = HelperPicker::new(dir.join("elsewhere").join("ferrum"));
+    assert_eq!(alone.start(4, &task), [(4, Picked::Failed)], "no updater there");
 }

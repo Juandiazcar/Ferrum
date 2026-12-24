@@ -287,7 +287,7 @@ fn the_nonce_is_read_after_connecting() {
     let runtime = dir.join("run");
     ferrum_platform::prepare_private_dir(&runtime).unwrap();
     let mut listener = ferrum_platform::ipc::listen(&runtime).unwrap();
-    let mut connector = DaemonConnector { runtime, daemon: "unused".into(), started: None };
+    let mut connector = DaemonConnector { runtime, daemon: ("unused".into(), &[]), started: None };
     assert!(connector.connect().is_err(), "there is no nonce to read");
     assert!(listener.accept().unwrap().is_some(), "it gave up before connecting");
 }

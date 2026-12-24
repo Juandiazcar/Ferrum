@@ -13,7 +13,8 @@
 //! `--pick-archive`, `--pick-theme`, `--pick-shortcuts`, `--transfer` and `--list-installed`,
 //! each with a token that names the request, run a helper instead of the UI (ADR 0025; the UI
 //! starts them, `ipc::HelperPicker`). The `FERRUM_*_DIR` variables move the per-user directories
-//! (`docs/11` §1).
+//! (`docs/11` §1). `--version` prints the version; `--updated` and `--not-updated` come from
+//! `ferrum-update`, which a start hands over to when an update is staged (ADR 0030).
 
 #![forbid(unsafe_code)]
 // No console opens beside the window on Windows. The helpers write to the pipes they are given.
@@ -35,6 +36,8 @@ mod window;
 
 use std::process::ExitCode;
 
+use anyhow::Context as _;
+
 /// Allocator per ADR 0016: `mimalloc` on macOS, the system allocator elsewhere.
 #[cfg(all(target_os = "macos", not(test)))]
 #[global_allocator]
@@ -53,6 +56,15 @@ pub(crate) struct Options {
     pub(crate) native_titlebar: bool,
     /// Run as a helper of the UI instead.
     pub(crate) helper: Option<Helper>,
+    /// `--updated` or `--not-updated`.
+    pub(crate) update: Option<Update>,
+}
+
+/// How the update went that this start comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Update {
+    Done,
+    Failed,
 }
 
 /// A helper process.
@@ -65,6 +77,8 @@ pub(crate) enum Helper {
     Transfer,
     /// `--list-installed <token>`.
     Installed,
+    /// `--version`.
+    Version,
 }
 
 /// The helper that the option `--<name>` runs.
@@ -87,6 +101,9 @@ fn parse_options() -> anyhow::Result<Options> {
     while let Some(arg) = parser.next()? {
         match arg {
             lexopt::Arg::Long("native-titlebar") => options.native_titlebar = true,
+            lexopt::Arg::Long("version") => options.helper = Some(Helper::Version),
+            lexopt::Arg::Long("updated") => options.update = Some(Update::Done),
+            lexopt::Arg::Long("not-updated") => options.update = Some(Update::Failed),
             lexopt::Arg::Long(name) if helper(name).is_some() => {
                 options.helper = helper(name);
                 let _token: u64 = parser.value()?.parse()?;
@@ -97,12 +114,43 @@ fn parse_options() -> anyhow::Result<Options> {
     Ok(options)
 }
 
+fn print_version() -> anyhow::Result<()> {
+    use std::io::Write as _;
+    writeln!(std::io::stdout(), "ferrum {}", env!("CARGO_PKG_VERSION"))
+        .context("the version could not be printed")
+}
+
+/// When an update is staged for this installation, goes on as the program that puts it in place
+/// and starts `ferrum` again; returns when there is none, or that program does not start.
+fn hand_over() {
+    use ferrum_app::update::{APPLY_OPTION, Installation, Version, is_running, waiting};
+    let Ok(dirs) = ferrum_platform::Dirs::resolve() else { return }; // `app::run` reports it
+    let Some(version) = Version::current() else { return };
+    let Some(updater) = waiting(&dirs.state, Installation::find, version) else { return };
+    let Some(here) = Installation::find() else { return };
+    if is_running(&dirs.state) {
+        return; // the start after the last one ends does it
+    }
+    let mut command = std::process::Command::new(updater);
+    command.arg(APPLY_OPTION).arg(&dirs.state).arg(here.program());
+    command.args(std::env::args_os().skip(1));
+    let error = ferrum_platform::launch::become_program(command);
+    logging::init(&dirs.state);
+    tracing::warn!(kind = ?error.kind(), "the staged update could not be put in place");
+}
+
 fn main() -> ExitCode {
     let result = parse_options().and_then(|options| match options.helper {
         Some(Helper::Pick(dialog)) => pick::run(dialog),
         Some(Helper::Transfer) => transfer::run(),
         Some(Helper::Installed) => installed::run(),
-        None => app::run(options),
+        Some(Helper::Version) => print_version(),
+        None => {
+            if options.update.is_none() {
+                hand_over();
+            }
+            app::run(options)
+        }
     });
     match result {
         Ok(()) => ExitCode::SUCCESS,

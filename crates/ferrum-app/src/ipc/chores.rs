@@ -4,7 +4,7 @@
 //! native dialog, prints the chosen folders and exits; `--pick-archive` and `--transfer`
 //! (WP-14) choose an archive and export or import; `--pick-theme` and `--pick-shortcuts` (WP-13)
 //! choose the file the settings import, and `--list-installed` finds the fonts and shells they
-//! offer. This thread starts it with its output piped, and its read of the daemon also watches the
+//! offer. Beside it `ferrum-update --check` looks for an update (WP-18, ADR 0030). This thread starts it with its output piped, and its read of the daemon also watches the
 //! helper (`ipc::read_or_wake`'s watch: the output pipe on Unix, the process handle on Windows), so
 //! the answer is collected at once with no other thread and no timer (`docs/02` §5, `NFR-PERF-06`).
 
@@ -12,11 +12,13 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
+use ferrum_app::update::{CHECK_OPTION, When};
+use ferrum_config::Channel;
 use ferrum_platform::child_output::{ChildOutput, Drained};
 use ferrum_platform::ipc::Watch;
 use ferrum_ui::edit::DirInfo;
 
-use crate::pick::{Picked, Task, decode};
+use crate::pick::{Check, Picked, Task, decode};
 use crate::transfer::{decode_outcome, encode_job};
 use ferrum_project::transfer::{TransferFailure, TransferJob, TransferOutcome};
 
@@ -40,8 +42,9 @@ pub(crate) trait Picker: Send {
     /// first, as the user cancelled its dialog, and that one's answer is returned too: it may be
     /// a native picker, which the next one waits for.
     fn start(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)>;
-    /// What the read watches while a helper runs: its output (`ferrum_platform::child_output`).
-    fn watch(&self) -> Option<Watch<'_>>;
+    /// What the read watches while helpers run: their outputs (`ferrum_platform::child_output`),
+    /// the updater's last.
+    fn watches(&self) -> [Option<Watch<'_>>; 2];
     /// The watch was ready: what the helper wrote so far is read, without blocking; once its
     /// output ended the helper is reaped and its answer returned.
     fn collect(&mut self) -> Option<(u64, Picked)>;
@@ -49,7 +52,8 @@ pub(crate) trait Picker: Send {
     /// what it began, finished or undone, while the user may be editing the same files.
     fn is_importing(&self) -> bool;
     /// Ends a running helper and reaps it (the daemon connection ended, or the UI exits: the next
-    /// start ends an import then); its answer is `Failed`.
+    /// start ends an import then); its answer is `Failed`. A check for updates goes on, also after
+    /// the UI: a download would never end for who opens Ferrum for a minute.
     fn abort(&mut self) -> Option<(u64, Picked)>;
 }
 
@@ -70,6 +74,7 @@ enum Kind {
     Paths,
     Outcome,
     Installed,
+    Update,
 }
 
 impl Kind {
@@ -84,6 +89,10 @@ impl Kind {
                 .ok()
                 .and_then(|text| crate::installed::decode(text).ok())
                 .map_or(Picked::Failed, Picked::Installed),
+            Self::Update => str::from_utf8(bytes)
+                .ok()
+                .and_then(|text| text.parse().ok())
+                .map_or(Picked::Failed, Picked::Update),
         }
     }
 
@@ -91,6 +100,7 @@ impl Kind {
         match task {
             Task::Transfer(_) => Self::Outcome,
             Task::Installed => Self::Installed,
+            Task::Update(_) => Self::Update,
             Task::Folders | Task::Archive | Task::Theme | Task::Keys => Self::Paths,
         }
     }
@@ -106,6 +116,8 @@ pub(crate) struct HelperPicker {
     /// The list of what is installed that waits: it gives way to every other task, for which
     /// the user waits.
     waiting: Option<u64>,
+    /// The check for updates running, beside any other helper: no one waits for it.
+    updating: Option<Running>,
 }
 
 /// Helpers that run at once. Reason: one native dialog at a time per window, as the dialog that
@@ -116,13 +128,16 @@ pub(crate) const MAX_PICKERS: usize = 1;
 impl HelperPicker {
     /// The helper is `exe`.
     pub(crate) fn new(exe: PathBuf) -> Self {
-        Self { exe, running: None, waiting: None }
+        Self { exe, running: None, waiting: None, updating: None }
     }
 }
 
 impl Picker for HelperPicker {
     fn start(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)> {
         let mut answers = Vec::new();
+        if let Task::Update(_) = task {
+            return self.start_update(token, task);
+        }
         if matches!(task, Task::Transfer(TransferJob::Discard { .. })) {
             answers.extend(self.abort());
         }
@@ -140,41 +155,21 @@ impl Picker for HelperPicker {
             answers.push((token, refused(task)));
             return answers;
         }
-        match spawn(&self.exe, token, task) {
-            Ok((child, output)) => {
-                let kind = Kind::of(task);
-                let is_import = matches!(task, Task::Transfer(TransferJob::Import { .. }));
-                let read = Vec::new();
-                self.running = Some(Running { token, kind, is_import, child, output, read });
-            }
-            Err(error) => {
-                // The dialog's path field is the fallback of a picker (`docs/14` Q-06).
-                tracing::warn!(kind = ?error.kind(), "the helper could not start");
-                answers.push((token, Picked::Failed));
-            }
+        // The dialog's path field is the fallback of a picker (`docs/14` Q-06).
+        match run(&self.exe, token, task) {
+            Some(running) => self.running = Some(running),
+            None => answers.push((token, Picked::Failed)),
         }
         answers
     }
 
-    fn watch(&self) -> Option<Watch<'_>> {
-        self.running.as_ref().map(|running| running.output.watch())
+    fn watches(&self) -> [Option<Watch<'_>>; 2] {
+        [&self.running, &self.updating].map(|slot| Some(slot.as_ref()?.output.watch()))
     }
 
     fn collect(&mut self) -> Option<(u64, Picked)> {
-        let running = self.running.as_mut()?;
-        let drained = running.output.drain(&mut running.read);
-        if matches!(drained, Ok(Drained::More)) {
-            return None;
-        }
-        let Running { token, kind, mut child, read, .. } = self.running.take()?;
-        // The output ended: the helper exits (or a read failed: it is ended); either way it is
-        // reaped here.
-        if drained.is_err() {
-            let _killed = child.kill();
-        }
-        let picked = match (drained, child.wait()) {
-            (Ok(Drained::Ended), Ok(status)) if status.success() => kind.read(&read),
-            _ => Picked::Failed,
+        let Some((token, picked)) = finished(&mut self.running) else {
+            return finished(&mut self.updating);
         };
         if let Some(waiting) = self.waiting.take() {
             // It answers only when it cannot start: the page then lists nothing.
@@ -193,6 +188,55 @@ impl Picker for HelperPicker {
         end(&mut child);
         Some((token, Picked::Failed))
     }
+}
+
+impl HelperPicker {
+    /// Starts a check for updates unless one runs.
+    fn start_update(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)> {
+        if self.updating.is_none() {
+            let name = format!("ferrum-update{}", std::env::consts::EXE_SUFFIX);
+            self.updating = run(&self.exe.with_file_name(name), token, task);
+            if self.updating.is_some() {
+                return Vec::new();
+            }
+        }
+        vec![(token, Picked::Failed)]
+    }
+}
+
+/// Starts the program `exe` doing `task`; `None` when it does not start.
+fn run(exe: &Path, token: u64, task: &Task) -> Option<Running> {
+    match spawn(exe, token, task) {
+        Ok((child, output)) => {
+            let kind = Kind::of(task);
+            let is_import = matches!(task, Task::Transfer(TransferJob::Import { .. }));
+            Some(Running { token, kind, is_import, child, output, read: Vec::new() })
+        }
+        Err(error) => {
+            tracing::warn!(kind = ?error.kind(), "the helper could not start");
+            None
+        }
+    }
+}
+
+/// Reads what the helper in `slot` wrote; its answer once its output ended, the slot empty then.
+fn finished(slot: &mut Option<Running>) -> Option<(u64, Picked)> {
+    let running = slot.as_mut()?;
+    let drained = running.output.drain(&mut running.read);
+    if matches!(drained, Ok(Drained::More)) {
+        return None;
+    }
+    let Running { token, kind, mut child, read, .. } = slot.take()?;
+    // The output ended: the helper exits (or a read failed: it is ended); either way it is
+    // reaped here.
+    if drained.is_err() {
+        let _killed = child.kill();
+    }
+    let picked = match (drained, child.wait()) {
+        (Ok(Drained::Ended), Ok(status)) if status.success() => kind.read(&read),
+        _ => Picked::Failed,
+    };
+    Some((token, picked))
 }
 
 /// Ends `child` and reaps it; killing one that exited fails harmlessly.
@@ -218,9 +262,14 @@ fn spawn(exe: &Path, token: u64, task: &Task) -> io::Result<(Child, ChildOutput)
         Task::Keys => (PICK_KEYS_OPTION, None),
         Task::Installed => (INSTALLED_OPTION, None),
         Task::Transfer(job) => (TRANSFER_OPTION, Some(encode_job(job).map_err(io::Error::other)?)),
+        Task::Update(_) => (CHECK_OPTION, None),
     };
     let mut command = Command::new(exe);
     command.arg(option).arg(token.to_string()).stderr(Stdio::null());
+    if let Task::Update(Check { channel, when, state }) = task {
+        let channel = if *channel == Channel::Beta { "beta" } else { "stable" };
+        command.args([channel, if *when == When::Now { "now" } else { "due" }]).arg(state);
+    }
     command.stdin(if job.is_some() { Stdio::piped() } else { Stdio::null() });
     let (mut child, output) = ChildOutput::spawn(command)?;
     // The helper reads its whole job before anything else, and the pipe closes with this scope.

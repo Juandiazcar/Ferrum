@@ -8,15 +8,16 @@ use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 
-/// Starts `program` (the `ferrumd` executable) detached, with null standard streams; the daemon
-/// logs to its own file (`docs/05` §8). The returned child should be reaped (`try_wait`) when
-/// the UI notices the daemon is gone.
+/// Starts `program` (the `ferrumd` executable, or the `AppImage` that holds it, with the `args`
+/// that make it run `ferrumd`) detached, with null standard streams; the daemon logs to its
+/// own file (`docs/05` §8). The returned child should be reaped (`try_wait`) when the UI notices
+/// the daemon is gone.
 ///
 /// # Errors
 /// The OS error of starting the process.
-pub fn spawn_daemon(program: &Path) -> io::Result<Child> {
+pub fn spawn_daemon(program: &Path, args: &[&str]) -> io::Result<Child> {
     let mut command = Command::new(program);
-    let _same = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let _same = command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     detach(&mut command);
     command.spawn()
 }
@@ -84,6 +85,6 @@ mod tests {
 
     #[test]
     fn a_missing_program_is_an_error() {
-        assert!(spawn_daemon(Path::new("/nonexistent/ferrumd-for-a-test")).is_err());
+        assert!(spawn_daemon(Path::new("/nonexistent/ferrumd-for-a-test"), &[]).is_err());
     }
 }

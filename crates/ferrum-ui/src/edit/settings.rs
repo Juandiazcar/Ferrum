@@ -15,7 +15,7 @@ pub enum Act {
     CopyDiagnostics,
     /// Opens the config folder.
     OpenConfigFolder,
-    /// Opens the page of the released versions.
+    /// Looks for an update.
     CheckUpdates,
     /// Opens the third-party notices.
     OpenNotices,
@@ -56,7 +56,8 @@ pub enum SettingsRequest {
     ReadRecipe(ProjectId),
     /// Store a startup recipe ([`SettingsNews::Recipe`] answers with the one there then).
     SetRecipe(Box<RecipeEdit>),
-    /// Open the log, the config folder, the releases or the notices, or copy the diagnostics.
+    /// Open the log, the config folder or the notices, copy the diagnostics, or look for an
+    /// update ([`SettingsNews::Update`] answers).
     Open(Act),
 }
 
@@ -122,6 +123,32 @@ pub struct Installed {
     pub shells: Vec<ShellChoice>,
 }
 
+/// What a check for updates found (`FR-DIST-002`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UpdateNews {
+    /// It is under way.
+    Checking,
+    /// Another Ferrum is checking.
+    Busy,
+    /// There is no newer version.
+    Current,
+    /// This version is downloaded and used from the next start on.
+    Ready(String),
+    /// This version exists, and something else than Ferrum installs it here.
+    Available(String),
+    /// This build cannot check updates.
+    NoKey,
+    /// The server did not answer.
+    Unreachable,
+    /// What came is not what the maintainer signed.
+    Untrusted,
+    /// The new version does not run on this computer.
+    DoesNotRun,
+    /// It could not be saved, or the updater did not start.
+    NotStored,
+}
+
 /// What came of a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -159,4 +186,6 @@ pub enum SettingsNews {
     NotOpened,
     /// The diagnostics are on the clipboard.
     DiagnosticsCopied,
+    /// A check for updates began or ended.
+    Update(UpdateNews),
 }

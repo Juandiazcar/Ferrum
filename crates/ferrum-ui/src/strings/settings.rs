@@ -11,10 +11,13 @@ mod performance;
 mod projects;
 mod shells;
 mod terminal;
+mod updates;
 mod window;
 
 pub use keys::*;
 pub use projects::*;
+pub(crate) use updates::update_text;
+pub use updates::{NOT_UPDATED, UPDATED};
 
 /// A page of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

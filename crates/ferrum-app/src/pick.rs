@@ -10,8 +10,9 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use ferrum_config::THEME_EXTENSIONS;
+use ferrum_app::update::{Outcome, When};
 use ferrum_config::archive::ARCHIVE_EXTENSION;
+use ferrum_config::{Channel, THEME_EXTENSIONS};
 use ferrum_project::transfer::{TransferJob, TransferOutcome};
 use ferrum_ui::edit::settings::Installed;
 
@@ -34,6 +35,19 @@ pub(crate) enum Task {
     Transfer(TransferJob),
     /// Find the fonts and shells of this computer (`installed.rs`).
     Installed,
+    /// Look for an update (`ferrum-update`, ADR 0030).
+    Update(Check),
+}
+
+/// A check for updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Check {
+    /// Which versions are offered.
+    pub(crate) channel: Channel,
+    /// By itself or asked for.
+    pub(crate) when: When,
+    /// The state directory.
+    pub(crate) state: PathBuf,
 }
 
 /// Which native dialog opens.
@@ -54,6 +68,8 @@ pub(crate) enum Picked {
     Transferred(TransferOutcome),
     /// The fonts and shells found.
     Installed(Installed),
+    /// What a check for updates found.
+    Update(Outcome),
     /// No answer: the helper could not start, failed, or was ended.
     Failed,
 }

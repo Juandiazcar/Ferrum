@@ -16,6 +16,7 @@ use super::{
     Connector, Events, KEEP_OUTBOX, Link, Picker, Requests, SHORT_ID, Visibility, Wire, lock, wire,
 };
 use crate::app::UserEvent;
+use crate::pick::Task;
 use crate::script::Recorder;
 
 /// How a connection ended.
@@ -132,11 +133,13 @@ impl<E: Events> Worker<E> {
         }
     }
 
-    /// What ends a wait besides the daemon and the main thread: the folder picker's helper and
+    /// What ends a wait besides the daemon and the main thread: the helpers and
     /// the clipboard, both served by [`Self::chores`].
     fn until(&self) -> Until<'_> {
         let clipboard = &self.desk.clipboard;
-        Until { watches: [self.picker.watch(), clipboard.watch()], deadline: clipboard.deadline() }
+        let [helper, updater] = self.picker.watches();
+        let watches = [helper, updater, clipboard.watch()];
+        Until { watches, deadline: clipboard.deadline() }
     }
 
     /// Connects and sends `Hello` (`docs/05` §8: a span around the IPC handshake).
@@ -253,14 +256,15 @@ impl<E: Events> Worker<E> {
 
     /// WP-09, WP-14: the helpers asked for start while connected (the read watches the one
     /// running); between connections nothing would watch a helper, so a pick is answered
-    /// `Failed` at once and the dialog says to type the path (ADR 0025 decision 3). What a
+    /// `Failed` at once and the dialog says to type the path (ADR 0025 decision 3); a check for
+    /// updates needs no daemon. What a
     /// running helper wrote is taken whenever the thread is awake. Then the paths asked about
     /// are checked and the branches asked for read.
     fn project_chores(&mut self) {
         let connected = lock(&self.requests.wire).is_some();
         let picks = std::mem::take(&mut *lock(&self.requests.pick));
         for (token, task) in picks {
-            let answers = if connected {
+            let answers = if connected || matches!(task, Task::Update(_)) {
                 self.picker.start(token, &task)
             } else {
                 vec![(token, crate::pick::Picked::Failed)]

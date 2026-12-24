@@ -207,6 +207,9 @@ impl App {
         if let Picked::Installed(installed) = picked {
             return self.settings_news(&SettingsNews::Installed(installed));
         }
+        if self.update_answered(token, &picked) {
+            return;
+        }
         let mut is_asked = false;
         self.each_window(&mut |app| {
             is_asked |= app.transfer_answered(token, &picked) || app.picked_here(token, &picked);
@@ -229,7 +232,7 @@ impl App {
                     window.window.request_redraw();
                 }
             }
-            Picked::Failed | Picked::Transferred(_) | Picked::Installed(_) => {
+            Picked::Failed | Picked::Transferred(_) | Picked::Installed(_) | Picked::Update(_) => {
                 self.picker_failed(purpose);
             }
         }

@@ -210,6 +210,7 @@ impl App {
         match AppWindow::create(event_loop, setup, (view, keymap), &self.glyphs) {
             Ok(window) => {
                 self.window = Some(window);
+                self.tell_updated();
                 self.script_stage(Stage::WindowCreated);
             }
             Err(error) => {
@@ -259,6 +260,7 @@ impl App {
             WindowChange::Close => self.actions.push(Action::CloseWindow), // run next
             WindowChange::Visibility(_) => self.tell_visibility(),
             WindowChange::Focused => {
+                self.check_when_due();
                 self.refresh_cwd();
                 self.request_branch();
                 self.state.forget_branches();

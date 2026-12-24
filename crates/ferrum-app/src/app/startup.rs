@@ -37,6 +37,8 @@ pub(super) struct Desk {
     pub(super) default_shell: String,
     /// This machine's host name.
     pub(super) host: String,
+    /// When the next automatic check for updates is.
+    pub(super) next_check: SystemTime,
 }
 
 impl Startup {
@@ -62,6 +64,7 @@ impl Startup {
             places: Places::of(dirs),
             default_shell: shell.clone(),
             host: ferrum_platform::launch::host_name().unwrap_or_default(),
+            next_check: ferrum_app::update::next_check(&dirs.state, SystemTime::now()),
         };
         let naming = Naming::of(&settings, &shell);
         let theme = theme_of(&settings, &dirs.config.join(THEMES_DIR));
@@ -106,7 +109,7 @@ pub(super) fn theme_of(settings: &Settings, dir: &Path) -> Option<Theme> {
 
 /// The file `name` next to this executable, if it is there.
 pub(super) fn beside_program(name: &str) -> Option<PathBuf> {
-    let file = std::env::current_exe().ok()?.parent()?.join(name);
+    let file = ferrum_app::update::own_program()?.parent()?.join(name);
     file.is_file().then_some(file)
 }
 

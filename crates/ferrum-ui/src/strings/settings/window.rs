@@ -69,7 +69,7 @@ pub(super) const WINDOW: Group = Group {
         set(
             "window.titlebar",
             "Titlebar",
-            "Ferrum's own titlebar, or the one of your system.",
+            "Ferrum's own, or your system's. On X11 a tiling window manager always gets the system's: Custom has no effect there.",
             Choice(&[("custom", "Custom"), ("native", "Native")]),
         ),
         set(

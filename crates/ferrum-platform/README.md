@@ -52,9 +52,10 @@
 - `bell::ring` (WP-13, `FR-TERM-018`): the system's alert sound (`NSBeep`, `MessageBeep`, `XBell`); it
   says when there is none, as on Wayland. `open_path` opens a file or folder with the system's
   program for it.
-- `window_manager::wants_native_frames` (WP-16, `FR-UI-012`): whether the X11 window manager is a tiling one
-  or cannot move a window that asks (`_NET_WM_MOVERESIZE`), so that the native titlebar is used
-  (`docs/11` §4.1); always `false` elsewhere.
+- `window_manager::ask` (WP-16, `FR-UI-012`): whether the X11 window manager is a tiling one or cannot move
+  a window that asks (`_NET_WM_MOVERESIZE`), so that the native titlebar is used. The server is asked on a
+  thread and has 500 ms; without an answer the native titlebar is used
+  (`docs/11` §4.1). `can_ask` is `false` elsewhere.
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.

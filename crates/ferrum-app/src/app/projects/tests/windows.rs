@@ -331,6 +331,26 @@ fn an_app_that_the_system_ends_does_what_closing_does() {
     }
 }
 
+/// `docs/11` §4.1: the platform's titlebar where the user or the window manager calls for it.
+#[test]
+fn windows_have_the_native_titlebar_when_the_window_manager_needs_it() {
+    use crate::app::desktop::Frames;
+    let mut h = harness(SETTINGS_MINOR);
+    let pairs = [
+        (Frames::Unasked, TitlebarStyle::Custom),
+        (Frames::Any, TitlebarStyle::Custom),
+        (Frames::Native, TitlebarStyle::Native),
+        (Frames::Asked, TitlebarStyle::Native),
+    ];
+    for (frames, expected) in pairs {
+        h.app.desktop.frames = frames;
+        assert_eq!(h.app.style().titlebar, expected, "{frames:?}");
+    }
+    h.app.desktop.frames = Frames::Any;
+    h.app.settings.window.titlebar = ferrum_config::Titlebar::Native;
+    assert_eq!(h.app.style().titlebar, TitlebarStyle::Native, "the user's choice");
+}
+
 fn kept(h: &Harness) -> WindowState {
     let file = h.dir.join("state").join("window.toml");
     WindowState::load(&file, std::time::SystemTime::now()).unwrap().value

@@ -5,13 +5,11 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_config::WindowState;
-use ferrum_platform::window_manager::wants_native_frames;
 use ferrum_ui::layout::Platform;
 use ferrum_ui::{Action, Keymap, WindowView};
 use winit::application::ApplicationHandler;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::raw_window_handle::HasDisplayHandle as _;
 use winit::window::WindowId;
 
 use super::{App, UserEvent};
@@ -39,9 +37,8 @@ impl ApplicationHandler<UserEvent> for App {
             event_loop.set_allows_automatic_window_tabbing(false);
             self.start_menu();
         }
-        self.script_stage(Stage::BeforeWindow);
-        if !self.sampling() {
-            self.open_window(event_loop);
+        if !self.waits_for_frames(event_loop) {
+            self.open_first_window(event_loop);
         }
     }
 
@@ -82,6 +79,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::ClipboardFailed => self.clipboard_failed(),
             UserEvent::LaunchFailed => self.launch_failed(),
             UserEvent::Settings(answer) => self.settings_answer(answer),
+            UserEvent::Frames(frames) => self.frames_told(frames, event_loop),
             #[cfg(target_os = "macos")]
             UserEvent::Menu(item) => self.menu_item(item),
         }
@@ -202,10 +200,6 @@ impl App {
 
     /// Creates the window in hand (after the script's `BeforeWindow` sample, when a script runs).
     pub(super) fn open_window(&mut self, event_loop: &ActiveEventLoop) {
-        self.wants_native_frames.get_or_insert_with(|| {
-            let display = event_loop.display_handle().ok();
-            display.is_some_and(|display| wants_native_frames(display.as_raw()))
-        });
         let keymap = Keymap::new(Platform::current(), &self.keybindings);
         let mut view =
             WindowView::new(self.style(), &self.settings, self.theme.clone(), keymap.clone());

@@ -58,6 +58,7 @@ fn name(event: &UserEvent) -> &'static str {
         UserEvent::Pasted { .. } => "pasted",
         UserEvent::Settings(_) => "settings",
         UserEvent::ClipboardFailed | UserEvent::LaunchFailed => "clipboard failed",
+        UserEvent::Frames(_) => "frames",
         #[cfg(target_os = "macos")]
         UserEvent::Menu(_) => "menu",
     }

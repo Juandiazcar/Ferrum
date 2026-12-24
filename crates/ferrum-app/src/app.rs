@@ -12,20 +12,20 @@ use std::time::Instant;
 
 use anyhow::Context as _;
 use ferrum_app::update::{Installation, Package, own_program};
-use ferrum_config::{Keybindings, Settings, Theme as ThemeFile, Titlebar, WindowState};
+use ferrum_config::{Keybindings, Settings, Theme as ThemeFile, WindowState};
 use ferrum_platform::Dirs;
 use ferrum_proto::{ClientMessage, DaemonMessage, ProjectId, SessionId, Viewport};
 use ferrum_render::Glyphs;
 use ferrum_render::font::{Family, Fonts, SystemFonts};
-use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::model::Model;
-use ferrum_ui::{Action, Theme, WindowStyle};
+use ferrum_ui::{Action, Theme};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 mod bell;
 mod clipboard;
 mod closing;
 mod commands;
+mod desktop;
 mod handler;
 mod incoming;
 mod menus;
@@ -104,6 +104,8 @@ pub(crate) enum UserEvent {
     LaunchFailed,
     /// A chore of the settings was done (`ipc::SettingsChore`).
     Settings(crate::ipc::SettingsAnswer),
+    /// The window manager said whether it calls for native titlebars.
+    Frames(desktop::Frames),
     /// An item of the menu bar was chosen.
     #[cfg(target_os = "macos")]
     Menu(crate::menu::Item),
@@ -141,6 +143,7 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     let ipc = Ipc::start(services, meter, event_loop.create_proxy())
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
+    app.desktop.events = Some(event_loop.create_proxy());
     let result = event_loop.run_app(&mut app).context("the event loop failed");
     if result.is_err() {
         app.wrap_up(); // it ended without telling so
@@ -231,8 +234,7 @@ struct App {
     ending: closing::Ending,
     #[cfg(target_os = "macos")]
     menu: crate::menu::MenuBar,
-    /// Whether the window manager calls for native titlebars; `None` until it was asked.
-    wants_native_frames: Option<bool>,
+    desktop: desktop::Desktop,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
     places: settings::Places,
     settling: settings::Settling,
@@ -298,7 +300,7 @@ impl App {
             held: Vec::new(),
             clip: clipboard::Clip::default(),
             clips_dir,
-            wants_native_frames: None,
+            desktop: desktop::Desktop::default(),
             #[cfg(target_os = "macos")]
             menu: crate::menu::MenuBar::default(),
             places: desk.places,
@@ -307,14 +309,6 @@ impl App {
             host: desk.host,
             set_aside: set_aside::SetAside::new(set_aside),
         })
-    }
-
-    fn style(&self) -> WindowStyle {
-        let native = self.options.native_titlebar
-            || self.settings.window.titlebar == Titlebar::Native
-            || self.wants_native_frames == Some(true);
-        let titlebar = if native { TitlebarStyle::Native } else { TitlebarStyle::Custom };
-        WindowStyle { platform: Platform::current(), titlebar }
     }
 
     /// Sends `message` to the daemon: encoded here, written by the IPC thread (`docs/05` §5);

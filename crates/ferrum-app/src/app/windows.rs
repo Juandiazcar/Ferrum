@@ -222,7 +222,11 @@ impl App {
     /// Makes the windows again when the titlebar's style changed: a window's frame cannot change
     /// on every platform. A new one takes over what is open and the sizes of the old one.
     fn settle_titlebar(&mut self, event_loop: &ActiveEventLoop) {
-        if std::mem::take(&mut self.settling.needs_window) && !self.options.native_titlebar {
+        if !self.settling.needs_window || self.waits_for_frames(event_loop) {
+            return;
+        }
+        self.settling.needs_window = false;
+        if !self.options.native_titlebar {
             self.each_window(&mut |app| app.renew_window(event_loop));
             self.share_images();
             if let Some(window) = &self.window {

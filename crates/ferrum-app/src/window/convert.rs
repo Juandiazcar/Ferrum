@@ -8,12 +8,33 @@ use winit::window::{CursorIcon as WinitCursor, ResizeDirection, Window, WindowAt
 const TITLE: &str = "Ferrum";
 
 pub(super) fn attributes(style: WindowStyle) -> WindowAttributes {
-    let attributes = Window::default_attributes().with_title(TITLE);
+    let attributes = platform(Window::default_attributes().with_title(TITLE));
     match (style.titlebar, style.platform) {
         (TitlebarStyle::Native, _) => attributes,
         (TitlebarStyle::Custom, Platform::Mac) => mac_titlebar(attributes),
         (TitlebarStyle::Custom, Platform::Other) => attributes.with_decorations(false),
     }
+}
+
+/// The name by which a Linux desktop finds Ferrum's `.desktop` file, its icon and its other
+/// windows: the Wayland app id and the X11 `WM_CLASS` (`winit` keeps one for both).
+#[cfg(target_os = "linux")]
+fn platform(attributes: WindowAttributes) -> WindowAttributes {
+    use winit::platform::wayland::WindowAttributesExtWayland as _;
+    attributes.with_name("ferrum", "ferrum")
+}
+
+/// The system's own shadow, which a window without decorations has only when it asks
+/// (`docs/09` §1.1).
+#[cfg(windows)]
+fn platform(attributes: WindowAttributes) -> WindowAttributes {
+    use winit::platform::windows::WindowAttributesExtWindows as _;
+    attributes.with_undecorated_shadow(true)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn platform(attributes: WindowAttributes) -> WindowAttributes {
+    attributes
 }
 
 /// macOS keeps the native traffic lights over a transparent titlebar and a full-size content

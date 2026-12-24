@@ -18,7 +18,7 @@ use ferrum_ui::{Action, ButtonState, Keymap, Point, UiEvent, WheelDelta, WindowS
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Fullscreen, UserAttentionType, Window};
+use winit::window::{Fullscreen, ImePurpose, UserAttentionType, Window};
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
@@ -84,6 +84,7 @@ impl AppWindow {
         let attributes = placed(event_loop, attributes(style), state);
         let window = Arc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
+        window.set_ime_purpose(ImePurpose::Terminal);
         let presenter = Presenter::new(&window)?;
         let mut this = Self {
             window,

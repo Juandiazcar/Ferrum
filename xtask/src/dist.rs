@@ -230,4 +230,25 @@ mod tests {
         assert_eq!(platform("x86_64-pc-windows-msvc").unwrap(), ("windows", "x86_64"));
         assert!(platform("wasm32-unknown-unknown").is_err());
     }
+
+    /// A change of any of these is a change of the programs.
+    #[test]
+    fn what_the_programs_are_made_of_starts_the_slow_jobs() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let text = std::fs::read_to_string(root.join(".github/workflows/ci.yml")).unwrap();
+        for output in ["code=", "packages="] {
+            let line =
+                text.lines().find(|line| line.contains(&format!("echo \"{output}"))).unwrap();
+            for part in [
+                r"\.cargo/",
+                r"Cargo\.",
+                "crates/",
+                "assets/",
+                "packaging/",
+                r"rust-toolchain\.toml",
+            ] {
+                assert!(line.contains(part), "{output} leaves out {part}");
+            }
+        }
+    }
 }

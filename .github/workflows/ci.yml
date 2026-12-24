@@ -24,8 +24,8 @@ env:
 jobs:
   changes:
     # Whether this change touches what the slow jobs measure (docs/06 §3: memcheck and benches only
-    # when the measured code changed): code, fixtures, assets, manifests and CI count, docs do not;
-    # a diff that cannot be computed counts as everything.
+    # when the measured code changed): code, fixtures, assets, manifests, build settings and CI
+    # count, docs do not; a diff that cannot be computed counts as everything.
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
@@ -41,9 +41,9 @@ jobs:
         run: |
           files=$(git diff --name-only "$BASE" HEAD 2>/dev/null) || files=.github/
           has() { if printf '%s\n' "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
-          echo "code=$(has '^(crates/|xtask/|fixtures/|assets/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
-          echo "packages=$(has '^(crates/|xtask/|assets/|packaging/|Cargo\.|LICENSE|THIRD_PARTY\.md|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
-          echo "pty=$(has '^(crates/ferrum-(pty|testkit)/|Cargo\.lock|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "code=$(has '^(crates/|xtask/|fixtures/|assets/|packaging/(minisign\.pub|windows/)|\.cargo/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "packages=$(has '^(crates/|xtask/|assets/|packaging/|\.cargo/|Cargo\.|LICENSE|THIRD_PARTY\.md|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "pty=$(has '^(crates/ferrum-(pty|testkit)/|assets/(shell-integration|terminfo)/|\.cargo/|\.config/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
 
   pr-title:
     if: github.event_name == 'pull_request'

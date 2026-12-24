@@ -262,7 +262,7 @@ impl App {
         let clips_dir = desk.places.clips_dir(&settings);
         scan_family(&ipc, &theme, &settings);
         Ok(Self {
-            glyphs: glyphs(&settings)?, // before `settings` moves
+            glyphs: glyphs(&settings)?, // before `settings` moves, as `restore`
             restore: panes::Restore::of(settings.projects.restore_last_layout),
             options,
             settings,

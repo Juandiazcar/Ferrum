@@ -1,7 +1,7 @@
 //! The images of the windows (protocol 1.6): they share one limit, and their pixels come one
-//! request at a time. The daemon remembers one request
-//! of a connection, the last, so one is under way in the process however many windows ask
-//! (`docs/03` §3.4), and its answer goes to the window that asked.
+//! request at a time. The daemon remembers one request of a connection, the last, so one is under
+//! way in the process however many windows ask (`docs/03` §3.4), and its answer goes to the window
+//! that asked.
 
 use std::collections::VecDeque;
 
@@ -75,10 +75,10 @@ impl App {
     }
 
     /// Sends what the window in hand tells or asks about images, a request in its turn.
-    pub(super) fn image_request(&mut self, message: ClientMessage) {
+    pub(super) fn image_request(&mut self, message: &ClientMessage) {
         let is_request = matches!(message, ClientMessage::GetImage { .. });
         if !is_request || self.image_requests.ask(self.number, message.clone()) {
-            self.send(&message);
+            self.send(message);
         }
     }
 

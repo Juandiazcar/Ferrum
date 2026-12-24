@@ -5,8 +5,8 @@ use ferrum_testkit::temp::TempDir;
 use super::*;
 
 /// The answers to a chore while no other process has the files.
-fn run(config: &Path, chore: SettingsChore) -> Vec<SettingsAnswer> {
-    super::run(config, &chore).unwrap()
+fn run(config: &Path, chore: &SettingsChore) -> Vec<SettingsAnswer> {
+    super::run(config, chore).unwrap()
 }
 
 const ALACRITTY: &str = "[colors.primary]\nbackground = \"#101010\"\nforeground = \"#e0e0e0\"\n";
@@ -32,7 +32,7 @@ fn the_themes_list_the_built_in_ones_first() {
     std::fs::create_dir_all(&themes).unwrap();
     std::fs::write(themes.join("a.toml"), theme("Aqua")).unwrap();
     std::fs::write(themes.join("b.toml"), theme("Nord")).unwrap();
-    let mut news = news(run(dir.path(), SettingsChore::Themes));
+    let mut news = news(run(dir.path(), &SettingsChore::Themes));
     let Some(SettingsNews::Themes(themes)) = news.pop() else { panic!("themes") };
     let names: Vec<&str> = themes.iter().map(|theme| theme.name.as_str()).collect();
     assert_eq!(names[..builtin_themes().len()], builtin_themes());
@@ -44,14 +44,14 @@ fn an_imported_theme_is_stored_and_listed() {
     let dir = TempDir::new("import-theme").unwrap();
     let file = dir.join("Mine.toml");
     std::fs::write(&file, theme("Mine")).unwrap();
-    let answers = news(run(dir.path(), SettingsChore::ImportTheme(file)));
+    let answers = news(run(dir.path(), &SettingsChore::ImportTheme(file)));
     let [SettingsNews::Themes(themes), SettingsNews::ThemesImported(names)] = answers.as_slice()
     else {
         panic!("{answers:?}")
     };
     assert_eq!(names, &["Mine"]);
     assert!(themes.iter().any(|theme| theme.name == "Mine"));
-    let found = run(dir.path(), SettingsChore::FindTheme("Mine".into()));
+    let found = run(dir.path(), &SettingsChore::FindTheme("Mine".into()));
     assert!(
         matches!(found.as_slice(), [SettingsAnswer::Theme(theme)] if theme.meta.name == "Mine")
     );
@@ -60,7 +60,7 @@ fn an_imported_theme_is_stored_and_listed() {
 #[test]
 fn files_that_cannot_be_used_are_told_apart() {
     let dir = TempDir::new("bad-files").unwrap();
-    let import = |path: PathBuf| news(run(dir.path(), SettingsChore::ImportTheme(path)));
+    let import = |path: PathBuf| news(run(dir.path(), &SettingsChore::ImportTheme(path)));
     assert_eq!(import(dir.join("none.toml")), [SettingsNews::Unreadable]);
     assert_eq!(import(dir.path().to_owned()), [SettingsNews::Unreadable], "a folder");
     let partial = dir.join("partial.toml");
@@ -73,7 +73,7 @@ fn files_that_cannot_be_used_are_told_apart() {
     for text in ["[[bindings]]\naction = \"Bad Name\"\n", "{}", "x = 1\n"] {
         std::fs::write(&keys, text).unwrap();
         let answers =
-            news(run(dir.path(), SettingsChore::ImportKeys(Keybindings::default(), keys.clone())));
+            news(run(dir.path(), &SettingsChore::ImportKeys(Keybindings::default(), keys.clone())));
         assert_eq!(answers, [SettingsNews::KeysInvalid], "{text}");
     }
     assert!(!dir.join(KEYBINDINGS_FILE).exists(), "the shortcuts here are untouched");
@@ -85,14 +85,14 @@ fn files_that_cannot_be_used_are_told_apart() {
 fn a_device_is_not_read() {
     let dir = TempDir::new("device").unwrap();
     let chore = SettingsChore::ImportTheme("/dev/zero".into());
-    assert_eq!(news(run(dir.path(), chore)), [SettingsNews::Unreadable]);
+    assert_eq!(news(run(dir.path(), &chore)), [SettingsNews::Unreadable]);
 }
 
 #[test]
 fn an_export_replaces_nothing() {
     let (dir, folder) = (TempDir::new("keys").unwrap(), TempDir::new("keys-out").unwrap());
     let export = |folder: PathBuf| {
-        news(run(dir.path(), SettingsChore::ExportKeys(folder, Keybindings::default())))
+        news(run(dir.path(), &SettingsChore::ExportKeys(folder, Keybindings::default())))
     };
     std::fs::write(folder.join(KEYBINDINGS_FILE), "mine").unwrap();
     assert_eq!(export(folder.path().to_owned()), [SettingsNews::KeysExported]);
@@ -109,7 +109,7 @@ fn a_file_of_a_newer_version_is_not_changed() {
     let file = dir.join(SETTINGS_FILE);
     std::fs::write(&file, "schema_version = 99\n").unwrap();
     let change = Change::reset("appearance.theme");
-    let answers = news(run(dir.path(), SettingsChore::Change(vec![change])));
+    let answers = news(run(dir.path(), &SettingsChore::Change(vec![change])));
     assert_eq!(answers, [SettingsNews::NotSaved]);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "schema_version = 99\n");
 }
@@ -124,7 +124,7 @@ fn a_reset_or_an_import_never_replaces_the_shortcuts_of_a_newer_version() {
     std::fs::write(&wanted, "schema_version = 1\n").unwrap();
     let none = Keybindings::default;
     for chore in [SettingsChore::ResetKeys(none()), SettingsChore::ImportKeys(none(), wanted)] {
-        assert_eq!(news(run(dir.path(), chore)), [SettingsNews::NotSaved]);
+        assert_eq!(news(run(dir.path(), &chore)), [SettingsNews::NotSaved]);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
     }
 }
@@ -138,7 +138,7 @@ fn an_import_leaves_out_the_keys_another_action_has() {
         [[bindings]]\naction = \"find\"\nkeys = \"Alt+Ctrl+F9\"\n";
     std::fs::write(&wanted, text).unwrap();
     let chore = SettingsChore::ImportKeys(Keybindings::default(), wanted);
-    let mut answers = run(dir.path(), chore).into_iter();
+    let mut answers = run(dir.path(), &chore).into_iter();
     let Some(SettingsAnswer::Files(files)) = answers.next() else { panic!("the files") };
     let names: Vec<_> = files.keys.unwrap().bindings.into_iter().map(|b| b.action).collect();
     assert_eq!(names, [ActionName::try_from("zoom_pane".to_owned()).unwrap()]);

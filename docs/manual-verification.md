@@ -248,24 +248,27 @@ script: `ferrum-daemon` `tests/ui_windows.rs` (`cargo xtask memcheck`). What nee
 
 ## Platform polish (WP-16)
 
-Tested without a window: `ferrum-app` `menu.rs`, `keys.rs`, `window/option.rs`, `app/projects/tests/windows.rs`,
-`tests/windows_manifest.rs`; `ferrum-platform` `window_manager.rs`; `ferrum-ui` `widgets/titlebar/tests.rs`.
+Tested without a window: `ferrum-app` `menu/tests.rs`, `keys.rs`, `window/option.rs`, `app/projects/tests/windows.rs`,
+`tests/windows_manifest.rs`; `ferrum-platform` `window_manager/tests.rs`,
+`secure_input.rs`; `ferrum-ui` `window/tests.rs`, `window/menu_bar_tests.rs`. With a real window: `ferrum-app` `tests/real_window.rs`.
 What needs a person or the system:
 
 | ID | Check | Linux | macOS | Windows |
 |---|---|---|---|---|
 | MV-16-1 | `Cmd+Q` and *Ferrum, Quit Ferrum* with two windows and sessions running: with *Ask* one question for all, with *Always* and *Never* none; *Never* leaves no session. *Quit* in the Dock and a logout: the size, place and recent projects are kept, *Never* ends the sessions and *Ask* keeps them. Elsewhere *Quit Ferrum* in the command palette does the same | pending | partial, 2026-12-24 (macOS 27, the real app driven through System Events: `Cmd+Q`, the menu, *Ask* with two windows, *Never*, and the system ending the app); logout pending | pending |
-| MV-16-2 | macOS menu: *About* shows the version; *Settings*, *Copy*, *Paste*, *Select All* (in a text input) and *Minimize* act, also after their shortcuts were changed in the settings, which the menu then shows; a shortcut being chosen can be `Cmd+C`; in the pass-through mode only *Quit* does not go to the program | n/a | partial: *Settings*, *Minimize* | n/a |
+| MV-16-2 | macOS menu: *About* shows the version; *Settings*, *Copy*, *Paste*, *Select All* (in a text input) and *Minimize* act, also after their shortcuts were changed in the settings, which the menu then shows; a shortcut being chosen can be `Cmd+C`; in the pass-through mode (from the palette: macOS takes `Cmd+Opt+Esc` for *Force Quit*) every key goes to the program (`cat -v` or a TUI), `Cmd+Q`, `Cmd+H` and `Cmd+M` too, and a clicked item still acts. With a dialog open *Minimize* and *Quit* act, and cancelling the question of *Quit* gives the dialog back. With *About* in front the items of *Edit* and *Minimize* are disabled | n/a | partial: *Settings*, *Minimize* | n/a |
 | MV-16-3 | `Ctrl+Cmd+F`: the titlebar's title is at the left edge in fullscreen and after the traffic lights once out of it, with one and two windows, also through the green button | n/a | partial: by the shortcut, one window | n/a |
 | MV-16-4 | `terminal.option_as_alt` `both` (then `left`, `right`): `cat -v` shows `^[e`, `^[n`, `^[u`, `^[i` and `` ^[` `` for Option with those keys at the first press; with `none`, Option+e then e types an accent | n/a | partial: `both` with e and n | n/a |
 | MV-16-5 | Windows: Task Manager, Details, column *DPI Awareness* says *Per-Monitor (v2)* for `ferrum.exe`; dragging the window between displays of 100% and 150% keeps the text sharp and the size right | n/a | n/a | pending |
 | MV-16-6 | Windows, with `LongPathsEnabled` = 1 in the registry (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`): a project in a folder whose path has over 260 characters opens, shows its branch, and an export into it works | n/a | n/a | pending |
 | MV-16-7 | Windows: started from the Explorer, `ferrum.exe` opens no console window, and the folder picker, an export and an import work; the window has the system's shadow and no light line at its top; `Win+Z` and dragging to an edge snap it (the snap menu over the maximize button does not show, `docs/11` §4.1) | n/a | n/a | pending |
 | MV-16-8 | Windows: `AltGr` on German (`@ { [ ] } \ ~`), Spanish (`@ # \ [ ] { }`) and US-International layouts types the character, also in the settings' search; `Ctrl+Alt+Down` is still *Next project* | n/a | n/a | pending |
-| MV-16-9 | X11, one at a time: under i3, bspwm and awesome the windows open with the window manager's own frame and no titlebar of Ferrum; under GNOME, KDE Plasma and Xfce with Ferrum's titlebar, whose drag, edges and window menu work. A server with no window manager keeps Ferrum's titlebar | pending | n/a | n/a |
+| MV-16-9 | X11, one at a time: under i3, bspwm, awesome, xmonad (its default configuration) and, through XWayland, Hyprland the windows open with the window manager's own frame and no titlebar of Ferrum; under GNOME, KDE Plasma and Xfce with Ferrum's titlebar, whose drag, edges and window menu work. A server with no window manager keeps Ferrum's titlebar | pending | n/a | n/a |
 | MV-16-10 | Wayland (GNOME, KDE Plasma, Sway): `ferrum` is the app id (`swaymsg -t get_tree`, or `lg` on GNOME); on X11 `xprop WM_CLASS` says `"ferrum", "ferrum"`; with the `.desktop` file of WP-18 the icon shows | pending | n/a | n/a |
 | MV-16-11 | IME: MV-08-5 again, and in each text input (search, settings, quick switch); on Wayland on-screen keyboards show their terminal layout | pending | pending | pending |
 | MV-16-12 | Primary selection (MV-11-3) between Ferrum and another program, on X11 and Wayland, with two windows open | pending | n/a | n/a |
+| MV-16-13 | *Ferrum, Secure Keyboard Entry*: unchecked at launch. Checked, `ioreg -l -w 0 \| grep SecureInput` names Ferrum's process while its window has the keyboard, and not with another app or *About* in front, after unchecking it, after *Quit*, nor after `kill -9` | n/a | partial: launch, checked, another app, `kill -9` | n/a |
+| MV-16-14 | With *Never* and `ferrumd` stopped (`kill -STOP`), *Quit* in the Dock ends Ferrum within about 2 s and keeps its size and place. After `kill -CONT` the sessions end; if they could not be ended, the status bar says so at the next launch | pending | partial: all but the notice, ended with `NSRunningApplication` instead of the Dock | pending |
 
 ## Packages and updates (WP-18, ADR 0030)
 

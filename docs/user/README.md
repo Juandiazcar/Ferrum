@@ -68,7 +68,11 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
 - **Closing the last window** with sessions running asks whether to keep them running or end them. *Window*
   can answer that for good. *Quit Ferrum* (`Cmd+Q` on macOS, else in the command palette) closes every window and
   asks the same once. When macOS itself ends Ferrum (*Quit* in the Dock, a logout) nobody is asked: the sessions go on,
-  unless the setting is *Never*.
+  unless the setting is *Never*. If they could not be ended then, Ferrum says so when you open it again.
+- **Menu bar** (macOS): an item is grey when it has nothing to act on. While all keys go to the program
+  (the *pass-through* mode; macOS takes its `Cmd+Opt+Esc`, so choose another shortcut in Settings) `Cmd+Q` and the
+  others are the program's too; the menu still works with the mouse. *Secure Keyboard Entry*, in the *Ferrum* menu, keeps other apps from reading what you type while Ferrum is in
+  front. It is off each time Ferrum starts.
 - **Titlebar**: Window chooses Ferrum's or the system's. On X11 with a tiling window manager Ferrum uses the system's by
   itself. On Windows 11 the snap menu does not show over the maximize button of Ferrum's titlebar: use `Win+Z`,
   drag the window to an edge, or choose the system's.

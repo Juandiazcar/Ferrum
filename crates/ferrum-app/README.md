@@ -60,16 +60,19 @@ variables move the per-user directories (`docs/11` §1).
   request), `each_window` (the state, the settings, an answer, matched by its id) and `with_parked`. No
   project is in two windows, so each session has one size and one pane; `go_to` shows a project where
   it is, else where `window.open_project_in` says. Only the last window asks about the sessions.
-  On X11 with a tiling window manager the native titlebar is used by itself
-  (`ferrum_platform::window_manager`).
+  On X11 with a tiling window manager the native titlebar is used by itself (`app/desktop.rs`): the server is
+  asked on a thread, and the first window opens with the answer.
 - **Keys** (`keys.rs`): the key without modifiers, the text, the base-layout key (kitty), and
   the per-OS rules of `docs/11`: macOS Option-as-Alt (§3, `window/option.rs`: `winit` is told too, or
   the system would compose accents), Windows AltGr (§4).
-- **Menu bar** (`menu.rs`, `app/menus.rs`, macOS): About, Settings, Hide, Quit, Copy, Paste, Select All and
-  Minimize, with the shortcuts in force. The system takes an item's keys before a window sees them, so the
-  item is handed to the window as that key press; *Quit* always quits.
+- **Menu bar** (`menu.rs`, `app/menus.rs`, macOS): About, Settings, Secure Keyboard Entry, Hide, Quit,
+  Copy, Paste, Select All and Minimize, with the shortcuts in force. After each turn of the loop its look
+  follows the window (`Look::of`): an item with nothing to act on is disabled. The system takes an item's
+  keys before a window sees them, so no item has keys while every key is for the window (pass-through, a
+  shortcut being chosen).
 - **Quit** (`app/closing.rs`): every window closes and `window.keep_sessions_on_close` is asked or followed
-  once. When the system ends the app, sessions that shall not be kept are told to end without waiting.
+  once. When the system ends the app, the state is saved first, then sessions that shall
+  not be kept are told to end; the wait for a daemon that does not read is 2 s (`Ipc::stop`).
 - **Windows** (`build.rs`): `packaging/windows/ferrum.manifest` is embedded (Per-Monitor-v2 DPI, long paths),
   and the program is of the window subsystem.
 - **Presenting** (`paint.rs`): the window's buffer, through `ferrum-platform`'s

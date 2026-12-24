@@ -58,8 +58,8 @@ and connections in memory. `tests/` runs a real `ferrumd` with real PTYs; the se
 test executable itself (`tests/support/`), so no installed shell is needed. `sessions.rs`:
 AC-SESS-01/02 and the idle exit (never with a client connected, after the grace);
 `kills.rs`: `kill -9` of the daemon, of the UI and of both, five times in a row each: the sessions stay or are
-restored, and no lock, socket, spill or unfinished file is left; `ui_kills.rs`: the same with the real `ferrum`
-(`cargo xtask memcheck`, `NFR-REL-02`); `src/server/tests/isolation.rs`: panics injected through the ports;
+restored, and no lock, socket, spill or unfinished file of Ferrum is left; `ui_kills.rs`: the same with the real `ferrum`
+(`cargo xtask memcheck`, `NFR-REL-02`); `src/server/tests/isolation/`: a panic injected in each port;
 `flood.rs`: the 20-session scenario (hidden sessions get events only) and flood isolation
 (NFR-PERF-04, p99 at most 10 ms, in the ordinary run; `cargo xtask flood --against <rev>`
 compares with an earlier daemon, `docs/08` §8); `views.rs`: reflow on the worker that yields (output read meanwhile) and gives way to a newer size,

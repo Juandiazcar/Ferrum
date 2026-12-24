@@ -3,6 +3,7 @@
 //! update replaced (`docs/14` R-12: the copy to go back to).
 
 use std::fs::{self, File, TryLockError};
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -10,9 +11,10 @@ use ferrum_config::store;
 
 use super::error::UpdateError;
 use super::install::{Installation, Package, own_program};
+use super::outcome::Outcome;
 use super::version::Version;
 
-/// How long after a check the next automatic one is (`FR-DIST-002`: at most once per 24 h).
+/// How long after a check the next one is, also one the user asks for (`FR-DIST-002`: at most once per 24 h).
 pub const CHECK_EVERY: Duration = Duration::from_hours(24);
 /// The folder in the state directory.
 const DIR: &str = "update";
@@ -25,7 +27,7 @@ const FILES: &str = "files";
 const PREVIOUS: &str = "previous";
 
 /// The first line of [`READY`]. Its lines are not TOML, and the time of the last check is that of the
-/// file [`CHECKED`]: `ferrum` reads both, and the code for two TOML files is 33 KB of its size.
+/// file [`CHECKED`], whose text is what it found: `ferrum` reads both, and the code for two TOML files is 33 KB of its size.
 const READY_FORMAT: &str = "ferrum-staged 1";
 
 /// The update that waits: written last, once every file is on the disk, and removed once every
@@ -89,9 +91,23 @@ impl Stage {
         }
     }
 
-    /// Notes that a check is made at `now`: before it is made, so that a failed one counts too.
-    pub(super) fn note_check(&self, now: SystemTime) -> Result<(), UpdateError> {
-        Ok(File::create(self.dir.join(CHECKED))?.set_modified(now)?)
+    /// Notes that a check is made at `now`: before it is made, so that a failed one counts too,
+    /// and again with its `outcome`.
+    pub(super) fn note_check(
+        &self,
+        now: SystemTime,
+        outcome: Option<Outcome>,
+    ) -> Result<(), UpdateError> {
+        let mut file = File::create(self.dir.join(CHECKED))?;
+        if let Some(outcome) = outcome {
+            write!(file, "{outcome}")?;
+        }
+        Ok(file.set_modified(now)?)
+    }
+
+    /// What the last check found; `None` when it was interrupted.
+    pub(super) fn last_outcome(&self) -> Option<Outcome> {
+        fs::read_to_string(self.dir.join(CHECKED)).ok()?.parse().ok()
     }
 
     /// Where the download goes.
@@ -191,12 +207,19 @@ fn running_file(state: &Path) -> Result<File, UpdateError> {
     Ok(File::options().create(true).truncate(false).write(true).open(dir.join(RUNNING))?)
 }
 
-/// When the next automatic check is, from the last one noted in the state directory `state`; now
-/// when there was none. A last check in the future (the clock was changed) does not count.
+/// When the next check is possible, from the last one noted in the state directory `state`; now
+/// when there was none. When the last one is in the future the clock was set back, and its real
+/// time is unknown: the day starts again now, which allows no second check and ends.
 pub fn next_check(state: &Path, now: SystemTime) -> SystemTime {
-    let last = fs::metadata(state.join(DIR).join(CHECKED)).and_then(|file| file.modified()).ok();
-    let next = last.filter(|last| *last <= now).and_then(|last| last.checked_add(CHECK_EVERY));
-    next.unwrap_or(now).max(now)
+    let path = state.join(DIR).join(CHECKED);
+    let Ok(mut last) = fs::metadata(&path).and_then(|file| file.modified()) else { return now };
+    if last > now {
+        let file = File::options().write(true).open(&path);
+        // Best effort: where it cannot be written no check can be noted, so none is made.
+        let _moved = file.and_then(|file| file.set_modified(now));
+        last = now;
+    }
+    last.checked_add(CHECK_EVERY).unwrap_or(now).max(now)
 }
 
 /// The program that puts the staged update in place, when one waits in the state directory
@@ -234,10 +257,23 @@ mod tests {
         let dir = TempDir::new("stage").unwrap();
         let now = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
         assert_eq!(next_check(&dir.join(""), now), now, "never checked");
-        Stage::open(&dir.join("")).unwrap().note_check(now).unwrap();
+        Stage::open(&dir.join("")).unwrap().note_check(now, None).unwrap();
         assert_eq!(next_check(&dir.join(""), now), now + CHECK_EVERY);
-        let before = now - Duration::from_mins(1);
-        assert_eq!(next_check(&dir.join(""), before), before, "the clock went back");
+        assert_eq!(next_check(&dir.join(""), now + CHECK_EVERY), now + CHECK_EVERY);
+    }
+
+    /// By a minute or by years: no second check that day, and one a day later.
+    #[test]
+    fn a_clock_that_goes_back_neither_allows_a_check_nor_stops_them() {
+        for back in [Duration::from_mins(1), Duration::from_hours(100_000)] {
+            let dir = TempDir::new("stage").unwrap();
+            let wrong = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
+            Stage::open(&dir.join("")).unwrap().note_check(wrong, None).unwrap();
+            let now = wrong - back;
+            assert_eq!(next_check(&dir.join(""), now), now + CHECK_EVERY);
+            let later = now + CHECK_EVERY;
+            assert_eq!(next_check(&dir.join(""), later), later, "it does not move with the clock");
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant, SystemTime};
 
-use ferrum_app::update::{Outcome, When};
+use ferrum_app::update::{Answer, CHECK_EVERY, Outcome};
 use ferrum_config::Channel;
 use ferrum_ui::edit::settings::{Act, SettingsRequest};
 
@@ -45,11 +45,17 @@ fn a_check_is_made_once_a_day_and_only_when_wanted() {
     h.app.check_when_due();
     let token = h.app.updates.token().unwrap();
     let state = h.dir.join("state");
-    let check = Check { channel: Channel::Stable, when: When::Due, state };
+    let check = Check { channel: Channel::Stable, state };
     assert_eq!(h.checks(1), [check]);
-    assert!(h.app.update_answered(token, &Picked::Update(Outcome::Current)));
+    let answer = Answer { outcome: Outcome::Current, next: now + CHECK_EVERY };
+    assert!(h.app.update_answered(token, &Picked::Update(answer)));
     h.app.check_when_due();
     assert_eq!(h.app.updates.token(), None, "not twice a day");
+    // The clock was years ahead at the last check and was set right since.
+    h.app.updates = Updates::due_at(now + Duration::from_hours(100_000));
+    h.app.check_when_due();
+    assert_eq!(h.app.updates.token(), None, "no second check");
+    assert!(h.app.updates.next().unwrap() <= SystemTime::now() + CHECK_EVERY, "and an end");
 }
 
 /// *Check now* works also when the automatic check is off, and joins one under way.
@@ -62,7 +68,7 @@ fn the_user_can_ask_for_a_check() {
     assert_eq!(h.app.dispatch(ask.clone()), None);
     let token = h.app.updates.token().unwrap();
     let check = &h.checks(1)[0];
-    assert_eq!((check.when, check.channel), (When::Now, Channel::Beta));
+    assert_eq!(check.channel, Channel::Beta);
     assert_eq!(h.app.dispatch(ask), None);
     assert_eq!(h.app.updates.token(), Some(token), "the same one");
     assert!(!h.app.update_answered(token + 1, &Picked::Failed), "another helper's answer");

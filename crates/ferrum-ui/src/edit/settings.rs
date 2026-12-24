@@ -1,6 +1,7 @@
 //! What the settings pages ask of `ferrum-app`, and what it answers (`docs/09` §8).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use ferrum_config::{ActionName, Change, Rebind, ThemeImportError};
 use ferrum_proto::{ProjectId, StoredRecipe};
@@ -186,6 +187,6 @@ pub enum SettingsNews {
     NotOpened,
     /// The diagnostics are on the clipboard.
     DiagnosticsCopied,
-    /// A check for updates began or ended.
-    Update(UpdateNews),
+    /// A check for updates began or ended; how long until the next one is possible.
+    Update(UpdateNews, Option<Duration>),
 }

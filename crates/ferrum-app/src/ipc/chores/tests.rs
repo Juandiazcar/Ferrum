@@ -171,20 +171,19 @@ fn an_update_check_runs_beside_the_other_helpers() {
     let dir = TempDir::new("updater").unwrap();
     let ferrum = dir.join("ferrum");
     std::fs::write(&ferrum, "#!/bin/sh\nexec sleep 600\n").unwrap();
-    let body =
-        "#!/bin/sh\n[ \"$*\" = \"--check 2 beta now /the state\" ] && printf 'ready 1.2.3'\n";
+    let body = "#!/bin/sh\n[ \"$*\" = \"--check 2 beta /the state\" ] && printf '0 ready 1.2.3'\n";
     std::fs::write(dir.join("ferrum-update"), body).unwrap();
     for script in [&ferrum, &dir.join("ferrum-update")] {
         std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let check = Check { channel: Channel::Beta, when: When::Now, state: "/the state".into() };
+    let check = Check { channel: Channel::Beta, state: "/the state".into() };
     let task = Task::Update(check);
     let mut picker = HelperPicker::new(ferrum);
     assert_eq!(picker.start(1, &Task::Folders), []);
     assert_eq!(picker.start(2, &task), []);
     assert_eq!(picker.start(3, &task), [(3, Picked::Failed)], "one check at a time");
     assert_eq!(picker.abort(), Some((1, Picked::Failed)));
-    let found = ferrum_app::update::Outcome::Ready("1.2.3".parse().unwrap());
+    let found = "0 ready 1.2.3".parse().unwrap();
     assert_eq!(answer(&mut picker), (2, Picked::Update(found)));
     let mut alone = HelperPicker::new(dir.join("elsewhere").join("ferrum"));
     assert_eq!(alone.start(4, &task), [(4, Picked::Failed)], "no updater there");

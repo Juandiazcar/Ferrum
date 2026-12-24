@@ -84,7 +84,14 @@ impl World {
         self.server.file(&file, payload);
     }
 
-    fn check_as(&self, channel: Channel, when: When, ours: Option<Installation>) -> Outcome {
+    /// A check of a day of its own: the one before was a day ago.
+    fn check_as(&mut self, channel: Channel, ours: Option<Installation>) -> Outcome {
+        self.now += CHECK_EVERY;
+        self.ask(channel, ours).outcome
+    }
+
+    /// A check now.
+    fn ask(&self, channel: Channel, ours: Option<Installation>) -> Answer {
         let public = self.signer.public();
         let updater = Updater {
             transport: &self.server,
@@ -94,11 +101,11 @@ impl World {
             version: OLD.parse().unwrap(),
             probe: &|program, _| program.is_file() && self.runs_here,
         };
-        updater.check(channel, when, self.now).unwrap_or_else(|error| Outcome::from(&error))
+        updater.check(channel, self.now).unwrap()
     }
 
-    fn check(&self) -> Outcome {
-        self.check_as(Channel::Stable, When::Now, Some(self.installation()))
+    fn check(&mut self) -> Outcome {
+        self.check_as(Channel::Stable, Some(self.installation()))
     }
 
     fn installed(&self) -> BTreeMap<String, String> {
@@ -130,7 +137,8 @@ fn a_newer_version_is_staged_and_the_next_start_uses_it() {
     world.release("0.2.0", LATEST);
     assert_eq!(world.check(), Outcome::Ready(version("0.2.0")));
     assert_eq!(world.installed(), all("old"), "nothing changes while Ferrum runs");
-    let find = || Some(world.installation());
+    let ours = world.installation();
+    let find = || Some(ours.clone());
     let helper = waiting(&world.state(), find, version(OLD)).unwrap();
     assert_eq!(std::fs::read(helper).unwrap(), b"ferrum-update 0.2.0", "the new version's own");
     let asked = world.server.asked().len();
@@ -147,18 +155,27 @@ fn a_newer_version_is_staged_and_the_next_start_uses_it() {
 }
 
 #[test]
-fn one_automatic_check_a_day_also_when_it_fails() {
+fn one_check_a_day_also_when_it_fails_and_the_last_answer_in_between() {
     let mut world = World::new();
-    let due =
-        |world: &World| world.check_as(Channel::Stable, When::Due, Some(world.installation()));
-    assert_eq!(due(&world), Outcome::Failed(Problem::Network), "no release yet");
+    let due = |world: &World| world.ask(Channel::Stable, Some(world.installation()));
+    let next = world.now + CHECK_EVERY;
+    let failed = Answer { outcome: Outcome::Failed(Problem::Network), next };
+    assert_eq!(due(&world), failed, "no release yet");
+    world.release("0.2.0", LATEST);
     let asked = world.server.asked().len();
     world.now += Duration::from_hours(23);
-    assert_eq!(due(&world), Outcome::NotDue);
+    assert_eq!(due(&world), failed);
     assert_eq!(world.server.asked().len(), asked, "no request");
-    world.release("0.1.0", LATEST);
     world.now += Duration::from_hours(1);
-    assert_eq!(due(&world), Outcome::Current);
+    let ready = Answer { outcome: Outcome::Ready(version("0.2.0")), next: next + CHECK_EVERY };
+    assert_eq!(due(&world), ready);
+    let asked = world.server.asked().len();
+    assert_eq!(due(&world), ready);
+    Stage::open(&world.state()).unwrap().clear().unwrap();
+    assert_eq!(due(&world).outcome, Outcome::Failed(Problem::Disk), "dropped since");
+    world.now -= Duration::from_mins(1);
+    assert_eq!(due(&world).next, world.now + CHECK_EVERY, "the clock went back");
+    assert_eq!(world.server.asked().len(), asked, "no request");
 }
 
 #[test]
@@ -185,8 +202,8 @@ fn a_withdrawn_update_is_dropped() {
 fn a_pre_release_is_for_the_beta_channel() {
     let mut world = World::new();
     world.release("0.2.0-rc.1", BETA);
-    let beta = |world: &World| world.check_as(Channel::Beta, When::Now, Some(world.installation()));
-    assert_eq!(beta(&world), Outcome::Ready(version("0.2.0-rc.1")));
+    let ours = world.installation();
+    assert_eq!(world.check_as(Channel::Beta, Some(ours)), Outcome::Ready(version("0.2.0-rc.1")));
     world.release("0.2.0-rc.1", LATEST); // marked as the latest by mistake
     assert_eq!(world.check(), Outcome::Current);
 }
@@ -195,11 +212,11 @@ fn a_pre_release_is_for_the_beta_channel() {
 fn what_a_package_manager_installed_is_only_told() {
     let mut world = World::new();
     world.release("0.2.0", LATEST);
-    let told = world.check_as(Channel::Stable, When::Now, None);
+    let told = world.check_as(Channel::Stable, None);
     assert_eq!(told, Outcome::Available(version("0.2.0")));
     assert_eq!(world.server.asked().len(), 2, "the manifest and its signature only");
     let elsewhere = Installation { package: Package::Dmg, root: world.dir.join("app") };
-    let told = world.check_as(Channel::Stable, When::Now, Some(elsewhere));
+    let told = world.check_as(Channel::Stable, Some(elsewhere));
     assert_eq!(told, Outcome::Available(version("0.2.0")), "not writable there, or no file for it");
 }
 
@@ -232,7 +249,7 @@ fn without_a_key_there_is_no_update_and_no_request() {
         version: version(OLD),
         probe: &|_, _| true,
     };
-    let result = updater.check(Channel::Stable, When::Now, world.now);
+    let result = updater.check(Channel::Stable, world.now);
     assert!(matches!(result, Err(UpdateError::NoKey)));
     assert_eq!(world.server.asked(), [""; 0]);
 }

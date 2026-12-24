@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::str::FromStr;
+use std::time::{Duration, SystemTime};
 
 use super::error::UpdateError;
 use super::version::Version;
@@ -24,8 +25,8 @@ pub enum Problem {
 /// What a check found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Outcome {
-    /// The last check is less than a day old, or another Ferrum is checking.
-    NotDue,
+    /// Another Ferrum is checking.
+    Busy,
     /// There is no newer version.
     Current,
     /// This version is staged; the next start uses it.
@@ -39,7 +40,7 @@ pub enum Outcome {
 impl From<&UpdateError> for Outcome {
     fn from(error: &UpdateError) -> Self {
         Self::Failed(match error {
-            UpdateError::Busy | UpdateError::InUse => return Self::NotDue,
+            UpdateError::Busy | UpdateError::InUse => return Self::Busy,
             UpdateError::NoKey => Problem::NoKey,
             UpdateError::Network | UpdateError::Status(_) => Problem::Network,
             UpdateError::DoesNotRun => Problem::DoesNotRun,
@@ -61,7 +62,7 @@ const PROBLEMS: [(Problem, &str); 5] = [
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotDue => f.write_str("not-due"),
+            Self::Busy => f.write_str("busy"),
             Self::Current => f.write_str("current"),
             Self::Ready(version) => write!(f, "ready {version}"),
             Self::Available(version) => write!(f, "available {version}"),
@@ -84,7 +85,7 @@ impl FromStr for Outcome {
     fn from_str(text: &str) -> Result<Self, NotAnOutcome> {
         let version = |text: &str| text.parse().map_err(|_| NotAnOutcome);
         match text.split_once(' ').unwrap_or((text, "")) {
-            ("not-due", "") => Ok(Self::NotDue),
+            ("busy", "") => Ok(Self::Busy),
             ("current", "") => Ok(Self::Current),
             ("ready", text) => version(text).map(Self::Ready),
             ("available", text) => version(text).map(Self::Available),
@@ -97,6 +98,34 @@ impl FromStr for Outcome {
     }
 }
 
+/// The answer of a check: what it found, or the last one when that was less than a day ago, and
+/// when the next one is possible.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Answer {
+    /// What was found.
+    pub outcome: Outcome,
+    /// When the next check is possible.
+    pub next: SystemTime,
+}
+
+impl fmt::Display for Answer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let next = self.next.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default();
+        write!(f, "{} {}", next.as_secs(), self.outcome)
+    }
+}
+
+impl FromStr for Answer {
+    type Err = NotAnOutcome;
+
+    fn from_str(text: &str) -> Result<Self, NotAnOutcome> {
+        let (seconds, outcome) = text.split_once(' ').ok_or(NotAnOutcome)?;
+        let since = Duration::from_secs(seconds.parse().map_err(|_| NotAnOutcome)?);
+        let next = SystemTime::UNIX_EPOCH.checked_add(since).ok_or(NotAnOutcome)?;
+        Ok(Self { outcome: outcome.parse()?, next })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,7 +134,7 @@ mod tests {
     fn outcomes_come_back_as_they_were() {
         let version = "1.2.3-rc.1".parse().unwrap();
         let mut all = vec![
-            Outcome::NotDue,
+            Outcome::Busy,
             Outcome::Current,
             Outcome::Ready(version),
             Outcome::Available(version),
@@ -113,6 +142,12 @@ mod tests {
         all.extend(PROBLEMS.map(|(problem, _)| Outcome::Failed(problem)));
         for outcome in all {
             assert_eq!(outcome.to_string().parse(), Ok(outcome));
+            let next = SystemTime::UNIX_EPOCH + Duration::from_hours(500_000);
+            let answer = Answer { outcome, next };
+            assert_eq!(answer.to_string().parse(), Ok(answer));
+        }
+        for text in ["", "current", "x current", "18446744073709551616 current", "1 x"] {
+            assert_eq!(text.parse::<Answer>(), Err(NotAnOutcome), "{text}");
         }
         for text in ["", "ready", "ready x", "failed", "current 1.0.0", "other"] {
             assert_eq!(text.parse::<Outcome>(), Err(NotAnOutcome), "{text}");

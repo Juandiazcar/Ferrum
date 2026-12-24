@@ -12,7 +12,7 @@ use super::error::UpdateError;
 use super::fetch::{Transport, document, download};
 use super::install::Installation;
 use super::manifest::{Manifest, Payload};
-use super::outcome::Outcome;
+use super::outcome::{Answer, Outcome, Problem};
 use super::signature::verify;
 use super::stage::{Ready, Stage, next_check};
 use super::unpack::unpack;
@@ -23,15 +23,6 @@ const RELEASES: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/releases");
 /// Largest manifest and signature. Reason: they are about 2 KiB and 300 bytes.
 const MAX_MANIFEST: usize = 64 * 1_024;
 const MAX_SIGNATURE: usize = 4 * 1_024;
-
-/// Why a check is made.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum When {
-    /// By itself: at most once a day.
-    Due,
-    /// The user asked for it.
-    Now,
-}
 
 /// Runs a program that was unpacked and tells whether it says that it is this version.
 pub type Probe<'a> = &'a dyn Fn(&Path, Version) -> bool;
@@ -53,25 +44,44 @@ pub struct Updater<'a> {
 }
 
 impl Updater<'_> {
-    /// Looks for a version newer than this one on `channel`, and stages it.
+    /// Looks for a version newer than this one on `channel`, and stages it. Within a day of the
+    /// last check nothing is asked of the network (`FR-DIST-002`), and the answer is that one's.
     ///
     /// # Errors
-    /// [`UpdateError`]; what was staged before stays usable or is dropped, never half changed.
-    pub fn check(
-        &self,
-        channel: Channel,
-        when: When,
-        now: SystemTime,
-    ) -> Result<Outcome, UpdateError> {
+    /// [`UpdateError`] when no check could be made.
+    pub fn check(&self, channel: Channel, now: SystemTime) -> Result<Answer, UpdateError> {
         // Before anything is asked of the network: a build without a key has no use for it.
         if self.keys.is_empty() {
             return Err(UpdateError::NoKey);
         }
         let stage = Stage::open(self.state)?;
-        if when == When::Due && next_check(self.state, now) > now {
-            return Ok(Outcome::NotDue);
+        let next = next_check(self.state, now);
+        if next > now {
+            return Ok(Answer { outcome: self.last(&stage), next });
         }
-        stage.note_check(now)?;
+        stage.note_check(now, None)?;
+        let outcome = self.look(&stage, channel).unwrap_or_else(|error| Outcome::from(&error));
+        stage.note_check(now, Some(outcome))?;
+        Ok(Answer { outcome, next: next_check(self.state, now) })
+    }
+
+    /// What the last check found, as far as it still holds.
+    fn last(&self, stage: &Stage) -> Outcome {
+        match stage.last_outcome() {
+            // Installed since.
+            Some(Outcome::Ready(found) | Outcome::Available(found)) if found <= self.version => {
+                Outcome::Current
+            }
+            // Dropped since, as it could not be put in place.
+            Some(Outcome::Ready(_)) if stage.ready().is_none() => Outcome::Failed(Problem::Disk),
+            Some(outcome) => outcome,
+            None => Outcome::Failed(Problem::Network), // interrupted
+        }
+    }
+
+    /// Asks for the manifest. What was staged before stays usable or is dropped, never half
+    /// changed.
+    fn look(&self, stage: &Stage, channel: Channel) -> Result<Outcome, UpdateError> {
         let manifest = self.manifest(channel)?;
         let version = manifest.version;
         if version <= self.version || (version.is_prerelease() && channel == Channel::Stable) {
@@ -94,7 +104,7 @@ impl Updater<'_> {
         let Some(payload) = manifest.payload(installation.package)? else {
             return Ok(Outcome::Available(version));
         };
-        let staged = self.stage(&stage, installation, (version, &payload));
+        let staged = self.stage(stage, installation, (version, &payload));
         if staged.is_err() {
             stage.clear()?;
         }

@@ -23,18 +23,18 @@ mod unpack;
 mod version;
 
 pub use apply::{Applied, apply};
-pub use check::{Probe, Updater, When};
+pub use check::{Probe, Updater};
 pub use error::UpdateError;
 pub use fetch::{Reply, Transport};
 pub use install::{Installation, Package, own_program};
 pub use manifest::PLATFORM;
-pub use outcome::{Outcome, Problem};
+pub use outcome::{Answer, Outcome, Problem};
 pub use signature::keys;
 pub use stage::{CHECK_EVERY, Running, next_check, running, waiting};
 pub use version::Version;
 
-/// The option of `ferrum-update` that looks for an update: a token, the channel, when, and the
-/// state directory follow. It prints an [`Outcome`].
+/// The option of `ferrum-update` that looks for an update: a token, the channel and the
+/// state directory follow. It prints an [`Answer`].
 pub const CHECK_OPTION: &str = "--check";
 /// The option of `ferrum-update` that puts the staged update in place: the state directory and
 /// the program to start then follow, and that program's arguments.

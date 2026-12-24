@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use ferrum_app::update::{Outcome, When};
+use ferrum_app::update::Answer;
 use ferrum_config::archive::ARCHIVE_EXTENSION;
 use ferrum_config::{Channel, THEME_EXTENSIONS};
 use ferrum_project::transfer::{TransferJob, TransferOutcome};
@@ -44,8 +44,6 @@ pub(crate) enum Task {
 pub(crate) struct Check {
     /// Which versions are offered.
     pub(crate) channel: Channel,
-    /// By itself or asked for.
-    pub(crate) when: When,
     /// The state directory.
     pub(crate) state: PathBuf,
 }
@@ -69,7 +67,7 @@ pub(crate) enum Picked {
     /// The fonts and shells found.
     Installed(Installed),
     /// What a check for updates found.
-    Update(Outcome),
+    Update(Answer),
     /// No answer: the helper could not start, failed, or was ended.
     Failed,
 }

@@ -1,8 +1,8 @@
 //! `ferrum-update` (crate `ferrum-app`): the updater (`FR-DIST-002`, ADR 0030), started by
 //! `ferrum` and gone when it is done, so its HTTPS code costs `ferrum` neither size nor memory.
 //!
-//! - `--check <token> <channel> <when> <state directory>` looks for an update, stages it and
-//!   prints what it found (`ferrum_app::update::Outcome`).
+//! - `--check <token> <channel> <state directory>` looks for an update, stages it and prints
+//!   what it found (`ferrum_app::update::Answer`).
 //! - `--apply <state directory> <program> [arguments...]` puts the staged update in place, then
 //!   goes on as `program`.
 
@@ -19,9 +19,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
 use ferrum_app::update::{
-    APPLY_OPTION, Applied, CHECK_OPTION, Installation, NOT_UPDATED_OPTION, Outcome,
-    UPDATE_WAITS_OPTION, UPDATED_OPTION, UpdateError, Updater, VERSION_OPTION, Version, When,
-    apply, keys,
+    APPLY_OPTION, Answer, Applied, CHECK_OPTION, Installation, NOT_UPDATED_OPTION, Outcome,
+    UPDATE_WAITS_OPTION, UPDATED_OPTION, UpdateError, Updater, VERSION_OPTION, Version, apply,
+    keys, next_check,
 };
 use ferrum_config::Channel;
 
@@ -46,17 +46,19 @@ fn main() -> ExitCode {
 fn check(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<()> {
     let _token = args.next().context("no token")?;
     let channel = args.next().context("no channel")?;
-    let when = args.next().context("no occasion")?;
     let state = PathBuf::from(args.next().context("no state directory")?);
     let channel = if channel == "beta" { Channel::Beta } else { Channel::Stable };
-    let when = if when == "now" { When::Now } else { When::Due };
-    let outcome = look(&state, channel, when).unwrap_or_else(|error| Outcome::from(&error));
+    let now = SystemTime::now();
+    let answer = look(&state, channel, now).unwrap_or_else(|error| Answer {
+        outcome: Outcome::from(&error),
+        next: next_check(&state, now),
+    });
     let mut out = std::io::stdout().lock();
-    write!(out, "{outcome}").context("the outcome could not be printed")?;
+    write!(out, "{answer}").context("the outcome could not be printed")?;
     out.flush().context("the outcome could not be printed")
 }
 
-fn look(state: &Path, channel: Channel, when: When) -> Result<Outcome, UpdateError> {
+fn look(state: &Path, channel: Channel, now: SystemTime) -> Result<Answer, UpdateError> {
     let version = Version::current().ok_or(UpdateError::Manifest)?;
     let transport = https::Https::new(version);
     let updater = Updater {
@@ -67,7 +69,7 @@ fn look(state: &Path, channel: Channel, when: When) -> Result<Outcome, UpdateErr
         version,
         probe: &says_its_version,
     };
-    updater.check(channel, when, SystemTime::now())
+    updater.check(channel, now)
 }
 
 /// Whether `program` runs on this computer and says that it is `version`.

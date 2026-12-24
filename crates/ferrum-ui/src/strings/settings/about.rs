@@ -73,7 +73,7 @@ pub(super) const UPDATES: Group = Group {
         ),
         act(
             "Check now",
-            "Looks for a new version, also when it did today.",
+            "Looks at most once a day; sooner, it shows the last result.",
             Button(Act::CheckUpdates),
         ),
     ],

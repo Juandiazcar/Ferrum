@@ -51,7 +51,8 @@ ends.
 
 - **What is sent**: the request itself, with the version of Ferrum and your system and processor type. No
   name, no identifier, nothing about your use. It is the only time Ferrum uses the network by itself.
-- **Turn it off**: Settings → Updates → *Check automatically*. *Check now* works either way.
+- **Turn it off**: Settings → Updates → *Check automatically*. *Check now* works either way, but
+  Ferrum asks at most once a day: sooner, it shows the last result and when the next check is possible.
 - **Beta** also offers versions that are not finished.
 - **Installed by a package manager** (`.deb`, `.rpm`, `.msi`, AUR, Homebrew, Scoop, winget): Ferrum only tells
   you that there is a new version. Update it the way you installed it.

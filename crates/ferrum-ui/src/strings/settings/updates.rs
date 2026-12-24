@@ -1,5 +1,7 @@
 //! What the updater tells (`FR-DIST-002`).
 
+use std::time::Duration;
+
 use super::A;
 use crate::edit::settings::UpdateNews;
 
@@ -15,10 +17,23 @@ const CURRENT: &str = "This is the newest version.";
 const READY: &str = "Ferrum {a} is ready. It is used the next time Ferrum starts.";
 const AVAILABLE: &str = "Ferrum {a} is available. Update it the way you installed Ferrum.";
 const NO_KEY: &str = "This build cannot check updates, so it does not look for any.";
-const UNREACHABLE: &str = "The page of releases did not answer. Try again later.";
+const UNREACHABLE: &str = "The page of releases did not answer.";
 const UNTRUSTED: &str = "An update was refused: it is not what Ferrum's maintainer signed.";
 const DOES_NOT_RUN: &str = "The new version does not run on this computer, so this one stays.";
 const NOT_STORED: &str = "The update could not be saved. Is there space on the disk?";
+
+/// When Ferrum can look again.
+const NEXT_HOUR: &str = " The next check is possible within the hour.";
+const NEXT_HOURS: &str = " The next check is possible in {a} hours.";
+
+/// What follows the result of a check when the next one is possible after `wait`.
+pub(crate) fn next_check(wait: Option<Duration>) -> String {
+    match wait.map(|wait| wait.as_secs().div_ceil(3_600)) {
+        None => String::new(),
+        Some(0 | 1) => NEXT_HOUR.to_owned(),
+        Some(hours) => NEXT_HOURS.replace(A, &hours.to_string()),
+    }
+}
 
 /// What `news` says, and whether it is a problem.
 pub(crate) fn update_text(news: &UpdateNews) -> (String, bool) {
@@ -49,6 +64,9 @@ mod tests {
             ("Ferrum 1.2.3 is ready. It is used the next time Ferrum starts.".into(), false)
         );
         assert!(update_text(&UpdateNews::Available("1.2.3".into())).0.contains("1.2.3"));
+        assert_eq!(next_check(None), "");
+        assert!(next_check(Some(Duration::from_secs(3_600))).ends_with("within the hour."));
+        assert!(next_check(Some(Duration::from_secs(3_601))).ends_with("in 2 hours."));
         assert!(update_text(&UpdateNews::Untrusted).1 && !update_text(&UpdateNews::Current).1);
     }
 }

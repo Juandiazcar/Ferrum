@@ -16,8 +16,8 @@ mod window;
 
 pub use keys::*;
 pub use projects::*;
-pub(crate) use updates::update_text;
 pub use updates::{NOT_UPDATED, UPDATED};
+pub(crate) use updates::{next_check, update_text};
 
 /// A page of the settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

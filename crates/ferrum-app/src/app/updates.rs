@@ -1,10 +1,10 @@
-//! Checks for updates (`FR-DIST-002`): `ferrum-update`, a helper process, makes them. An automatic
-//! one is due once a day; it is started when a window gets the keyboard, so nothing waits for the
+//! Checks for updates (`FR-DIST-002`): `ferrum-update`, a helper process, makes them, at most one a
+//! day, whoever asks. An automatic one is started when a window gets the keyboard, so nothing waits for the
 //! hour and an idle Ferrum does nothing (`NFR-PERF-06`).
 
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
-use ferrum_app::update::{CHECK_EVERY, Outcome, Problem, Version, When, keys};
+use ferrum_app::update::{Answer, CHECK_EVERY, Outcome, Problem, Version, keys};
 use ferrum_ui::Notice;
 use ferrum_ui::edit::settings::{SettingsNews, UpdateNews};
 
@@ -45,27 +45,32 @@ impl App {
     /// Starts the automatic check when it is due and wanted.
     pub(super) fn check_when_due(&mut self) {
         let now = SystemTime::now();
+        let latest = now.checked_add(CHECK_EVERY);
+        // Never further away than a day, also when the clock was set back.
+        self.updates.next = self.updates.next.min(latest);
         let is_due = self.updates.next.is_some_and(|next| next <= now);
         if is_due && self.settings.updates.check_automatically && self.updates.running.is_none() {
-            self.updates.next = now.checked_add(CHECK_EVERY);
-            self.start_check(When::Due);
+            self.updates.next = latest;
+            self.start_check();
         }
     }
 
-    /// *Check now*.
+    /// *Check now*: the helper makes no second request in a day, and tells the last result then.
     pub(super) fn check_for_updates(&mut self) {
-        self.settings_news(&SettingsNews::Update(UpdateNews::Checking));
-        match &mut self.updates.running {
-            Some(running) => running.is_asked = true,
-            None => self.start_check(When::Now),
+        self.settings_news(&SettingsNews::Update(UpdateNews::Checking, None));
+        if self.updates.running.is_none() {
+            self.start_check();
+        }
+        if let Some(running) = &mut self.updates.running {
+            running.is_asked = true;
         }
     }
 
-    fn start_check(&mut self, when: When) {
+    fn start_check(&mut self) {
         let token = self.next_id();
-        self.updates.running = Some(Running { token, is_asked: when == When::Now });
+        self.updates.running = Some(Running { token, is_asked: false });
         let (channel, state) = (self.settings.updates.channel, self.places.state.clone());
-        self.ipc.start_helper(token, Task::Update(Check { channel, when, state }));
+        self.ipc.start_helper(token, Task::Update(Check { channel, state }));
     }
 
     /// The helper of `token` answered; `false` when it is not the updater.
@@ -73,19 +78,22 @@ impl App {
         let Some(running) = self.updates.running.take_if(|running| running.token == token) else {
             return false;
         };
-        let news = match picked {
-            Picked::Update(outcome) => news_of(*outcome),
-            _ => UpdateNews::NotStored,
+        let (news, wait) = match picked {
+            Picked::Update(answer) => {
+                self.updates.next = self.updates.next.map(|_| answer.next);
+                (news_of(answer.outcome), wait_of(answer))
+            }
+            _ => (UpdateNews::NotStored, None),
         };
         if matches!(news, UpdateNews::Ready(_) | UpdateNews::Available(_)) && !running.is_asked {
             self.notify(&Notice::Update(news.clone()));
         }
-        if let Picked::Update(Outcome::Failed(problem)) = picked {
+        if let Picked::Update(Answer { outcome: Outcome::Failed(problem), .. }) = picked {
             tracing::warn!(?problem, "the check for updates failed");
         }
         // The page says it too when it is open, but for a check that did not happen.
         if running.is_asked || news != UpdateNews::Busy {
-            self.settings_news(&SettingsNews::Update(news));
+            self.settings_news(&SettingsNews::Update(news, wait));
         }
         true
     }
@@ -101,10 +109,18 @@ impl App {
     }
 }
 
+/// How long until the next check is possible; `None` when this one did not count.
+fn wait_of(answer: &Answer) -> Option<Duration> {
+    match answer.outcome {
+        Outcome::Busy | Outcome::Failed(Problem::NoKey) => None,
+        _ => answer.next.duration_since(SystemTime::now()).ok(),
+    }
+}
+
 fn news_of(outcome: Outcome) -> UpdateNews {
     let text = |version: Version| version.to_string();
     match outcome {
-        Outcome::NotDue => UpdateNews::Busy,
+        Outcome::Busy => UpdateNews::Busy,
         Outcome::Current => UpdateNews::Current,
         Outcome::Ready(version) => UpdateNews::Ready(text(version)),
         Outcome::Available(version) => UpdateNews::Available(text(version)),
@@ -121,6 +137,11 @@ impl Updates {
     /// The checks of a build with a key, the next one at `next`.
     pub(super) fn due_at(next: SystemTime) -> Self {
         Self::with_keys(&["a key"], next, None)
+    }
+
+    /// When the next automatic check is.
+    pub(super) fn next(&self) -> Option<SystemTime> {
+        self.next
     }
 
     /// The token of the check under way.

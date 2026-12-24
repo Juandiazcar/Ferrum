@@ -255,6 +255,8 @@ pub const MAXIMIZE_WINDOW: &str = "Maximize or restore window";
 pub const CLOSE_WINDOW: &str = "Close window";
 /// Command title.
 pub const FOCUS_CHROME: &str = "Focus the window controls and sidebar";
+/// Follows the number of a session's progress chip (`OSC 9;4`).
+pub const PERCENT: &str = "%";
 /// A session chip: the exit code follows (`docs/09` §2 "exit code if exited").
 pub const EXIT_CHIP: &str = "exit ";
 /// Command palette title.

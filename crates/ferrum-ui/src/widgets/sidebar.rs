@@ -109,9 +109,21 @@ pub struct Sidebar {
     last_click: Option<(SidebarRow, Instant)>,
     /// The row with keyboard focus, which shows the focus ring (`docs/09` §10).
     focused: Option<SidebarRow>,
+    /// The dots of sessions that run a command are small in this step (`FR-UI-015`).
+    is_small_beat: bool,
 }
 
 impl Sidebar {
+    /// The next step of the dots of sessions that run a command.
+    pub(crate) fn beat(&mut self) {
+        self.is_small_beat = !self.is_small_beat;
+    }
+
+    /// Those dots stand still.
+    pub(crate) fn rest(&mut self) {
+        self.is_small_beat = false;
+    }
+
     /// The rows in order, as `(row, rect)`, for the sidebar rectangle `area` (no allocation:
     /// hit tests run on every pointer move).
     fn rows<'a>(

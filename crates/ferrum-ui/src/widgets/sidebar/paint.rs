@@ -221,13 +221,15 @@ impl Sidebar {
             ..rect
         };
         let color = match entry.state {
+            SessionState::Running if entry.chips.is_busy => chrome.accent,
             SessionState::Running => chrome.muted,
             SessionState::Activity => chrome.success,
             SessionState::Bell => chrome.warning,
             SessionState::Exited | SessionState::Killed => chrome.border,
             SessionState::Failed => chrome.danger,
         };
-        canvas.dot(dot, diameter, color);
+        let is_small = entry.chips.is_busy && self.is_small_beat;
+        canvas.dot(dot, if is_small { diameter / 2 } else { diameter }, color);
         let x = dot.right().saturating_add(scale.px(tokens::SPACING * 2));
         let pad = scale.px(tokens::SPACING * 3);
         let area = Rect { width: rect.right().saturating_sub(pad).saturating_sub(x), x, ..rect };
@@ -281,7 +283,7 @@ fn paint_settings_icon(canvas: &mut Canvas<'_, '_>, around: Rect) {
     icons::settings(canvas.target, around, canvas.theme.chrome.muted, pen);
 }
 
-/// The chips after a session's name (from `x`, inside `area`): branch, command hint, exit code,
+/// The chips after a session's name (from `x`, inside `area`): branch, command hint, progress, exit code,
 /// in the small size; a failing exit code in the danger color.
 fn paint_chips(canvas: &mut Canvas<'_, '_>, area: Rect, x: u32, chips: &SessionChips) {
     let chrome = canvas.theme.chrome;
@@ -292,6 +294,12 @@ fn paint_chips(canvas: &mut Canvas<'_, '_>, area: Rect, x: u32, chips: &SessionC
     }
     if let Some(hint) = &chips.hint {
         x = chip(canvas, (area, x.saturating_add(gap)), hint, chrome.tertiary);
+    }
+    if let Some(percent) = chips.progress {
+        let mut digits = [0; COUNT_DIGITS];
+        let number = decimal(usize::from(percent), &mut digits);
+        x = chip(canvas, (area, x.saturating_add(gap)), number, chrome.accent);
+        x = chip(canvas, (area, x), strings::PERCENT, chrome.accent);
     }
     if let Some(code) = chips.exit_code {
         let color = if code == 0 { chrome.muted } else { chrome.danger };

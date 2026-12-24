@@ -292,7 +292,7 @@ impl App {
 /// The wake-ups armed for a window: the cursor blink (only while the cursor blinks in a focused
 /// window), the sidebar tooltip's delay, a frame waiting for a free buffer, the window's animation
 /// step, a selection drag's auto-scroll step, an open search's refresh and the scrollbars' marks
-/// and end, and the visual bell's end.
+/// and end, the visual bell's end, and the step of the sidebar's running dots.
 fn timers_of(
     window: Option<&AppWindow>,
     pending: &projects::Pending,
@@ -311,6 +311,7 @@ fn timers_of(
         pending.marks_at,
         pending.scrollbar_at,
         pending.bell_at,
+        pending.spinner_at,
         release,
     ];
     timers.into_iter().flatten()

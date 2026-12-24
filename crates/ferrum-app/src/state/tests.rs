@@ -3,6 +3,8 @@ use ferrum_proto::{
     SessionKind, Text, Uuid,
 };
 
+use ferrum_ui::model::SessionChips;
+
 use super::*;
 
 const PROJECT: ProjectId = ProjectId(Uuid::from_u128(5));
@@ -219,6 +221,36 @@ fn rows_and_damage_allocate_nothing_on_the_chips_path() {
 /// The first session's entry in the model.
 fn first(state: &ClientState) -> ferrum_ui::model::SessionEntry {
     state.model((Some(PROJECT), None), Extras::default()).projects[0].sessions[0].clone()
+}
+
+#[test]
+fn what_a_program_does_shows_until_it_ends_and_a_restart_begins_anew() {
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    let progress = |state, value: u8| {
+        let value = Percent::try_from(value).unwrap();
+        event(1, SessionEvent::Progress { state, value })
+    };
+    for message in [
+        project(&[]),
+        session(1, None, ""),
+        event(1, SessionEvent::CwdChanged(Text::new(CWD_URI))),
+        event(1, SessionEvent::Command { is_running: true }),
+        progress(ProgressState::Normal, 42),
+    ] {
+        state.apply(&message);
+    }
+    let chips = first(&state).chips;
+    assert_eq!((chips.is_busy, chips.progress), (true, Some(42)));
+    state.apply(&progress(ProgressState::Indeterminate, 42));
+    assert_eq!(first(&state).chips.progress, None, "it has no number");
+    state.apply(&progress(ProgressState::Error, 50));
+    state.apply(&event(1, SessionEvent::Killed));
+    let entry = first(&state);
+    assert_eq!((entry.state, entry.chips), (SessionState::Killed, SessionChips::default()));
+    assert_eq!(state.running_count(), 0);
+    state.apply(&session(1, None, ""));
+    assert_eq!(first(&state).state, SessionState::Running);
+    assert_eq!(state.cwd_of(SessionId(1)), Some(Path::new(CWD)), "not repeated by the daemon");
 }
 
 #[test]

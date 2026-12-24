@@ -63,6 +63,8 @@ pub(crate) struct Pending {
     pub(crate) scrollbar_at: Option<Instant>,
     /// When the scrollbars ask for their marks again.
     pub(crate) marks_at: Option<Instant>,
+    /// When the dots of sessions that run a command take their next step.
+    pub(crate) spinner_at: Option<Instant>,
     /// When the visual bell ends.
     pub(crate) bell_at: Option<Instant>,
     /// When a bell last rang.
@@ -90,6 +92,7 @@ impl Pending {
             scrollbar_at: self.scrollbar_at,
             marks_at: self.marks_at,
             bell_at: self.bell_at,
+            spinner_at: self.spinner_at,
             ..Self::default()
         };
     }
@@ -101,6 +104,7 @@ impl Pending {
             Wake::Scrollbar => Some(&mut self.scrollbar_at),
             Wake::Marks => Some(&mut self.marks_at),
             Wake::Bell => Some(&mut self.bell_at),
+            Wake::Spinner => Some(&mut self.spinner_at),
             _ => None,
         }
     }

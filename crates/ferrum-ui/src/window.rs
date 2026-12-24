@@ -27,6 +27,7 @@ mod scrollbars;
 mod search;
 mod settings;
 mod sidebar_events;
+mod spinner;
 mod terminal_mouse;
 mod tooltips;
 mod transfer;
@@ -139,6 +140,8 @@ pub struct WindowView {
     minor: u16,
     /// The timer of the scrollbars' marks runs.
     marks_armed: bool,
+    /// The timer of the sidebar's running dots runs.
+    spinner_armed: bool,
     /// The cards of the panes whose session has no program.
     ended: ended::Ended,
     /// The user's home directory (`transfer.rs`).
@@ -212,6 +215,7 @@ impl WindowView {
             search: search::Search::default(),
             minor: 0,
             marks_armed: false,
+            spinner_armed: false,
             ended: ended::Ended::default(),
             home: std::path::PathBuf::new(),
         }
@@ -354,6 +358,7 @@ impl WindowView {
         self.panes.sync_focus(self.model.focused, self.window_focus, out);
         self.sync_search(out);
         self.sync_scrollbars(out);
+        self.sync_spinner(out);
         Ok(())
     }
 

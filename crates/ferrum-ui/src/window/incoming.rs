@@ -52,6 +52,7 @@ impl WindowView {
             Wake::Marks => self.refresh_marks(out),
             Wake::Scrollbar => self.hide_scrollbars(out),
             Wake::Bell => self.end_ring(out),
+            Wake::Spinner => self.step_spinner(out),
         }
     }
 }

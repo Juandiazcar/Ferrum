@@ -55,6 +55,10 @@ pub struct SessionChips {
     pub hint: Option<String>,
     /// How its program exited, once it has.
     pub exit_code: Option<i32>,
+    /// Its shell runs a command: its dot beats (`FR-UI-015`).
+    pub is_busy: bool,
+    /// The progress its program reports (`OSC 9;4`), in percent.
+    pub progress: Option<u8>,
 }
 
 /// A session in the sidebar.

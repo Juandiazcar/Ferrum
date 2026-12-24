@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ferrum_proto::{
-    DaemonMessage, ProjectChange, ProjectEvent, ProjectId, ProjectInfo, SessionEvent, SessionId,
-    SessionInfo, SessionStatus,
+    DaemonMessage, Percent, ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
+    SessionEvent, SessionId, SessionInfo, SessionStatus,
 };
 use ferrum_render::Rgb;
 use ferrum_ui::model::{SessionState, StartFailure};
@@ -31,6 +31,10 @@ struct Session {
     exit_code: Option<i32>,
     /// Why its program did not start, when it did not (protocol 1.8).
     start_failure: Option<StartFailure>,
+    /// Its shell runs a command (protocol 1.8).
+    is_busy: bool,
+    /// The progress its program reports, in percent (`OSC 9;4`).
+    progress: Option<u8>,
 }
 
 impl Session {
@@ -50,12 +54,15 @@ impl Session {
                 _ => None,
             },
             start_failure: None,
+            is_busy: false,
+            progress: None,
         }
     }
 
-    /// Its program is over.
+    /// Its program is over: nothing of it runs or progresses.
     fn end(&mut self, state: SessionState, exit_code: Option<i32>) {
         (self.state, self.exit_code) = (state, exit_code);
+        (self.is_busy, self.progress) = (false, None);
     }
 
     /// OSC 7 reports `file://host/path`: the path is shown and read.
@@ -261,6 +268,8 @@ impl ClientState {
                 });
                 session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
             }
+            SessionEvent::Command { is_running } => session.is_busy = *is_running,
+            SessionEvent::Progress { state, value } => session.progress = percent(*state, *value),
             SessionEvent::Started { pid, started_at, profile } => {
                 session.process = Some((*pid, *started_at));
                 session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
@@ -375,6 +384,12 @@ fn state_of(status: &SessionStatus) -> SessionState {
         SessionStatus::Killed => SessionState::Killed,
         _ => SessionState::Exited,
     }
+}
+
+/// The number of a progress report; none once it is removed or while it has no end.
+fn percent(state: ProgressState, value: Percent) -> Option<u8> {
+    let has_number = !matches!(state, ProgressState::Remove | ProgressState::Indeterminate);
+    has_number.then(|| value.get())
 }
 
 mod chips;

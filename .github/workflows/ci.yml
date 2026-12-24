@@ -202,11 +202,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+      # From here on a step that fails stays red and does not keep the next ones from measuring.
       - name: Daemon alone
         if: env.HOT == 'true'
         run: cargo xtask memcheck --daemon-only
       - name: Reference scenario with the UI (AC-MEM-01)
-        if: env.HOT == 'true'
+        if: ${{ !cancelled() && env.HOT == 'true' }}
         run: ${{ matrix.run }} cargo xtask memcheck
       - name: One empty session (AC-MEM-02)
         if: ${{ !cancelled() && env.HOT == 'true' }}
@@ -215,10 +216,10 @@ jobs:
         if: ${{ !cancelled() && env.HOT == 'true' }}
         run: ${{ matrix.run }} cargo xtask memcheck --release
       - name: Latency, compared with the base commit (AC-PERF-01)
-        if: env.HOT == 'true'
+        if: ${{ !cancelled() && env.HOT == 'true' }}
         run: ${{ matrix.run }} cargo xtask latency --against "$BASE"
       - name: Flood isolation, compared with the base commit (AC-PERF-04)
-        if: env.HOT == 'true'
+        if: ${{ !cancelled() && env.HOT == 'true' }}
         run: cargo xtask flood --against "$BASE"
 
   packaging-linux:

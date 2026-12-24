@@ -9,7 +9,8 @@
 //! and every session prints 12 000 lines of the reference fixture mix (`fixtures/output/`,
 //! seeds 1 to 10) at 200×55, the visible one while the UI paints it; after 10 s of idleness both
 //! processes are read with the metric of `docs/03` §1 (PSS, `phys_footprint`, Private Working
-//! Set). The window is the reference 1440×900 at the display's scale (Linux CI: Xvfb at 1.0).
+//! Set). The window is the reference 1440×900 at the scale of the display (Linux CI: Xvfb at 1.0)
+//! or, on a Mac, the one `xtask` chooses; the scale is printed and decides the gate.
 //!
 //! The UI runs a test script (`ui_script`): after the first frame it writes its startup memory
 //! report (`report`: the process at each startup stage, the surface and the glyph cache) and
@@ -80,6 +81,13 @@ const IDLE: Duration = Duration::from_secs(10);
 /// `AC-MEM-01`: fail at 50 MB, warn at 45 MB (`docs/03` §1).
 const GATE_BYTES: u64 = 50_000_000;
 const WARN_BYTES: u64 = 45_000_000;
+/// `AC-MEM-04`: from a scale of 1.5, the total without the window surface (`docs/03` §1).
+const HIDPI_PERCENT: u64 = 150;
+const HIDPI_GATE_BYTES: u64 = 42_000_000;
+/// A buffer of the reference window at 1x: 1440×900 pixels of 4 bytes.
+const SURFACE_BYTES_AT_1X: u64 = 1_440 * 900 * 4;
+/// Set by `cargo xtask memcheck --hidpi`: the display must have that scale.
+const HIDPI_VAR: &str = "FERRUM_TEST_HIDPI";
 /// Fill one session: a long fixture at test speed.
 const FILL_DEADLINE: Duration = Duration::from_secs(180);
 /// Titles the UI's script makes the visible session's helper set: after its first report
@@ -147,6 +155,29 @@ fn print_ui_base(startup: &Path, filled: &Path, metric: &str) {
     );
 }
 
+/// Prints both numbers of `docs/03` §1 and holds the gate of the window's scale: the total
+/// (`AC-MEM-01`), or the total without the window surface on a `HiDPI` display (`AC-MEM-04`).
+fn check_gate(filled: &Path, combined: u64) {
+    let filled = std::fs::read_to_string(filled).unwrap();
+    let scale = report_value(&filled, "ScalePercent");
+    // One buffer at most: the report also counts spare ones, which are not charged at rest.
+    let buffer = SURFACE_BYTES_AT_1X * scale * scale / 10_000;
+    let without_surface = combined - report_value(&filled, "Surface").min(buffer);
+    println!(
+        "MEMCHECK scale {scale} %: combined {combined} bytes, without the window surface \
+         {without_surface} bytes"
+    );
+    if scale >= HIDPI_PERCENT {
+        assert!(without_surface < HIDPI_GATE_BYTES, "AC-MEM-04: 42 MB or more without the surface");
+        return;
+    }
+    assert!(std::env::var_os(HIDPI_VAR).is_none(), "--hidpi needs a display at 1.5 or more");
+    if combined >= WARN_BYTES {
+        println!("MEMCHECK WARNING: combined memory at or above {WARN_BYTES} bytes");
+    }
+    assert!(combined < GATE_BYTES, "AC-MEM-01: combined memory at or above 50 MB");
+}
+
 /// Waits for the session's helper, then makes it print the fixture of `seed`.
 fn fill(client: &mut Client, session: SessionId, seed: u64) {
     client.attach_at(session, 0, VIEWPORT);
@@ -195,14 +226,11 @@ fn ui_and_daemon_memory_in_the_reference_scenario() {
     let daemon_memory = memory::process_memory(daemon.id());
     let combined = ui_memory.bytes + daemon_memory.bytes;
     println!(
-        "MEMCHECK ui {} bytes, daemon {} bytes, combined {combined} bytes ({}), gate {GATE_BYTES}",
+        "MEMCHECK ui {} bytes, daemon {} bytes, combined {combined} bytes ({})",
         ui_memory.bytes, daemon_memory.bytes, ui_memory.metric
     );
-    if combined >= WARN_BYTES {
-        println!("MEMCHECK WARNING: combined memory at or above {WARN_BYTES} bytes");
-    }
     print_ui_base(&startup, &filled, ui_memory.metric);
     kill(&mut ui);
     kill(&mut daemon);
-    assert!(combined < GATE_BYTES, "AC-MEM-01: combined memory at or above 50 MB");
+    check_gate(&filled, combined);
 }

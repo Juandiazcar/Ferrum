@@ -277,11 +277,13 @@ impl App {
         self.ipc.script(Chore::Write(path.to_owned(), out.into_bytes()));
     }
 
-    /// The memory report (`docs/03` §1): the process at each stage, the surface and the glyph
-    /// cache, which the budget counts on their own lines.
+    /// The memory report (`docs/03` §1): the process at each stage, the window's scale, and the
+    /// surface and the glyph cache, which the budget counts on their own lines.
     fn report(&mut self, path: &std::path::Path) {
         let mut out = String::new();
         let surface = self.window.as_ref().map_or(0, |w| w.presenter.surface_bytes());
+        let scale = self.window.as_ref().map_or(1.0, |w| w.window.scale_factor());
+        let _ = writeln!(out, "ScalePercent {:.0}", scale * 100.0);
         let _ = writeln!(out, "Surface {surface}");
         let _ = writeln!(out, "GlyphCache {}", self.glyphs.cache_bytes());
         self.ipc.script(Chore::Report(path.to_owned(), out));

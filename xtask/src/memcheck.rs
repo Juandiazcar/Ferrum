@@ -9,10 +9,13 @@
 //!   The same binaries and display then run `ferrum-daemon/tests/ui_windows.rs` (`FR-UI-018`):
 //!   several windows, and the `WINDOWS` line with what a second one adds; and
 //!   `ferrum-daemon/tests/ui_kills.rs` (`NFR-REL-02`): the daemon and the window killed.
+//!   On a Mac the scenario's window has 1440×900 real pixels on any display ([`at_scale_one`]).
+//! - `--hidpi`: the scenario alone at the display's own scale, 1.5 or more, against the gate
+//!   without the window surface (`AC-MEM-04`).
 //!
 //! The tests hold the gates and print the `MEMCHECK` and `UI-BASE` lines with the numbers.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use cargo_metadata::MetadataCommand;
@@ -46,6 +49,8 @@ pub(crate) enum Scope {
     Full,
     /// `--daemon-only`.
     DaemonOnly,
+    /// `--hidpi`.
+    Hidpi,
 }
 
 /// Release binaries of the workspace.
@@ -109,17 +114,51 @@ pub(crate) fn run_cases(
     Ok(passed)
 }
 
+/// The `Info.plist` of an app that takes no part in Retina resolution: macOS gives its windows a
+/// scale factor of 1.0, so a 1440×900 window has 1440×900 pixels and a surface of 5.2 MB.
+const SCALE_ONE_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>ferrum</string>
+<key>CFBundleIdentifier</key><string>dev.ferrum.memcheck</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>NSHighResolutionCapable</key><false/>
+</dict></plist>
+"#;
+
+/// The binaries for the reference window of `docs/03` §1, 1440×900 at 1x. A Mac's display has a
+/// scale of 2, so there the same `ferrum` runs from an app bundle that asks for 1x; the other
+/// systems' runs have the display they are given (Linux CI: Xvfb at 1.0).
+fn at_scale_one(binaries: &Binaries) -> Result<Binaries> {
+    let (daemon, ui) = (binaries.daemon.clone(), binaries.ui.clone());
+    let Some(ui) = ui.filter(|_| cfg!(target_os = "macos")) else {
+        return Ok(Binaries { daemon, ui: binaries.ui.clone() });
+    };
+    let release = Path::new(&ui).parent().context("the UI has no directory")?;
+    let contents = release.join("memcheck-1x.app/Contents");
+    let exe = contents.join("MacOS/ferrum");
+    std::fs::create_dir_all(contents.join("MacOS")).context("the 1x bundle was not created")?;
+    std::fs::write(contents.join("Info.plist"), SCALE_ONE_PLIST)?;
+    std::fs::copy(&ui, &exe).context("the UI was not copied into the 1x bundle")?;
+    let exe = exe.to_str().context("the target directory is not valid UTF-8")?.to_owned();
+    Ok(Binaries { daemon, ui: Some(exe) })
+}
+
 /// Runs the scenario; `Ok(true)` when every gate holds.
 pub(crate) fn run(scope: Scope) -> Result<bool> {
     let (label, ui, test, cases) = match scope {
         Scope::Full => ("memcheck", crate::Ui::With, UI_TEST, UI_CASES),
+        Scope::Hidpi => ("memcheck --hidpi", crate::Ui::With, UI_TEST, UI_CASES),
         Scope::DaemonOnly => {
             ("memcheck --daemon-only", crate::Ui::Without, DAEMON_TEST, DAEMON_CASES)
         }
     };
     let binaries = build(ui)?;
     out::info(&format!("xtask {label}: {}", binaries.ui.as_deref().unwrap_or(&binaries.daemon)));
-    let mut passed = run_cases(test, cases, &binaries, &[])?;
+    let mut passed = match scope {
+        Scope::Full => run_cases(test, cases, &at_scale_one(&binaries)?, &[])?,
+        Scope::Hidpi => run_cases(test, cases, &binaries, &[("FERRUM_TEST_HIDPI", "1")])?,
+        Scope::DaemonOnly => run_cases(test, cases, &binaries, &[])?,
+    };
     if scope == Scope::Full {
         passed &= run_cases(WINDOWS_TEST, WINDOWS_CASES, &binaries, &[])?;
         passed &= run_cases(KILLS_TEST, KILLS_CASES, &binaries, &[])?;

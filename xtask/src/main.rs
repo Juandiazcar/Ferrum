@@ -71,6 +71,9 @@ enum Command {
         /// Measure the daemon alone against its allowance (`docs/03` §2).
         #[arg(long)]
         daemon_only: bool,
+        /// Only the scenario, at the scale of a `HiDPI` display (`AC-MEM-04`).
+        #[arg(long, conflicts_with = "daemon_only")]
+        hidpi: bool,
     },
     /// The flood-isolation gate (NFR-PERF-04) against a release `ferrumd`, and with `--against`
     /// the comparison with the daemon of an earlier revision on this machine (`docs/08` §8).
@@ -156,10 +159,10 @@ fn main() -> ExitCode {
                 (false, None) => bench::Mode::Compare,
             },
         ),
-        Command::Memcheck { daemon_only } => memcheck::run(if daemon_only {
-            memcheck::Scope::DaemonOnly
-        } else {
-            memcheck::Scope::Full
+        Command::Memcheck { daemon_only, hidpi } => memcheck::run(match (daemon_only, hidpi) {
+            (true, _) => memcheck::Scope::DaemonOnly,
+            (false, true) => memcheck::Scope::Hidpi,
+            (false, false) => memcheck::Scope::Full,
         }),
         Command::Flood { against } => flood::run(against.as_deref()),
         Command::Latency { against } => latency::run(against.as_deref()),

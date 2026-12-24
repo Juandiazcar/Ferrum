@@ -16,7 +16,8 @@ optdepends=('wayland: windows on Wayland'
             'libxi: input on X11'
             'libxrandr: scale on X11'
             'xdg-desktop-portal: file dialogs')
-options=('!lto')
+# makepkg's own flags would replace those of `.cargo/config.toml` and make the programs larger.
+options=('!lto' '!buildflags')
 source=("$url/releases/download/v$_version/ferrum-$_version-source.tar.gz")
 sha256sums=('{{sha256 source.tar.gz}}')
 

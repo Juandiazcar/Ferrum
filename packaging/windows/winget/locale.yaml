@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+PackageIdentifier: Ferrum.Ferrum
+PackageVersion: {{version}}
+PackageLocale: en-US
+Publisher: The Ferrum contributors
+PublisherUrl: https://github.com/Juandiazcar/ferrum
+PackageName: Ferrum
+PackageUrl: https://github.com/Juandiazcar/ferrum
+License: MIT OR Apache-2.0
+LicenseUrl: https://github.com/Juandiazcar/ferrum/blob/main/LICENSE-MIT
+ShortDescription: Terminal emulator that groups sessions by project and keeps them alive
+Moniker: ferrum
+Tags:
+  - terminal
+  - terminal-emulator
+  - shell
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Ferrum
+GenericName=Terminal
+Comment=Terminal emulator that groups sessions by project and keeps them alive
+Exec=ferrum
+Icon=ferrum
+Terminal=false
+Categories=System;TerminalEmulator;
+Keywords=shell;prompt;command;commandline;
+StartupNotify=true
+StartupWMClass=ferrum

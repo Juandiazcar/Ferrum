@@ -1,16 +1,18 @@
 //! `cargo xtask`: repository automation (docs/04 §1, docs/05 §3).
 //!
 //! `memcheck --daemon-only` measures the daemon (WP-06); `memcheck`, `latency` and `soak` run the
-//! release `ferrum` and `ferrumd` together (WP-08).
+//! release `ferrum` and `ferrumd` together (WP-08). `dist` and `release` make a release (WP-18).
 
 mod bench;
 mod check;
 mod deps;
+mod dist;
 mod flood;
 mod import_refs;
 mod latency;
 mod memcheck;
 mod out;
+mod release;
 mod setup;
 mod soak;
 mod tools;
@@ -84,11 +86,46 @@ enum Command {
         #[arg(long, value_name = "REV")]
         against: Option<String>,
     },
+    /// Build and pack Ferrum for this system into `dist/` (FR-DIST-001); uploads nothing.
+    Dist {
+        /// The target triple; this computer's without it.
+        #[arg(long, value_name = "TRIPLE")]
+        target: Option<String>,
+        #[command(subcommand)]
+        step: Option<DistStep>,
+    },
+    /// Prepare a release (docs/06 §8).
+    Release {
+        #[command(subcommand)]
+        step: ReleaseStep,
+    },
     /// Long-running leak check (`AC-MEM-05`).
     Soak {
         /// Minutes to run (`docs/03` §6: 60).
         #[arg(long, default_value_t = soak::DEFAULT_MINUTES)]
         minutes: u64,
+    },
+}
+
+#[derive(Subcommand)]
+enum DistStep {
+    /// Describe the packages in `dist/`: hashes, update manifest, package managers' manifests.
+    Manifest {
+        /// Accept that packages of other platforms are missing (to try things locally).
+        #[arg(long)]
+        partial: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum ReleaseStep {
+    /// Set the version, check, write the changelog and open the pull request.
+    Prepare {
+        /// The new version, such as 0.5.0.
+        version: String,
+        /// Show what would change, and change nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
 }
 
@@ -124,6 +161,18 @@ fn main() -> ExitCode {
         }),
         Command::Flood { against } => flood::run(against.as_deref()),
         Command::Latency { against } => latency::run(against.as_deref()),
+        Command::Dist { step: Some(DistStep::Manifest { partial }), .. } => {
+            dist::manifest::run(if partial {
+                dist::manifest::Platforms::Some
+            } else {
+                dist::manifest::Platforms::All
+            })
+        }
+        Command::Dist { target, step: None } => dist::run(target),
+        Command::Release { step: ReleaseStep::Prepare { version, dry_run } } => release::prepare(
+            &version,
+            if dry_run { release::Mode::DryRun } else { release::Mode::Real },
+        ),
         Command::Soak { minutes } => soak::run(minutes),
     };
     match result {

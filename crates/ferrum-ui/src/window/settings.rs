@@ -202,13 +202,20 @@ impl WindowView {
         self.panes.image_bytes()
     }
 
-    /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
-    pub fn take_over(&mut self, old: &mut Self) {
+    /// Takes what the user has open and changed for this run in `old`, the window this one
+    /// replaces: the font size, the sidebar, the pass-through mode, the notice and the search.
+    pub fn take_over(&mut self, old: &mut Self, out: &mut Vec<crate::Action>) {
+        self.settings.sidebar_width = old.settings.sidebar_width;
+        self.spec.sidebar = old.spec.sidebar;
+        self.pass_through = old.pass_through;
+        self.notice = old.notice.take().or(self.notice.take());
         self.layers.overlay = old.layers.overlay.take();
         self.layers.covered = std::mem::take(&mut old.layers.covered);
         self.set_home(std::mem::take(&mut old.home));
         self.set_font_size(old.font_size());
-        self.layout_overlay();
+        self.relayout();
+        let _changed = self.set_model(old.model.clone()); // the search needs its pane
+        self.take_search(old, out);
     }
 }
 

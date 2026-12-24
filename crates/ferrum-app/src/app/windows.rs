@@ -288,7 +288,7 @@ impl App {
         let Some(mut old) = self.window.take() else { return };
         self.open_window(event_loop);
         if let Some(new) = &mut self.window {
-            new.view.take_over(&mut old.view);
+            new.view.take_over(&mut old.view, &mut self.actions);
         }
         self.refresh_model();
     }

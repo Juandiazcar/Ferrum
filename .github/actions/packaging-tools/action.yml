@@ -1,0 +1,33 @@
+name: packaging-tools
+description: What `cargo xtask dist` needs beside Rust and the packages of Debian (ADR 0030)
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+    - name: The AppImage runtime
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        case "$RUNNER_ARCH" in
+          X64) arch=x86_64 sha256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d ;;
+          ARM64) arch=aarch64 sha256=00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444 ;;
+        esac
+        curl -fsSL --proto '=https' -o "$RUNNER_TEMP/runtime" \
+          "https://github.com/AppImage/type2-runtime/releases/download/20251108/runtime-$arch"
+        echo "$sha256  $RUNNER_TEMP/runtime" | sha256sum -c -
+        echo "FERRUM_APPIMAGE_RUNTIME=$RUNNER_TEMP/runtime" >> "$GITHUB_ENV"
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+    - if: runner.os == 'Windows'
+      uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      with:
+        dotnet-version: "8.0.x"
+    - name: WiX
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        dotnet tool install --global wix --version 5.0.2
+        wix extension add --global WixToolset.UI.wixext/5.0.2

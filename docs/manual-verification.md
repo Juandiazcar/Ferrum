@@ -275,7 +275,7 @@ versions with a test key in `packaging/minisign.pub`, never committed.
 
 | ID | Check | Linux | macOS | Windows |
 |---|---|---|---|---|
-| MV-18-1 | `release.yml` by hand ends well, publishes nothing, and its artifact `release` has the 20 files of the packages, the signatures, the SBOM and the notes | pending | pending | pending |
+| MV-18-1 | `release.yml` by hand ends well, publishes nothing, and its artifacts `files`, `signatures` and `notes` have the 20 files of the packages, the SBOM, the sums, a signature of each and the notes | pending | pending | pending |
 | MV-18-2 | `AC-DIST-01`: each package installs on a clean system, Ferrum starts from the menu or Finder with its icon, a session works, and removing it leaves only the user's data | pending | pending | pending |
 | MV-18-3 | A downloaded, unsigned package opens after the steps of `docs/user/install.md` | n/a | pending | pending |
 | MV-18-4 | An update from one version to the next: the notice, the next start shows the new version and says so, and the sessions are still there | pending | pending | pending |

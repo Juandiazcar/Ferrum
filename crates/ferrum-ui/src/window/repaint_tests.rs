@@ -86,8 +86,7 @@ impl Screen {
         free[usize::from(random.below(4) == 0)]
     }
 
-    fn present(&mut self, pane: &mut Pane, random: &mut Random) {
-        let index = self.next(random);
+    fn present(&mut self, pane: &mut Pane, index: usize) {
         let (pixels, at) = &mut self.buffers[index];
         let age = at.map_or(0, |at| u8::try_from(self.shown - at + 1).unwrap_or(u8::MAX));
         let mut target = Target::new(pixels, self.size.0, self.size.1).unwrap();
@@ -166,9 +165,14 @@ impl Twins {
 
     /// Paints both; what differs, if anything.
     fn paint(&mut self, random: &mut Random) -> Option<String> {
+        self.paint_into(self.screen.next(random))
+    }
+
+    /// The same, the one that paints by age into buffer `index`.
+    fn paint_into(&mut self, index: usize) -> Option<String> {
         self.each(|pane| pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap());
         let size = SIZES[self.size];
-        self.screen.present(&mut self.partial, random);
+        self.screen.present(&mut self.partial, index);
         let mut whole = vec![GARBAGE; (size.0 * size.1) as usize];
         let mut target = Target::new(&mut whole, size.0, size.1).unwrap();
         self.whole.view.paint(&mut self.whole.glyphs, &mut target, 0);
@@ -393,30 +397,71 @@ fn partial_repaints_show_what_a_whole_repaint_shows() {
     }
 }
 
-/// What the note in `PROGRESS.md` had: with buffers in turn, a cursor that comes back to a row
-/// was already in the buffer, so nothing was presented, and the frames were counted wrong.
+/// A frame that only moves the cursor of the first session to `row`.
+fn cursor_at(row: u16) -> DaemonMessage {
+    let (shape, is_blinking) = (CursorShape::Block, true);
+    DaemonMessage::Damage(Damage {
+        session_id: SESSIONS[0],
+        rows: RowBlock::new(),
+        cursor: Cursor { col: 1, row, shape, is_blinking, is_visible: true },
+        scroll_delta: 0,
+        modes: None,
+        has_more: false,
+    })
+}
+
+/// A cursor that comes back was already in the buffer to paint, so nothing was presented.
 #[test]
 #[cfg(not(miri))]
 fn a_blinking_cursor_goes_and_comes_back_with_buffers_in_turn() {
     let (mut random, mut twins) = (Random(0), Twins::new(Buffers::Swapped));
     twins.snapshot(SESSIONS[0], &mut random);
-    let cursor =
-        Cursor { col: 1, row: 1, shape: CursorShape::Block, is_blinking: true, is_visible: true };
-    twins.apply(&DaemonMessage::Damage(Damage {
-        session_id: SESSIONS[0],
-        rows: RowBlock::new(),
-        cursor,
-        scroll_delta: 0,
-        modes: None,
-        has_more: false,
-    }));
+    twins.apply(&cursor_at(1));
     for frame in 0..8 {
         assert_eq!(twins.paint(&mut random), None, "frame {frame}");
         assert_eq!(twins.screen.shown, frame + 1, "each half of the blink is presented");
-        assert_eq!(twins.paint(&mut random), None, "nothing changed");
-        assert_eq!(twins.screen.shown, frame + 1, "and nothing is presented");
         twins.each(|pane| assert!(pane.view.blink()));
     }
+}
+
+/// The stale cursor of `PROGRESS.md`: a frame that was not presented was counted, so the oldest
+/// buffer was taken for a newer one and kept the cursor (and the memory) it had.
+#[test]
+#[cfg(not(miri))]
+fn a_frame_that_is_not_presented_does_not_age_the_buffers() {
+    let mut twins = Twins::new(Buffers::Swapped);
+    twins.snapshot(SESSIONS[0], &mut Random(0));
+    for (index, row, megabytes) in [(0, 1, 10), (1, 2, 40), (2, 2, 40), (1, 2, 40)] {
+        twins.apply(&cursor_at(row));
+        twins.model(|model| model.status.memory_bytes = Some(megabytes << 20));
+        assert_eq!(twins.paint_into(index), None);
+    }
+    assert_eq!(twins.screen.shown, 3, "nothing changed in the last one");
+    twins.model(|model| model.projects[0].sessions[1].chips.is_busy = true);
+    assert_eq!(twins.paint_into(0), None);
+}
+
+/// The shake moves the border over the padding, which is the pane's color, and leaves nothing.
+#[test]
+#[cfg(not(miri))]
+fn a_shake_in_reverse_video_leaves_no_border_behind() {
+    let mut twins = Twins::new(Buffers::Swapped);
+    let viewport = twins.whole.view.pane_view(SESSIONS[0]).unwrap().grid_size().unwrap();
+    twins.apply(&tests::snapshot(SESSIONS[0], viewport, Modes::REVERSE_VIDEO));
+    let mut random = Random(0);
+    assert_eq!(twins.paint(&mut random), None);
+    twins.each(|pane| pane.view.pane_state.refusal = Some(pane_state::Refusal::Shaking(0)));
+    assert_eq!(twins.paint(&mut random), None);
+    let frame = twins.whole.frame(1).rect;
+    let at = ((frame.y + frame.height / 2) * SIZES[0].0 + frame.x) as usize;
+    let background = twins.whole.view.pane_view(SESSIONS[0]).unwrap().background();
+    assert_ne!(background, twins.whole.view.panes.background());
+    assert_eq!(twins.screen.copied[at], background.pixel(), "where the border was");
+    while twins.whole.view.pane_state.refusal.is_some() {
+        twins.each(|pane| pane.view.animate(&mut Vec::new()));
+        assert_eq!(twins.paint(&mut random), None);
+    }
+    assert_eq!(twins.paint(&mut random), None, "nor in the other buffer");
 }
 
 #[test]

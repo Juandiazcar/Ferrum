@@ -222,3 +222,18 @@ fn a_smaller_share_takes_pixels_before_places() {
     assert_eq!(placed(&panes), 2);
     assert_eq!(panes.image_bytes(), 2 * (PLACE + RECORD));
 }
+
+/// A daemon started anew numbers the images of the same session from the start again, and tells
+/// nothing of a session that has none.
+#[test]
+fn the_images_of_the_daemon_before_are_not_taken_for_those_of_the_next() {
+    let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
+    for message in [images(1, &[1]), pixel(1, 1, 0), pixel(1, 1, 4), images(2, &[7])] {
+        let _frame = panes.apply(&message, &mut out).unwrap();
+    }
+    panes.reconnect();
+    assert_eq!(panes.image_bytes(), 0);
+    out.clear();
+    let _frame = panes.apply(&images(1, &[1]), &mut out).unwrap();
+    assert_eq!(out, request(1, 1, 0), "its own image, though one was asked for before");
+}

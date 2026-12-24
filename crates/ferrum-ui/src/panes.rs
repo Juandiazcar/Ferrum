@@ -14,6 +14,7 @@ use crate::action::{Action, Direction};
 use crate::geometry::inset;
 use crate::input::KittyKeyboard;
 use crate::layout::panes::{Geometry, Sizes};
+use crate::terminal::images::Images;
 use crate::terminal::view::changes_rows;
 use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
 
@@ -156,10 +157,15 @@ impl Panes {
     }
 
     /// The connection is another one: the next layout attaches every pane again, and nothing is
-    /// left to detach. What they show stays until then.
+    /// left to detach. Their text stays until then; their images go, since this daemon numbers
+    /// its own from the start again and tells of none that a session does not have.
     pub(crate) fn reconnect(&mut self) {
         self.detached.clear();
-        self.list.iter_mut().for_each(|pane| pane.attached = false);
+        self.images.restart();
+        for pane in &mut self.list {
+            pane.attached = false;
+            pane.view.images = Images::default();
+        }
     }
 
     /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).

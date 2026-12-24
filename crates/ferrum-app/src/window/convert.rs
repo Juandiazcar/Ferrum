@@ -52,25 +52,9 @@ fn mac_titlebar(attributes: WindowAttributes) -> WindowAttributes {
     attributes
 }
 
-/// How the system shows a window.
-pub(super) trait Shown {
-    fn is_fullscreen(&self) -> bool;
-    fn is_maximized(&self) -> bool;
-}
-
-impl<W: Placed + ?Sized> Shown for W {
-    fn is_fullscreen(&self) -> bool {
-        self.fullscreen().is_some()
-    }
-
-    fn is_maximized(&self) -> bool {
-        Placed::is_maximized(self)
-    }
-}
-
 /// The state of `window`; one in fullscreen may say that it is maximized too.
-pub(super) fn state_of(window: &(impl Shown + ?Sized)) -> WindowState {
-    if window.is_fullscreen() {
+pub(super) fn state_of(window: &(impl Placed + ?Sized)) -> WindowState {
+    if window.fullscreen().is_some() {
         WindowState::Fullscreen
     } else if window.is_maximized() {
         WindowState::Maximized
@@ -111,25 +95,19 @@ pub(super) fn cursor(icon: CursorIcon) -> WinitCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Fullscreen, maximized.
-    struct Fake(bool, bool);
-
-    impl Shown for Fake {
-        fn is_fullscreen(&self) -> bool {
-            self.0
-        }
-
-        fn is_maximized(&self) -> bool {
-            self.1
-        }
-    }
+    use crate::window::fakes::{Asked, Fake};
 
     #[test]
     fn fullscreen_is_not_maximized() {
-        assert_eq!(state_of(&Fake(true, true)), WindowState::Fullscreen);
-        assert_eq!(state_of(&Fake(true, false)), WindowState::Fullscreen);
-        assert_eq!(state_of(&Fake(false, true)), WindowState::Maximized);
-        assert_eq!(state_of(&Fake(false, false)), WindowState::Normal);
+        let state = |is_fullscreen: bool, is_maximized: bool| {
+            let asked = Asked::default();
+            asked.is_fullscreen.set(is_fullscreen);
+            asked.is_maximized.set(is_maximized);
+            state_of(&Fake::new(1, &std::rc::Rc::new(asked)))
+        };
+        assert_eq!(state(true, true), WindowState::Fullscreen);
+        assert_eq!(state(true, false), WindowState::Fullscreen);
+        assert_eq!(state(false, true), WindowState::Maximized);
+        assert_eq!(state(false, false), WindowState::Normal);
     }
 }

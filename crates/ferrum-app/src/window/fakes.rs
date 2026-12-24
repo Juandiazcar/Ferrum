@@ -22,11 +22,20 @@ pub(crate) struct Asked {
     /// Something else has the keyboard: what the test sets, not what the app asked.
     pub(crate) is_behind: Cell<bool>,
     pub(crate) titles: RefCell<Vec<String>>,
+    /// How the system shows it: what the test sets too.
+    pub(crate) is_fullscreen: Cell<bool>,
+    pub(crate) is_maximized: Cell<bool>,
 }
 
-struct Fake {
+pub(super) struct Fake {
     id: WindowId,
     asked: Rc<Asked>,
+}
+
+impl Fake {
+    pub(super) fn new(number: u32, asked: &Rc<Asked>) -> Self {
+        Self { id: WindowId::from(u64::from(number)), asked: Rc::clone(asked) }
+    }
 }
 
 impl Shown for Fake {
@@ -58,11 +67,11 @@ impl Placed for Fake {
         Ok(PhysicalPosition::new(0, 0))
     }
     fn is_maximized(&self) -> bool {
-        false
+        self.asked.is_maximized.get()
     }
     fn set_maximized(&self, _maximized: bool) {}
     fn fullscreen(&self) -> Option<Fullscreen> {
-        None
+        self.asked.is_fullscreen.get().then_some(Fullscreen::Borderless(None))
     }
     fn set_fullscreen(&self, _fullscreen: Option<Fullscreen>) {}
     fn drag_window(&self) -> Result<(), ExternalError> {
@@ -132,8 +141,7 @@ impl AppWindow {
     /// The window `number` that shows `view`, and what the app asks of it.
     pub(crate) fn fake(number: u32, view: WindowView, glyphs: &Glyphs) -> (Self, Rc<Asked>) {
         let asked = Rc::new(Asked::default());
-        let window =
-            Rc::new(Fake { id: WindowId::from(u64::from(number)), asked: Rc::clone(&asked) });
+        let window = Rc::new(Fake::new(number, &asked));
         let shortcuts =
             Keymap::new(ferrum_ui::layout::Platform::current(), &Keybindings::default());
         let presenter = Presenter::with(Box::new(NoBuffer));

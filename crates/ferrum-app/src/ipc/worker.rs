@@ -113,7 +113,14 @@ impl<E: Events> Worker<E> {
             std::thread::sleep(super::pacing::RETRY_FIRST); // no connection to serve any more
             self.desk_chores();
         }
-        let _exiting = self.picker.abort();
+        // Asked for as the windows closed, and perhaps not seen yet by the loop.
+        let picks = std::mem::take(&mut *lock(&self.requests.pick));
+        for (token, task) in picks {
+            if matches!(task, Task::Discard { .. }) {
+                let _exiting = self.picker.start(token, &task);
+            }
+        }
+        self.picker.leave();
     }
 
     /// Runs the chores and serves the clipboard until `until` (the next connection attempt), or

@@ -85,7 +85,8 @@ impl App {
     fn discard(&mut self) {
         let transfer = &mut self.transfer;
         let (id, path) = (std::mem::take(&mut transfer.id), transfer.target.take());
-        let ends: Vec<u64> = (transfer.running.map(|running| running.token).into_iter())
+        let running = transfer.running.filter(|running| running.kind != Kind::Discard);
+        let ends: Vec<u64> = (running.map(|running| running.token).into_iter())
             .chain(self.pending.pick.map(|(token, _)| token))
             .collect();
         if id == 0 && ends.is_empty() {
@@ -97,8 +98,8 @@ impl App {
             .start_helper(token, Task::Discard { job: TransferJob::Discard { id, path }, ends });
     }
 
-    /// The window in hand closes and the app stays: nobody will cancel its dialog. An import goes
-    /// on, and what it may leave is removed after it.
+    /// The window in hand closes: nobody will cancel its dialog. An import goes on while the app
+    /// does, and what it may leave is removed after it.
     pub(super) fn leave_transfer(&mut self) {
         if self.transfer.is(Kind::Import) {
             self.transfer.running = None;

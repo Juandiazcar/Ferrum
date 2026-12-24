@@ -100,18 +100,22 @@ impl App {
     /// The app ends. When the system ends it (*Quit* in the Dock, a logout) no window was closed:
     /// sessions that shall not be kept end here, without waiting for the daemon to say so, and
     /// *Ask* keeps them. The state is saved first, whatever the daemon does. Sessions that cannot
-    /// be told to end go on, and the next launch says so ([`Self::news_of_sessions`]).
+    /// be told to end go on, and the next launch says so ([`Self::news_of_sessions`]). What the
+    /// windows unpacked is removed, but for an import under way.
     pub(super) fn wrap_up(&mut self) {
         let is_never = self.settings.window.keep_sessions_on_close == KeepSessions::Never;
         let ends_sessions = !self.is_closed && (is_never || self.ending.is_leaving);
         self.ending.has_kept_sessions |= ends_sessions && !self.is_known();
         self.save_state();
-        if ends_sessions && self.is_known() {
+        self.each_window(&mut Self::leave_transfer);
+        let are_told = ends_sessions && self.is_known();
+        if are_told {
             self.end_sessions();
-            if !self.ipc.stop() && self.state.session_count() > 0 {
-                self.ending.has_kept_sessions = true;
-                self.save_state();
-            }
+        }
+        // Waits for the thread now: the process may end right after this.
+        if !self.ipc.stop() && are_told && self.state.session_count() > 0 {
+            self.ending.has_kept_sessions = true;
+            self.save_state();
         }
     }
 

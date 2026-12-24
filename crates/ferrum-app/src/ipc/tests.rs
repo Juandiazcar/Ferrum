@@ -314,3 +314,22 @@ fn a_change_that_has_to_wait_holds_up_nothing() {
     drop(ipc);
     assert!(dir.join(ferrum_config::SETTINGS_FILE).exists());
 }
+
+/// What the last window unpacked is asked to go just before the thread ends, perhaps too late for
+/// its loop; any other helper would start for no one.
+#[test]
+fn a_removal_asked_for_at_the_end_still_starts() {
+    let picker = FakePicker::default();
+    let started = Arc::clone(&picker.started);
+    let requests = Arc::new(Requests::new(MeterSetting::Off).unwrap());
+    let discard =
+        Task::Discard { job: TransferJob::Discard { id: 1, path: None }, ends: Vec::new() };
+    lock(&requests.pick).extend([(1, Task::Folders), (2, discard.clone())]);
+    requests.stop.store(true, Ordering::Release);
+    let connector = FakeConnector { wires: Arc::default() };
+    let clipboard = Box::new(fakes::FakeClipboard::default());
+    let (sender, _events) = channel();
+    let services: Services = (Box::new(connector), Box::new(picker), clipboard);
+    Worker::new(services, requests, Channel(Mutex::new(sender))).run();
+    assert_eq!(*started.lock().unwrap(), [(2, discard)]);
+}

@@ -176,6 +176,10 @@ impl Picker for FakePicker {
     fn abort(&mut self) -> Option<(u64, Picked)> {
         self.running.take().map(|token| (token, Picked::Failed))
     }
+
+    fn leave(&mut self) {
+        self.running = None;
+    }
 }
 
 pub(crate) struct Channel(pub(crate) Mutex<Sender<UserEvent>>);

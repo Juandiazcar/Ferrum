@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::rc::Rc;
 
-use ferrum_config::{Change, SettingValue};
+use ferrum_config::{Change, KeepSessions, SettingValue};
 use ferrum_proto::{
     Bytes, ClipboardRequest, ClipboardTarget, Cursor, CursorShape, ImageHold, ImagePlacement,
     MAX_IMAGE_PIECE_BYTES, RowBlock, SETTINGS_MINOR, Snapshot, TerminalModes, Viewport,
@@ -439,4 +439,33 @@ fn one_window_opens_its_project_after_a_restart() {
     h.app.others.clear();
     h.daemon(&[session(9, 1)]);
     assert_eq!(h.app.shown, None);
+}
+
+/// `docs/10` §4: closing the last window and *Quit*, with one window or two, remove what each
+/// window unpacked before the thread that starts the helpers ends; an exit with nothing to remove
+/// starts none.
+#[test]
+fn the_end_of_the_app_removes_what_its_windows_unpacked() {
+    for (open, expected) in [(&[false][..], 0), (&[true], 1), (&[true, true], 2)] {
+        let mut settings = Settings::default();
+        settings.window.keep_sessions_on_close = KeepSessions::Always; // nothing is asked
+        let mut h = three(settings);
+        for (index, unpacks) in open.iter().enumerate() {
+            if index > 0 {
+                new_window(&mut h);
+                h.app.trade(0);
+            }
+            if *unpacks {
+                open_archive(&mut h);
+            }
+        }
+        assert!(h.app.quit());
+        h.app.gone();
+        h.app.wrap_up();
+        // The thread ended: what did not start by now never does.
+        let started = h.started.lock().unwrap();
+        let removed =
+            started.iter().filter(|(_, task)| matches!(task, crate::pick::Task::Discard { .. }));
+        assert_eq!(removed.count(), expected, "{open:?}: {started:?}");
+    }
 }

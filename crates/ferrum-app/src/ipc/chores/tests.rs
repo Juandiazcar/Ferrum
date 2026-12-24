@@ -223,3 +223,68 @@ fn a_cancelled_dialog_keeps_the_list_another_window_waits_for() {
     let (token, listed) = answer(&mut picker);
     assert!(token == 2 && matches!(listed, Picked::Installed(_)), "{listed:?}");
 }
+
+/// A helper that writes the staging directory of each job it is told to discard to a file in `dir`,
+/// named after its token, and otherwise runs until it is ended.
+#[cfg(unix)]
+fn discarding_helper(dir: &TempDir) -> HelperPicker {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = dir.join("helper.sh");
+    let body = format!(
+        "#!/bin/sh\njob=$(cat)\ncase \"$job\" in\n*Discard*) : > '{}'/\"done-$2\";;\n\
+         *) exec sleep 600;;\nesac\n",
+        dir.path().display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    HelperPicker::new(script)
+}
+
+#[cfg(unix)]
+fn discard(id: u64, ends: Vec<u64>) -> Task {
+    Task::Discard { job: TransferJob::Discard { id, path: None }, ends }
+}
+
+/// Waits until the helper of `token` did its job.
+#[cfg(unix)]
+fn wait_until_done(dir: &TempDir, token: u64) {
+    let until = std::time::Instant::now() + super::super::fakes::DEADLINE;
+    while !dir.join(format!("done-{token}")).exists() {
+        assert!(std::time::Instant::now() < until, "{token} was never done");
+        std::thread::yield_now();
+    }
+}
+
+/// The UI exits: every removal that waits is done though no one collects the one before it, but
+/// the one of the import that is ended, which the next start of Ferrum finishes or undoes.
+#[cfg(unix)]
+#[test]
+fn an_exit_starts_every_removal_but_that_of_the_import_it_ends() {
+    let dir = TempDir::new("leaving").unwrap();
+    let mut picker = discarding_helper(&dir);
+    let import = TransferJob::Import {
+        id: 7,
+        mode: ferrum_project::transfer::ImportMode::Merge,
+        roots: Vec::new(),
+    };
+    assert_eq!(picker.start(1, &Task::Transfer(import)), []);
+    for (token, id) in [(2, 7), (3, 8), (4, 9)] {
+        assert_eq!(picker.start(token, &discard(id, Vec::new())), []);
+    }
+    picker.leave();
+    wait_until_done(&dir, 3);
+    wait_until_done(&dir, 4);
+    assert!(picker.discards.is_empty() && picker.running.is_none(), "the import ended");
+    assert!(!dir.join("done-2").exists());
+}
+
+/// One under way is left to end by itself.
+#[cfg(unix)]
+#[test]
+fn an_exit_leaves_a_running_removal() {
+    let dir = TempDir::new("leaving-one").unwrap();
+    let mut picker = discarding_helper(&dir);
+    assert_eq!(picker.start(1, &discard(7, Vec::new())), []);
+    picker.leave();
+    wait_until_done(&dir, 1);
+}

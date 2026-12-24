@@ -54,11 +54,13 @@ pub(crate) trait Picker: Send {
     /// what it began, finished or undone, while the user may be editing the same files; or a
     /// `Discard`, which needs no daemon.
     fn outlives_connection(&self) -> bool;
-    /// Ends a running helper and reaps it (the daemon connection ended, or the UI exits: the next
-    /// start ends an import then); its answer is `Failed`. A `Discard` is left to end by itself.
-    /// A check for updates goes on, also after the UI: a download would never end for who opens
-    /// Ferrum for a minute.
+    /// Ends a running helper and reaps it (the daemon connection ended); its answer is `Failed`.
+    /// A `Discard` is left to end by itself.
     fn abort(&mut self) -> Option<(u64, Picked)>;
+    /// The UI exits: a running helper is ended, and the next start ends an import. Every `Discard`
+    /// that waits starts, and goes on after the UI. So does a check for updates: a download would
+    /// never end for who opens Ferrum for a minute.
+    fn leave(&mut self);
 }
 
 /// A helper running: its token, process, output and what it wrote so far.
@@ -66,7 +68,8 @@ pub(crate) trait Picker: Send {
 struct Running {
     token: u64,
     kind: Kind,
-    is_import: bool,
+    /// The transfer that an import finishes.
+    import: Option<u64>,
     is_discard: bool,
     child: Child,
     output: ChildOutput,
@@ -205,7 +208,7 @@ impl Picker for HelperPicker {
     }
 
     fn outlives_connection(&self) -> bool {
-        self.running.as_ref().is_some_and(|running| running.is_import || running.is_discard)
+        self.running.as_ref().is_some_and(|running| running.import.is_some() || running.is_discard)
     }
 
     fn abort(&mut self) -> Option<(u64, Picked)> {
@@ -213,6 +216,21 @@ impl Picker for HelperPicker {
         let ended = self.end_running()?;
         self.start_waiting();
         Some(ended)
+    }
+
+    fn leave(&mut self) {
+        let _answer = finished(&mut self.running); // an import that is over leaves nothing to finish
+        let import = self.running.as_ref().and_then(|running| running.import);
+        let _ended = self.end_running();
+        // Each removes a directory of its own: they need not wait for each other.
+        for (token, task) in self.discards.drain(..) {
+            let is_of_import = matches!(&task,
+                Task::Discard { job: TransferJob::Discard { id, .. }, .. } if Some(*id) == import);
+            // The next start needs what an import that was cut short unpacked, and removes it.
+            if !is_of_import {
+                let _goes_on = run(&self.exe, token, &task);
+            }
+        }
     }
 }
 
@@ -242,10 +260,13 @@ fn run(exe: &Path, token: u64, task: &Task) -> Option<Running> {
     match spawn(exe, token, task) {
         Ok((child, output)) => {
             let kind = Kind::of(task);
-            let is_import = matches!(task, Task::Transfer(TransferJob::Import { .. }));
+            let import = match task {
+                Task::Transfer(TransferJob::Import { id, .. }) => Some(*id),
+                _ => None,
+            };
             let is_discard = matches!(task, Task::Discard { .. });
             let read = Vec::new();
-            Some(Running { token, kind, is_import, is_discard, child, output, read })
+            Some(Running { token, kind, import, is_discard, child, output, read })
         }
         Err(error) => {
             tracing::warn!(kind = ?error.kind(), "the helper could not start");

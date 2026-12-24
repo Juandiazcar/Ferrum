@@ -227,7 +227,7 @@ The behavior is tested without a window (`ferrum-config` `theme/import/tests.rs`
 | MV-13-4 | `FR-SESS-004`: the shells of this computer are offered as profiles; on Windows also Git Bash and each WSL distribution, and a session of each starts | pending | pending | pending |
 | MV-13-5 | `FR-TERM-018`: `printf '\a'` flashes, or flashes and sounds, as set, at most four times a second; with the window unfocused the taskbar or Dock asks for attention when the setting is on (no sound on Wayland) | pending | pending | pending |
 | MV-13-6 | Titlebar custom to native and back while the window is open: the window keeps its place, and its buttons work | pending | pending | pending |
-| MV-13-7 | Closing with sessions running, by the titlebar button and the system's shortcut: the question shows; *Keep running* finds them at the next start, *End sessions* leaves none; *Quit* in the macOS menu keeps them | pending | pending | pending |
+| MV-13-7 | Closing with sessions running, by the titlebar button and the system's shortcut: the question shows; *Keep running* finds them at the next start, *End sessions* leaves none. *Quit*: MV-16-1 | pending | pending | pending |
 | MV-13-8 | *Open config folder*, *Open log*, *Check now* and the third-party notices open in the system's file manager, viewer or browser; *Copy diagnostics* copies no name or path | pending | pending | pending |
 | MV-13-9 | `FR-TERM-019`: with a font that has ligatures (Fira Code, Cascadia Code) and *Ligatures* turned on in Appearance, `->`, `!=` and `===` are drawn joined at scale 1.0 and 2.0; the cursor over them shows each character, selecting one cell copies one character, and turned off nothing is joined | pending | pending | pending |
 | MV-13-10 | *Settings* in the sidebar opens the settings with the native titlebar and the narrow sidebar; a startup recipe changed there is what the project opens with when it has no session | pending | pending | pending |
@@ -242,11 +242,32 @@ script: `ferrum-daemon` `tests/ui_windows.rs` (`cargo xtask memcheck`). What nee
 | MV-WIN-1 | *New window* (`Ctrl+Shift+S` / `Cmd+N`) opens beside the window and has the keyboard; with *Open projects in: New window* the sidebar, the quick switch, the recent projects and *New project* open one each | pending | pending | pending |
 | MV-WIN-2 | Choosing a project that another window shows brings that window to the front with the keyboard, also when it was minimized or on another desktop; on Wayland the compositor marks it as wanting attention instead | pending | pending | pending |
 | MV-WIN-3 | Each window has its own entry in the taskbar, Dock and window list with its project's name; the bell asks for attention in the window of its project only | pending | pending | pending |
-| MV-WIN-4 | macOS: `Cmd+backquote` goes through the windows; none opens as a tab with *Prefer tabs: Always*, also in fullscreen; *Quit* closes all and keeps the sessions | n/a | pending | n/a |
+| MV-WIN-4 | macOS: `Cmd+backquote` goes through the windows; none opens as a tab with *Prefer tabs: Always*, also in fullscreen; *Quit*: MV-16-1 | n/a | pending | n/a |
 | MV-WIN-5 | Two windows on displays of different scale: text and sizes are right in both, also after moving one across; images can be less sharp in one, as the daemon knows one cell size | pending | pending | pending |
 | MV-WIN-6 | Switching the titlebar (custom, native) with two windows: both keep their place and what is open, and the one with the keyboard keeps it | pending | pending | pending |
 
+## Platform polish (WP-16)
+
+Tested without a window: `ferrum-app` `menu.rs`, `keys.rs`, `window/option.rs`, `app/projects/tests/windows.rs`,
+`tests/windows_manifest.rs`; `ferrum-platform` `window_manager.rs`; `ferrum-ui` `widgets/titlebar/tests.rs`.
+What needs a person or the system:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-16-1 | `Cmd+Q` and *Ferrum, Quit Ferrum* with two windows and sessions running: with *Ask* one question for all, with *Always* and *Never* none; *Never* leaves no session. *Quit* in the Dock and a logout: the size, place and recent projects are kept, *Never* ends the sessions and *Ask* keeps them. Elsewhere *Quit Ferrum* in the command palette does the same | pending | partial, 2026-12-24 (macOS 27, the real app driven through System Events: `Cmd+Q`, the menu, *Ask* with two windows, *Never*, and the system ending the app); logout pending | pending |
+| MV-16-2 | macOS menu: *About* shows the version; *Settings*, *Copy*, *Paste*, *Select All* (in a text input) and *Minimize* act, also after their shortcuts were changed in the settings, which the menu then shows; a shortcut being chosen can be `Cmd+C`; in the pass-through mode only *Quit* does not go to the program | n/a | partial: *Settings*, *Minimize* | n/a |
+| MV-16-3 | `Ctrl+Cmd+F`: the titlebar's title is at the left edge in fullscreen and after the traffic lights once out of it, with one and two windows, also through the green button | n/a | partial: by the shortcut, one window | n/a |
+| MV-16-4 | `terminal.option_as_alt` `both` (then `left`, `right`): `cat -v` shows `^[e`, `^[n`, `^[u`, `^[i` and `` ^[` `` for Option with those keys at the first press; with `none`, Option+e then e types an accent | n/a | partial: `both` with e and n | n/a |
+| MV-16-5 | Windows: Task Manager, Details, column *DPI Awareness* says *Per-Monitor (v2)* for `ferrum.exe`; dragging the window between displays of 100% and 150% keeps the text sharp and the size right | n/a | n/a | pending |
+| MV-16-6 | Windows, with `LongPathsEnabled` = 1 in the registry (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`): a project in a folder whose path has over 260 characters opens, shows its branch, and an export into it works | n/a | n/a | pending |
+| MV-16-7 | Windows: started from the Explorer, `ferrum.exe` opens no console window, and the folder picker, an export and an import work; the window has the system's shadow and no light line at its top; `Win+Z` and dragging to an edge snap it (the snap menu over the maximize button does not show, `docs/11` §4.1) | n/a | n/a | pending |
+| MV-16-8 | Windows: `AltGr` on German (`@ { [ ] } \ ~`), Spanish (`@ # \ [ ] { }`) and US-International layouts types the character, also in the settings' search; `Ctrl+Alt+Down` is still *Next project* | n/a | n/a | pending |
+| MV-16-9 | X11, one at a time: under i3, bspwm and awesome the windows open with the window manager's own frame and no titlebar of Ferrum; under GNOME, KDE Plasma and Xfce with Ferrum's titlebar, whose drag, edges and window menu work. A server with no window manager keeps Ferrum's titlebar | pending | n/a | n/a |
+| MV-16-10 | Wayland (GNOME, KDE Plasma, Sway): `ferrum` is the app id (`swaymsg -t get_tree`, or `lg` on GNOME); on X11 `xprop WM_CLASS` says `"ferrum", "ferrum"`; with the `.desktop` file of WP-18 the icon shows | pending | n/a | n/a |
+| MV-16-11 | IME: MV-08-5 again, and in each text input (search, settings, quick switch); on Wayland on-screen keyboards show their terminal layout | pending | pending | pending |
+| MV-16-12 | Primary selection (MV-11-3) between Ferrum and another program, on X11 and Wayland, with two windows open | pending | n/a | n/a |
+
 ## Later work packages
 
-Rows for IME, compositor behavior, installers and signing are added with the later work packages
+Rows for installers and signing are added with the later work packages
 (`docs/spec/docs/12-build-order.md`); HiDPI rows are in the renderer section.

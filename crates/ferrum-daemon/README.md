@@ -4,6 +4,8 @@
 
 **Status:** WP-06. Binary: `ferrumd` (`src/main.rs`); the library holds all logic.
 
+On Windows `build.rs` embeds `packaging/windows/ferrum.manifest` in `ferrumd.exe` (long paths, `docs/11` §4).
+
 ## Model
 
 `Daemon` owns every session, project and client on one I/O thread polled with `mio`

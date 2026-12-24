@@ -2,6 +2,37 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## WP-16 Platform polish, stacked on several windows
+
+| Item of `docs/12` | State | Where, and what covers it |
+|---|---|---|
+| Custom titlebar with native fallback (`FR-UI-012`) | done before: WP-08, WP-13. New: automatic fallback on X11; the title in fullscreen on macOS; the app id of Linux; the shadow of Windows | `ferrum-platform` `window_manager.rs` `tiling_managers_and_those_that_cannot_move_a_window_get_native_frames`; `ferrum-ui` `the_title_starts_at_the_edge_only_in_fullscreen_on_macos`; `ferrum-app` `window/convert.rs` |
+| macOS menu bar and Quit (`FR-UI-014`, `FR-SESS-001`) | new; the open item of WP-13 is closed | `ferrum-app` `menu.rs` `the_items_show_the_shortcuts_in_force`; `quit_closes_every_window_as_the_last_one_closes`, `a_window_that_closes_after_a_cancelled_quit_goes_alone`, `an_app_that_the_system_ends_does_what_closing_does` |
+| Option-as-Alt (`FR-TERM-008`) | the setting was there; the keys that compose accents (e, i, n, u, backquote) ignored it. Fixed | `the_system_composes_with_the_option_keys_that_are_not_alt` |
+| Windows manifest (`FR-UI-013`, `NFR-PORT-01`) | new, in both programs; no console window | `ferrum-app` and `ferrum-daemon` `tests/windows_manifest.rs` |
+| AltGr (`FR-TERM-008`) | done before (WP-08), had no test | `altgr_types_its_character_and_ctrl_alt_stays_a_chord` |
+| Right click, primary selection (`FR-TERM-014`) | done before (WP-11) | MV-11-3 |
+| IME (`FR-UI-016`) | done before (WP-08); new: the window says it is a terminal | MV-08-5, MV-16-11 |
+| Notarization (`FR-DIST-004`) | steps written, not enabled and not run | `packaging/macos/README.md` |
+
+On the maintainer's Mac, 2026-12-24, debug build, the real app with directories of its own: the menu, `Cmd+Q`, *Ask*
+with two windows, closing one of two without a question, *Never*, the end by the system, the title in and out of
+fullscreen, and Option+e and Option+n as Alt all did what they should.
+
+PROVISIONAL (maintainer to confirm):
+
+- *Quit* is a command of all systems, in the palette; `Cmd+Q` and, for *Minimize*, `Cmd+M` are defaults on macOS only.
+- When the system ends the app nobody can be asked: *Ask* keeps the sessions, *Never* ends them.
+- In the pass-through mode the menu's items, also when clicked, go to the program as their keys; *Quit* quits.
+- X11 window managers taken for tiling: awesome, bspwm, dwm, herbstluftwm, i3, leftwm, qtile, spectrwm, the
+  XWayland one of wlroots, xmonad; and any without `_NET_WM_MOVERESIZE`. With them the setting *Custom* has no effect.
+
+Not verified: everything on Windows (manifest, shadow, no console) and on Linux desktops was only checked by the
+compiler and the pure tests; the exact steps are MV-16-1 to MV-16-12. **Not measured** (optimization phase): memory,
+start, flood latency, and the size of `ferrum`, which was 53 KB under its limit of 6 MB before this and has `muda` now.
+
+Not done: *Secure Keyboard Entry* (`docs/11` §3) is in neither `docs/01` nor the list of WP-16.
+
 ## Several windows (`FR-UI-018`), stacked on WP-13
 
 A second window is a window of the same `ferrum` process, with its own project. The spec does not say
@@ -149,8 +180,6 @@ PROVISIONAL (the spec does not say; the constants are in `docs/14` §2 Q-30):
 Open items / not verified:
 - "Every setting reachable" is met by the table; two have no effect yet, and their help says so:
   *Check automatically* and its channel, whose updater is **WP-18**'s.
-- **WP-16**: *Quit* in the macOS menu keeps the sessions also when the setting says *Never*. The menu
-  is of that WP, which must honor the setting.
 - Fonts that draw a ligature as one glyph for several characters are handled but not tested: no font
   in the repository does so. The embedded one substitutes glyph by glyph.
 - **`ferrumd` stays over the 3 MB of `NFR-SIZE-01`** (it was before WP-13), and `ferrum` was
@@ -173,7 +202,7 @@ Open items / not verified:
 - *Ligatures* names the font of the settings or of the theme. When that font is not installed, the text
   is drawn in the embedded one and the switch shows no effect.
 
-Next: WP-16 per `docs/12`.
+Next: the optimization phase, then WP-18 per `docs/12`.
 
 ## WP-15 Advanced protocols (stacked PRs: vt sync → daemon sync → ui keyboard → vt decoders → vt sixel → vt reflow → vt reports → vt strings → vt kitty → vt deletion → vt iTerm2 → proto → pty → daemon moves → daemon → daemon tests → render → ui → render fix → tests → build → docs)
 

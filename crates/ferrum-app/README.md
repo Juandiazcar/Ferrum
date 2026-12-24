@@ -13,7 +13,7 @@ stored while running. Several windows (`FR-UI-018`).
 |---|---|
 | Allowed internal dependencies | ferrum-vt, ferrum-scrollback, ferrum-proto, ferrum-pty, ferrum-daemon, ferrum-render, ferrum-ui, ferrum-config, ferrum-project, ferrum-platform |
 | Used | ferrum-ui, ferrum-render, ferrum-proto, ferrum-config, ferrum-project, ferrum-platform, ferrum-daemon (its rotating log file only) |
-| External dependencies | `winit`, `interprocess` (the UI's IPC client, Q-32), `rfd` (the folder-picker helper only, ADR 0025), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
+| External dependencies | `winit`, `interprocess` (the UI's IPC client, Q-32), `rfd` (the folder-picker helper only, ADR 0025), `muda` (the menu bar, macOS), `lexopt`, `anyhow`, `tracing`, `tracing-subscriber`, `mimalloc` (macOS, ADR 0016) |
 | Must never depend on | ferrum-testkit (except as a dev-dependency) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
@@ -42,7 +42,7 @@ variables move the per-user directories (`docs/11` §1).
   (`Synced`) the window shows the first project and its first session, opening the project when
   it has none (`OpenProject`: its startup recipe, or one session); with no project it shows the
   empty state (`docs/09` §2), whose *Quick terminal* starts a session in the synthetic Scratch
-  project. The session is attached at the pane's grid size. The window state (size, place, sidebar width) is written after the loop.
+  project. The session is attached at the pane's grid size. The window state (size, place, sidebar width) is written as the loop ends, also when the system ends the app.
 - **One `Glyphs` per process** (`docs/03` §2: one glyph cache), shared by every window. The
   embedded font only at start; the system fonts are scanned lazily, on the `ipc` thread, when a
   character needs them or another family is configured. LCD text follows `appearance.lcd_text`
@@ -59,8 +59,18 @@ variables move the per-user directories (`docs/11` §1).
   request), `each_window` (the state, the settings, an answer, matched by its id) and `with_parked`. No
   project is in two windows, so each session has one size and one pane; `go_to` shows a project where
   it is, else where `window.open_project_in` says. Only the last window asks about the sessions.
+  On X11 with a tiling window manager the native titlebar is used by itself
+  (`ferrum_platform::window_manager`).
 - **Keys** (`keys.rs`): the key without modifiers, the text, the base-layout key (kitty), and
-  the per-OS rules of `docs/11`: macOS Option-as-Alt (§3), Windows AltGr (§4).
+  the per-OS rules of `docs/11`: macOS Option-as-Alt (§3, `window/option.rs`: `winit` is told too, or
+  the system would compose accents), Windows AltGr (§4).
+- **Menu bar** (`menu.rs`, `app/menus.rs`, macOS): About, Settings, Hide, Quit, Copy, Paste, Select All and
+  Minimize, with the shortcuts in force. The system takes an item's keys before a window sees them, so the
+  item is handed to the window as that key press; *Quit* always quits.
+- **Quit** (`app/closing.rs`): every window closes and `window.keep_sessions_on_close` is asked or followed
+  once. When the system ends the app, sessions that shall not be kept are told to end without waiting.
+- **Windows** (`build.rs`): `packaging/windows/ferrum.manifest` is embedded (Per-Monitor-v2 DPI, long paths),
+  and the program is of the window subsystem.
 - **Presenting** (`paint.rs`): the window's buffer, through `ferrum-platform`'s
   `WindowPresenter` (`softbuffer` on Linux and Windows, the `IOSurface` presenter on macOS,
   `docs/11` §3), is painted in place with the buffer age it reports and presented with the

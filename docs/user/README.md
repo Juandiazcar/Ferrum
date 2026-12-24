@@ -64,7 +64,14 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
   that programs use, such as `Ctrl+C`. *Import* and *Export* read and
   write the shortcuts as a file.
 - **Closing the last window** with sessions running asks whether to keep them running or end them. *Window*
-  can answer that for good. *Quit* in the macOS menu keeps them without asking.
+  can answer that for good. *Quit Ferrum* (`Cmd+Q` on macOS, else in the command palette) closes every window and
+  asks the same once. When macOS itself ends Ferrum (*Quit* in the Dock, a logout) nobody is asked: the sessions go on,
+  unless the setting is *Never*.
+- **Titlebar**: Window chooses Ferrum's or the system's. On X11 with a tiling window manager Ferrum uses the system's by
+  itself. On Windows 11 the snap menu does not show over the maximize button of Ferrum's titlebar: use `Win+Z`,
+  drag the window to an edge, or choose the system's.
+- **Option as Alt** (macOS, Terminal): the Option keys you choose send `Alt` to programs; the others type accents and
+  symbols.
 - **Startup recipes** (Projects): choose a project to change the sessions it opens with when it has
   none, their folder, profile and command. The projects shown last are above them, one click away.
 - **Ligatures** (Appearance): off until you turn them on for the font in use. Each font keeps its own

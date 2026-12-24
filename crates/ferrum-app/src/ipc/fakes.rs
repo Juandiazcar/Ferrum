@@ -41,12 +41,14 @@ pub(crate) struct FakeWire {
     pub(crate) reads: AtomicUsize,
     /// The daemon does not read: a write never ends.
     pub(crate) is_stuck: AtomicBool,
+    /// The daemon went away: a write fails.
+    pub(crate) is_gone: AtomicBool,
 }
 
 impl Default for FakeWire {
     fn default() -> Self {
-        let (state, written, reads, is_stuck) = Default::default();
-        Self { state, written, changed: Waker::new().unwrap(), reads, is_stuck }
+        let (state, written, reads, is_stuck, is_gone) = Default::default();
+        Self { state, written, changed: Waker::new().unwrap(), reads, is_stuck, is_gone }
     }
 }
 
@@ -99,6 +101,9 @@ impl Wire for FakeWire {
     fn write_all(&self, frame: &[u8]) -> io::Result<()> {
         while self.is_stuck.load(Ordering::SeqCst) {
             std::thread::park();
+        }
+        if self.is_gone.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::BrokenPipe.into());
         }
         self.state.lock().unwrap().written.extend_from_slice(frame);
         self.written.notify_all();

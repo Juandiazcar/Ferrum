@@ -181,6 +181,7 @@ impl<E: Events> Worker<E> {
     fn renew_link(&self) -> Link {
         let mut outbox = lock(&self.requests.outbox);
         outbox.link = outbox.link.wrapping_add(1);
+        outbox.has_lost |= !outbox.frames.is_empty();
         outbox.frames.clear();
         Link(outbox.link)
     }
@@ -227,6 +228,9 @@ impl<E: Events> Worker<E> {
         let written = if self.sending.is_empty() { Ok(()) } else { wire.write_all(&self.sending) };
         self.sending.clear();
         self.sending.shrink_to(KEEP_OUTBOX);
+        if written.is_err() {
+            lock(&self.requests.outbox).has_lost = true;
+        }
         written
     }
 

@@ -2,6 +2,8 @@
 //! windows show one, that each question and answer is one window's, and that closing one of them
 //! ends nothing. What needs real windows is in `ferrum-daemon`'s `tests/ui_windows.rs`.
 
+use std::sync::atomic::Ordering;
+
 use ferrum_config::{KeepSessions, OpenProjectIn};
 use ferrum_project::transfer::{ImportMode, Preview, TransferOutcome};
 use ferrum_proto::{CLIPBOARD_MINOR, ClipboardTarget, SETTINGS_MINOR};
@@ -496,9 +498,10 @@ fn kept(h: &Harness) -> WindowState {
 fn an_app_whose_daemon_does_not_listen_ends_all_the_same() {
     let mut settings = Settings::default();
     settings.window.keep_sessions_on_close = KeepSessions::Never;
-    let stuck = |h: &mut Harness| h.wire.is_stuck.store(true, std::sync::atomic::Ordering::SeqCst);
+    let stuck = |h: &mut Harness| h.wire.is_stuck.store(true, Ordering::SeqCst);
+    let gone = |h: &mut Harness| h.wire.is_gone.store(true, Ordering::SeqCst);
     let away = |h: &mut Harness| h.app.disconnected();
-    let breaks: [fn(&mut Harness); 2] = [stuck, away];
+    let breaks: [fn(&mut Harness); 3] = [stuck, gone, away];
     for break_it in breaks {
         let mut h = three(settings.clone());
         h.app.window_state = WindowState::new((640.0, 480.0), None, None);

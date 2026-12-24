@@ -47,6 +47,18 @@ fn the_best_match_comes_first_and_both_kinds_are_searched() {
 }
 
 #[test]
+fn better_matches_go_first_and_equal_ones_keep_the_sidebar_order() {
+    let all: Vec<_> = search(&model(), "").into_iter().map(|hit| hit.label).collect();
+    let session = |project: &str, name: &str| {
+        strings::SWITCH_SESSION.replace(strings::NAME, name).replace(strings::PROJECT, project)
+    };
+    let (back, front) = (session("Helpdesk", "backend"), session("Helpdesk", "frontend"));
+    assert_eq!(all, ["Helpdesk", &back, &front, "Nokai", &session("Nokai", "server")]);
+    let scores: Vec<_> = search(&model(), "e").iter().map(|hit| hit.score).collect();
+    assert!(scores.len() > 2 && scores.is_sorted_by(|a, b| a >= b), "{scores:?}");
+}
+
+#[test]
 fn enter_shows_and_the_command_enter_splits() {
     let model = model();
     let mut switch = QuickSwitch { hits: search(&model, "server"), ..QuickSwitch::default() };

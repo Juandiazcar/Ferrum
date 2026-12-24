@@ -54,10 +54,12 @@ pub(super) fn collision_key(path: &str) -> String {
 fn nfc(text: &str) -> String {
     let mut chars: Vec<(u8, char)> = Vec::with_capacity(text.len());
     for c in text.chars() {
-        decompose_canonical(c, |c| chars.push((canonical_combining_class(c), c)));
-    }
-    for marks in chars.chunk_by_mut(|a, b| a.0 != 0 && b.0 != 0) {
-        marks.sort_by_key(|&(class, _)| class);
+        decompose_canonical(c, |c| {
+            let class = canonical_combining_class(c);
+            // The marks of a character go by class; those of one class keep their order.
+            let after = chars.iter().rposition(|&(other, _)| class == 0 || other <= class);
+            chars.insert(after.map_or(0, |i| i + 1), (class, c));
+        });
     }
     let mut out = String::with_capacity(text.len());
     // The character marks may join, the marks after it that did not, and the class of the last.

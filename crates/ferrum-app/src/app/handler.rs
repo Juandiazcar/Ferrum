@@ -22,7 +22,9 @@ impl ApplicationHandler<UserEvent> for App {
         let StartCause::ResumeTimeReached { .. } = cause else { return };
         let now = Instant::now();
         self.each_window(&mut |app| app.wake_up(now));
-        self.run_actions(event_loop);
+        if self.has_actions() {
+            self.run_actions(event_loop); // a blink alone is a frame
+        }
         self.run_script(event_loop);
     }
 
@@ -103,7 +105,8 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.take_all_drops();
-        if self.has_actions() {
+        // Settling the windows can ask for images: nothing is left undone while the loop sleeps.
+        while self.has_actions() {
             self.run_actions(event_loop);
         }
         self.each_window(&mut |app| {

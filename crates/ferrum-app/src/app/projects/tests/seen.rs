@@ -342,3 +342,23 @@ fn two_windows_load_their_images_with_one_request_a_piece() {
     h.daemon(&[images(1, 1), images(2, 1)]);
     assert_eq!(load(&mut h), 10);
 }
+
+/// A daemon without sessions after a restart: one window opens its project, as at startup, and
+/// one that the user left empty stays so, also when it is the last.
+#[test]
+fn one_window_opens_its_project_after_a_restart() {
+    let mut h = three(Settings::default());
+    for _ in 0..3 {
+        new_window(&mut h);
+    }
+    reconnect(&mut h);
+    h.daemon(&[project(1, "one"), project(2, "two"), project(3, "three"), DaemonMessage::Synced]);
+    let opened: Vec<_> = h.sent();
+    let opened = opened.iter().filter(|m| matches!(m, ClientMessage::OpenProject { .. })).count();
+    assert_eq!(opened, 1);
+    let empty = h.app.others.iter().position(|other| other.shown.is_none()).unwrap();
+    h.app.trade(empty);
+    h.app.others.clear();
+    h.daemon(&[session(9, 1)]);
+    assert_eq!(h.app.shown, None);
+}

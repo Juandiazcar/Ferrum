@@ -117,7 +117,7 @@ variables move the per-user directories (`docs/11` §1).
   file holds, which is what stays in force. The same thread lists themes and imports themes and
   shortcuts; the fonts and shells are found by a helper process (`installed.rs`). `app/recent.rs`
   keeps the projects shown last. `app/bell.rs` rings at most once in 240 ms;
-  `app/closing.rs` keeps or ends the sessions when the window closes.
+  `app/closing.rs` keeps or ends the sessions when the last window closes.
 - **Folder picker** (`pick.rs`, `ipc/chores.rs`, ADR 0025 decision 3, `docs/14` Q-06): `ferrum
   --pick-folder <token>` opens the native dialog (`rfd`), prints the chosen folders (each path as
   the OS holds it, then a zero unit) and exits; the IPC thread starts it, one at a time, and

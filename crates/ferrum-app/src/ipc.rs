@@ -223,6 +223,9 @@ impl Ipc {
     pub(crate) fn read_branch(&self, dir: PathBuf) {
         let mut asked = lock(&self.requests.branch);
         if !asked.contains(&dir) {
+            if asked.len() >= MAX_DESK_CHORES {
+                asked.remove(0); // a burst of directory changes: the older ones are stale
+            }
             asked.push(dir);
         }
         drop(asked);

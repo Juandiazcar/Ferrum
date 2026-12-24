@@ -1,4 +1,4 @@
-//! The question when the window closes with sessions running (`window.keep_sessions_on_close`).
+//! The question when the last window closes with sessions running (`window.keep_sessions_on_close`).
 
 /// Its title.
 pub const TITLE: &str = "Close Ferrum?";

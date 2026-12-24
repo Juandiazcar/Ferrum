@@ -49,6 +49,8 @@ pub(crate) struct Pending {
     pub(super) pick: Option<(u64, PickPurpose)>,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
     opened_at_startup: bool,
+    /// The window is empty and waits for the user's choice, also once it is the only one.
+    is_choosing: bool,
     /// When the sidebar tooltip's delay ends (`Action::StartTimer`).
     pub(crate) tooltip_at: Option<Instant>,
     /// When the window's animation (the refused-split shake) takes its next step
@@ -83,6 +85,7 @@ impl Pending {
     pub(crate) fn reset(&mut self) {
         *self = Self {
             pick: self.pick,
+            is_choosing: self.is_choosing,
             // The window's shake is the window's, not the connection's: it ends by its steps.
             animation_at: self.animation_at,
             // So is the selection drag: the view waits for the step it asked for.
@@ -207,7 +210,9 @@ impl App {
         self.focused = None;
         let shown = self.shown.filter(|project| self.state.has_project(*project));
         // One of several windows that is empty on purpose waits for the user's choice.
-        let is_choosing = self.shown.is_none() && !self.others.is_empty();
+        let is_choosing =
+            self.shown.is_none() && (self.pending.is_choosing || !self.others.is_empty());
+        self.pending.is_choosing = is_choosing;
         let is_free = |project: &ProjectId| !is_choosing && self.parked_with(*project).is_none();
         let Some(project) = shown.or_else(|| self.state.project_ids().find(is_free)) else {
             // No project at startup: the empty state; a project made later opens by its own
@@ -219,10 +224,16 @@ impl App {
         self.shown = Some(project);
         if let Some(session) = self.first_shown(project) {
             self.focus(session);
-        } else if !self.pending.opened_at_startup && !self.state.has_any_session() {
+        } else if !self.has_opened_at_startup() && !self.state.has_any_session() {
             self.open_project(project);
         }
         self.pending.opened_at_startup = true;
+    }
+
+    /// Of several windows one opens its project, the first that gets to it.
+    fn has_opened_at_startup(&self) -> bool {
+        let others = self.others.iter().map(|other| &other.pending);
+        others.chain([&self.pending]).any(|pending| pending.opened_at_startup)
     }
 
     /// Shows `project` (the user chose it): its first session, or it opens.

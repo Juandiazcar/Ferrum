@@ -44,7 +44,7 @@ pub enum KeepSessions {
     Ask,
     /// Always keep them running.
     Always,
-    /// Close them with the window.
+    /// Close them with the last window.
     Never,
 }
 
@@ -159,7 +159,7 @@ pub struct Window {
     pub status_bar: StatusBar,
     /// Multi-window behavior.
     pub open_project_in: OpenProjectIn,
-    /// Close behavior.
+    /// Close behavior, of the last window.
     pub keep_sessions_on_close: KeepSessions,
     /// Double-click time.
     pub double_click_ms: DoubleClickMs,

@@ -17,6 +17,7 @@ use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
 use crate::decode::decode;
+use crate::encode::encode;
 use crate::error::ConfigError;
 use crate::keybindings::{ActionName, Binding, Chord, KEYBINDINGS_SCHEMA, Keybindings};
 use crate::schema::Schema;
@@ -120,7 +121,7 @@ impl Values {
     /// # Errors
     /// [`ConfigError::Serialize`]; never for a model this crate built.
     pub fn of(settings: &Settings) -> Result<Self, ConfigError> {
-        Ok(Self(Table::try_from(settings)?))
+        Ok(Self(encode(settings)?))
     }
 
     /// The value at `key`; `None` for an optional setting that is not set and for a section.
@@ -136,7 +137,7 @@ impl Settings {
     /// [`ConfigError::Invalid`] when a value is out of its bounds or a key names nothing,
     /// [`ConfigError::Changed`] when what it changes is another value here.
     pub fn changed(&self, changes: &[Change]) -> Result<Self, ConfigError> {
-        let mut table = Table::try_from(self)?;
+        let mut table = encode(self)?;
         apply(&mut table, changes)?;
         typed(&table)
     }
@@ -148,7 +149,7 @@ impl Keybindings {
     /// # Errors
     /// [`ConfigError::Serialize`]; never for a model this crate built.
     pub fn changed(&self, changes: &[(ActionName, Rebind)]) -> Result<Self, ConfigError> {
-        let mut table = Table::try_from(self)?;
+        let mut table = encode(self)?;
         rebind(&mut table, changes)?;
         typed(&table)
     }
@@ -205,7 +206,8 @@ pub fn replace_keybindings(
 ) -> Result<Keybindings, ConfigError> {
     patch(path, &KEYBINDINGS_SCHEMA, |table| {
         expect_keybindings(table, was)?;
-        table.insert(BINDINGS.to_owned(), Value::try_from(&new.bindings)?);
+        let bindings = new.bindings.iter().map(|binding| encode(binding).map(Value::Table));
+        table.insert(BINDINGS.to_owned(), Value::Array(bindings.collect::<Result<_, _>>()?));
         Ok(())
     })
 }
@@ -251,7 +253,7 @@ fn apply(table: &mut Table, changes: &[Change]) -> Result<(), ConfigError> {
                 if now.shells.profiles.iter().any(|profile| profile.name == new.name) {
                     return Err(ConfigError::Changed);
                 }
-                profiles(table)?.push(Value::try_from(new)?);
+                profiles(table)?.push(Value::Table(encode(new)?));
             }
             Change::EditProfile { was, key, value } => {
                 let index = profile_at(table, was)?;
@@ -303,7 +305,7 @@ fn rebind(table: &mut Table, changes: &[(ActionName, Rebind)]) -> Result<(), Con
             Rebind::Unbound => None,
             Rebind::To(chord) => Some(chord.clone()),
         };
-        list.push(Value::try_from(Binding::new(action.clone(), keys))?);
+        list.push(Value::Table(encode(&Binding::new(action.clone(), keys))?));
     }
     Ok(())
 }

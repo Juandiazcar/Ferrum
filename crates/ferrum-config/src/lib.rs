@@ -31,6 +31,7 @@ pub mod archive;
 mod contrast;
 mod decode;
 mod edit;
+mod encode;
 mod error;
 mod incoming;
 mod keybindings;

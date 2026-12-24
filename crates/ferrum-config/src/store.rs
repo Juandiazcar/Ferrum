@@ -16,6 +16,7 @@ use serde::de::DeserializeOwned;
 use toml::Table;
 
 use crate::decode::decode;
+use crate::encode::encode;
 use crate::error::ConfigError;
 use crate::schema::Schema;
 
@@ -82,7 +83,7 @@ pub fn parse<T: DeserializeOwned>(text: &str, schema: &Schema) -> Result<(T, u32
 /// # Errors
 /// [`ConfigError::Serialize`] if `value` cannot be represented as a `TOML` table.
 pub fn to_toml_string<T: Serialize>(value: &T, schema: &Schema) -> Result<String, ConfigError> {
-    let table = Table::try_from(value)?;
+    let table = encode(value)?;
     Ok(toml::to_string_pretty(&schema.stamp(table))?)
 }
 

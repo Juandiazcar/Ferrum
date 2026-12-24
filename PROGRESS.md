@@ -260,6 +260,15 @@ Measured on the maintainer's Mac (Apple M2), macOS, 2026-12-23:
 | Flood latency (`NFR-PERF-04`, limit 10 ms) | **2 of 10 runs over the limit** (load 5.6 to 7.9): p99 0.44 / 0.44 / 12.42 / 0.46 / 0.53 and 1.10 / 21.19 / 1.33 / 0.46 / 0.84 ms; open, below |
 | Full gate and Rust 1.97 | the whole gate and 1.97 passed at `108e91cb` (1 568 tests, 21 skipped; the script's typos step stopped at the bytes of a PNG of WP-13); `fmt`, `clippy` and the tests again with the commit after it (1 569 passed) and on `wp13-r3`: 1 605 passed, 21 skipped |
 
+After the audit (2026-12-24, on WP-15 and WP-16; no measurement series):
+
+| Check | Result |
+|---|---|
+| A 360x360 image in the real app, requests for pixels, 3 runs each | one window 8 / 8 / 8; two windows at once 16 / 16 / 16, both images whole (before: 12 908 / 12 300 / 973) |
+| Whole suite, both cases of `ui_windows.rs` | 1 659 passed, 21 skipped; both passed |
+| The auditor's mutations of the windows' rules | each is caught by a test (one temporary file name is the design again, under the lock) |
+| `ferrum`, release, macOS arm64 | 6 213 792 bytes: 213 792 over the 6 MB, with WP-15 and WP-16 in it; what each adds was not measured |
+
 PROVISIONAL (the spec does not say):
 - A project is in one window at most. *Next* and *Previous project* pass over those of the other windows.
 - *New window* shows the project used last that no window shows, else none, and starts no session. It opens

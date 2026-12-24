@@ -50,15 +50,15 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        if !matches!(event, UserEvent::Memory(_)) {
+            self.release.worked(Instant::now()); // all but the meter's reading, which repeats
+        }
         match event {
             UserEvent::Connected { daemon_pid, link } => {
                 (self.daemon_pid, self.link) = (Some(daemon_pid), Some(link));
             }
             UserEvent::Daemon(message) if self.sampling() => self.held.push(*message),
-            UserEvent::Daemon(message) => {
-                self.daemon_message(&message);
-                self.release.worked(Instant::now());
-            }
+            UserEvent::Daemon(message) => self.daemon_message(&message),
             UserEvent::Disconnected => self.disconnected(),
             UserEvent::Memory(bytes) => {
                 self.extras.memory = Some(bytes);
@@ -101,6 +101,9 @@ impl ApplicationHandler<UserEvent> for App {
         if !self.deliver(id, &event) {
             return; // the events of a window that closed or was made again are over
         }
+        if frees_memory(&event) {
+            self.release.worked(Instant::now());
+        }
         self.run_actions(event_loop);
         self.run_script(event_loop);
     }
@@ -125,6 +128,20 @@ impl ApplicationHandler<UserEvent> for App {
         });
         event_loop.set_control_flow(control_flow(self.timers()));
     }
+}
+
+/// Whether what `event` does can free much: close a window or the settings, change the size of the
+/// text. All of it starts with one of these, never with a frame or a moving pointer.
+fn frees_memory(event: &WindowEvent) -> bool {
+    matches!(
+        event,
+        WindowEvent::CloseRequested
+            | WindowEvent::KeyboardInput { .. }
+            | WindowEvent::MouseInput { .. }
+            | WindowEvent::Resized(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Occluded(_)
+    )
 }
 
 /// How long the loop sleeps: until the earliest of `timers`, or with none, until an event arrives
@@ -307,6 +324,18 @@ mod tests {
     use ferrum_ui::{Theme, UiEvent, WindowStyle};
 
     use super::*;
+
+    #[test]
+    fn what_a_person_does_arms_the_release_and_a_frame_does_not() {
+        let device_id = winit::event::DeviceId::dummy();
+        let (state, button) =
+            (winit::event::ElementState::Released, winit::event::MouseButton::Left);
+        assert!(frees_memory(&WindowEvent::CloseRequested));
+        assert!(frees_memory(&WindowEvent::MouseInput { device_id, state, button }));
+        assert!(!frees_memory(&WindowEvent::RedrawRequested));
+        let position = winit::dpi::PhysicalPosition::new(1.0, 1.0);
+        assert!(!frees_memory(&WindowEvent::CursorMoved { device_id, position }));
+    }
 
     #[test]
     fn an_unfocused_idle_window_waits_for_events_only() {

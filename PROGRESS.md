@@ -2,10 +2,73 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## Several windows (`FR-UI-018`), stacked on WP-13
+
+A second window is a window of the same `ferrum` process, with its own project. The spec does not say
+"process", but `docs/03` §2 budgets one process and one glyph cache and `docs/02` §5 one IPC thread; a second
+process would add its own of each. That alternative was not measured. The connection, threads, glyphs,
+settings and theme are shared, so a changed setting is in force in every window with no message between them.
+
+| Point | Behavior | Covered by |
+|---|---|---|
+| Where a project opens | `window.open_project_in`, from the sidebar, the quick switch, the recent projects, *New project* and the quick terminal; *New window* is `Ctrl+Shift+S` / `Cmd+N` | `a_project_opens_where_the_setting_says`, `a_new_project_opens_where_the_setting_says` |
+| A project another window shows | that window comes to the front; no session is in two windows, so sizes, input, focus, questions and bells are one window's | `a_project_that_is_shown_is_gone_to`, `a_bell_rings_in_one_window` |
+| Answers and helpers | go to the window that asked | `an_answer_goes_to_the_window_that_asked`, `a_window_does_not_end_the_transfer_of_another` |
+| Closing | only the last window asks or ends sessions | `only_the_last_window_asks_about_the_sessions` |
+| The daemon restarts | each window finds its project again | `every_window_finds_its_project_again_when_the_daemon_restarts` |
+| Two real windows and a real daemon | `cargo xtask memcheck` runs them | `ferrum-daemon` `tests/ui_windows.rs` |
+
+Writers: a setting or shortcut is read, compared and written under the lock an import takes
+(`.import-config.lock`), at most half a second, then refused as not saved. Before, two processes lost changes:
+in the test all 40 of one. `window.toml` is merged under a lock of its own. The layouts have one writer, the daemon.
+
+Measured on the maintainer's Mac (Apple M2), macOS, 2026-12-23:
+
+| Measurement | Result |
+|---|---|
+| Reference scenario, one window (`AC-MEM-01`), release, `phys_footprint`, 3 runs (load 7.6 to 8.0) | UI 28.53 / 28.46 / 28.43 MB, daemon 12.22 / 12.37 / 12.24 MB, combined 40.75 / 40.83 / 40.67 MB (WP-13: 40.81 to 41.85); gate 50 MB |
+| What a second window adds, 1440x900, 10 s idle, 3 runs (load 10 to 12) | 16.38 / 5.98 / 16.37 MB, on a UI of 21.60 / 26.71 / 21.46 MB: most of it is the window's surface, which macOS holds in one to three buffers of 5.2 MB |
+| CPU time of `ferrum` with two windows, idle (`ps`, every second for 8 s, 3 runs) | did not grow (steps of 0.01 s) |
+| Release binaries, macOS arm64 | `ferrum` 5 963 248 bytes (WP-13: 5 946 672, so 16 576 more; 36 752 under the 6 MB), `ferrumd` 3 241 120 (the same) |
+| Flood latency (`NFR-PERF-04`, limit 10 ms) | **2 of 10 runs over the limit** (load 5.6 to 7.9): p99 0.44 / 0.44 / 12.42 / 0.46 / 0.53 and 1.10 / 21.19 / 1.33 / 0.46 / 0.84 ms; open, below |
+| Full gate and Rust 1.97 | the whole gate and 1.97 passed at `108e91cb` (1 568 tests, 21 skipped; the script's typos step stopped at the bytes of a PNG of WP-13); `fmt`, `clippy` and the tests again with the commit after it (1 569 passed) and on `wp13-r3`: 1 605 passed, 21 skipped |
+
+PROVISIONAL (the spec does not say):
+- A project is in one window at most. *Next* and *Previous project* pass over those of the other windows.
+- *New window* shows the project used last that no window shows, else none, and starts no session. It opens
+  48 physical pixels beside the one it was asked for in. An empty one does not take a project made meanwhile.
+- With *New window* as the setting, a window without a project is used first.
+- Closing one of several windows never asks and keeps its sessions.
+- Ferrum starts with one window; `window.toml` has the size and place of the last one closed.
+- The image cache's cap is shared in equal parts by the windows.
+
+Open items / not verified:
+- **Flood latency (`NFR-PERF-04`): 2 of 10 runs were over 10 ms** (12.42 and 21.19 ms) on a machine other
+  builds shared; WP-13 had 5 of 5 under 0.3 ms. The cause is not known. This change leaves the daemon's sources as they
+  were: it reaches the daemon only in the name of the temporary file of a project that is written. Alternating
+  runs against the base were not finished, so a regression is not ruled out. For the optimization phase.
+- **Size (`NFR-SIZE-01`): on `wp13-r3` `ferrum` is 6 045 312 bytes, 45 312 over the 6 MB**, and `ferrumd` 3 389 456.
+  `wp13-r3` takes the size profiles of single crates out of `Cargo.toml`; how large it is without this change was not
+  measured (on `wp13-r2` this change added 16 576). For the optimization phase.
+- Every other number above was taken on `wp13-r2`; memory and flood were not measured again on `wp13-r3`. Latency
+  (`cargo xtask latency`) and the soak were not measured at all.
+- Clippy for Linux and Windows (x86_64) ran on `ferrum-config`, `ferrum-ui` and `ferrum-app` with stand-ins for the C
+  compiler: clean but for four Windows findings older than this change, which will fail the Windows lint:
+  `ferrum-daemon` `os_source.rs` 35, 56 and 67, and `ferrum-app` `pick.rs` 119.
+- **The 50 MB gate is of one window**, as `docs/03` §1 defines the scenario. With two at the reference size the
+  sum of the numbers above can be over it, by the second surface: the maintainer decides whether to budget it.
+- A crash of `ferrum` takes all its windows. The sessions go on in the daemon.
+- The daemon knows one cell size, so with windows on displays of different scale images can be less sharp in one.
+- Wayland lets no program raise its window: the compositor is asked to mark it.
+- Two `ferrum` processes started by hand can show one project; the daemon keeps the last size and layout sent.
+- While an import runs, a changed setting is refused after half a second, in which the IPC thread passes on no frames.
+- Seen in renders of both windows on macOS (scale 1), not as they lie on the desktop. The raising, the Dock, tabs and *Quit*:
+  MV-WIN-1 to MV-WIN-6. Nothing ran on Linux or Windows.
+
 ## WP-13 Settings UI, themes, keybindings (stacked PRs: config → themes → ui → daemon → platform → app → bell → tint → close → recipes → recent → ligatures → docs)
 
-**WP-13 does not merge before multiple windows (`FR-UI-018`)**, a change stacked on this one:
-*Open project in* is stored and has no effect until then.
+**WP-13 does not merge before multiple windows (`FR-UI-018`)**, the change stacked on this one (section
+above), which gives *Open projects in* its effect.
 
 Every setting of `ferrum-config` is described once, in the table `GROUPS` of `ferrum-ui`
 `strings::settings` (key, label, help, kind); the pages, the search over all sections, *Reset section*,
@@ -43,7 +106,7 @@ Sections of `docs/09` §8:
 | Shells & profiles | `overlay/settings/profiles.rs`: `a_profile_is_added_named_and_removed`; detection: `ferrum-platform` `shells/installed.rs` |
 | Projects | the list of recent projects: `a_recent_project_is_one_click_away`; startup recipes: `overlay/settings/recipes.rs`, `a_recipe_is_written_session_by_session` |
 | Keybindings | `overlay/settings/keys.rs` |
-| Window | *Open project in* has no effect before `FR-UI-018` |
+| Window | *Open projects in*: `a_project_opens_where_the_setting_says` |
 | Performance & memory | the image cache's cap is also on the Terminal page, beside images; diagnostics: `the_diagnostics_hold_no_names_or_paths` |
 | Import / Export | the dialogs of WP-14, and *Import theme* |
 | Updates | *Check automatically* and the channel are kept; nothing checks before WP-18. *Check now* opens the page of releases |
@@ -84,9 +147,8 @@ PROVISIONAL (the spec does not say; the constants are in `docs/14` §2 Q-30):
 - A daemon older than protocol 1.7 keeps its settings until it starts again.
 
 Open items / not verified:
-- "Every setting reachable" is met by the table; three have no effect yet, and their help says so:
-  *Open project in* (`FR-UI-018`, above) and *Check automatically* with its channel, whose updater is
-  **WP-18**'s.
+- "Every setting reachable" is met by the table; two have no effect yet, and their help says so:
+  *Check automatically* and its channel, whose updater is **WP-18**'s.
 - **WP-16**: *Quit* in the macOS menu keeps the sessions also when the setting says *Never*. The menu
   is of that WP, which must honor the setting.
 - Fonts that draw a ligature as one glyph for several characters are handled but not tested: no font

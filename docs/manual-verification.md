@@ -232,6 +232,20 @@ The behavior is tested without a window (`ferrum-config` `theme/import/tests.rs`
 | MV-13-9 | `FR-TERM-019`: with a font that has ligatures (Fira Code, Cascadia Code) and *Ligatures* turned on in Appearance, `->`, `!=` and `===` are drawn joined at scale 1.0 and 2.0; the cursor over them shows each character, selecting one cell copies one character, and turned off nothing is joined | pending | pending | pending |
 | MV-13-10 | *Settings* in the sidebar opens the settings with the native titlebar and the narrow sidebar; a startup recipe changed there is what the project opens with when it has no session | pending | pending | pending |
 
+## Several windows (`FR-UI-018`)
+
+Tested without a window: `ferrum-app` `app/projects/tests/windows.rs`; with real windows, driven by a
+script: `ferrum-daemon` `tests/ui_windows.rs` (`cargo xtask memcheck`). What needs a person:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-WIN-1 | *New window* (`Ctrl+Shift+S` / `Cmd+N`) opens beside the window and has the keyboard; with *Open projects in: New window* the sidebar, the quick switch, the recent projects and *New project* open one each | pending | pending | pending |
+| MV-WIN-2 | Choosing a project that another window shows brings that window to the front with the keyboard, also when it was minimized or on another desktop; on Wayland the compositor marks it as wanting attention instead | pending | pending | pending |
+| MV-WIN-3 | Each window has its own entry in the taskbar, Dock and window list with its project's name; the bell asks for attention in the window of its project only | pending | pending | pending |
+| MV-WIN-4 | macOS: `Cmd+backquote` goes through the windows; none opens as a tab with *Prefer tabs: Always*, also in fullscreen; *Quit* closes all and keeps the sessions | n/a | pending | n/a |
+| MV-WIN-5 | Two windows on displays of different scale: text and sizes are right in both, also after moving one across; images can be less sharp in one, as the daemon knows one cell size | pending | pending | pending |
+| MV-WIN-6 | Switching the titlebar (custom, native) with two windows: both keep their place and what is open, and the one with the keyboard keeps it | pending | pending | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, installers and signing are added with the later work packages

@@ -63,16 +63,28 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
   something else, Ferrum says what and asks before it takes them, also when they are a control key
   that programs use, such as `Ctrl+C`. *Import* and *Export* read and
   write the shortcuts as a file.
-- **Closing the window** with sessions running asks whether to keep them running or end them. *Window*
+- **Closing the last window** with sessions running asks whether to keep them running or end them. *Window*
   can answer that for good. *Quit* in the macOS menu keeps them without asking.
 - **Startup recipes** (Projects): choose a project to change the sessions it opens with when it has
   none, their folder, profile and command. The projects shown last are above them, one click away.
 - **Ligatures** (Appearance): off until you turn them on for the font in use. Each font keeps its own
   choice, and the character under the cursor shows as it is.
 - **Bell**: Terminal chooses a flash, a flash with a sound, or nothing. There is no sound on Wayland.
-- **Kept but without effect in this version**: where a project opens, and the automatic check for
-  updates with its channel. *Check now* opens the page of
+- **Kept but without effect in this version**: the automatic check for updates with its channel. *Check now* opens the page of
   releases in your browser.
+
+## Several windows
+
+- **New window** (`Ctrl+Shift+S` / `Cmd+N`, or the command palette): each window shows one project. The
+  new one shows the project you used last that no window shows, or none if all of them are shown. It
+  starts no session by itself.
+- **Open projects in a new window**: Settings → Window → *Open projects in*. A project chosen in the
+  sidebar, the quick switch or the recent projects then opens beside the one you have.
+- **One project, one window**: choosing a project that a window shows brings that window to the front. On
+  Wayland a program cannot do that: the desktop marks the window instead. *Next project* and *Previous
+  project* pass over the projects of the other windows.
+- **Settings** changed in one window apply in all. An export or import runs in one window at a time.
+- **Closing one of several windows** asks nothing and ends no session. Ferrum starts again with one window.
 
 ## Search, prompts and shell integration
 

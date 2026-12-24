@@ -7,7 +7,7 @@ of all crates (`docs/02` §1).
 terminal pane and the status bar with Ferrum's live memory) and WP-09 projects: the sidebar's
 actions, dialogs and quick switch sent to the daemon, the empty state, dropped folders and the
 folder-picker helper. WP-14: exports and imports in a helper process. WP-13: settings applied and
-stored while running.
+stored while running. Several windows (`FR-UI-018`).
 
 | | |
 |---|---|
@@ -52,6 +52,13 @@ variables move the per-user directories (`docs/11` §1).
   (`--native-titlebar`, `window.titlebar = native`); `winit` events become `ferrum-ui` events and
   window actions (drag, resize, minimize, maximize, window menu, cursor, fullscreen) act on the
   window; IME is on and its candidate window follows the cursor.
+- **Several windows** (`app/windows.rs`, `FR-UI-018`): windows of this one process, which share the
+  connection, the threads, the glyph cache, the state and the settings. The fields of `App` hold the
+  window *in hand* (the one with the keyboard between events); the others are `Parked` and trade
+  places with it for what concerns them: `in_window_of` (a frame, a bell, a program's clipboard
+  request), `each_window` (the state, the settings, an answer, matched by its id) and `with_parked`. No
+  project is in two windows, so each session has one size and one pane; `go_to` shows a project where
+  it is, else where `window.open_project_in` says. Only the last window asks about the sessions.
 - **Keys** (`keys.rs`): the key without modifiers, the text, the base-layout key (kitty), and
   the per-OS rules of `docs/11`: macOS Option-as-Alt (§3), Windows AltGr (§4).
 - **Presenting** (`paint.rs`): the window's buffer, through `ferrum-platform`'s
@@ -149,7 +156,7 @@ variables move the per-user directories (`docs/11` §1).
   profile name and directory).
 - **Test script** (`script.rs`, `FERRUM_TEST_SCRIPT`): steps that drive the real app for the
   system tests and measurements (wait for text, type, keys, snapshots as BMP, keystroke latency
-  to frame-ready, the startup memory report, resize, quit, a quick terminal). Unset, nothing of it
+  to frame-ready, the startup memory report, resize, several windows, quit, a quick terminal). Unset, nothing of it
 runs.
 - **Log**: `ferrum.log` in the state directory, `warn`, 1 MB × 3, no content or paths.
 
@@ -158,7 +165,7 @@ runs.
 Unit tests:
 
 - `state`, `script`, and `ipc` (the chores: path checks, helpers started on the IPC thread);
-- `app/projects`: drafts and the 1.0 forms; `tests/transfer.rs`: one transfer at a time;
+- `app/projects`: drafts and the 1.0 forms; `tests/windows.rs`: several windows; `tests/transfer.rs`: one transfer at a time;
   `tests/panes.rs`: splits, drops, open in split, stale echoes and refusals,
   `restore_last_layout` across a reconnect and the shake's wake-ups, each through a fake daemon
   on protocol 1.0 and on 1.3;
@@ -169,7 +176,8 @@ Unit tests:
 `tests/transfer_helper.rs` runs the real helper process. The system tests run this binary (release, driven by its test
 script) with a real `ferrumd`, from `ferrum-daemon/tests/`: `latency.rs` (`cargo xtask latency`,
 `NFR-PERF-01`: keystroke to frame-ready with a fake PTY echo), `memcheck_ui.rs`
-(`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2) and `soak.rs`
+(`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2), `ui_windows.rs` (the
+same command: two windows, and what the second one adds) and `soak.rs`
 (`cargo xtask soak`, `AC-MEM-05`). Window behavior a display shows is in
 `docs/manual-verification.md` (MV-08-*).
 

@@ -62,7 +62,8 @@ W6); `transfer.rs`: exports, replaces and merges with live sessions, a refused i
 scenario run by `cargo xtask memcheck --daemon-only`; `memcheck_ui.rs`: the same scenario with the
 real `ferrum` showing a session, on the three OS with their own metric (`cargo xtask memcheck`,
 `AC-MEM-01`), and the UI's process base without the window surface and the glyph cache
-(`UI-BASE`, `docs/03` §2); `latency.rs`: keystroke to frame-ready of the real `ferrum` against
+(`UI-BASE`, `docs/03` §2); `ui_windows.rs`: `ferrum` with several windows and what a second one
+adds (`FR-UI-018`, `cargo xtask memcheck` too); `latency.rs`: keystroke to frame-ready of the real `ferrum` against
 `ferrumd` on the fake PTY echo (`cargo xtask latency [--against <rev>]`, `NFR-PERF-01`,
 `docs/08` §8); `soak.rs`: `ferrum` and `ferrumd` for an hour, the test driving random output,
 resizes and attach/detach on the daemon side and the UI's script resizing its window, opening

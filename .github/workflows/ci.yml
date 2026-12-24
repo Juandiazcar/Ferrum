@@ -241,8 +241,11 @@ jobs:
           name="dist/ferrum-$VERSION-linux-x86_64"
           apt-get install -y --no-install-recommends "./$name.deb"
           runs /usr/bin/ferrum
-          test -x /usr/bin/ferrumd && test -x /usr/bin/ferrum-update
-          test -s /usr/share/doc/ferrum/OFL.txt && test -s /usr/share/doc/ferrum/LICENSES-CRATES.txt
+          # One test for each line: `bash -e` ignores a failure on the left of `&&`.
+          test -x /usr/bin/ferrumd
+          test -x /usr/bin/ferrum-update
+          test -s /usr/share/doc/ferrum/OFL.txt
+          test -s /usr/share/doc/ferrum/LICENSES-CRATES.txt
           TERM=xterm-ferrum infocmp > /dev/null
           apt-get remove -y ferrum
           test ! -e /usr/bin/ferrum

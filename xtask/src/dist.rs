@@ -207,6 +207,18 @@ fn report() -> Result<bool> {
 mod tests {
     use super::*;
 
+    /// `bash -e` goes on after a failure on the left of `&&`.
+    #[test]
+    fn every_test_of_a_workflow_can_fail() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        for name in ["ci.yml", "release.yml"] {
+            let text = std::fs::read_to_string(root.join(".github/workflows").join(name)).unwrap();
+            let tests = text.lines().map(str::trim).filter(|line| line.starts_with("test "));
+            let hidden: Vec<&str> = tests.filter(|line| line.contains("&&")).collect();
+            assert_eq!(hidden, [""; 0], "{name}");
+        }
+    }
+
     #[test]
     fn every_target_of_a_release_has_a_platform() {
         assert_eq!(platform("aarch64-apple-darwin").unwrap(), ("macos", "aarch64"));

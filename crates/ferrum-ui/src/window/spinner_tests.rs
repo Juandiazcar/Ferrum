@@ -311,3 +311,50 @@ fn a_card_is_painted_again_over_what_changed_under_it() {
     let mut screen = Screen::new(&mut pane, SIZE);
     assert_eq!(screen.next(&mut pane, "nothing changed"), [], "the empty state's card");
 }
+
+/// Of two dots the covered one is left alone.
+#[test]
+#[cfg(not(miri))]
+fn a_beat_paints_only_the_dots_that_can_be_seen() {
+    let mut pane = Pane::new(SIZE, None);
+    let _asked = change(&mut pane, busy);
+    let _asked = busy_second(&mut pane);
+    let size = (pane.view.spec.scale, &pane.view.settings.chrome);
+    let place = pane.view.sidebar_place();
+    let beating: Vec<_> = pane.view.sidebar.beating(pane.view.model(), place, size).collect();
+    let [(_, _, shown), (_, row, covered)] = beating[..] else { panic!("{beating:?}") };
+    let entry = &pane.view.model().projects[0].sessions[0];
+    let tooltip = Tooltip::new(entry, Point::new(row.x, row.y), 0);
+    pane.view.layers.tooltip = Some((tooltip, row));
+    let mut screen = Screen::new(&mut pane, SIZE);
+    assert_eq!(step(&mut pane), (1, true));
+    let damage = screen.paint(&mut pane, 1);
+    assert!(damage.contains(&shown) && !damage.contains(&covered), "{damage:?}");
+}
+
+/// A presenter that swaps two buffers hands over the one before the last.
+#[test]
+#[cfg(not(miri))]
+fn a_card_leaves_both_buffers() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let run = |pane: &mut Pane, buffers: &mut [Screen; 2], what: &str| {
+        for turn in 0..4 {
+            buffers[turn % 2].paint(pane, 2);
+        }
+        let anew = Screen::new(pane, SIZE);
+        for buffer in buffers {
+            let differ = buffer.1.iter().zip(&anew.1).filter(|(now, anew)| now != anew).count();
+            assert_eq!(differ, 0, "{what}");
+        }
+    };
+    let mut buffers = [Screen::new(&mut pane, SIZE), Screen::new(&mut pane, SIZE)];
+    let _failed = change(&mut pane, fail);
+    run(&mut pane, &mut buffers, "a card comes");
+    tell(&mut pane);
+    run(&mut pane, &mut buffers, "a notice comes");
+    pane.view.set_model(Model { set_aside: Vec::new(), ..pane.view.model().clone() });
+    pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap();
+    run(&mut pane, &mut buffers, "the notice goes");
+    let _runs = change(&mut pane, |entry| entry.state = SessionState::Running);
+    run(&mut pane, &mut buffers, "the card goes");
+}

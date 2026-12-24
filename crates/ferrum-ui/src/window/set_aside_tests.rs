@@ -84,7 +84,8 @@ fn a_dismissed_card_leaves_nothing_behind() {
     let before = painted(&mut pane, SIZE, 0);
     told(&mut pane, &[file("a")]);
     let mut pixels = painted(&mut pane, SIZE, 1);
-    assert!(pixels != before);
+    let is_shown = pixels != before;
+    assert!(is_shown);
     told(&mut pane, &[]);
     let mut target = ferrum_render::Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
     pane.view.paint(&mut pane.glyphs, &mut target, 1);
@@ -100,7 +101,8 @@ fn the_status_bar_is_not_its_place() {
     let status = |pane: &mut Pane| painted(pane, SIZE, 0).split_off((bar.y * SIZE.0) as usize);
     let before = status(&mut pane);
     told(&mut pane, &[file("a")]);
-    assert!(status(&mut pane) == before);
+    let is_same = status(&mut pane) == before;
+    assert!(is_same);
     assert!(card(&pane).rect().bottom() <= bar.y);
     for is_connected in [true, false] {
         let model = Model { is_connected, ..pane.view.model().clone() };

@@ -287,8 +287,7 @@ impl Daemon {
             }
             // It is exiting, and no longer watched: its status is asked for again.
             Some(Ok(None)) if asked == Asked::Told => return self.exiting.push(id),
-            Some(Ok(None)) => return,
-            None => return, // closed meanwhile
+            Some(Ok(None)) | None => return, // it runs, or was closed meanwhile
         }
         let _span = tracing::info_span!("session_exit", session = id.0).entered();
         let event = match session.status {

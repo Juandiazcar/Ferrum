@@ -21,9 +21,12 @@ fn modifiers(number: u8) -> Modifiers {
     held.fold(Modifiers::NONE, |all, (_, one)| all.with(one))
 }
 
+fn press(key: NamedKey, number: u8) -> KeyEvent<'static> {
+    KeyEvent::press(Key::Named(key), modifiers(number))
+}
+
 /// The key of a name such as `kDC5` or `kf27`.
 fn key_of(name: &str) -> Option<KeyEvent<'static>> {
-    let press = |key, number| KeyEvent::press(Key::Named(key), modifiers(number));
     if let Some(number) = name.strip_prefix("kf") {
         // Twelve keys, then the same with Shift, Ctrl, Ctrl+Shift, Alt and Alt+Shift.
         let number = number.parse::<u8>().ok()? - 1;
@@ -50,6 +53,11 @@ fn key_of(name: &str) -> Option<KeyEvent<'static>> {
     if let Some((key, number)) = shifted {
         return Some(press(key, if number.is_empty() { 2 } else { number.parse().ok()? }));
     }
+    plain_key_of(name)
+}
+
+/// The key of a name without modifiers.
+fn plain_key_of(name: &str) -> Option<KeyEvent<'static>> {
     let plain = [
         ("kcuu1", NamedKey::Up),
         ("kcud1", NamedKey::Down),

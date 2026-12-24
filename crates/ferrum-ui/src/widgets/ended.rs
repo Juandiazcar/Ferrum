@@ -225,6 +225,7 @@ impl EndedCard {
         }
         self.rect
     }
+
     /// Paints the rows of its text there is room for, the last one marked when more follow.
     fn paint_text(&self, canvas: &mut Canvas<'_, '_>) {
         let text = self.text;

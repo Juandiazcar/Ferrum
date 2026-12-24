@@ -261,10 +261,10 @@ fn every_file_set_aside_at_start_is_told_with_its_path() {
             }
             _ => None,
         });
-        assert_eq!(told.collect::<Vec<_>>(), files.each_ref().map(text));
+        assert_eq!(told.collect::<Vec<_>>(), files.each_ref().map(|path| text(path)));
     }
 }
 
-fn text(path: &std::path::PathBuf) -> String {
+fn text(path: &std::path::Path) -> String {
     path.to_string_lossy().into_owned()
 }

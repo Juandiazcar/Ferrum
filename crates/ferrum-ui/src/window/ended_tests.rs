@@ -46,7 +46,7 @@ fn an_ended_session_has_a_card_under_its_rows_to_restart_or_close_it() {
     let rows = |pane: &Pane| pane.view.pane_view(FIRST).unwrap().grid_size().unwrap().rows;
     let before = rows(&pane);
     let viewport = pane.view.pane_view(FIRST).unwrap().grid_size().unwrap();
-    let screen = super::tests::snapshot(FIRST, viewport, ferrum_proto::Modes::default());
+    let screen = tests::snapshot(FIRST, viewport, ferrum_proto::Modes::default());
     pane.view.apply(&screen, &mut Vec::new()).unwrap();
     let running = pane.command(Command::RestartSession);
     let is_typed = |a: &Action| matches!(a, Action::Input { session, .. } if *session == FIRST);

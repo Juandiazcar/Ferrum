@@ -62,7 +62,7 @@ fn wait_exits(client: &mut Client, sessions: &[SessionId], code: i32) {
 
 /// All sessions at once in the even rounds, one after the other in the odd ones.
 fn at_once(round: usize) -> usize {
-    if round % 2 == 0 { SESSIONS } else { 1 }
+    if round.is_multiple_of(2) { SESSIONS } else { 1 }
 }
 
 /// Has every program run `line` and waits for its exit with `code`: `at_once` of them together.

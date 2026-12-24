@@ -14,16 +14,22 @@ use super::restarting::events;
 use super::*;
 use crate::echo_pty::EchoBackend;
 
+/// What fails in the system.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    Start,
+    Read,
+    Watch,
+    /// The next call of the watcher takes the exits out and fails.
+    LostExits,
+}
+
 /// What the system knows of the one program.
 #[derive(Default)]
 struct State {
     has_output_ended: bool,
     status: Option<ExitStatus>,
-    cannot_start: bool,
-    cannot_read: bool,
-    cannot_watch: bool,
-    /// The next call of the watcher takes the exits out and fails.
-    loses_exits: bool,
+    fault: Option<Fault>,
     watched: Vec<u64>,
     told: Vec<u64>,
 }
@@ -40,7 +46,7 @@ impl Program {
 
 impl PtyBackend for Program {
     fn spawn(&self, spec: &SpawnSpec) -> Result<PtySession, PtyError> {
-        if self.state().cannot_start {
+        if self.state().fault == Some(Fault::Start) {
             let source = io::Error::other("no terminal left");
             return Err(PtyError::Io { op: "open a terminal", source });
         }
@@ -62,7 +68,7 @@ impl PtyReader for Reader {
         self.0.read(buf)
     }
     fn try_read(&mut self, buf: &mut [u8]) -> Result<Option<usize>, PtyError> {
-        if self.1.state().cannot_read {
+        if self.1.state().fault == Some(Fault::Read) {
             return Err(PtyError::Closed);
         }
         let read = self.0.try_read(buf)?;
@@ -102,7 +108,7 @@ impl ExitWatch for Program {
         Readiness::Notify
     }
     fn watch(&mut self, key: u64, _: ExitSource) -> Result<(), PtyError> {
-        if self.state().cannot_watch {
+        if self.state().fault == Some(Fault::Watch) {
             return Err(PtyError::InvalidSpec("no room"));
         }
         self.state().watched.push(key);
@@ -112,7 +118,8 @@ impl ExitWatch for Program {
         self.state().watched.retain(|&watched| watched != key);
     }
     fn take_exited(&mut self, out: &mut Vec<u64>) -> Result<(), PtyError> {
-        if std::mem::take(&mut self.state().loses_exits) {
+        if self.state().fault == Some(Fault::LostExits) {
+            self.state().fault = None;
             self.state().told.clear();
             return Err(PtyError::Closed);
         }
@@ -249,7 +256,7 @@ fn an_exit_told_before_its_status_is_asked_for_again() {
     assert!(rig.daemon.deadline().is_some_and(|at| at <= soon), "the loop does not sleep on it");
     program.state().status = Some(ExitStatus::Exited(3));
     assert_eq!(ends(&mut rig, &mut client), [EXITED]);
-    assert!(rig.daemon.exiting.is_empty());
+    assert_eq!(rig.daemon.exiting, []);
 }
 
 /// More exits at once than one call of the watcher takes: the poller tells only once.
@@ -268,7 +275,7 @@ fn every_exit_told_at_once_is_reported() {
 #[test]
 fn an_exit_the_watcher_lost_is_found_by_asking() {
     let (mut rig, mut client, session, program) = running();
-    program.state().loses_exits = true;
+    program.state().fault = Some(Fault::LostExits);
     tell_exit(&mut rig, &program);
     assert_eq!(ends(&mut rig, &mut client), []);
     assert!(rig.daemon.exiting.is_empty(), "a program that runs is not asked every moment");
@@ -284,7 +291,7 @@ fn an_exit_the_watcher_lost_is_found_by_asking() {
 #[test]
 fn a_program_whose_output_cannot_be_read_is_ended_and_told() {
     let (mut rig, mut client, session, program) = running();
-    program.state().cannot_read = true;
+    program.state().fault = Some(Fault::Read);
     end_output(&mut rig, session, &program);
     rig.turn();
     tell_exit(&mut rig, &program);
@@ -294,7 +301,7 @@ fn a_program_whose_output_cannot_be_read_is_ended_and_told() {
 #[test]
 fn a_program_whose_exit_cannot_be_watched_does_not_start() {
     let (mut rig, mut client, _, program) = running();
-    program.state().cannot_watch = true;
+    program.state().fault = Some(Fault::Watch);
     let session = rig.session(&mut client);
     let session = &rig.daemon.sessions[&session];
     assert_eq!(session.status, SessionStatus::Exited { code: None });
@@ -306,7 +313,7 @@ fn a_program_whose_exit_cannot_be_watched_does_not_start() {
 #[test]
 fn a_failed_start_has_the_reason_of_the_system_and_its_profile() {
     let (mut rig, _client, session, program) = running();
-    program.state().cannot_start = true;
+    program.state().fault = Some(Fault::Start);
     let start = Start {
         id: SessionId(77),
         project: rig.daemon.sessions[&session].project,

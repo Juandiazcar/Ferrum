@@ -110,12 +110,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.run_actions(event_loop);
         }
         self.each_window(&mut |app| {
-            let interval = app
-                .window
-                .as_ref()
-                .and_then(|window| blink_interval(window.visibility, window.view.cursor_blink()));
-            app.next_blink =
-                interval.map(|after| app.next_blink.unwrap_or_else(|| Instant::now() + after));
+            let window = app.window.as_ref();
+            app.next_blink = window.and_then(|window| {
+                next_blink(window.visibility, window.view.cursor_blink(), app.next_blink)
+            });
         });
         event_loop.set_control_flow(control_flow(self.timers()));
     }
@@ -127,10 +125,15 @@ fn control_flow(timers: impl Iterator<Item = Instant>) -> ControlFlow {
     timers.min().map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
 }
 
-/// How often the cursor blinks: nobody sees it in a hidden window, which can keep the keyboard
-/// (a locked screen, another desktop).
-fn blink_interval(seen: Visibility, blink: Option<Duration>) -> Option<Duration> {
-    blink.filter(|_| seen == Visibility::Visible)
+/// When the cursor blinks next, if it does every `blink`: at `armed` when that is set. Nobody sees
+/// it in a hidden window, which can keep the keyboard (a locked screen, another desktop).
+fn next_blink(
+    seen: Visibility,
+    blink: Option<Duration>,
+    armed: Option<Instant>,
+) -> Option<Instant> {
+    let after = blink.filter(|_| seen == Visibility::Visible)?;
+    Some(armed.unwrap_or_else(|| Instant::now() + after))
 }
 
 impl App {
@@ -307,9 +310,13 @@ mod tests {
             ControlFlow::Wait
         );
         let blink = Some(Duration::from_millis(500));
-        assert_eq!(blink_interval(Visibility::Hidden, blink), None, "nor while hidden");
-        assert_eq!(blink_interval(Visibility::Visible, blink), blink);
         let at = Instant::now() + Duration::from_millis(1);
+        for armed in [None, Some(at)] {
+            assert_eq!(next_blink(Visibility::Hidden, blink, armed), None, "nor while hidden");
+        }
+        assert!(next_blink(Visibility::Visible, blink, None).is_some_and(|next| next > at));
+        assert_eq!(next_blink(Visibility::Visible, blink, Some(at)), Some(at), "not put off");
+        assert_eq!(next_blink(Visibility::Visible, None, Some(at)), None);
         assert_eq!(control_flow([at].into_iter()), ControlFlow::WaitUntil(at));
     }
 }

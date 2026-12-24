@@ -197,3 +197,29 @@ fn an_update_check_runs_beside_the_other_helpers() {
     let mut alone = HelperPicker::new(dir.join("elsewhere").join("ferrum"));
     assert_eq!(alone.start(4, &task), [(4, Picked::Failed)], "no updater there");
 }
+
+/// The settings of one window wait for the list while a picker of another is open: cancelling that
+/// one's dialog ends the picker, and the list still comes.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_dialog_keeps_the_list_another_window_waits_for() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new("waiting-list").unwrap();
+    let script = dir.join("helper.sh");
+    let body = format!(
+        "#!/bin/sh\ncase \"$1\" in\n\
+         {INSTALLED_OPTION}) printf 'schema_version = 1\\nfonts = [[\"Mono\"]]\\n';;\n\
+         {TRANSFER_OPTION}) cat >/dev/null;;\n*) exec sleep 600;;\nesac\n"
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut picker = HelperPicker::new(script);
+    assert_eq!(picker.start(1, &Task::Archive), []);
+    assert_eq!(picker.start(2, &Task::Installed), []);
+    let job = TransferJob::Discard { id: 1, path: None };
+    assert_eq!(picker.start(3, &Task::Discard { job, ends: vec![1] }), [(1, Picked::Failed)]);
+    assert_eq!(answer(&mut picker).0, 3);
+    assert!(picker.watches().iter().any(Option::is_some), "the list was forgotten");
+    let (token, listed) = answer(&mut picker);
+    assert!(token == 2 && matches!(listed, Picked::Installed(_)), "{listed:?}");
+}

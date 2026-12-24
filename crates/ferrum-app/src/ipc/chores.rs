@@ -4,9 +4,10 @@
 //! native dialog, prints the chosen folders and exits; `--pick-archive` and `--transfer`
 //! (WP-14) choose an archive and export or import; `--pick-theme` and `--pick-shortcuts` (WP-13)
 //! choose the file the settings import, and `--list-installed` finds the fonts and shells they
-//! offer. Beside it `ferrum-update --check` looks for an update (WP-18, ADR 0030). This thread starts it with its output piped, and its read of the daemon also watches the
-//! helper (`ipc::read_or_wake`'s watch: the output pipe on Unix, the process handle on Windows), so
-//! the answer is collected at once with no other thread and no timer (`docs/02` §5, `NFR-PERF-06`).
+//! offer. Beside it `ferrum-update --check` looks for an update (WP-18, ADR 0030). This thread
+//! starts it with its output piped, and its read of the daemon also watches the helper
+//! (`ipc::read_or_wake`'s watch: the output pipe on Unix, the process handle on Windows), so the
+//! answer is collected at once with no other thread and no timer (`docs/02` §5, `NFR-PERF-06`).
 
 use std::collections::VecDeque;
 use std::io::{self, Write as _};
@@ -40,7 +41,8 @@ pub(crate) trait Picker: Send {
     /// Starts a helper doing `task` for `token`; the answers to report at once: its own when it
     /// cannot start (one runs already, or the spawn failed). A `Discard` ends the one running
     /// first if it is of the same window, whose dialog was cancelled, and that one's answer is
-    /// returned too: it may be a native picker, which the next one waits for.
+    /// returned too: it may be a native picker, which the next one waits for. It is never
+    /// refused: it waits its turn.
     fn start(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)>;
     /// What the read watches while helpers run: their outputs (`ferrum_platform::child_output`),
     /// the updater's last.
@@ -121,7 +123,7 @@ pub(crate) struct HelperPicker {
     waiting: Option<u64>,
     /// The check for updates running, beside any other helper: no one waits for it.
     updating: Option<Running>,
-    /// What waits to be removed: at most one a transfer that was opened.
+    /// What waits to be removed: at most one for each dialog that was left.
     discards: VecDeque<(u64, Task)>,
 }
 
@@ -141,8 +143,8 @@ impl HelperPicker {
         while self.running.is_none()
             && let Some((token, task)) = self.discards.pop_front()
         {
-            // It answers only when it cannot start; the next start of Ferrum removes it then.
-            let _failed = self.start(token, &task);
+            // When it cannot start, the next start of Ferrum removes what it should.
+            self.running = run(&self.exe, token, &task);
         }
         if let Some(waiting) = self.waiting.take() {
             // It answers only when it cannot start: the page then lists nothing.
@@ -160,7 +162,8 @@ impl Picker for HelperPicker {
         if let Task::Discard { ends, .. } = task
             && self.running.as_ref().is_some_and(|running| ends.contains(&running.token))
         {
-            answers.extend(self.abort());
+            // Whatever waits, the list of another window too, still has its turn.
+            answers.extend(self.end_running());
         }
         if *task == Task::Installed && self.running.is_some() {
             self.waiting = Some(token);
@@ -172,11 +175,12 @@ impl Picker for HelperPicker {
             end(&mut child);
             self.waiting = Some(token);
         }
+        if matches!(task, Task::Discard { .. }) {
+            self.discards.push_back((token, task.clone()));
+            self.start_waiting();
+            return answers;
+        }
         if usize::from(self.running.is_some()) >= MAX_PICKERS {
-            if matches!(task, Task::Discard { .. }) {
-                self.discards.push_back((token, task.clone()));
-                return answers;
-            }
             answers.push((token, refused(task)));
             return answers;
         }
@@ -206,14 +210,20 @@ impl Picker for HelperPicker {
 
     fn abort(&mut self) -> Option<(u64, Picked)> {
         self.waiting = None;
-        let Running { token, mut child, .. } = self.running.take_if(|r| !r.is_discard)?;
-        end(&mut child);
+        let ended = self.end_running()?;
         self.start_waiting();
-        Some((token, Picked::Failed))
+        Some(ended)
     }
 }
 
 impl HelperPicker {
+    /// Ends the helper running, but a `Discard`, and reaps it: it failed.
+    fn end_running(&mut self) -> Option<(u64, Picked)> {
+        let Running { token, mut child, .. } = self.running.take_if(|r| !r.is_discard)?;
+        end(&mut child);
+        Some((token, Picked::Failed))
+    }
+
     /// Starts a check for updates unless one runs.
     fn start_update(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)> {
         if self.updating.is_none() {

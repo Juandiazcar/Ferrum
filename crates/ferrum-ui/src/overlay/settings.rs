@@ -203,6 +203,15 @@ impl SettingsPanel {
         self.show(at.map_or(Page::Section(Section::Shells), Page::Profile));
     }
 
+    /// The index of the profile whose page is shown.
+    #[cfg(test)]
+    pub(crate) fn profile_shown(&self) -> Option<usize> {
+        match self.page {
+            Page::Profile(at) => Some(at),
+            _ => None,
+        }
+    }
+
     /// Whether the control `id` is the chosen one of its group.
     fn is_chosen(&self, id: Id) -> bool {
         let face = self.faces.iter().find(|(known, _)| *known == id).map(|(_, face)| face);

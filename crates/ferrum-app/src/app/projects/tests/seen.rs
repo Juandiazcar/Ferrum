@@ -57,6 +57,59 @@ fn two(settings: Settings) -> (Harness, [Rc<Asked>; 2]) {
     (h, [first, second])
 }
 
+/// The files of the start are told, and *Open backup folder* asks for their folder. This one
+/// cannot be made, as a file has its place, so no window of the system opens.
+#[test]
+fn the_folder_of_a_file_set_aside_at_the_start_opens() {
+    let mut h = harness_of(SETTINGS_MINOR, Settings::default(), |dir| {
+        std::fs::write(dir.join("file"), "").unwrap();
+        let path = dir.join("file/settings.toml");
+        vec![Backup { backup: path.with_extension("bad"), path }]
+    });
+    let _asked = open(&mut h.app);
+    settle(&mut h);
+    let news = |h: &Harness| h.app.window.as_ref().unwrap().view.model().set_aside.len();
+    assert_eq!(news(&h), 1);
+    h.app.actions.push(Action::Command(ferrum_ui::Command::OpenBackupFolder));
+    settle(&mut h);
+    settle(&mut h);
+    assert_eq!(news(&h), 0, "seen");
+    let is_refused = |event| matches!(event, UserEvent::Settings(_));
+    assert!(std::iter::from_fn(|| h.events.recv_timeout(DEADLINE).ok()).any(is_refused));
+}
+
+/// `docs/09` §12: *Edit profile*, and a question that ends with the connection.
+#[test]
+fn a_window_edits_a_profile_and_hears_of_the_disconnect() {
+    let (mut h, _windows) = two(Settings::default());
+    assert_eq!(h.app.project_action(Action::EditProfile(SessionId(1))), None);
+    assert!(h.app.window.as_mut().unwrap().view.is_in_settings());
+
+    let (mut h, _windows) = two(Settings::default());
+    h.daemon(&[screen(1)]);
+    let asks = |h: &mut Harness| {
+        let view = &mut h.app.window.as_mut().unwrap().view;
+        let mut out = Vec::new();
+        view.paste(SessionId(1), "one\ntwo", &mut out);
+        let is_asked = !out.iter().any(|action| matches!(action, Action::Input { .. }));
+        // With the question open there is no pane to paste into.
+        is_asked && !view.can_edit(ferrum_ui::Edit::Paste)
+    };
+    assert!(asks(&mut h));
+    h.app.disconnected();
+    let view = &mut h.app.window.as_mut().unwrap().view;
+    assert!(view.can_edit(ferrum_ui::Edit::Paste), "the question is gone");
+}
+
+/// Another daemon tells its whole state: what the last one had is not kept.
+#[test]
+fn a_session_that_did_not_come_back_is_gone() {
+    let (mut h, _windows) = two(Settings::default());
+    reconnect(&mut h);
+    h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+    assert!(h.app.state.has_session(SessionId(1)) && !h.app.state.has_session(SessionId(2)));
+}
+
 /// `docs/02` §10, `docs/09` §12 "Config corrupt": the files of the start and those the daemon
 /// tells of are named in every window, also while it is away, until the user has seen them.
 #[test]

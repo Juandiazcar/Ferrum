@@ -82,7 +82,7 @@ fn model() -> Model {
     }
 }
 
-fn snapshot(session: SessionId, viewport: Viewport, modes: Modes) -> DaemonMessage {
+pub(super) fn snapshot(session: SessionId, viewport: Viewport, modes: Modes) -> DaemonMessage {
     let mut rows = RowBlock::new();
     let cell = CellRef { text: "$", width: CellWidth::Single, style: Style::default() };
     rows.push_row(0, viewport.cols, [cell]).unwrap();

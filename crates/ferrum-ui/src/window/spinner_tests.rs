@@ -70,6 +70,22 @@ fn no_timer_runs_while_no_dot_is_on_screen() {
     assert_eq!(ticks(&change(&mut low, busy)), 0, "nor a sidebar with no room for the row");
 }
 
+/// `FR-TERM-009`: the percentage is on screen, in the row of its session.
+#[test]
+#[cfg(not(miri))] // tiny-skia, as the other paint tests
+fn the_progress_is_painted_in_percent() {
+    let shown = |progress| {
+        let mut pane = Pane::new(SIZE, None);
+        let _asked = change(&mut pane, |entry| entry.chips.progress = progress);
+        let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
+        let mut target = ferrum_render::Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
+        pane.view.paint(&mut pane.glyphs, &mut target, 0);
+        pixels
+    };
+    let (none, some) = (shown(None), shown(Some(42)));
+    assert!(none != some && some != shown(Some(43)));
+}
+
 #[test]
 fn with_reduced_motion_the_dot_only_has_its_color() {
     let mut settings = Settings::default();

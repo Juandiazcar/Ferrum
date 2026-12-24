@@ -45,7 +45,12 @@ fn an_ended_session_has_a_card_under_its_rows_to_restart_or_close_it() {
     let mut pane = Pane::new(SIZE, Some(side_by_side()));
     let rows = |pane: &Pane| pane.view.pane_view(FIRST).unwrap().grid_size().unwrap().rows;
     let before = rows(&pane);
-    assert_eq!(pane.command(Command::RestartSession).iter().find(|a| is_restart(a)), None);
+    let viewport = pane.view.pane_view(FIRST).unwrap().grid_size().unwrap();
+    let screen = super::tests::snapshot(FIRST, viewport, ferrum_proto::Modes::default());
+    pane.view.apply(&screen, &mut Vec::new()).unwrap();
+    let running = pane.command(Command::RestartSession);
+    let is_typed = |a: &Action| matches!(a, Action::Input { session, .. } if *session == FIRST);
+    assert!(running.iter().any(is_typed) && !running.iter().any(is_restart), "{running:?}");
     let out = change(&mut pane, exit);
     let attached = |out: &[Action]| {
         out.iter().any(|a| matches!(a, Action::AttachSession { session, .. } if *session == FIRST))
@@ -91,14 +96,6 @@ fn a_shell_that_did_not_start_offers_its_profile_and_another_try() {
         entry.details.start_failure = None;
     });
     assert_eq!(pane.view.chrome_focus(), None, "the keyboard is the terminal's again");
-}
-
-#[test]
-fn the_settings_open_at_the_profile_or_the_list() {
-    let mut pane = Pane::new(SIZE, None);
-    let (settings, keys) = (Settings::default(), ferrum_config::Keybindings::default());
-    pane.view.open_profile((&settings, &keys), Some("gone"), &mut Vec::new());
-    assert!(pane.view.is_in_settings());
 }
 
 /// The keyboard never reaches a card that is not shown: `Enter` there would close a session

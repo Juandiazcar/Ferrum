@@ -330,7 +330,7 @@ impl App {
 /// window), the sidebar tooltip's delay, a frame waiting for a free buffer, the window's animation
 /// step, a selection drag's auto-scroll step, an open search's refresh and the scrollbars' marks
 /// and end, the visual bell's end, and the step of the sidebar's running dots.
-fn timers_of(
+pub(super) fn timers_of(
     window: Option<&AppWindow>,
     pending: &projects::Pending,
     next_blink: Option<Instant>,

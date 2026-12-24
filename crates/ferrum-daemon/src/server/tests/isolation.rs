@@ -352,3 +352,17 @@ fn a_full_worker_does_not_keep_the_loop_awake() {
         rig.turn();
     }
 }
+
+/// The rows of the client stay as many as it shows.
+#[test]
+fn a_failed_session_keeps_its_size() {
+    let (mut rig, faults, client, [doomed, _]) = two_sessions();
+    let viewport = Viewport { cols: 30, rows: 6 };
+    rig.send(&client, &ClientMessage::Resize { session_id: doomed, viewport });
+    rig.until("the size", |rig| rig.daemon.sessions[&doomed].pending_size.is_none());
+    faults.set(Fault::Read);
+    rig.send(&client, &ClientMessage::Input { session_id: doomed, bytes: Bytes::new(b"x") });
+    rig.until("the failure", |rig| rig.daemon.sessions[&doomed].has_failed());
+    let term = rig.daemon.sessions[&doomed].term.as_deref().unwrap();
+    assert_eq!(term.size(), ferrum_vt::Size::new(30, 6));
+}

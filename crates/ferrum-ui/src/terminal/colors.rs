@@ -265,6 +265,8 @@ mod tests {
         assert_eq!(dim.fg, blend(fg, bg, 66), "appearance.dim_text default");
         let faint = r.clone().with_dim(10).look(&style(Attrs::DIM, Color::DEFAULT, Color::DEFAULT));
         assert_eq!(faint.fg, blend(fg, bg, 10));
+        let plain = style(Attrs::default(), Color::DEFAULT, Color::DEFAULT);
+        assert_eq!(r.clone().ended().look(&plain).fg, dim.fg, "of a session that ended");
         assert!(r.set_video(ScreenVideo::Reverse));
         assert_eq!(r.background(), fg);
         let attrs = Attrs::STRIKE

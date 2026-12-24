@@ -21,6 +21,7 @@ use ferrum_ui::{Keymap, Theme, UiEvent, WindowStyle, WindowView};
 
 use super::actions::new_project;
 use super::*;
+use crate::app::set_aside::Backup;
 use crate::app::settings::Places;
 use crate::app::startup::Startup;
 use crate::app::{App, UserEvent};
@@ -58,6 +59,15 @@ fn harness(minor: u16) -> Harness {
 
 /// [`harness`] with `settings`.
 fn harness_with(minor: u16, settings: Settings) -> Harness {
+    harness_of(minor, settings, |_| Vec::new())
+}
+
+/// [`harness_with`], the files that `set_aside` makes in the test's directory set aside at start.
+fn harness_of(
+    minor: u16,
+    settings: Settings,
+    set_aside: impl FnOnce(&Path) -> Vec<Backup>,
+) -> Harness {
     let wire = Arc::new(FakeWire::default());
     let version = ProtocolVersion { minor, ..PROTOCOL_VERSION };
     wire.push(&DaemonMessage::Welcome { protocol_version: version });
@@ -87,7 +97,7 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
             next_check: std::time::SystemTime::now(),
         },
         theme: ferrum_ui::builtin_theme(ferrum_config::DEFAULT_THEME),
-        set_aside: Vec::new(),
+        set_aside: set_aside(dir.path()),
     };
     let mut app = App::new(startup, ipc).unwrap();
     for _ in 0..2 {

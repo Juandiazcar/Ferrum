@@ -9,6 +9,7 @@ use ferrum_pty::{
     PtyReader, PtySession, Readiness, SpawnSpec,
 };
 
+use super::lifecycle::Start;
 use super::restarting::events;
 use super::*;
 use crate::echo_pty::EchoBackend;
@@ -18,6 +19,7 @@ use crate::echo_pty::EchoBackend;
 struct State {
     has_output_ended: bool,
     status: Option<ExitStatus>,
+    cannot_start: bool,
     cannot_read: bool,
     cannot_watch: bool,
     /// The next call of the watcher takes the exits out and fails.
@@ -38,6 +40,10 @@ impl Program {
 
 impl PtyBackend for Program {
     fn spawn(&self, spec: &SpawnSpec) -> Result<PtySession, PtyError> {
+        if self.state().cannot_start {
+            let source = io::Error::other("no terminal left");
+            return Err(PtyError::Io { op: "open a terminal", source });
+        }
         let session = EchoBackend.spawn(spec)?;
         (self.state().has_output_ended, self.state().status) = (false, None);
         let reader = Reader(session.reader, self.clone());
@@ -293,4 +299,23 @@ fn a_program_whose_exit_cannot_be_watched_does_not_start() {
     let session = &rig.daemon.sessions[&session];
     assert_eq!(session.status, SessionStatus::Exited { code: None });
     assert_eq!(session.start_failure.as_ref().unwrap().reason.as_str(), lifecycle::NOT_CONNECTED);
+}
+
+/// `docs/09` §12 "Shell fails to start": the reason in the system's words, the command and the
+/// profile to edit.
+#[test]
+fn a_failed_start_has_the_reason_of_the_system_and_its_profile() {
+    let (mut rig, _client, session, program) = running();
+    program.state().cannot_start = true;
+    let start = Start {
+        id: SessionId(77),
+        project: rig.daemon.sessions[&session].project,
+        kind: crate::session::SessionKind::Terminal,
+        profile: Some("work".into()),
+        cwd: "/".into(),
+        size: ferrum_vt::Size::default(),
+    };
+    let failure = rig.daemon.start_session(&start).start_failure.unwrap();
+    assert_eq!(failure.reason.as_str(), "open a terminal failed: no terminal left");
+    assert_eq!(failure.profile.as_ref().map(Text::as_str), Some("work"));
 }

@@ -87,6 +87,24 @@ fn an_open_settings_page_follows() {
     assert_eq!(panel.settings.appearance.font_size, start.appearance.font_size);
 }
 
+/// `docs/09` §12 *Edit profile*: the page of the profile, else the list.
+#[test]
+fn the_settings_open_at_the_profile_or_the_list() {
+    let mut settings = Settings::default();
+    let named = |name: &str| ferrum_config::Profile::new(name, "sh");
+    settings.shells.profiles = vec![named("one"), named("two")];
+    let shown = |name| {
+        let mut pane = Pane::new(SIZE, None);
+        pane.view.open_profile((&settings, &Keybindings::default()), name, &mut Vec::new());
+        let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
+        panel.profile_shown()
+    };
+    assert_eq!(
+        [Some("two"), Some("one"), Some("gone"), None].map(shown),
+        [Some(1), Some(0), None, None]
+    );
+}
+
 /// *Ligatures* is about the font in use, also when the theme brings it.
 #[test]
 fn an_open_settings_page_knows_the_font_of_the_theme() {

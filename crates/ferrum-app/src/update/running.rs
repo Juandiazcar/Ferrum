@@ -161,14 +161,14 @@ mod tests {
             let here = Installation { package: Package::Zip, root: dir.join("app") };
             (here, version.parse::<Version>().unwrap())
         };
-        let stage = Stage::open(&state).unwrap();
+        let update = Stage::open(&state).unwrap();
         let (version, package) = ("0.2.0".into(), "zip".into());
-        stage
+        update
             .set_ready(&Ready { version, package, root: dir.join("app"), files: Vec::new() })
             .unwrap();
         let next = |version| running(&state, Some(&ours(version)), &mut never).1;
         assert_eq!(next("0.1.0"), Next::GoOn, "only staged");
-        stage.finish().unwrap();
+        update.finish().unwrap();
         assert_eq!(next("0.1.0"), Next::StartOver);
         assert_eq!(next("0.2.0"), Next::GoOn);
         let other = (Installation { root: dir.join("other"), ..ours("0.1.0").0 }, ours("0.1.0").1);

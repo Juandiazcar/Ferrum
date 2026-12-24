@@ -277,25 +277,28 @@ fn the_folders_are_flushed_before_the_mark_goes() {
     }
 }
 
+/// What was flushed before the first rename.
+struct Before<'a>(&'a Flushes<'a>, RefCell<Vec<PathBuf>>);
+
+impl Renames for Before<'_> {
+    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        if self.1.borrow().is_empty() {
+            self.1.replace(self.0.since.borrow().clone());
+        }
+        self.0.rename(from, to)
+    }
+
+    fn flush(&self, dir: &Path) {
+        self.0.flush(dir);
+    }
+}
+
 /// Else a second try after a power loss takes new files for those of the version before.
 #[test]
 fn the_copies_are_flushed_before_a_file_is_replaced() {
     let world = World::staged();
     let (since, fails_at) = (RefCell::default(), Cell::new(1));
     let os = Flushes { world: &world, since, fails_at };
-    struct Before<'a>(&'a Flushes<'a>, RefCell<Vec<PathBuf>>);
-    impl Renames for Before<'_> {
-        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-            if self.1.borrow().is_empty() {
-                self.1.replace(self.0.since.borrow().clone());
-            }
-            self.0.rename(from, to)
-        }
-
-        fn flush(&self, dir: &Path) {
-            self.0.flush(dir);
-        }
-    }
     let before = Before(&os, RefCell::default());
     assert!(apply_with(&world, &before).is_err());
     let update = world.state().join("update");

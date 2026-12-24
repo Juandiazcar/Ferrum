@@ -63,8 +63,8 @@ impl KqueueWatch {
 
     fn change(&self, event: &Event) -> Result<(), Errno> {
         let mut none: [Event; 0] = [];
-        // SAFETY: the change refers to a process or a signal, not to a descriptor, and its user data is an
-        // integer that is never dereferenced, so nothing has to outlive the call.
+        // SAFETY: the change refers to a process or a signal, not to a descriptor, and its user
+        // data is an integer that is never dereferenced, so nothing has to outlive the call.
         unsafe { kqueue::kevent(&self.queue, std::slice::from_ref(event), &mut none, None) }
             .map(drop)
     }
@@ -115,8 +115,8 @@ impl ExitWatch for KqueueWatch {
         out.append(&mut self.gone);
         let mut events = Vec::with_capacity(EVENTS_PER_CALL);
         let spare = rustix::buffer::spare_capacity(&mut events);
-        // SAFETY: every registered event refers to a process or a signal and carries an integer as user
-        // data, so no descriptor or pointer has to stay valid.
+        // SAFETY: every registered event refers to a process or a signal and carries an integer as
+        // user data, so no descriptor or pointer has to stay valid.
         unsafe { kqueue::kevent(&self.queue, &[], spare, Some(Duration::ZERO)) }
             .map_err(os("query the exit watch"))?;
         for event in &events {

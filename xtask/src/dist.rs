@@ -86,7 +86,10 @@ pub(crate) fn run(target: Option<String>) -> Result<bool> {
     let (version, directory) = workspace()?;
     let programs = directory.join(&target).join("release");
     let build = Build { version, target, os, arch, programs };
-    if !tools::run(&build_command(&build), &[("MACOSX_DEPLOYMENT_TARGET", macos::MIN_VERSION)])? {
+    let envs = [("MACOSX_DEPLOYMENT_TARGET", macos::MIN_VERSION)];
+    // The C runtime inside the programs: a new Windows has no `vcruntime140.dll`.
+    let flags: &[&str] = if os == "windows" { &["-Ctarget-feature=+crt-static"] } else { &[] };
+    if !tools::build_release(&build_command(&build), &envs, flags)? {
         return Ok(false);
     }
     let work = Path::new(WORK);
@@ -108,16 +111,18 @@ pub(crate) fn enter_root() -> Result<()> {
 }
 
 fn build_command(build: &Build) -> Vec<&str> {
-    let mut command = vec!["cargo", "build", "--release", "--locked", "--target", &build.target];
-    command.extend(["-p", "ferrum-app", "-p", "ferrum-daemon"]);
-    if build.os == "windows" {
-        // The C runtime inside the programs: a new Windows has no `vcruntime140.dll`.
-        command.extend([
-            "--config",
-            "target.'cfg(windows)'.rustflags=['-Ctarget-feature=+crt-static']",
-        ]);
-    }
-    command
+    vec![
+        "cargo",
+        "build",
+        "--release",
+        "--locked",
+        "--target",
+        &build.target,
+        "-p",
+        "ferrum-app",
+        "-p",
+        "ferrum-daemon",
+    ]
 }
 
 /// The triple of this computer.

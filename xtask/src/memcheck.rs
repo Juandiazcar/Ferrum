@@ -69,7 +69,10 @@ pub(crate) fn build(ui: crate::Ui) -> Result<Binaries> {
     if ui == crate::Ui::With {
         build.extend(["-p", "ferrum-app", "--bin", "ferrum"]);
     }
-    anyhow::ensure!(crate::tools::run(&build, &[])?, "the release binaries did not build");
+    anyhow::ensure!(
+        crate::tools::build_release(&build, &[], &[])?,
+        "the release binaries did not build"
+    );
     let path = |name: &str| -> Result<String> {
         let exe = release.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
         Ok(exe.to_str().context("the target directory is not valid UTF-8")?.to_owned())

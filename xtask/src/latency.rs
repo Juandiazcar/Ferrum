@@ -247,7 +247,7 @@ fn build(tree: &Tree) -> Result<()> {
         "--bin",
         "ferrum",
     ];
-    anyhow::ensure!(tools::run(&argv, &[])?, "the release binaries did not build");
+    anyhow::ensure!(tools::build_release(&argv, &[], &[])?, "the release binaries did not build");
     Ok(())
 }
 

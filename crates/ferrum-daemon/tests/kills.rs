@@ -18,6 +18,7 @@ mod ui_layout;
 use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::path::Path;
+use std::process::Child;
 use std::time::{Duration, Instant};
 
 use ferrum_config::SpillThresholdLines;
@@ -58,8 +59,12 @@ fn spill_files(home: &Home) -> Vec<String> {
     names(&home.run_dir(), |name| name.starts_with("spill-"))
 }
 
-fn unfinished_files(home: &Home) -> Vec<String> {
-    let is_unfinished = |name: &str| Path::new(name).extension().is_some_and(|ext| ext == "tmp");
+/// The temporary files of project files, but for those that `daemon` may be writing now.
+fn unfinished_files(home: &Home, daemon: &Child) -> Vec<String> {
+    let own = format!(".{}-", daemon.id());
+    let is_unfinished = |name: &str| {
+        Path::new(name).extension().is_some_and(|ext| ext == "tmp") && !name.contains(&own)
+    };
     let dir = home.dir("data");
     [names(&dir, is_unfinished), names(&dir.join("projects"), is_unfinished)].concat()
 }
@@ -114,15 +119,18 @@ fn a_daemon_killed_again_and_again_starts_clean_and_restores_its_sessions() {
         work(&mut client, &home, (sessions[round % 2], &held));
         kill(&mut daemon);
         wait_released(&held);
-        // What a kill in the middle of a write leaves.
-        for name in [".project-order.toml.1-0.tmp", "projects/.x.toml.1-0.tmp"] {
+        // What a kill in the middle of a write leaves, and a file of another program.
+        let (killed, uuid) = (daemon.id(), project.0);
+        let order = format!(".project-order.toml.{killed}-9.tmp");
+        let file = format!("projects/.{uuid}.toml.{killed}-9.tmp");
+        for name in [order.as_str(), &file, "projects/.x.toml.tmp"] {
             std::fs::write(home.dir("data").join(name), b"half").unwrap();
         }
         daemon = home.start_daemon();
         client = home.connect();
         assert_eq!(running(&client), sessions, "round {round}");
         assert_eq!(spill_files(&home), [""; 0], "round {round}: the old history");
-        assert_eq!(unfinished_files(&home), [""; 0], "round {round}");
+        assert_eq!(unfinished_files(&home, &daemon), [".x.toml.tmp"], "round {round}");
     }
     for session_id in sessions {
         client.send(&ClientMessage::CloseSession { session_id });

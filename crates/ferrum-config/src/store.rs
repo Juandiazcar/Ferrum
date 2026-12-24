@@ -154,20 +154,27 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     })
 }
 
-/// Removes the temporary files [`write_atomic`] left in `dir` for the files whose name starts with
-/// `name` when its process was killed in the middle. Only for the one process that writes those
-/// files, before its first write. Best effort: a leftover only costs disk space.
-pub fn remove_unfinished(dir: &Path, name: &str) {
+/// Removes the temporary files [`write_atomic`] left in `dir` when its process was killed in the
+/// middle: those of the exact form it gives them for which `is_leftover` accepts the name of the
+/// file written and the id of the process that wrote it. Other programs keep temporary files of
+/// other forms there (a synchronized directory). Best effort: a leftover only costs disk space.
+pub fn remove_unfinished(dir: &Path, is_leftover: impl Fn(&str, u32) -> bool) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.filter_map(Result::ok) {
-        let is_leftover = entry.file_name().to_str().is_some_and(|file| {
-            file.ends_with(TEMP_SUFFIX)
-                && file.strip_prefix('.').is_some_and(|f| f.starts_with(name))
-        });
-        if is_leftover {
+        let name = entry.file_name();
+        if name.to_str().and_then(temp_origin).is_some_and(|(file, pid)| is_leftover(file, pid)) {
             let _removed = fs::remove_file(entry.path());
         }
     }
+}
+
+/// The file and the process a name of [`temp_path`]'s form is of.
+fn temp_origin(name: &str) -> Option<(&str, u32)> {
+    let (file, writer) = name.strip_prefix('.')?.strip_suffix(TEMP_SUFFIX)?.rsplit_once('.')?;
+    let (pid, number) = writer.split_once('-')?;
+    let is_number = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
+    let _write: u64 = number.parse().ok().filter(|_| is_number(number))?;
+    Some((file, pid.parse().ok().filter(|_| is_number(pid))?))
 }
 
 /// Opens the regular file `path` for reading. A pipe, a socket or a device is refused without

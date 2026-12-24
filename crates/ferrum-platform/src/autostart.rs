@@ -49,6 +49,43 @@ pub fn terminate_daemon(pid: u32) -> io::Result<()> {
     terminate(pid)
 }
 
+/// Whether a process `pid` runs, of any user; true when the system does not say.
+pub fn is_running(pid: u32) -> bool {
+    has_process(pid)
+}
+
+#[cfg(unix)]
+fn has_process(pid: u32) -> bool {
+    use rustix::process::{Pid, test_kill_process};
+    // Zero and what `pid_t` cannot hold are no process.
+    let Some(pid) = i32::try_from(pid).ok().and_then(Pid::from_raw) else { return false };
+    test_kill_process(pid) != Err(rustix::io::Errno::SRCH)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code, reason = "docs/05 §4: OpenProcess/GetExitCodeProcess; SAFETY below")]
+fn has_process(pid: u32) -> bool {
+    use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
+    use windows_sys::Win32::Foundation::{ERROR_INVALID_PARAMETER, STILL_ACTIVE};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: plain call; a null result is checked below.
+    let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if raw.is_null() {
+        // The error for an id no process has; any other one means that there is a process.
+        let none = i32::try_from(ERROR_INVALID_PARAMETER).ok();
+        return io::Error::last_os_error().raw_os_error() != none;
+    }
+    // SAFETY: a new process handle owned by nobody else, closed on drop.
+    let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let mut code = 0;
+    // SAFETY: `process` is an open handle with query access and `code` is writable for the call.
+    let is_known = unsafe { GetExitCodeProcess(process.as_raw_handle(), &raw mut code) } != 0;
+    // An ended process stays while somebody holds a handle to it.
+    !is_known || i32::try_from(code) == Ok(STILL_ACTIVE)
+}
+
 #[cfg(unix)]
 fn terminate(pid: u32) -> io::Result<()> {
     let pid = i32::try_from(pid)
@@ -86,5 +123,19 @@ mod tests {
     #[test]
     fn a_missing_program_is_an_error() {
         assert!(spawn_daemon(Path::new("/nonexistent/ferrumd-for-a-test"), &[]).is_err());
+    }
+
+    #[test]
+    fn a_process_runs_until_it_ended() {
+        assert!(is_running(std::process::id()));
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .arg("--list")
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        child.wait().unwrap();
+        assert!(!is_running(pid));
+        assert!(!is_running(u32::MAX), "no system gives this id");
     }
 }

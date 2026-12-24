@@ -95,7 +95,7 @@ impl App {
         let notice = match self.updates.came_from.take() {
             Some(Update::Done) => Notice::Updated(env!("CARGO_PKG_VERSION").to_owned()),
             Some(Update::Failed) => Notice::NotUpdated,
-            None => return,
+            Some(Update::Waits) | None => return,
         };
         self.notify(&notice);
     }

@@ -19,8 +19,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
 use ferrum_app::update::{
-    APPLY_OPTION, Applied, CHECK_OPTION, Installation, NOT_UPDATED_OPTION, Outcome, UPDATED_OPTION,
-    UpdateError, Updater, VERSION_OPTION, Version, When, apply, keys,
+    APPLY_OPTION, Applied, CHECK_OPTION, Installation, NOT_UPDATED_OPTION, Outcome,
+    UPDATE_WAITS_OPTION, UPDATED_OPTION, UpdateError, Updater, VERSION_OPTION, Version, When,
+    apply, keys,
 };
 use ferrum_config::Channel;
 
@@ -101,7 +102,8 @@ fn apply_and_start(mut args: impl Iterator<Item = OsString>) -> anyhow::Result<(
     // Whatever happens, Ferrum starts; the option also tells it not to come back here.
     let option = match apply(&state) {
         Ok(Applied::Done) => UPDATED_OPTION,
-        Ok(Applied::Nothing) | Err(_) => NOT_UPDATED_OPTION,
+        Ok(Applied::Nothing | Applied::Waits) => UPDATE_WAITS_OPTION,
+        Err(_) => NOT_UPDATED_OPTION,
     };
     let mut command = Command::new(program);
     command.arg(option).args(args);

@@ -150,20 +150,39 @@ fn read_ready(dir: &Path) -> Option<Ready> {
     Ready::parse(&fs::read_to_string(dir.join(READY)).ok()?)
 }
 
-/// Held by every `ferrum` with windows while it runs ([`running`]).
+/// Held by every `ferrum` with windows while it runs ([`running`]), and by the updater alone while
+/// it replaces files ([`alone`]).
 const RUNNING: &str = "running";
 
-/// Declares that a `ferrum` runs, until the file is dropped: no other start replaces its files
-/// meanwhile, as this one still starts its helpers from them. `None` when that cannot be
-/// declared, which only means that an update may be put in place.
-pub fn running(state: &Path) -> Option<File> {
-    let file = running_file(state).ok()?;
-    file.try_lock_shared().ok().map(|()| file)
+/// A `ferrum` that runs, until it is dropped.
+#[derive(Debug)]
+pub struct Running {
+    _lock: File,
+    /// An update was being put in place, so this process may be of the version before.
+    pub has_waited: bool,
 }
 
-/// Whether a `ferrum` runs.
-pub fn is_running(state: &Path) -> bool {
-    running_file(state).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+/// Declares that a `ferrum` runs: nobody replaces its files meanwhile, as it still starts its
+/// helpers from them. While an update is put in place this waits for its end. `None` when it
+/// cannot be declared, which only means that an update may be put in place.
+pub fn running(state: &Path) -> Option<Running> {
+    let lock = running_file(state).ok()?;
+    let has_waited = match lock.try_lock_shared() {
+        Ok(()) => false,
+        Err(TryLockError::WouldBlock) => lock.lock_shared().is_ok(),
+        Err(TryLockError::Error(_)) => return None,
+    };
+    Some(Running { _lock: lock, has_waited })
+}
+
+/// Keeps every `ferrum` from running until the file is dropped; `None` when one runs.
+pub(super) fn alone(state: &Path) -> Result<Option<File>, UpdateError> {
+    let file = running_file(state)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
 }
 
 fn running_file(state: &Path) -> Result<File, UpdateError> {
@@ -249,13 +268,28 @@ mod tests {
     fn a_running_ferrum_is_seen_until_the_last_one_ends() {
         let dir = TempDir::new("stage").unwrap();
         let state = dir.join("");
-        assert!(!is_running(&state));
+        assert!(alone(&state).unwrap().is_some());
         let (first, second) = (running(&state).unwrap(), running(&state).unwrap());
-        assert!(is_running(&state));
+        assert!(!first.has_waited && !second.has_waited);
+        assert!(alone(&state).unwrap().is_none());
         drop(first);
-        assert!(is_running(&state));
+        assert!(alone(&state).unwrap().is_none());
         drop(second);
-        assert!(!is_running(&state));
+        assert!(alone(&state).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_start_waits_while_files_are_replaced() {
+        let dir = TempDir::new("stage").unwrap();
+        let state = dir.join("");
+        let held = alone(&state).unwrap().unwrap();
+        std::thread::scope(|scope| {
+            let start = scope.spawn(|| running(&state).unwrap());
+            std::thread::sleep(Duration::from_millis(50));
+            assert!(!start.is_finished());
+            drop(held);
+            assert!(start.join().unwrap().has_waited);
+        });
     }
 
     #[test]

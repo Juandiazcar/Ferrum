@@ -56,7 +56,7 @@ pub(crate) struct Options {
     pub(crate) native_titlebar: bool,
     /// Run as a helper of the UI instead.
     pub(crate) helper: Option<Helper>,
-    /// `--updated` or `--not-updated`.
+    /// `--updated`, `--not-updated` or `--update-waits`.
     pub(crate) update: Option<Update>,
 }
 
@@ -65,6 +65,8 @@ pub(crate) struct Options {
 pub(crate) enum Update {
     Done,
     Failed,
+    /// It waits for a later start: another Ferrum runs or is putting it in place.
+    Waits,
 }
 
 /// A helper process.
@@ -104,6 +106,7 @@ fn parse_options() -> anyhow::Result<Options> {
             lexopt::Arg::Long("version") => options.helper = Some(Helper::Version),
             lexopt::Arg::Long("updated") => options.update = Some(Update::Done),
             lexopt::Arg::Long("not-updated") => options.update = Some(Update::Failed),
+            lexopt::Arg::Long("update-waits") => options.update = Some(Update::Waits),
             lexopt::Arg::Long(name) if helper(name).is_some() => {
                 options.helper = helper(name);
                 let _token: u64 = parser.value()?.parse()?;
@@ -123,20 +126,34 @@ fn print_version() -> anyhow::Result<()> {
 /// When an update is staged for this installation, goes on as the program that puts it in place
 /// and starts `ferrum` again; returns when there is none, or that program does not start.
 fn hand_over() {
-    use ferrum_app::update::{APPLY_OPTION, Installation, Version, is_running, waiting};
+    use ferrum_app::update::{APPLY_OPTION, Installation, Version, waiting};
     let Ok(dirs) = ferrum_platform::Dirs::resolve() else { return }; // `app::run` reports it
     let Some(version) = Version::current() else { return };
     let Some(updater) = waiting(&dirs.state, Installation::find, version) else { return };
     let Some(here) = Installation::find() else { return };
-    if is_running(&dirs.state) {
-        return; // the start after the last one ends does it
-    }
     let mut command = std::process::Command::new(updater);
     command.arg(APPLY_OPTION).arg(&dirs.state).arg(here.program());
     command.args(std::env::args_os().skip(1));
     let error = ferrum_platform::launch::become_program(command);
     logging::init(&dirs.state);
     tracing::warn!(kind = ?error.kind(), "the staged update could not be put in place");
+}
+
+/// Declares that this `ferrum` runs, so that no other start replaces its files. When it had to wait
+/// for that it may be the version before: it starts again as the one in place now.
+fn declare_running(state: &std::path::Path) -> Option<ferrum_app::update::Running> {
+    // Before the wait: Linux no longer knows the path of a program that was replaced.
+    let program = ferrum_app::update::Installation::find().map(|here| here.program());
+    let running = ferrum_app::update::running(state)?;
+    if running.has_waited
+        && let Some(program) = program
+    {
+        let mut command = std::process::Command::new(program);
+        command.args(std::env::args_os().skip(1));
+        let error = ferrum_platform::launch::become_program(command);
+        tracing::warn!(kind = ?error.kind(), "the new version could not be started");
+    }
+    Some(running)
 }
 
 fn main() -> ExitCode {

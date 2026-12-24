@@ -1,10 +1,8 @@
 //! Checks and updates from end to end: a release signed by a key of the test, on a server that is
 //! a table, against an installation in a temporary folder.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -12,10 +10,11 @@ use ferrum_config::Channel;
 use ferrum_testkit::temp::TempDir;
 use sha2::{Digest as _, Sha256};
 
-use super::apply::{Renames, put_in_place};
 use super::fakes::{Entry, Server, Signer, archive};
 use super::stage::Stage;
 use super::*;
+
+mod apply;
 
 const LATEST: &str = "https://github.com/Juandiazcar/ferrum/releases/latest/download/update.toml";
 const BETA: &str =
@@ -245,106 +244,4 @@ fn a_version_that_does_not_run_here_is_not_staged() {
     world.runs_here = false;
     assert_eq!(world.check(), Outcome::Failed(Problem::DoesNotRun));
     assert_eq!(apply(&world.state()).unwrap(), Applied::Nothing);
-}
-
-/// Renames that work until `left` runs out; then every one fails, as if the process had been
-/// ended there, or only the one that is due.
-struct Failing {
-    left: Cell<usize>,
-    fails: Fails,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Fails {
-    Once,
-    ForGood,
-}
-
-impl Renames for Failing {
-    fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        match self.left.get() {
-            0 => {
-                if self.fails == Fails::Once {
-                    self.left.set(usize::MAX);
-                }
-                Err(io::ErrorKind::StorageFull.into())
-            }
-            left => {
-                self.left.set(left - 1);
-                std::fs::rename(from, to)
-            }
-        }
-    }
-}
-
-/// Puts the staged update in place with renames that fail after `left`.
-fn apply_failing(world: &World, (left, fails): (usize, Fails)) -> Result<(), UpdateError> {
-    let stage = Stage::open(&world.state()).unwrap();
-    let ready = stage.ready().unwrap();
-    let os = Failing { left: Cell::new(left), fails };
-    put_in_place(&stage, &world.installation(), (&ready, &os))
-}
-
-/// After any number of replaced files every program is whole, old or new, and the next start
-/// finishes the update.
-#[test]
-fn an_update_stopped_halfway_is_finished_by_the_next_start() {
-    let files = PROGRAMS.len() + 1;
-    for left in 0..files {
-        let mut world = World::new();
-        world.release("0.2.0", LATEST);
-        assert_eq!(world.check(), Outcome::Ready(version("0.2.0")));
-        assert!(apply_failing(&world, (left, Fails::ForGood)).is_err());
-        let (old, new) = (all("old"), all("0.2.0"));
-        let halfway = world.installed();
-        for name in PROGRAMS.map(exe) {
-            let text = halfway.get(&name);
-            assert!(text == old.get(&name) || text == new.get(&name), "{left}: {name} {text:?}");
-        }
-        for running in [OLD, "0.2.0"] {
-            let find = || Some(world.installation());
-            assert!(waiting(&world.state(), find, version(running)).is_some(), "{left}");
-        }
-        assert_eq!(apply(&world.state()).unwrap(), Applied::Done);
-        assert_eq!(world.installed(), new, "{left}: nothing else is left in the folder");
-        let previous = world.state().join("update").join("previous").join(exe("ferrum"));
-        assert_eq!(std::fs::read(previous).unwrap(), b"ferrum old", "{left}: not the new one");
-    }
-}
-
-#[test]
-fn a_file_that_cannot_be_replaced_takes_the_others_back() {
-    for left in 0..=PROGRAMS.len() {
-        let mut world = World::new();
-        world.release("0.2.0", LATEST);
-        assert_eq!(world.check(), Outcome::Ready(version("0.2.0")));
-        assert!(apply_failing(&world, (left, Fails::Once)).is_err());
-        assert_eq!(world.installed(), all("old"), "{left}");
-    }
-}
-
-/// Windows refuses to replace a program that runs, and lets it be moved.
-#[test]
-fn a_program_that_runs_is_moved_out_of_the_way() {
-    struct InUse(PathBuf);
-    impl Renames for InUse {
-        fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-            if to == self.0 && to.exists() {
-                return Err(io::ErrorKind::PermissionDenied.into());
-            }
-            std::fs::rename(from, to)
-        }
-    }
-    let mut world = World::new();
-    world.release("0.2.0", LATEST);
-    assert_eq!(world.check(), Outcome::Ready(version("0.2.0")));
-    let stage = Stage::open(&world.state()).unwrap();
-    let os = InUse(world.dir.join("app").join(exe("ferrumd")));
-    put_in_place(&stage, &world.installation(), (&stage.ready().unwrap(), &os)).unwrap();
-    let mut files = world.installed();
-    files.retain(|name, _| !name.contains("ferrum-old"));
-    assert_eq!(files, all("0.2.0"));
-    drop(stage);
-    assert_eq!(apply(&world.state()).unwrap(), Applied::Done);
-    assert_eq!(world.installed(), all("0.2.0"), "the next update removes the one moved away");
 }

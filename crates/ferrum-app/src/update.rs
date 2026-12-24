@@ -30,7 +30,7 @@ pub use install::{Installation, Package, own_program};
 pub use manifest::PLATFORM;
 pub use outcome::{Outcome, Problem};
 pub use signature::keys;
-pub use stage::{CHECK_EVERY, is_running, next_check, running, waiting};
+pub use stage::{CHECK_EVERY, Running, next_check, running, waiting};
 pub use version::Version;
 
 /// The option of `ferrum-update` that looks for an update: a token, the channel, when, and the
@@ -43,6 +43,8 @@ pub const APPLY_OPTION: &str = "--apply";
 pub const UPDATED_OPTION: &str = "--updated";
 /// The option `ferrum` is started with after a staged update could not be put in place.
 pub const NOT_UPDATED_OPTION: &str = "--not-updated";
+/// The option `ferrum` is started with when the staged update waits for a later start.
+pub const UPDATE_WAITS_OPTION: &str = "--update-waits";
 /// The option that makes `ferrum` print its version.
 pub const VERSION_OPTION: &str = "--version";
 

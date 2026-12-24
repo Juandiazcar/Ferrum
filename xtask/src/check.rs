@@ -1,4 +1,5 @@
-//! `cargo xtask check`: the local mirror of CI (docs/06 §3).
+//! `cargo xtask check`: the local mirror of CI (docs/06 §3), without the tests that open windows
+//! (`ferrum-app/tests/real_window.rs`).
 
 use anyhow::Result;
 

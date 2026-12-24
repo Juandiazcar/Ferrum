@@ -106,6 +106,9 @@ jobs:
           FERRUM_TEST_BASH_PREEXEC: ${{ runner.os == 'Linux' && format('{0}/.shells/bash-preexec/bash-preexec.sh', github.workspace) || '' }}
           FERRUM_TEST_P10K: ${{ runner.os == 'Linux' && format('{0}/.shells/powerlevel10k', github.workspace) || '' }}
           FERRUM_TEST_SHELLS: ${{ runner.os == 'Linux' && 'zsh fish pwsh' || runner.os == 'macOS' && 'zsh pwsh' || 'pwsh' }}
+      # They open windows, which an ordinary run on a developer's desktop must not.
+      - name: Tests with a real window
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1920x1080x24"' || '' }} cargo nextest run --workspace --locked --run-ignored only -E 'binary(real_window)'
       - run: cargo test --workspace --doc --locked
 
   pty-stress:

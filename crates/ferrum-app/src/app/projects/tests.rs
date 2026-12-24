@@ -352,4 +352,5 @@ mod clipboard;
 mod older;
 mod panes;
 mod search;
+mod seen;
 mod windows;

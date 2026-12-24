@@ -1,0 +1,130 @@
+//! A window without a display: it notes what the app asks of it, and paints nothing.
+
+use std::cell::Cell;
+
+use ferrum_config::Keybindings;
+use ferrum_platform::present::{Canvas, WindowPresenter};
+use winit::dpi::LogicalSize;
+use winit::error::{ExternalError, NotSupportedError};
+use winit::raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+};
+use winit::window::{CursorIcon, ResizeDirection, WindowId};
+
+use super::native::{Composing, Placed, Raised, Shown};
+use super::*;
+
+/// What the app asked of a window.
+#[derive(Debug, Default)]
+pub(crate) struct Asked {
+    pub(crate) raised: Cell<usize>,
+}
+
+struct Fake {
+    id: WindowId,
+    asked: Rc<Asked>,
+}
+
+impl Shown for Fake {
+    fn id(&self) -> WindowId {
+        self.id
+    }
+    fn request_redraw(&self) {}
+    fn set_cursor(&self, _cursor: CursorIcon) {}
+    fn set_ime_cursor_area(&self, _position: PhysicalPosition<u32>, _size: PhysicalSize<u32>) {}
+}
+
+impl Placed for Fake {
+    fn scale_factor(&self) -> f64 {
+        1.0
+    }
+    fn inner_size(&self) -> PhysicalSize<u32> {
+        PhysicalSize::new(1_440, 900)
+    }
+    fn request_inner_size(&self, _size: LogicalSize<f64>) -> Option<PhysicalSize<u32>> {
+        None
+    }
+    fn inner_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
+        Ok(PhysicalPosition::new(0, 0))
+    }
+    fn outer_position(&self) -> Result<PhysicalPosition<i32>, NotSupportedError> {
+        Ok(PhysicalPosition::new(0, 0))
+    }
+    fn is_maximized(&self) -> bool {
+        false
+    }
+    fn set_maximized(&self, _maximized: bool) {}
+    fn fullscreen(&self) -> Option<Fullscreen> {
+        None
+    }
+    fn set_fullscreen(&self, _fullscreen: Option<Fullscreen>) {}
+    fn drag_window(&self) -> Result<(), ExternalError> {
+        Ok(())
+    }
+    fn drag_resize_window(&self, _direction: ResizeDirection) -> Result<(), ExternalError> {
+        Ok(())
+    }
+    fn show_window_menu(&self, _position: PhysicalPosition<u32>) {}
+}
+
+impl Raised for Fake {
+    fn is_minimized(&self) -> Option<bool> {
+        Some(false)
+    }
+    fn set_minimized(&self, _minimized: bool) {}
+    fn has_focus(&self) -> bool {
+        true
+    }
+    fn focus_window(&self) {
+        self.asked.raised.set(self.asked.raised.get() + 1);
+    }
+    fn request_user_attention(&self, _kind: Option<UserAttentionType>) {}
+}
+
+impl Composing for Fake {
+    #[cfg(target_os = "macos")]
+    fn set_option_as_alt(&self, _option: winit::platform::macos::OptionAsAlt) {}
+}
+
+impl HasDisplayHandle for Fake {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        Err(HandleError::Unavailable)
+    }
+}
+
+impl HasWindowHandle for Fake {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        Err(HandleError::Unavailable)
+    }
+}
+
+impl NativeWindow for Fake {}
+
+struct NoBuffer;
+
+impl WindowPresenter for NoBuffer {
+    fn resize(&mut self, _width: u32, _height: u32) -> Result<(), PresentError> {
+        Ok(())
+    }
+    fn release(&mut self) {}
+    fn surface_bytes(&self) -> u64 {
+        0
+    }
+    fn present(&mut self, _paint: &mut dyn FnMut(Canvas<'_>) -> bool) -> Presented {
+        Presented::Failed(PresentError::Empty)
+    }
+}
+
+impl AppWindow {
+    /// The window `number` that shows `view`, and what the app asks of it.
+    pub(crate) fn fake(number: u32, view: WindowView, glyphs: &Glyphs) -> (Self, Rc<Asked>) {
+        let asked = Rc::new(Asked::default());
+        let window =
+            Rc::new(Fake { id: WindowId::from(u64::from(number)), asked: Rc::clone(&asked) });
+        let shortcuts =
+            Keymap::new(ferrum_ui::layout::Platform::current(), &Keybindings::default());
+        let presenter = Presenter::with(Box::new(NoBuffer));
+        let (window, option) = ((window as Rc<dyn NativeWindow>, presenter), OptionAsAlt::None);
+        (Self::over(window, option, (view, shortcuts), glyphs), asked)
+    }
+}

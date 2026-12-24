@@ -1,0 +1,329 @@
+//! What each of several windows (`FR-UI-018`) does by itself, with windows that need no display:
+//! which one gets an event, an answer or a frame's request, and what they share.
+
+use std::path::Path;
+use std::rc::Rc;
+
+use ferrum_config::{Change, SettingValue};
+use ferrum_proto::{
+    Bytes, ClipboardRequest, ClipboardTarget, Cursor, CursorShape, ImageHold, ImagePlacement,
+    MAX_IMAGE_PIECE_BYTES, RowBlock, SETTINGS_MINOR, Snapshot, TerminalModes, Viewport,
+};
+use ferrum_ui::Point;
+use ferrum_ui::edit::settings::SettingsRequest;
+use winit::event::WindowEvent;
+use winit::window::WindowId;
+
+use super::windows::{close_window, new_window, open_archive, show, three};
+use super::*;
+use crate::ipc::{Pasted, Visibility};
+use crate::pick::Picked;
+use crate::window::AppWindow;
+use crate::window::fakes::Asked;
+
+/// Gives the window in hand a view without a display.
+fn open(app: &mut App) -> Rc<Asked> {
+    let keymap = Keymap::new(Platform::current(), &app.keybindings);
+    let mut view = WindowView::new(app.style(), &app.settings, app.theme.clone(), keymap);
+    view.set_protocol_minor(app.protocol_minor.unwrap());
+    let (window, asked) = AppWindow::fake(app.number, view, &app.glyphs);
+    app.window = Some(window);
+    asked
+}
+
+/// Lets the windows do what is to be done, as the event loop does with each event and frame.
+fn settle(h: &mut Harness) {
+    h.app.each_window(&mut |app| {
+        app.refresh_model();
+        if let Some(window) = &mut app.window {
+            window.view.prepare(&app.glyphs, &mut app.actions).unwrap();
+        }
+    });
+    h.app.share_images();
+    while h.app.has_actions() {
+        h.app.each_window(&mut App::run_own_actions);
+        h.app.share_images();
+    }
+}
+
+/// Windows 1 and 2 with the projects and sessions of their numbers, the first in hand.
+fn two(settings: Settings) -> (Harness, [Rc<Asked>; 2]) {
+    let mut h = three(settings);
+    let first = open(&mut h.app);
+    new_window(&mut h);
+    let second = h.app.with_parked(0, open);
+    settle(&mut h);
+    let _attached = h.sent();
+    (h, [first, second])
+}
+
+/// The daemon went away and is back.
+fn reconnect(h: &mut Harness) {
+    let link = h.app.link;
+    h.app.disconnected();
+    h.app.link = link;
+    let version = ProtocolVersion { minor: SETTINGS_MINOR, ..PROTOCOL_VERSION };
+    h.daemon(&[DaemonMessage::Welcome { protocol_version: version }]);
+}
+
+fn system_id(number: u64) -> WindowId {
+    WindowId::from(number)
+}
+
+/// The first frame of `session`, empty.
+fn screen(session: u64) -> DaemonMessage {
+    let shape = CursorShape::Block;
+    DaemonMessage::Snapshot(Snapshot {
+        session_id: SessionId(session),
+        viewport: Viewport { cols: 80, rows: 24 },
+        cursor: Cursor { col: 0, row: 0, shape, is_blinking: false, is_visible: true },
+        modes: TerminalModes::default(),
+        title: Text::new(""),
+        rows: RowBlock::default(),
+        has_more: false,
+        history_rows: 0,
+    })
+}
+
+/// The keys `session` got since the last look.
+fn typed(h: &mut Harness, session: u64) -> String {
+    let mut keys = String::new();
+    for message in h.sent() {
+        if let ClientMessage::Input { session_id, bytes } = message {
+            assert_eq!(session_id, SessionId(session));
+            keys.push_str(str::from_utf8(bytes.as_slice()).unwrap());
+        }
+    }
+    keys
+}
+
+/// The sessions of a closed window get no frames any more.
+#[test]
+fn a_closed_window_leaves_its_sessions() {
+    let (mut h, _) = two(Settings::default());
+    h.app.trade(0);
+    close_window(&mut h);
+    assert_eq!(h.sent(), [ClientMessage::Detach { session_id: SessionId(2) }]);
+}
+
+/// A session that went to another window's pane is attached there: leaving it here ends nothing.
+#[test]
+fn a_session_another_window_shows_stays_attached() {
+    let (mut h, _) = two(Settings::default());
+    assert_eq!(h.app.dispatch(Action::DetachSession(SessionId(2))), None);
+    assert_eq!(h.sent(), []);
+    assert_eq!(h.app.dispatch(Action::DetachSession(SessionId(1))), None);
+    assert_eq!(h.sent(), [ClientMessage::Detach { session_id: SessionId(1) }]);
+}
+
+#[test]
+fn the_window_with_the_keyboard_is_the_one_in_hand() {
+    let (mut h, _) = two(Settings::default());
+    assert!(h.app.deliver(system_id(2), &WindowEvent::Focused(false)));
+    assert_eq!(h.app.number, 1);
+    assert!(h.app.deliver(system_id(2), &WindowEvent::Focused(true)));
+    assert_eq!(h.app.number, 2);
+    assert!(h.app.deliver(system_id(2), &WindowEvent::Focused(true)));
+    assert_eq!(h.app.number, 2);
+    assert!(!h.app.deliver(system_id(3), &WindowEvent::Focused(true)), "one that is gone");
+}
+
+#[test]
+fn the_memory_is_sampled_while_any_window_is_seen() {
+    let (mut h, _) = two(Settings::default());
+    let mut seen = Vec::new();
+    for (number, covered) in [(1, true), (2, true), (2, false), (1, false)] {
+        assert!(h.app.deliver(system_id(number), &WindowEvent::Occluded(covered)));
+        seen.push(h.app.ipc.is_visible());
+    }
+    assert_eq!(seen, [true, false, true, true]);
+    assert_eq!(h.app.window.as_ref().unwrap().visibility, Visibility::Visible);
+}
+
+/// What a session does is one window's business, the one that shows it: a program's text is put on
+/// the clipboard once, with that window's notice.
+#[test]
+fn what_a_session_sends_is_for_one_window() {
+    let (mut h, _) = two(Settings::default());
+    let target = ClipboardTarget::Clipboard;
+    let request = ClipboardRequest::Store { target, text: Text::new("copied") };
+    h.daemon(&[DaemonMessage::Clipboard { session_id: SessionId(2), request }]);
+    assert_eq!(h.app.actions, []);
+    let write = Action::WriteClipboard { board: target, text: "copied".into() };
+    assert!(h.app.others[0].actions.contains(&write));
+}
+
+/// A project that is shown is brought to the front where it is.
+#[test]
+fn the_window_that_shows_a_project_is_raised() {
+    let (mut h, [first, second]) = two(Settings::default());
+    show(&mut h, 2);
+    assert_eq!((first.raised.get(), second.raised.get()), (0, 1));
+    show(&mut h, 3);
+    assert_eq!((first.raised.get(), second.raised.get()), (0, 1), "it opens where the user is");
+}
+
+/// Its size, the branch of its session and its cursor's next blink are each window's own.
+#[test]
+fn each_window_keeps_what_is_its_own() {
+    let (mut h, _) = two(Settings::default());
+    h.app.with_parked(0, |app| app.keep_sidebar(200));
+    assert_eq!(h.app.window_state.sidebar_width, None);
+    let at = Instant::now();
+    h.app.next_blink = None;
+    h.app.with_parked(0, |app| app.next_blink = Some(at));
+    assert_eq!(h.app.next_blink, None);
+    assert!(h.app.timers().any(|timer| timer == at), "the loop wakes up for it");
+    let cwd = |session, dir: &Path| {
+        // OSC 7's form: `file://host/path`, forward slashes (`file://host/C:/...` on Windows).
+        let path = dir.to_str().unwrap().replace('\\', "/");
+        let uri = Text::new(format!("file://host/{}", path.trim_start_matches('/')));
+        DaemonMessage::SessionEvent {
+            session_id: SessionId(session),
+            event: SessionEvent::CwdChanged(uri),
+        }
+    };
+    let (here, there) = (h.dir.join("here"), h.dir.join("there"));
+    h.daemon(&[cwd(1, &here), cwd(2, &there)]);
+    h.app.branch_read(&there, Some(&"topic".to_owned()));
+    assert_eq!(h.app.extras.branch, None);
+    h.app.trade(0);
+    assert_eq!(h.app.window_state.sidebar_width.map(ferrum_config::SidebarWidth::get), Some(200));
+    assert_eq!(h.app.next_blink, Some(at));
+    assert_eq!(h.app.extras.branch.as_deref(), Some("topic"));
+}
+
+#[test]
+fn a_changed_setting_is_in_force_in_every_window() {
+    let (mut h, _) = two(Settings::default());
+    let change = Change::set("appearance.font_size", SettingValue::Int(20));
+    h.app.settings_request(SettingsRequest::Change(vec![change]));
+    let mut sizes = Vec::new();
+    h.app.each_window(&mut |app| sizes.push(app.window.as_ref().unwrap().view.font_size()));
+    assert_eq!(sizes, [20.0, 20.0]);
+}
+
+/// The settings an import replaced are read again though its window is closed.
+#[test]
+fn an_import_of_a_closed_window_brings_its_settings() {
+    let mut h = three(Settings::default());
+    open_archive(&mut h);
+    let import = ferrum_project::transfer::ImportMode::Merge;
+    h.act(Action::Transfer(ferrum_ui::edit::TransferRequest::Import {
+        mode: import,
+        roots: Vec::new(),
+    }));
+    let token = h.app.transfer_token().unwrap();
+    new_window(&mut h);
+    close_window(&mut h);
+    assert_eq!(h.app.settling.pending, 0);
+    let outcome = ferrum_project::transfer::TransferOutcome::Imported {
+        parts: Vec::new(),
+        skipped_shortcuts: 0,
+        backups: Vec::new(),
+    };
+    h.app.picked(token, Picked::Transferred(outcome));
+    assert_eq!(h.app.settling.pending, 1);
+}
+
+/// A clipboard that was read, and paths that were dropped, go to the window that they are for.
+#[test]
+fn a_paste_and_a_drop_reach_their_window() {
+    let (mut h, _) = two(Settings::default());
+    h.daemon(&[screen(2)]);
+    let board = ClipboardTarget::Clipboard;
+    let _asked =
+        h.app.with_parked(0, |app| app.dispatch(Action::Paste { session: SessionId(2), board }));
+    let token = h.app.last_id;
+    h.app.pasted(token, Pasted::Text("pasted".into()));
+    settle(&mut h);
+    assert_eq!(typed(&mut h, 2), "pasted");
+    h.app.with_parked(0, |app| app.clip.drop_path("dropped".into(), || Some(Point::new(700, 400))));
+    h.app.take_all_drops();
+    settle(&mut h);
+    assert!(typed(&mut h, 2).contains("dropped"));
+}
+
+/// A connection made again is told of every window.
+#[test]
+fn every_window_starts_again_with_a_new_connection() {
+    let (mut h, _) = two(Settings::default());
+    reconnect(&mut h);
+    h.daemon(&[project(1, "one"), project(2, "two"), session(1, 1), session(2, 2)]);
+    h.daemon(&[DaemonMessage::Synced]);
+    settle(&mut h);
+    let sent = h.sent();
+    let sizes = sent.iter().filter(|m| matches!(m, ClientMessage::CellSize { .. })).count();
+    let attached = sent.iter().filter(|m| matches!(m, ClientMessage::Attach { .. })).count();
+    assert_eq!((sizes, attached), (2, 2), "{sent:?}");
+}
+
+/// An image of 5 pieces: more than half of the 512 KiB the windows have for images here.
+const SIZE: (u32, u32) = (320, 240);
+
+fn images(session: u64, count: usize) -> DaemonMessage {
+    let place = ImagePlacement {
+        image: 7,
+        line: 0,
+        col: 0,
+        cols: 1,
+        rows: 1,
+        skip: (0, 0),
+        offset: (0, 0),
+        size: SIZE,
+        cell: (10, 20),
+        source: [0, 0, SIZE.0, SIZE.1],
+        z: 0,
+        hold: ImageHold::Line,
+    };
+    let placements = List::new(vec![place; count]).unwrap();
+    DaemonMessage::Images { session_id: SessionId(session), numbering: 0, placements }
+}
+
+/// Answers every request for pixels until none is made; how many there were. Never two of them
+/// are under way: the daemon remembers one.
+fn load(h: &mut Harness) -> usize {
+    let mut served = 0;
+    loop {
+        settle(h);
+        let mut requests = h.sent();
+        requests.retain(|message| matches!(message, ClientMessage::GetImage { .. }));
+        assert!(requests.len() <= 1, "{requests:?}");
+        let Some(ClientMessage::GetImage { session_id, image, offset }) = requests.pop() else {
+            return served;
+        };
+        served += 1;
+        let all = usize::try_from(SIZE.0 * SIZE.1 * 4).unwrap();
+        let left = all - usize::try_from(offset).unwrap();
+        let bytes = Bytes::new(vec![9; left.min(MAX_IMAGE_PIECE_BYTES)]);
+        let (size, original) = (SIZE, SIZE);
+        h.daemon(&[DaemonMessage::ImageData { session_id, image, size, original, offset, bytes }]);
+    }
+}
+
+/// `docs/03` §2: the limit is for all windows together, and one that shows none takes no part.
+#[test]
+fn the_windows_that_show_images_share_the_room_for_them() {
+    let mut settings = Settings::default();
+    settings.performance.image_cache_mib = ferrum_config::ImageCacheMib::new(1).unwrap();
+    let (mut h, _) = two(settings);
+    h.daemon(&[images(1, 1)]);
+    assert_eq!(load(&mut h), 5, "all of the room, while the other window shows none");
+    h.daemon(&[images(2, 1)]);
+    assert_eq!(load(&mut h), 2, "neither fits in half of it: each is refused once");
+    h.daemon(&[images(2, 0)]);
+    assert_eq!(load(&mut h), 5, "the room is this window's again");
+    h.daemon(&[images(2, 1)]);
+    let _refused = load(&mut h);
+    h.app.trade(0);
+    close_window(&mut h);
+    assert_eq!(load(&mut h), 5, "also when the other window closes");
+}
+
+/// Two images at once in two windows: each piece is asked for once.
+#[test]
+fn two_windows_load_their_images_with_one_request_a_piece() {
+    let (mut h, _) = two(Settings::default());
+    h.daemon(&[images(1, 1), images(2, 1)]);
+    assert_eq!(load(&mut h), 10);
+}

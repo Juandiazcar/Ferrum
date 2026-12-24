@@ -23,7 +23,6 @@ impl AppWindow {
 
     #[cfg(target_os = "macos")]
     pub(super) fn follow_option(&self) {
-        use winit::platform::macos::WindowExtMacOS as _;
         self.window.set_option_as_alt(native(self.option()));
     }
 

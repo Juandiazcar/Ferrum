@@ -105,13 +105,34 @@ fn refused_version(message: &DaemonMessage) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use ferrum_proto::{PROTOCOL_VERSION, ProtocolVersion};
+    use ferrum_proto::{
+        Cursor, CursorShape, Damage, PROTOCOL_VERSION, ProtocolVersion, RowBlock, RowRegion,
+    };
 
     use super::*;
 
     fn refusal(reason: RefusalReason) -> DaemonMessage {
         let daemon_version = ProtocolVersion { major: 9, minor: 4 };
         DaemonMessage::Refused(Refusal { daemon_version, reason })
+    }
+
+    /// A frame is decoded once, by the window that shows its session.
+    #[test]
+    fn a_frame_is_for_one_window() {
+        let session_id = SessionId(3);
+        let (shape, rows) = (CursorShape::Block, RowBlock::default());
+        let frame = DaemonMessage::Damage(Damage {
+            session_id,
+            rows: rows.clone(),
+            cursor: Cursor { col: 0, row: 0, shape, is_blinking: false, is_visible: true },
+            scroll_delta: 0,
+            modes: None,
+            has_more: false,
+        });
+        assert_eq!(one_window(&frame), Some(session_id));
+        let rest = DaemonMessage::Rows { session_id, region: RowRegion::Screen, rows };
+        assert_eq!(one_window(&rest), Some(session_id));
+        assert_eq!(one_window(&DaemonMessage::Synced), None);
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! `IOSurface` presenter on macOS, `docs/11` §3). It is released while the window is minimized
 //! or fully covered and created again when it shows (`docs/03` §5 mitigation 4).
 
-use std::sync::Arc;
+use std::rc::Rc;
 use std::time::Instant;
 
 use ferrum_platform::present::{Canvas, Presented, Region, WindowPresenter, window_presenter};
@@ -37,11 +37,11 @@ impl Presenter {
     ///
     /// # Errors
     /// The platform's error of creating the presenter.
-    pub(crate) fn new(window: &Arc<Window>) -> anyhow::Result<Self> {
-        Ok(Self::with(window_presenter(Arc::clone(window))?))
+    pub(crate) fn new(window: &Rc<Window>) -> anyhow::Result<Self> {
+        Ok(Self::with(window_presenter(Rc::clone(window))?))
     }
 
-    fn with(buffer: Box<dyn WindowPresenter>) -> Self {
+    pub(crate) fn with(buffer: Box<dyn WindowPresenter>) -> Self {
         Self { buffer, size: (0, 0), capture: None, painted_at: None }
     }
 

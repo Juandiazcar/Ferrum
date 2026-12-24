@@ -16,7 +16,7 @@ fn id(project: u128) -> ProjectId {
 }
 
 /// An app that shows project 1 of three, each with the session of its number.
-fn three(settings: Settings) -> Harness {
+pub(super) fn three(settings: Settings) -> Harness {
     let mut h = harness_with(SETTINGS_MINOR, settings);
     h.daemon(&[project(1, "one"), project(2, "two"), project(3, "three")]);
     h.daemon(&[session(1, 1), session(2, 2), session(3, 3), DaemonMessage::Synced]);
@@ -41,12 +41,12 @@ fn windows(h: &Harness) -> Vec<(Option<u128>, Option<u64>)> {
     std::iter::once(own).chain(parked).map(numbers).collect()
 }
 
-fn show(h: &mut Harness, project: u128) {
+pub(super) fn show(h: &mut Harness, project: u128) {
     h.act(Action::EditProject(id(project), ProjectEdit::Show));
     h.app.refresh_model();
 }
 
-fn new_window(h: &mut Harness) {
+pub(super) fn new_window(h: &mut Harness) {
     assert_eq!(h.app.dispatch(Action::Command(Command::NewWindow)), None);
 }
 
@@ -303,7 +303,7 @@ fn a_window_does_not_end_the_transfer_of_another() {
 }
 
 /// Opens an archive in the window in hand: it is unpacked, and no helper runs.
-fn open_archive(h: &mut Harness) {
+pub(super) fn open_archive(h: &mut Harness) {
     h.act(Action::Transfer(TransferRequest::Open { path: h.dir.join("a.ferrum") }));
     let token = h.app.transfer_token().unwrap();
     h.app.picked(token, Picked::Transferred(TransferOutcome::Opened(Preview::default())));
@@ -311,7 +311,7 @@ fn open_archive(h: &mut Harness) {
 }
 
 /// The window in hand closes and the parked one takes its place.
-fn close_window(h: &mut Harness) {
+pub(super) fn close_window(h: &mut Harness) {
     h.app.is_closed = true;
     h.app.trade(0);
     assert!(h.app.drop_closed());

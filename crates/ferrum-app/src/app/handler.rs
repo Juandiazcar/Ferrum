@@ -54,14 +54,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.extras.memory = Some(bytes);
                 self.each_window(&mut Self::refresh_model);
             }
-            UserEvent::Branch { dir, branch } => self.each_window(&mut |app| {
-                // A reply for a session no longer focused is stale.
-                let current = app.focused.and_then(|session| app.state.branch_dir(session));
-                if current.is_some_and(|current| current == dir) {
-                    app.extras.branch.clone_from(&branch);
-                    app.refresh_model();
-                }
-            }),
+            UserEvent::Branch { dir, branch } => self.branch_read(&dir, branch.as_ref()),
             UserEvent::Fonts(system) => self.system_fonts(*system),
             UserEvent::Sampled(stage) => self.sampled(stage, event_loop),
             UserEvent::Inspected(results) => self.each_window(&mut |app| {
@@ -95,16 +88,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if super::windows::is_window(self.window.as_ref(), id) {
-            self.own_event(&event);
-        } else if let Some(index) = self.parked_by_id(id) {
-            if event == WindowEvent::Focused(true) {
-                self.trade(index); // the window with the keyboard is the one in hand
-                self.own_event(&event);
-            } else {
-                self.with_parked(index, |app| app.own_event(&event));
-            }
-        } else {
+        if !self.deliver(id, &event) {
             return; // the events of a window that closed or was made again are over
         }
         self.run_actions(event_loop);
@@ -118,7 +102,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.each_window(&mut Self::take_drops);
+        self.take_all_drops();
         if self.has_actions() {
             self.run_actions(event_loop);
         }
@@ -188,7 +172,7 @@ impl App {
     }
 
     /// An event of the window in hand.
-    fn own_event(&mut self, event: &WindowEvent) {
+    pub(super) fn own_event(&mut self, event: &WindowEvent) {
         if let WindowEvent::RedrawRequested = event {
             return self.paint();
         }
@@ -198,7 +182,7 @@ impl App {
     }
 
     /// Hands the window in hand the paths dropped on it in this turn.
-    fn take_drops(&mut self) {
+    pub(super) fn take_drops(&mut self) {
         if let Some((paths, at)) = self.clip.take_drops()
             && let Some(window) = &mut self.window
         {

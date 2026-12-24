@@ -10,12 +10,14 @@
 //! its frames and one window that rings, asks and reports the focus for it. A project that
 //! another window shows is brought to the front there.
 
+use std::path::Path;
 use std::time::Instant;
 
 use ferrum_config::{OpenProjectIn, WindowState};
 use ferrum_proto::{ProjectId, SessionId};
 use ferrum_ui::terminal::WindowFocus;
 use ferrum_ui::{Action, UiEvent};
+use winit::event::WindowEvent;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
@@ -98,6 +100,40 @@ impl App {
     /// The parked window with the system's `id`.
     pub(super) fn parked_by_id(&self, id: WindowId) -> Option<usize> {
         self.others.iter().position(|other| is_window(other.window.as_ref(), id))
+    }
+
+    /// Hands `event` to the system's window `id`; `false` when no window is it.
+    pub(super) fn deliver(&mut self, id: WindowId, event: &WindowEvent) -> bool {
+        if is_window(self.window.as_ref(), id) {
+            self.own_event(event);
+        } else if let Some(index) = self.parked_by_id(id) {
+            if *event == WindowEvent::Focused(true) {
+                self.trade(index); // the window with the keyboard is the one in hand
+                self.own_event(event);
+            } else {
+                self.with_parked(index, |app| app.own_event(event));
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    /// Hands each window the paths dropped on it in this turn.
+    pub(super) fn take_all_drops(&mut self) {
+        self.each_window(&mut Self::take_drops);
+    }
+
+    /// The branch of `dir` was read, for the windows whose focused session is there; a reply for
+    /// a session no longer focused is stale.
+    pub(super) fn branch_read(&mut self, dir: &Path, branch: Option<&String>) {
+        self.each_window(&mut |app| {
+            let current = app.focused.and_then(|session| app.state.branch_dir(session));
+            if current.is_some_and(|current| current == dir) {
+                app.extras.branch = branch.cloned();
+                app.refresh_model();
+            }
+        });
     }
 
     /// Whether another window's pane shows `session`: it stays attached for that one.

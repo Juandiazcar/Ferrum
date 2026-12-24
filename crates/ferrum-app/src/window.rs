@@ -5,7 +5,7 @@
 //! inside the display that holds the saved place (else the primary one), and reports its size
 //! and place as they change.
 
-use std::sync::Arc;
+use std::rc::Rc;
 use std::time::Instant;
 
 use ferrum_config::{OptionAsAlt, Settings, WindowState as SavedWindow};
@@ -17,16 +17,20 @@ use ferrum_ui::{Action, ButtonState, Keymap, Point, UiEvent, WheelDelta, WindowS
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Fullscreen, ImePurpose, UserAttentionType, Window};
+use winit::window::{Fullscreen, ImePurpose, UserAttentionType};
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
 use crate::paint::{FrameRetry, Presenter, ReleaseCheck};
 
 mod convert;
+#[cfg(test)]
+pub(crate) mod fakes;
+mod native;
 mod option;
 mod placement;
 use convert::{attributes, cursor, direction, state_of};
+use native::NativeWindow;
 use placement::placed;
 
 /// What a window event changed that the application follows.
@@ -54,7 +58,7 @@ pub(crate) enum WindowChange {
 
 /// A window and its UI.
 pub(crate) struct AppWindow {
-    pub(crate) window: Arc<Window>,
+    pub(crate) window: Rc<dyn NativeWindow>,
     pub(crate) presenter: Presenter,
     /// The frame waiting for a free buffer, if any.
     pub(crate) retry: FrameRetry,
@@ -81,10 +85,20 @@ impl AppWindow {
         glyphs: &Glyphs,
     ) -> anyhow::Result<Self> {
         let attributes = placed(event_loop, attributes(style), state);
-        let window = Arc::new(event_loop.create_window(attributes)?);
+        let window = Rc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
         window.set_ime_purpose(ImePurpose::Terminal);
         let presenter = Presenter::new(&window)?;
+        let option = settings.terminal.option_as_alt;
+        Ok(Self::over((window, presenter), option, (view, shortcuts), glyphs))
+    }
+
+    fn over(
+        (window, presenter): (Rc<dyn NativeWindow>, Presenter),
+        option_as_alt: OptionAsAlt,
+        (view, shortcuts): (WindowView, Keymap),
+        glyphs: &Glyphs,
+    ) -> Self {
         let mut this = Self {
             window,
             presenter,
@@ -92,14 +106,14 @@ impl AppWindow {
             release: ReleaseCheck::default(),
             view,
             modifiers: Modifiers::default(),
-            option_as_alt: settings.terminal.option_as_alt,
+            option_as_alt,
             shortcuts,
             text: KeyText::default(),
             visibility: Visibility::Visible,
         };
         this.follow_option();
         this.resized(this.window.inner_size(), glyphs, &mut Vec::new());
-        Ok(this)
+        this
     }
 
     fn resized(&mut self, size: PhysicalSize<u32>, glyphs: &Glyphs, out: &mut Vec<Action>) {

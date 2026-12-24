@@ -259,6 +259,12 @@ impl Ipc {
         lock(&self.requests.desk).is_empty()
     }
 
+    /// What [`Self::set_visibility`] said last.
+    #[cfg(test)]
+    pub(crate) fn is_visible(&self) -> bool {
+        self.requests.visible.load(Ordering::Acquire)
+    }
+
     /// Queues a clipboard, clip or launch chore (WP-11), at most [`MAX_DESK_CHORES`]; `false`
     /// when it is dropped because that many wait.
     #[must_use]

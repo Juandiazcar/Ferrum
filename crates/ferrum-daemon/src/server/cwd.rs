@@ -25,10 +25,6 @@ impl Daemon {
 
     /// Asks the system where the program of session `id` works, unless its shell reports it.
     pub(super) fn refresh_cwd(&mut self, id: SessionId) {
-        self.isolate(id, |daemon| daemon.ask_cwd(id));
-    }
-
-    fn ask_cwd(&mut self, id: SessionId) {
         let Some(session) = self.sessions.get(&id).filter(|s| !s.cwd.is_from_shell) else {
             return;
         };

@@ -1,150 +1,15 @@
 //! A failure in one session fails that session only (`NFR-REL-01`, `docs/02` §10): panics are
 //! injected through the ports, and the daemon, its worker, the other session and the client go on.
 
-use std::sync::mpsc::{Receiver, channel};
-
-use ferrum_pty::{
-    ExitSource, ExitStatus, Notify, PtyBackend, PtyChild, PtyError, PtyKiller, PtyReader,
-    PtyResize, PtySession, PtySize, PtyWriter, Readiness, SpawnSpec,
-};
+use std::sync::mpsc::{Receiver, channel, sync_channel};
 
 use super::*;
-use crate::echo_pty::EchoBackend;
-use crate::worker::Job;
+use crate::worker::{Done, Job};
+use faults::{Fault, Faults};
 
-/// Where the next panic happens.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fault {
-    Spawn,
-    Read,
-    Write,
-    Resize,
-    Cwd,
-    Close,
-    Spill,
-    Clock,
-}
-
-/// The echo PTY, a spill factory and a clock that panic once where the test says.
-#[derive(Clone)]
-struct Faults(Arc<Mutex<Option<Fault>>>, TestClock);
-
-impl Faults {
-    /// Puts itself between the daemon and its ports.
-    fn into_rig(rig: &mut Rig) -> Self {
-        let faults = Self(Arc::default(), rig.clock.clone());
-        rig.daemon.ports.pty = Box::new(faults.clone());
-        rig.daemon.ports.spill = Box::new(faults.clone());
-        rig.daemon.ports.clock = Box::new(faults.clone());
-        faults
-    }
-
-    fn set(&self, fault: Fault) {
-        *self.0.lock().unwrap() = Some(fault);
-    }
-
-    fn has_struck(&self) -> bool {
-        self.0.lock().unwrap().is_none()
-    }
-
-    fn strike(&self, at: Fault) {
-        let is_now = self.0.lock().unwrap().take_if(|fault| *fault == at).is_some();
-        assert!(!is_now, "the panic the test injected at {at:?}");
-    }
-}
-
-impl Clock for Faults {
-    fn now(&self) -> Instant {
-        self.strike(Fault::Clock);
-        self.1.now()
-    }
-
-    fn wall(&self) -> SystemTime {
-        self.1.wall()
-    }
-}
-
-impl SpillFactory for Faults {
-    fn create(&self, _: u64, _: u64) -> Option<Box<dyn SpillStore>> {
-        self.strike(Fault::Spill);
-        None
-    }
-}
-
-impl PtyBackend for Faults {
-    fn spawn(&self, spec: &SpawnSpec) -> Result<PtySession, PtyError> {
-        self.strike(Fault::Spawn);
-        let PtySession { reader, writer, resize, child } = EchoBackend.spawn(spec)?;
-        Ok(PtySession {
-            reader: Box::new(Faulty(reader, self.clone())),
-            writer: Box::new(Faulty(writer, self.clone())),
-            resize: Box::new(Faulty(resize, self.clone())),
-            child: Box::new(Faulty(child, self.clone())),
-        })
-    }
-}
-
-/// A part of a session that panics where the test says.
-struct Faulty<T: ?Sized>(Box<T>, Faults);
-
-impl PtyReader for Faulty<dyn PtyReader> {
-    fn readiness(&self) -> Readiness {
-        self.0.readiness()
-    }
-    fn read(&mut self, buf: &mut [u8]) -> Result<usize, PtyError> {
-        self.0.read(buf)
-    }
-    fn try_read(&mut self, buf: &mut [u8]) -> Result<Option<usize>, PtyError> {
-        self.1.strike(Fault::Read);
-        self.0.try_read(buf)
-    }
-    fn set_notify(&mut self, notify: Notify) {
-        self.0.set_notify(notify);
-    }
-}
-
-impl PtyWriter for Faulty<dyn PtyWriter> {
-    fn write_all(&mut self, bytes: &[u8]) -> Result<(), PtyError> {
-        self.1.strike(Fault::Write);
-        self.0.write_all(bytes)
-    }
-}
-
-impl PtyResize for Faulty<dyn PtyResize> {
-    fn resize(&self, size: PtySize) -> Result<(), PtyError> {
-        self.1.strike(Fault::Resize);
-        self.0.resize(size)
-    }
-    fn size(&self) -> PtySize {
-        self.0.size()
-    }
-}
-
-impl PtyChild for Faulty<dyn PtyChild> {
-    fn pid(&self) -> Option<u32> {
-        self.0.pid()
-    }
-    fn foreground_cwd(&self) -> Option<std::path::PathBuf> {
-        self.1.strike(Fault::Cwd);
-        None
-    }
-    fn try_wait(&mut self) -> Result<Option<ExitStatus>, PtyError> {
-        self.0.try_wait()
-    }
-    fn exit_source(&self) -> ExitSource {
-        self.0.exit_source()
-    }
-    fn kill(&mut self) -> Result<(), PtyError> {
-        self.0.kill()
-    }
-    fn killer(&self) -> Box<dyn PtyKiller> {
-        self.0.killer()
-    }
-    fn close(self: Box<Self>) -> Result<(), PtyError> {
-        self.1.strike(Fault::Close);
-        self.0.close()
-    }
-}
+mod cleanup;
+mod faults;
+mod lending;
 
 /// The daemon with two sessions of one client.
 fn two_sessions() -> (Rig, Faults, TestClient, [SessionId; 2]) {
@@ -152,16 +17,47 @@ fn two_sessions() -> (Rig, Faults, TestClient, [SessionId; 2]) {
     let faults = Faults::into_rig(&mut rig);
     let mut client = rig.connect(PROTOCOL_VERSION);
     let sessions = [rig.session(&mut client), rig.session(&mut client)];
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    client.receive();
+    client.got.clear();
     (rig, faults, client, sessions)
+}
+
+/// The events of `session` the client got since `two_sessions`.
+fn told(client: &mut TestClient, session: SessionId) -> Vec<SessionEvent> {
+    client.receive();
+    let of = |message: &DaemonMessage| match message {
+        DaemonMessage::SessionEvent { session_id, event } if *session_id == session => {
+            Some(event.clone())
+        }
+        _ => None,
+    };
+    client.got.iter().filter_map(of).collect()
+}
+
+impl Rig {
+    /// `doomed` failed, `client` was told and stays, `other` goes on, and `doomed` starts again.
+    fn only_failed(&mut self, client: &mut TestClient, [doomed, other]: [SessionId; 2]) {
+        self.wait(client, "the failure", |m| {
+            matches!(m, DaemonMessage::SessionEvent { session_id, event: SessionEvent::Failed { .. } }
+                if *session_id == doomed)
+        });
+        assert!(self.daemon.sessions[&doomed].has_failed());
+        assert!(!self.daemon.sessions[&other].has_failed());
+        self.print(client, other, "alive", "alive");
+        self.send(client, &ClientMessage::Restart { session_id: doomed });
+        self.until("the restart", |rig| !rig.daemon.sessions[&doomed].has_failed());
+        self.print(client, doomed, "again", "again");
+        assert!(self.daemon.clients.contains_key(&client.id), "the client stays");
+    }
 }
 
 #[test]
 fn a_panic_in_one_session_fails_it_and_the_rest_goes_on() {
     for fault in [Fault::Read, Fault::Write, Fault::Resize, Fault::Cwd] {
-        let (mut rig, faults, mut client, [doomed, other]) = two_sessions();
-        rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+        let (mut rig, faults, mut client, sessions) = two_sessions();
         faults.set(fault);
-        let session_id = doomed;
+        let session_id = sessions[0];
         let request = match fault {
             Fault::Resize => {
                 ClientMessage::Resize { session_id, viewport: Viewport { cols: 30, rows: 6 } }
@@ -170,42 +66,125 @@ fn a_panic_in_one_session_fails_it_and_the_rest_goes_on() {
             _ => ClientMessage::Input { session_id, bytes: Bytes::new(b"x") },
         };
         rig.send(&client, &request);
-        rig.wait(&mut client, "the failure", |m| {
-            matches!(m, DaemonMessage::SessionEvent { session_id, event: SessionEvent::Failed { .. } }
-                if *session_id == doomed)
-        });
-        assert!(faults.has_struck() && rig.daemon.sessions[&doomed].has_failed(), "{fault:?}");
-        rig.print(&client, other, "alive", "alive");
-        rig.send(&client, &ClientMessage::Restart { session_id });
-        rig.until("the restart", |rig| !rig.daemon.sessions[&doomed].has_failed());
-        rig.print(&client, doomed, "again", "again");
-        assert!(rig.daemon.clients.contains_key(&client.id), "{fault:?}: the client stays");
+        rig.only_failed(&mut client, sessions);
+        assert!(faults.have_struck(), "{fault:?}");
     }
 }
 
-/// The session is listed without a process, as when its program is missing; a spill store that
-/// cannot be made leaves its history in memory.
+/// Input that waits for room is written by the loop, not by the request.
+#[test]
+fn a_panic_while_waiting_input_is_written_fails_the_session() {
+    let (mut rig, faults, mut client, sessions) = two_sessions();
+    faults.set(Fault::Full);
+    rig.daemon.input(sessions[0], b"x");
+    faults.set(Fault::Write);
+    rig.daemon.sessions.get_mut(&sessions[0]).unwrap().writable = true;
+    rig.only_failed(&mut client, sessions);
+}
+
+/// The window's cells got another size: the sessions after the one that fails learn it too.
+#[test]
+fn a_panic_over_the_size_of_the_cells_leaves_the_other_sessions_theirs() {
+    let (mut rig, faults, mut client, sessions) = two_sessions();
+    faults.set(Fault::Resize);
+    rig.send(&client, &ClientMessage::CellSize { width: 10, height: 20 });
+    rig.turn();
+    let cell = |id| rig.daemon.sessions[&id].pty.as_ref().map(|pty| pty.resize.size().cell);
+    assert_eq!(sessions.map(cell), [None, Some((10, 20))]);
+    rig.only_failed(&mut client, sessions);
+}
+
+/// The clock is the only port a frame uses.
+#[test]
+fn a_panic_while_a_frame_is_made_fails_the_session() {
+    let (mut rig, faults, mut client, sessions) = two_sessions();
+    let now = rig.clock.now();
+    rig.daemon.sessions.get_mut(&sessions[0]).unwrap().frame_due = Some(now);
+    faults.set_after(1, Fault::Clock);
+    rig.daemon.send_frames();
+    rig.only_failed(&mut client, sessions);
+}
+
+#[test]
+fn a_panic_over_images_that_lost_their_room_fails_the_session() {
+    let (mut rig, faults, mut client, sessions) = two_sessions();
+    rig.send(&client, &ClientMessage::CellSize { width: 10, height: 20 });
+    rig.print(&client, sessions[0], "\x1bPq#0;2;100;0;0#0!10~\x1b\\shown", "shown");
+    assert!(!rig.daemon.sessions[&sessions[0]].pictures.is_unused());
+    rig.daemon.image_evictions = u64::MAX; // as if some went since the last look
+    faults.set(Fault::Clock);
+    rig.daemon.sync_evicted();
+    rig.only_failed(&mut client, sessions);
+}
+
+/// Every pass over the sessions goes through `each_session`, also the one over images that are
+/// late, which uses no port.
+#[test]
+fn a_panic_in_a_pass_over_the_sessions_fails_that_session() {
+    let (mut rig, _, mut client, sessions) = two_sessions();
+    let seen = std::cell::RefCell::new(Vec::new());
+    rig.daemon.each_session(
+        |_| true,
+        |_, id| {
+            seen.borrow_mut().push(id);
+            assert_ne!(id, sessions[0], "injected");
+        },
+    );
+    assert_eq!(seen.into_inner(), sessions);
+    rig.only_failed(&mut client, sessions);
+}
+
+/// Every result of the worker about a session goes through one `isolate`.
+#[test]
+fn a_panic_over_a_result_of_the_worker_fails_the_session() {
+    let (mut rig, faults, mut client, sessions) = two_sessions();
+    let session = rig.daemon.sessions.get_mut(&sessions[0]).unwrap();
+    let cancel = session.pictures.begin();
+    let result = Err(ferrum_vt::ImageError::Invalid);
+    let (results, done) = sync_channel(1);
+    results.send(Done::Decoded { session: sessions[0], result, cancel }).unwrap();
+    let real = std::mem::replace(&mut rig.daemon.worker.done, done);
+    faults.set(Fault::Clock);
+    rig.daemon.drain_worker();
+    rig.daemon.worker.done = real;
+    rig.only_failed(&mut client, sessions);
+}
+
+/// The watcher does not say which exits it took out when it panics: every child is asked, and one
+/// that panics then does not hide the exit of the next.
+#[test]
+fn a_panic_over_the_exits_loses_none() {
+    let (mut rig, faults, mut client, [doomed, other]) = two_sessions();
+    for fault in [Fault::TakeExited, Fault::TryWait, Fault::Exited] {
+        faults.set(fault);
+    }
+    rig.daemon.exits_ready = true;
+    rig.until("the exit", |_| {
+        told(&mut client, other).contains(&SessionEvent::Exited { code: Some(0) })
+    });
+    let is_failure = |event: &SessionEvent| matches!(event, SessionEvent::Failed { .. });
+    assert!(told(&mut client, doomed).iter().any(is_failure));
+}
+
+/// The session is listed without a process and says why, as when its program is missing; a spill
+/// store that cannot be made leaves its history in memory.
 #[test]
 fn a_panic_while_a_session_starts_leaves_the_others() {
-    for fault in [Fault::Spawn, Fault::Spill] {
+    let starts = [Fault::Spawn, Fault::Pid, Fault::Readiness, Fault::SetNotify, Fault::Watch];
+    for fault in starts.into_iter().chain([Fault::Spill]) {
         let (mut rig, faults, mut client, [_, other]) = two_sessions();
         faults.set(fault);
         let third = rig.session(&mut client);
-        assert!(faults.has_struck());
-        assert_eq!(rig.daemon.sessions[&third].pty.is_none(), fault == Fault::Spawn);
+        assert!(faults.have_struck());
+        let session = &rig.daemon.sessions[&third];
+        let has_started = fault == Fault::Spill;
+        assert_eq!(
+            (session.pty.is_some(), session.start_failure.is_none()),
+            (has_started, has_started),
+            "{fault:?}"
+        );
         rig.print(&client, other, "alive", "alive");
     }
-}
-
-/// The worker outlives a job that panics: a project is made through it.
-#[test]
-fn a_panic_while_a_session_closes_leaves_the_worker() {
-    let (mut rig, faults, mut client, [doomed, other]) = two_sessions();
-    faults.set(Fault::Close);
-    rig.send(&client, &ClientMessage::CloseSession { session_id: doomed });
-    rig.until("the close", |_| faults.has_struck());
-    let _third = rig.session(&mut client);
-    rig.print(&client, other, "alive", "alive");
 }
 
 /// What fails outside a session costs the client that asked its connection, nothing more.
@@ -217,10 +196,92 @@ fn a_panic_over_a_request_ends_that_client_only() {
     rig.send(&client, &ClientMessage::CreateProject { name, roots: List::default() });
     faults.set(Fault::Clock);
     rig.daemon.serve_clients();
-    assert!(faults.has_struck());
+    assert!(faults.have_struck());
     rig.turn();
     assert!(!rig.daemon.clients.contains_key(&client.id));
     rig.print(&other, session, "alive", "alive");
+}
+
+/// So does a connection that panics, the drop of one that is gone included.
+#[test]
+fn a_panic_in_a_connection_ends_that_client_only() {
+    for fault in [Fault::Receive, Fault::Send, Fault::Deregister, Fault::DropConnection] {
+        let (mut rig, faults, client, [session, _]) = two_sessions();
+        let other = rig.connect(PROTOCOL_VERSION);
+        faults.set(fault);
+        if fault == Fault::Send {
+            rig.daemon.replies.push((client.id, DaemonMessage::Synced));
+        } else {
+            let (client_kind, nonce) = (ClientKind::Ui, Nonce(NONCE));
+            let hello = Hello { protocol_version: PROTOCOL_VERSION, client_kind, nonce };
+            rig.send(&client, &ClientMessage::Hello(hello)); // a second one ends it anyway
+        }
+        rig.until("the end of the client", |rig| !rig.daemon.clients.contains_key(&client.id));
+        assert!(faults.have_struck(), "{fault:?}");
+        rig.print(&other, session, "alive", "alive");
+    }
+}
+
+/// Nothing else would wake the loop for a connection that waits.
+#[test]
+fn a_connection_whose_accept_panicked_is_accepted_at_the_next_try() {
+    let (mut rig, faults, _, _) = two_sessions();
+    faults.set(Fault::Accept);
+    rig.listener.0.lock().unwrap().push_back(Wire::with_room(usize::MAX));
+    rig.daemon.accept_ready = true;
+    rig.turn();
+    assert_eq!((rig.daemon.clients.len(), rig.daemon.next_wait()), (1, Some(RETRY)));
+    rig.turn();
+    assert_eq!((rig.daemon.clients.len(), rig.daemon.must_retry), (2, false));
+}
+
+#[test]
+fn a_connection_that_panics_before_its_handshake_is_closed() {
+    for fault in [Fault::Register, Fault::Peer] {
+        let (mut rig, faults, client, [session, _]) = two_sessions();
+        faults.set(fault);
+        let wire = Wire::with_room(usize::MAX);
+        wire.pipe().input.push(0);
+        rig.listener.0.lock().unwrap().push_back(wire);
+        rig.daemon.accept_ready = true;
+        rig.until("its end", |rig| faults.have_struck() && rig.daemon.clients.len() == 1);
+        rig.print(&client, session, "alive", "alive");
+    }
+}
+
+/// Whatever a panic of the clock, the timer or the memory release interrupts in a cycle of the
+/// loop, the next one goes on.
+#[test]
+fn a_panic_anywhere_in_the_loop_does_not_end_it() {
+    let (mut rig, faults, _, _) = two_sessions();
+    let mut events = Events::with_capacity(8);
+    let mut cycle = |rig: &mut Rig| {
+        rig.pass(TURN);
+        rig.daemon.waker.wake().unwrap(); // so the poll does not sleep
+        assert!(rig.daemon.cycle(&mut events).unwrap(), "the daemon goes on");
+    };
+    for calls in 0.. {
+        rig.daemon.released_at = None;
+        rig.daemon.clips_due = Some(rig.clock.wall());
+        faults.set_after(calls, Fault::Clock);
+        cycle(&mut rig);
+        if !faults.have_struck() {
+            assert!(calls > 5, "{calls} looks at the clock in a cycle");
+            break;
+        }
+    }
+    faults.clear();
+    for fault in [Fault::Timer, Fault::Memory] {
+        rig.daemon.released_at = None;
+        (rig.daemon.clips_due, rig.daemon.clip_timer_at) = (Some(rig.clock.wall()), None);
+        faults.set(fault);
+        cycle(&mut rig);
+        cycle(&mut rig);
+        assert!(faults.have_struck(), "{fault:?}");
+    }
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    rig.print(&client, session, "alive", "alive");
 }
 
 /// A sweep that waits for the test, so the worker takes no other job.

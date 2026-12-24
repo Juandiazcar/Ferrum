@@ -164,9 +164,11 @@ pub(crate) enum Done {
         session: SessionId,
         blob: Result<SealedBlob, ScrollbackError>,
     },
-    /// A lent terminal comes back; `None` when the reflow panicked.
+    /// A lent terminal comes back; `None` when the work on it panicked. `loan` is the flag of the
+    /// job it was lent with: the session may have another terminal by now.
     Returned {
         session: SessionId,
+        loan: Arc<AtomicBool>,
         term: Option<Box<Term>>,
         reflowed: Reflowed,
     },
@@ -261,10 +263,11 @@ impl Worker {
         let unsent = |error| match error {
             TrySendError::Full(job) | TrySendError::Disconnected(job) => job,
         };
-        let Err(job) = jobs.try_send(job).map_err(unsent) else { return Ok(()) };
+        // Before the queue is looked at: whatever the worker takes out of a full one, it sees this.
         self.wants_room.store(true, Ordering::SeqCst);
-        // Again: the worker may have emptied the queue before it could see the flag.
-        jobs.try_send(job).map_err(unsent)
+        jobs.try_send(job).map_err(unsent)?;
+        self.wants_room.store(false, Ordering::SeqCst);
+        Ok(())
     }
 
     /// Finishes the queued jobs (saves, closes) and stops the thread.
@@ -320,11 +323,20 @@ impl Desk<'_> {
         let done = match job {
             Job::Search(job) => Some(self.search(*job)),
             Job::Decode(job) => return self.images.push(*job),
-            other => perform(other, &mut self.sealer),
+            other => self.attempt(other),
         };
         if let Some(done) = done {
             self.report(done);
         }
+    }
+
+    /// Does `job`; a panic in it gives what the I/O thread must know of it (`NFR-REL-01`).
+    fn attempt(&mut self, job: Job) -> Option<Done> {
+        let failed = failed(&job);
+        guarded(|| perform(job, &mut self.sealer)).unwrap_or_else(|| {
+            self.sealer = ChunkSealer::new(); // its buffers are as the panic left them
+            failed
+        })
     }
 
     /// A job left the queue: the I/O thread may have one waiting for its place.
@@ -350,45 +362,56 @@ pub(crate) fn read_settings(file: &std::path::Path) -> Option<ferrum_config::Set
     (!matches!(loaded.source, ferrum_config::Source::Defaults)).then_some(loaded.value)
 }
 
+/// The result of a job that panicked, of those whose session or request waits for it. A chunk stays
+/// uncompressed, as when the compression fails.
+fn failed(job: &Job) -> Option<Done> {
+    let returned = |session, loan: &Arc<AtomicBool>| Done::Returned {
+        session,
+        loan: Arc::clone(loan),
+        term: None,
+        reflowed: Reflowed::Complete,
+    };
+    match job {
+        Job::Seal { session, .. } => {
+            Some(Done::Sealed { session: *session, blob: Err(ScrollbackError::Compress) })
+        }
+        Job::Reflow(job) => Some(returned(job.session, &job.cancel)),
+        Job::Replay(replay) => Some(returned(replay.session, &replay.loan)),
+        Job::Settings(_) => Some(Done::Settings(None)),
+        Job::Stage { .. } => Some(Done::Staged(Err(std::io::ErrorKind::Other.into()))),
+        _ => None,
+    }
+}
+
 fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
     match job {
-        Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: seal(sealer, chunk) }),
+        Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: sealer.seal(chunk) }),
         Job::Reflow(job) => Some(reflow(*job)),
         Job::Prompts(job) => Some(crate::prompts::list(*job)),
         Job::Copy(job) => Some(copy(*job)),
         Job::Walk(job) => Some(walk(*job)),
         Job::Sweep(sweep, now) => Some(run_sweep(&*sweep, now)),
-        Job::Settings(file) => {
-            Some(Done::Settings(guarded(|| read_settings(&file)).flatten().map(Box::new)))
-        }
-        Job::Stage { files, dir } => {
-            let staged = guarded(|| transfer::stage(&files, &dir));
-            Some(Done::Staged(staged.unwrap_or_else(|| Err(std::io::ErrorKind::Other.into()))))
-        }
+        Job::Settings(file) => Some(Done::Settings(read_settings(&file).map(Box::new))),
+        Job::Stage { files, dir } => Some(Done::Staged(transfer::stage(&files, &dir))),
         Job::Dump(dump) => Some(Done::Dumped(advance_dump(dump))),
         Job::Import(import) => Some(advance_import(import)),
         Job::Replay(replay) => Some(advance_replay(replay, sealer)),
         Job::Announce(message) => Some(Done::Announced(message)),
         Job::Reply { client, message } => Some(Done::Replied { client, message }),
-        Job::Close(child) => finish(|| close(child)),
-        Job::Write(write) => finish(|| save(&write)),
-        Job::Remove(path) => finish(|| remove(&path)),
+        Job::Close(child) => {
+            close(child);
+            None
+        }
+        Job::Write(write) => {
+            save(&write);
+            None
+        }
+        Job::Remove(path) => {
+            remove(&path);
+            None
+        }
         Job::Search(_) | Job::Decode(_) => None, // `Desk::perform`
     }
-}
-
-/// Does a job without a result; a panic in it was logged by the hook of `ferrumd`.
-fn finish(job: impl FnOnce()) -> Option<Done> {
-    let _logged = guarded(job);
-    None
-}
-
-/// Compresses a chunk; after a panic it stays uncompressed, as when the compression fails.
-fn seal(sealer: &mut ChunkSealer, chunk: PendingChunk) -> Result<SealedBlob, ScrollbackError> {
-    guarded(|| sealer.seal(chunk)).unwrap_or_else(|| {
-        *sealer = ChunkSealer::new(); // its buffers are as the panic left them
-        Err(ScrollbackError::Compress)
-    })
 }
 
 /// Reflows a lent terminal until it is done, `cancel` is set or the budget is spent.
@@ -402,14 +425,14 @@ fn reflow(job: ReflowJob) -> Done {
         ReflowTarget::Resume => term.reflow_until(&mut stop),
     }));
     match reflowed {
-        Ok(Ok(reflowed)) => Done::Returned { session, term: Some(term), reflowed },
+        Ok(Ok(reflowed)) => Done::Returned { session, loan: cancel, term: Some(term), reflowed },
         Ok(Err(error)) => {
             tracing::warn!(%error, "part of a session's history was lost in a reflow");
-            Done::Returned { session, term: Some(term), reflowed: Reflowed::Complete }
+            Done::Returned { session, loan: cancel, term: Some(term), reflowed: Reflowed::Complete }
         }
         Err(_) => {
             tracing::error!(session = session.0, "a reflow panicked; the session fails");
-            Done::Returned { session, term: None, reflowed: Reflowed::Complete }
+            Done::Returned { session, loan: cancel, term: None, reflowed: Reflowed::Complete }
         }
     }
 }

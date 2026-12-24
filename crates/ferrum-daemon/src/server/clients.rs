@@ -4,9 +4,11 @@
 //! requests with a per-turn cap, writing replies, and dropping clients that close, break the
 //! protocol or stop reading. Nothing about a client's content is logged.
 
-use ferrum_proto::{ClientMessage, DaemonMessage, Nonce, answer_hello};
+use ferrum_proto::{ClientMessage, DaemonMessage, Nonce, SessionId, answer_hello};
 use mio::Interest;
 
+use super::isolation::FAILED_INSIDE;
+use super::requests::session_of;
 use super::{Daemon, MAX_CLIENTS, client_token};
 use crate::client::{Client, FRAMES_PER_TURN, Phase, Received};
 use crate::session::guarded;
@@ -14,16 +16,14 @@ use crate::session::guarded;
 impl Daemon {
     /// Accepts every pending connection.
     pub(super) fn accept_clients(&mut self) {
-        if !std::mem::take(&mut self.accept_ready) {
-            return;
-        }
-        loop {
+        // Still set after a panic: the connections that wait are accepted at the next try.
+        while self.accept_ready {
             match self.ports.listener.accept() {
                 Ok(Some(connection)) => self.add_client(connection),
-                Ok(None) => return,
+                Ok(None) => self.accept_ready = false,
                 Err(error) => {
                     tracing::warn!(%error, "accepting a connection failed");
-                    return;
+                    self.accept_ready = false;
                 }
             }
         }
@@ -56,7 +56,9 @@ impl Daemon {
         ready.extend(self.clients.iter().filter(|(_, c)| c.readable).map(|(&id, _)| id));
         for &id in &ready {
             let Some(client) = self.clients.get_mut(&id) else { continue };
-            if client.receive() == Received::Gone || !check_peer(client) {
+            // A panic in its connection ends that connection.
+            let is_open = guarded(|| client.receive() == Received::Open && check_peer(client));
+            if !is_open.unwrap_or_default() {
                 client.phase = Phase::Closing;
                 client.readable = false;
                 continue;
@@ -90,13 +92,21 @@ impl Daemon {
                     return;
                 }
             };
-            // What belongs to one session was caught before (`isolate`).
-            if guarded(|| self.handle_message(id, message)).is_none()
-                && let Some(client) = self.clients.get_mut(&id)
-            {
-                tracing::error!("a request failed inside the daemon; its client is disconnected");
-                client.phase = Phase::Closing;
+            let session = session_of(&message);
+            if guarded(|| self.handle_message(id, message)).is_none() {
+                self.request_failed(id, session);
             }
+        }
+    }
+
+    /// A request panicked: the session it is about fails; one about none costs its client the
+    /// connection.
+    fn request_failed(&mut self, client: u64, session: Option<SessionId>) {
+        if let Some(id) = session.filter(|id| self.sessions.contains_key(id)) {
+            self.fail_session(id, FAILED_INSIDE);
+        } else if let Some(client) = self.clients.get_mut(&client) {
+            tracing::error!("a request failed inside the daemon; its client is disconnected");
+            client.phase = Phase::Closing;
         }
     }
 
@@ -157,7 +167,7 @@ impl Daemon {
         let mut gone = std::mem::take(&mut self.scratch_clients);
         gone.clear();
         for (&id, client) in &mut self.clients {
-            let flushed = client.flush();
+            let flushed = guarded(|| client.flush()).unwrap_or(Received::Gone);
             // A closing client gets its last answer unless it stopped reading altogether.
             let is_finished =
                 client.phase == Phase::Closing && (client.pending() == 0 || client.is_congested());
@@ -168,7 +178,9 @@ impl Daemon {
         for &id in &gone {
             if let Some(mut client) = self.clients.remove(&id) {
                 // Deregistering a closing connection can only fail if it is already gone.
-                let _deregistered = self.poll.registry().deregister(&mut client.conn);
+                let registry = self.poll.registry();
+                let _deregistered = guarded(|| registry.deregister(&mut client.conn));
+                let _dropped = guarded(|| drop(client));
                 let sessions: Vec<_> = self.sessions.keys().copied().collect();
                 for session in sessions {
                     self.end_search(id, session);

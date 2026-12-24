@@ -17,7 +17,7 @@ use ferrum_vt::{Reflowed, Size};
 
 use super::Daemon;
 use crate::encode::Term;
-use crate::session::guarded;
+use crate::session::{Session, guarded};
 use crate::worker::{Done, Job, REFLOW_BUDGET, ReflowJob, ReflowTarget};
 
 /// History lines above which a reflow goes to the worker: below this a reflow takes well under a
@@ -31,18 +31,12 @@ const FAILED_IN_INSTALL: &str = "internal error while storing history";
 impl Daemon {
     /// Applies the pending size of every session whose terminal is here.
     pub(super) fn dispatch_resizes(&mut self) {
-        let mut ids = std::mem::take(&mut self.scratch_ids);
-        ids.clear();
         // A yielded reflow resumes once the frame showing the output read meanwhile went out.
-        let waiting = self.sessions.values().filter(|s| {
+        let is_waiting = |s: &mut Session| {
             let resume = s.reflow_resume.is_some() && s.frame_due.is_none();
             s.term.is_some() && (s.pending_size.is_some() || resume)
-        });
-        ids.extend(waiting.map(|s| s.id));
-        for &id in &ids {
-            self.isolate(id, |daemon| daemon.dispatch_resize(id));
-        }
-        self.scratch_ids = ids;
+        };
+        self.each_session(is_waiting, Self::dispatch_resize);
     }
 
     fn dispatch_resize(&mut self, id: SessionId) {
@@ -110,42 +104,51 @@ impl Daemon {
     /// Acts on everything the worker finished.
     pub(super) fn drain_worker(&mut self) {
         while let Ok(done) = self.worker.done.try_recv() {
-            match done {
-                Done::Sealed { session, blob } => {
-                    self.isolate(session, |daemon| daemon.sealed(session, blob));
-                }
-                Done::Returned { session, term, reflowed } => {
-                    self.transfer.replayed(session);
-                    self.isolate(session, |daemon| daemon.returned(session, term, reflowed));
-                }
-                Done::Searched { session, asker, found, cancel } => {
-                    self.isolate(session, |daemon| {
-                        daemon.searched(session, asker, found, &cancel);
-                    });
-                }
-                Done::Prompts { client, session, ask, stamp, list } => {
-                    self.prompts_listed((client, session), ask, (stamp, list));
-                }
-                Done::Copied { client, request, copied } => {
-                    self.copied(client, request, copied);
-                }
-                Done::Walked { client, session, line, cancel } => {
-                    self.walked((client, session), line, &cancel);
-                }
-                Done::Decoded { session, result, cancel } => {
-                    self.isolate(session, |daemon| daemon.decoded(session, result, &cancel));
-                }
-                Done::Swept(next) => self.swept(next),
-                Done::Settings(settings) => self.settings_read(settings),
-                Done::Staged(staged) => self.staged(staged),
-                Done::Dumped(dumped) => self.dumped(dumped),
-                Done::Importing(import) => self.importing(import),
-                Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
-                Done::Replaying(replay) => self.replaying(replay),
-                Done::Announced(message) => self.announced(*message),
-                Done::Replied { client, message } => self.replies.push((client, *message)),
+            match session_of(&done) {
+                Some(session) => self.isolate(session, |daemon| daemon.finished(done)),
+                None => drop(self.attempt(|daemon| daemon.finished(done))),
             }
         }
+    }
+
+    fn finished(&mut self, done: Done) {
+        match done {
+            Done::Sealed { session, blob } => self.sealed(session, blob),
+            Done::Returned { session, loan, term, reflowed } => {
+                self.transfer.replayed(session);
+                if self.is_on_loan(session, &loan) {
+                    self.returned(session, term, reflowed);
+                } else {
+                    let _dropped = guarded(|| drop(term)); // its session failed or closed
+                }
+            }
+            Done::Searched { session, asker, found, cancel } => {
+                self.searched(session, asker, found, &cancel);
+            }
+            Done::Prompts { client, session, ask, stamp, list } => {
+                self.prompts_listed((client, session), ask, (stamp, list));
+            }
+            Done::Copied { client, request, copied } => self.copied(client, request, copied),
+            Done::Walked { client, session, line, cancel } => {
+                self.walked((client, session), line, &cancel);
+            }
+            Done::Decoded { session, result, cancel } => self.decoded(session, result, &cancel),
+            Done::Swept(next) => self.swept(next),
+            Done::Settings(settings) => self.settings_read(settings),
+            Done::Staged(staged) => self.staged(staged),
+            Done::Dumped(dumped) => self.dumped(dumped),
+            Done::Importing(import) => self.importing(import),
+            Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
+            Done::Replaying(replay) => self.replaying(replay),
+            Done::Announced(message) => self.announced(*message),
+            Done::Replied { client, message } => self.replies.push((client, *message)),
+        }
+    }
+
+    /// Whether session `id` still waits for the terminal it lent as `loan`: one that failed got
+    /// another terminal, which the old one must not replace, not even after a restart.
+    pub(super) fn is_on_loan(&self, id: SessionId, loan: &Arc<AtomicBool>) -> bool {
+        self.sessions.get(&id).is_some_and(|session| Arc::ptr_eq(&session.reflow_cancel, loan))
     }
 
     fn sealed(
@@ -203,6 +206,19 @@ impl Daemon {
         }
         self.resized(id);
         self.start_search(id);
+    }
+}
+
+/// The session a result of the worker is about.
+fn session_of(done: &Done) -> Option<SessionId> {
+    match done {
+        Done::Sealed { session, .. }
+        | Done::Returned { session, .. }
+        | Done::Searched { session, .. }
+        | Done::Prompts { session, .. }
+        | Done::Walked { session, .. }
+        | Done::Decoded { session, .. } => Some(*session),
+        _ => None,
     }
 }
 

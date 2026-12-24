@@ -16,8 +16,8 @@ use ferrum_vt::Size;
 use super::Daemon;
 use super::lifecycle::Start;
 use crate::layout;
-use crate::session::SessionKind;
 use crate::session::restart::Continued;
+use crate::session::{SessionKind, guarded};
 use crate::worker::Job;
 
 fn key(id: ProjectId) -> ProjectKey {
@@ -129,14 +129,14 @@ impl Daemon {
     }
 
     pub(super) fn close_session(&mut self, id: SessionId) {
-        let Some(mut session) = self.sessions.remove(&id) else { return };
-        self.drop_pty(&mut session);
+        self.end_pty(id); // what panicked in it is logged, and the session goes anyway
+        let Some(session) = self.sessions.remove(&id) else { return };
         for client in self.clients.values_mut() {
             client.views.remove(&id);
             client.listings.forget(id);
         }
         let project = session.project;
-        drop(session); // the terminal and its spill file go now
+        let _dropped = guarded(|| drop(session)); // the terminal and its spill file go now
         self.forget_session(project, id);
         self.announce(DaemonMessage::SessionEvent { session_id: id, event: SessionEvent::Closed });
     }
@@ -178,11 +178,12 @@ impl Daemon {
 
     fn restart_session(&mut self, id: SessionId) {
         let Some(start) = self.next_start(id) else { return };
-        let Some(mut old) = self.sessions.remove(&id) else { return };
-        self.drop_pty(&mut old);
-        let mut fresh = self.start_session(&start);
-        let continued = fresh.continue_from(old);
-        self.sessions.insert(id, fresh);
+        self.end_pty(id); // what panicked in it is logged, and the program is replaced anyway
+        let fresh = self.start_session(&start);
+        let Some(mut old) = self.sessions.insert(id, fresh) else { return };
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        let continued = session.continue_from(&mut old);
+        let _dropped = guarded(|| drop(old)); // the terminal that did not stay
         if continued == Continued::Blank {
             self.renumbered(id);
         }

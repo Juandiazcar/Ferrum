@@ -16,6 +16,7 @@ mod cwd;
 mod find;
 mod frames;
 pub(crate) mod images;
+mod isolation;
 mod lend;
 mod lifecycle;
 pub(crate) mod listing;
@@ -53,6 +54,7 @@ use crate::projects::Projects;
 use crate::session::{READ_CHUNK_BYTES, Session};
 use crate::worker::Worker;
 use backlog::Backlog;
+use isolation::RETRY;
 use transfer::Transfers;
 
 /// Token of the IPC endpoint.
@@ -152,6 +154,8 @@ pub struct Daemon {
     released_at: Option<Instant>,
     accept_ready: bool,
     exits_ready: bool,
+    /// A step of the loop panicked in this turn (`isolation.rs`).
+    must_retry: bool,
 }
 
 impl Daemon {
@@ -197,6 +201,7 @@ impl Daemon {
             released_at: None,
             accept_ready: true,
             exits_ready: false,
+            must_retry: false,
             config,
         };
         daemon.begin()?;
@@ -223,28 +228,36 @@ impl Daemon {
     /// [`DaemonError::Poll`] when the poller fails.
     pub fn run(mut self) -> Result<(), DaemonError> {
         let mut events = Events::with_capacity(EVENTS_PER_POLL);
-        loop {
-            let deadline = self.deadline();
-            if deadline.is_none() {
-                self.release_memory(); // nothing to do for long: a clip's day does not count
-            }
-            let wait = deadline.map(|at| at.saturating_duration_since(self.ports.clock.now()));
-            let timeout = wait.into_iter().chain(self.clips_wait()).min();
-            match self.poll.poll(&mut events, timeout) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(DaemonError::poll("wait for events")(error)),
-            }
-            for event in &events {
-                self.on_event(event);
-            }
-            self.turn();
-            if self.is_done() {
-                break;
-            }
-        }
+        while self.cycle(&mut events)? {}
         self.shutdown();
         Ok(())
+    }
+
+    /// Sleeps until there is something to do, and does it; false once the daemon is done.
+    fn cycle(&mut self, events: &mut Events) -> Result<bool, DaemonError> {
+        let timeout = self.attempt(Self::next_wait).unwrap_or(Some(RETRY));
+        match self.poll.poll(events, timeout) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => return Ok(true),
+            Err(error) => return Err(DaemonError::poll("wait for events")(error)),
+        }
+        for event in &*events {
+            self.attempt(|daemon| daemon.on_event(event));
+        }
+        self.turn();
+        Ok(!self.attempt(|daemon| daemon.is_done()).unwrap_or_default())
+    }
+
+    /// How long the poller may sleep. Nothing to do for long gives freed memory back first (a
+    /// clip's day does not count).
+    fn next_wait(&mut self) -> Option<Duration> {
+        let deadline = self.deadline();
+        if deadline.is_none() {
+            self.release_memory();
+        }
+        let wait = deadline.map(|at| at.saturating_duration_since(self.ports.clock.now()));
+        let retry = self.must_retry.then_some(RETRY);
+        wait.into_iter().chain(self.clips_wait()).chain(retry).min()
     }
 
     fn on_event(&mut self, event: &mio::event::Event) {
@@ -267,7 +280,7 @@ impl Daemon {
     fn on_client_event(&mut self, id: u64, event: &mio::event::Event) {
         let Some(client) = self.clients.get_mut(&id) else { return };
         client.readable = true;
-        if !(event.is_writable() && std::mem::take(&mut client.skipped_frames)) {
+        if !(event.is_writable() && client.skipped_frames) {
             return;
         }
         // A client that was congested can take frames again, at the sessions' next boundary.
@@ -278,33 +291,42 @@ impl Daemon {
             self.schedule_frame(id);
         }
         self.scratch_ids = ids;
+        if let Some(client) = self.clients.get_mut(&id) {
+            client.skipped_frames = false;
+        }
     }
 
     /// One pass over everything that may have work.
     fn turn(&mut self) {
-        self.accept_clients();
-        self.drain_worker();
-        self.advance_transfer();
-        self.handle_exits();
-        self.pump_sessions();
-        self.serve_clients();
-        self.flush_inputs();
-        self.expire_handshakes();
-        self.expire_transfers();
-        self.sync_evicted();
-        // Frames first: a terminal back from a reflow that yielded shows its new size and the
-        // output read meanwhile before it is lent again.
-        self.send_frames();
-        self.dispatch_resizes();
-        self.deliver_events();
-        self.deliver_replies();
-        self.send_pieces();
-        self.flush_clients();
-        self.start_copies(); // the one before may just have been written out
-        self.start_listings();
-        self.sweep_clips();
-        self.send_backlog();
-        self.update_idle();
+        const STEPS: [fn(&mut Daemon); 21] = [
+            Daemon::accept_clients,
+            Daemon::drain_worker,
+            Daemon::advance_transfer,
+            Daemon::handle_exits,
+            Daemon::pump_sessions,
+            Daemon::serve_clients,
+            Daemon::flush_inputs,
+            Daemon::expire_handshakes,
+            Daemon::expire_transfers,
+            Daemon::sync_evicted,
+            // Frames first: a terminal back from a reflow that yielded shows its new size and the
+            // output read meanwhile before it is lent again.
+            Daemon::send_frames,
+            Daemon::dispatch_resizes,
+            Daemon::deliver_events,
+            Daemon::deliver_replies,
+            Daemon::send_pieces,
+            Daemon::flush_clients,
+            Daemon::start_copies, // the one before may just have been written out
+            Daemon::start_listings,
+            Daemon::sweep_clips,
+            Daemon::send_backlog,
+            Daemon::update_idle,
+        ];
+        self.must_retry = false;
+        for step in STEPS {
+            self.attempt(step);
+        }
     }
 
     /// Until when the poller may sleep: not at all while output or frames are pending, until the
@@ -332,8 +354,8 @@ impl Daemon {
         if self.released_at.is_some_and(|at| now < at + MEMORY_RELEASE_INTERVAL) {
             return;
         }
-        self.ports.memory.release();
         self.released_at = Some(now);
+        self.ports.memory.release();
     }
 
     fn update_idle(&mut self) {

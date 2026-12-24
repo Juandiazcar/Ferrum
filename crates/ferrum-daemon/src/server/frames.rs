@@ -17,6 +17,7 @@ use crate::encode::Term;
 use crate::frame::{
     FrameEncoder, HistoryForm, HistoryReply, ImageMarks, Tail, WrapMarks, screen_top,
 };
+use crate::session::Session;
 use crate::view::View;
 
 /// History rows sent between two checks of the client's buffer: about 50 KiB of rows at 200
@@ -29,25 +30,15 @@ impl Daemon {
     /// Sends the frames that are due.
     pub(super) fn send_frames(&mut self) {
         let now = self.ports.clock.now();
-        let mut due = std::mem::take(&mut self.scratch_ids);
-        due.clear();
-        for session in self.sessions.values_mut() {
-            if session.frame_due.is_some_and(|at| at <= now) {
-                session.frame_due = None;
-                due.push(session.id);
-            }
-        }
-        for &id in &due {
-            self.isolate(id, |daemon| {
-                if daemon.collect_damage(id) {
-                    if let Some(session) = daemon.sessions.get_mut(&id) {
-                        session.last_frame = Some(now);
-                    }
-                    daemon.send_views(id);
+        let is_due = |session: &mut Session| session.frame_due.take_if(|at| *at <= now).is_some();
+        self.each_session(is_due, |daemon, id| {
+            if daemon.collect_damage(id) {
+                if let Some(session) = daemon.sessions.get_mut(&id) {
+                    session.last_frame = Some(now);
                 }
-            });
-        }
-        self.scratch_ids = due;
+                daemon.send_views(id);
+            }
+        });
     }
 
     /// Ends a synchronized-output hold as soon as the program ends its update: the frame goes at

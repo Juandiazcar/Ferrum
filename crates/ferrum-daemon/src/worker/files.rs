@@ -48,17 +48,17 @@ pub(super) fn advance_replay(mut replay: Box<Replay>, sealer: &mut ChunkSealer) 
     if matches!(ended, Ok(Ok(false))) {
         return Done::Replaying(replay);
     }
-    let Replay { session, term, path, .. } = *replay;
+    let Replay { session, term, loan, path, .. } = *replay;
     transfer::remove_history(&path);
     match ended {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => tracing::error!(kind = ?error.kind(), "an imported history was cut"),
         Err(_) => {
             tracing::error!(session = session.0, "an imported history panicked");
-            return Done::Returned { session, term: None, reflowed: Reflowed::Complete };
+            return Done::Returned { session, loan, term: None, reflowed: Reflowed::Complete };
         }
     }
-    Done::Returned { session, term: Some(term), reflowed: Reflowed::Complete }
+    Done::Returned { session, loan, term: Some(term), reflowed: Reflowed::Complete }
 }
 
 pub(super) fn save(write: &Write) {

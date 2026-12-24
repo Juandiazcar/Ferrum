@@ -8,7 +8,7 @@ use ferrum_vt::ProgressState as VtProgress;
 use super::Daemon;
 use crate::session::sink::{Changes, Osc52};
 use crate::session::writer::InputRefused;
-use crate::session::{Pump, UpdateEnds, guarded};
+use crate::session::{Pump, Session, UpdateEnds, guarded};
 use crate::worker::Job;
 
 /// What a session failed in parsing reports (`SessionEvent::Failed`).
@@ -25,18 +25,11 @@ struct Produced {
 impl Daemon {
     /// One fairness quantum for every session with output waiting (`docs/02` §5).
     pub(super) fn pump_sessions(&mut self) {
-        let mut ready = std::mem::take(&mut self.scratch_ids);
-        ready.clear();
-        for session in self.sessions.values_mut() {
+        let is_ready = |session: &mut Session| {
             session.take_notifications();
-            if session.is_ready() {
-                ready.push(session.id);
-            }
-        }
-        for &id in &ready {
-            self.isolate(id, |daemon| daemon.pump_session(id));
-        }
-        self.scratch_ids = ready;
+            session.is_ready()
+        };
+        self.each_session(is_ready, Self::pump_session);
     }
 
     fn pump_session(&mut self, id: SessionId) {
@@ -49,10 +42,7 @@ impl Daemon {
             }
             Pump::Ended => {
                 self.after_output(id);
-                if let Some(mut session) = self.sessions.remove(&id) {
-                    self.drop_pty(&mut session);
-                    self.sessions.insert(id, session);
-                }
+                self.drop_pty(id);
             }
             Pump::Panicked => self.fail_session(id, FAILED_IN_PARSER),
         }
@@ -74,18 +64,11 @@ impl Daemon {
 
     /// Writes waiting input of every session whose PTY has room again.
     pub(super) fn flush_inputs(&mut self) {
-        let mut ids = std::mem::take(&mut self.scratch_ids);
-        ids.clear();
-        ids.extend(self.sessions.values().filter(|session| session.writable).map(|s| s.id));
-        for &id in &ids {
-            self.isolate(id, |daemon| daemon.flush_input(id));
-        }
-        self.scratch_ids = ids;
+        self.each_session(|session| std::mem::take(&mut session.writable), Self::flush_input);
     }
 
     fn flush_input(&mut self, id: SessionId) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
-        session.writable = false;
         let Some(input) = session.pty.as_mut().and_then(|pty| pty.input.as_mut()) else { return };
         if input.flush() == Err(InputRefused::Closed) {
             tracing::debug!(session = id.0, "input to a closed session was dropped");

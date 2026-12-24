@@ -16,6 +16,7 @@
 use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use ferrum_project::transfer::{HISTORY_DIR, history_file, staging_dir};
 use ferrum_proto::{
@@ -332,19 +333,23 @@ impl Daemon {
         if !self.transfer.histories.remove(&id.0) {
             return;
         }
-        let Some(term) = self.sessions.get_mut(&id).and_then(|s| s.term.take()) else { return };
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        let Some(term) = session.term.take() else { return };
         self.transfer.replaying.insert(id);
         let path = history_path(&self.config.data_dir, id.0);
-        self.submit(Job::Replay(Box::new(Replay::new(id, term, path))));
+        let replay = Replay::new(id, term, path);
+        session.reflow_cancel = Arc::clone(&replay.loan);
+        self.submit(Job::Replay(Box::new(replay)));
     }
 
-    /// A slice of a history was read: the next one, unless the session was closed.
+    /// A slice of a history was read: the next one, unless the session was closed or failed.
     pub(super) fn replaying(&mut self, replay: Box<Replay>) {
-        if self.sessions.contains_key(&replay.session) {
+        if self.is_on_loan(replay.session, &replay.loan) {
             self.submit(Job::Replay(replay));
         } else {
             self.transfer.replaying.remove(&replay.session);
-            self.submit(Job::Remove(replay.path));
+            self.submit(Job::Remove(replay.path.clone()));
+            let _dropped = guarded(|| drop(replay)); // the terminal and its spill store
         }
     }
 

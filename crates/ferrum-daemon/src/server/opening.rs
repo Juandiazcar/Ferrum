@@ -165,7 +165,8 @@ impl Daemon {
             self.announce(DaemonMessage::SessionEvent { session_id: start.id, event });
         }
         if let Some(command) = command {
-            self.input(start.id, format!("{command}{ENTER}").as_bytes());
+            let line = format!("{command}{ENTER}");
+            self.isolate(start.id, |daemon| daemon.input(start.id, line.as_bytes()));
         }
     }
 

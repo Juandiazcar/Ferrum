@@ -1,5 +1,5 @@
-//! Session lifecycle (FR-SESS-006/008): start, respawn after a restart of the daemon, exit, close,
-//! restart, and failure after an isolated panic.
+//! Session lifecycle (FR-SESS-006/008): start, respawn after a restart of the daemon, and exit.
+//! What ends one is in `isolation`.
 
 use std::num::NonZeroU16;
 use std::path::PathBuf;
@@ -13,20 +13,15 @@ use ferrum_scrollback::Scrollback;
 use ferrum_vt::{Size, Terminal};
 use mio::Interest;
 
+use super::isolation::FAILED_INSIDE;
 use super::lend::pty_size;
 use super::{Daemon, EXITS, SESSION_BIT, TIMER, session_token};
 use crate::encode::Term;
 use crate::error::DaemonError;
 use crate::os_source::{self, Slot};
-use crate::session::pictures::Pictures;
-use crate::session::sink::{PerClipboard, Sink};
+use crate::session::sink::Sink;
 use crate::session::spawn::{Launch, command_line, spawn_spec};
-use crate::session::{Parts, Pty, Session, SessionKind, StartFailure, failed_status, guarded};
-use crate::worker::Job;
-
-/// What a session that failed outside its terminal reports (`SessionEvent::Failed`), also as the
-/// reason why it did not start.
-const FAILED_INSIDE: &str = "internal error";
+use crate::session::{Parts, Pty, Session, SessionKind, StartFailure, guarded};
 
 /// Why a session whose output cannot be read did not start.
 const NOT_CONNECTED: &str = "the terminal could not be read";
@@ -131,12 +126,9 @@ impl Daemon {
         };
         let parts = Parts { id: start.id, project: start.project, kind: start.kind, term };
         let mut session = Session::new(parts, pty);
-        let is_connected = |daemon: &mut Self, session: &mut Session| {
-            guarded(|| daemon.connect_pty(session)).unwrap_or_default()
-        };
-        if session.pty.is_some() && !is_connected(self, &mut session) {
-            self.release_pty(&mut session);
-            session.pty = None;
+        let is_connected = guarded(|| self.connect_pty(&mut session)).unwrap_or_default();
+        if !is_connected && let Some(pty) = session.pty.take() {
+            self.end(start.id, pty);
             session.status = SessionStatus::Exited { code: None };
             failure = Some(NOT_CONNECTED.to_owned());
         }
@@ -148,13 +140,14 @@ impl Daemon {
         session
     }
 
-    fn new_term(&self, id: SessionId, size: Size) -> Box<Term> {
+    pub(super) fn new_term(&self, id: SessionId, size: Size) -> Box<Term> {
         let config = self.config.scrollback();
         let cap = self.config.spill_cap_bytes();
-        let scrollback = match guarded(|| self.ports.spill.create(id.0, cap)).flatten() {
-            Some(spill) => Scrollback::with_spill(config, spill),
-            None => Scrollback::new(config),
+        let with_spill = || {
+            self.ports.spill.create(id.0, cap).map(|spill| Scrollback::with_spill(config, spill))
         };
+        let scrollback = guarded(with_spill).flatten();
+        let scrollback = scrollback.unwrap_or_else(|| Scrollback::new(config));
         let mut term = Box::new(Terminal::new(size, scrollback, Sink::default()));
         self.fit_images(&mut term);
         term
@@ -171,10 +164,10 @@ impl Daemon {
             size: pty_size(start.size, self.cell_size).unwrap_or(smallest),
         };
         let spec = spawn_spec(&self.config, &launch);
-        let Some(spawned) = guarded(|| self.ports.pty.spawn(&spec)) else {
+        let Some(spawned) = guarded(|| self.ports.pty.spawn(&spec).map(Pty::new)) else {
             return Err(FAILED_INSIDE.to_owned());
         };
-        spawned.map(Pty::new).map_err(|error| {
+        spawned.map_err(|error| {
             tracing::warn!(%error, "a session could not start");
             reason_of(&error)
         })
@@ -234,35 +227,17 @@ impl Daemon {
         os_source::reregister(self.poll.registry(), pty.reader.readiness(), slot);
     }
 
-    /// Ends a session's processes on the worker; the reader stays until its output ends.
-    pub(super) fn release_pty(&mut self, session: &mut Session) {
-        let Some(pty) = session.pty.as_mut() else { return };
-        self.ports.exits.unwatch(session.id.0);
-        pty.input = None;
-        if let Some(child) = pty.child.take() {
-            self.submit(Job::Close(child));
-        }
-    }
-
-    /// Drops a session's PTY after its output ended.
-    pub(super) fn drop_pty(&mut self, session: &mut Session) {
-        if let Some(pty) = session.pty.as_ref() {
-            os_source::deregister(self.poll.registry(), pty.reader.readiness());
-        }
-        self.release_pty(session);
-        session.pty = None;
-        session.readable = false;
-        session.writable = false;
-    }
-
     /// Children that exited: their status is read and announced, and their terminals closed.
     pub(super) fn handle_exits(&mut self) {
         if !std::mem::take(&mut self.exits_ready) {
             return;
         }
         let mut keys = Vec::new();
-        if let Err(error) = self.ports.exits.take_exited(&mut keys) {
-            tracing::error!(%error, "the exit watcher failed");
+        let taken = guarded(|| self.ports.exits.take_exited(&mut keys));
+        if !matches!(taken, Some(Ok(()))) {
+            // What it took out is not known: every child is asked.
+            tracing::error!(?taken, "the exit watcher failed");
+            keys = self.sessions.keys().map(|id| id.0).collect();
         }
         for key in keys {
             self.isolate(SessionId(key), |daemon| daemon.child_exited(SessionId(key)));
@@ -288,38 +263,11 @@ impl Daemon {
             _ => SessionEvent::Killed,
         };
         // The output written before the exit is still read: the reader ends after the close.
-        let Some(mut session) = self.sessions.remove(&id) else { return };
-        self.release_pty(&mut session);
-        self.sessions.insert(id, session);
-        self.publish(id, event);
-    }
-
-    /// Runs `work`, which is about session `id` only: a panic in it fails that session and the loop
-    /// goes on (`NFR-REL-01`, `docs/02` §10).
-    pub(super) fn isolate(&mut self, id: SessionId, work: impl FnOnce(&mut Self)) {
-        if guarded(|| work(self)).is_none() {
-            self.fail_session(id, FAILED_INSIDE);
+        let Some(pty) = session.pty.as_mut() else { return };
+        let (input, child) = (pty.input.take(), pty.child.take());
+        if !self.release(id, input, child) {
+            return self.fail_session(id, FAILED_INSIDE);
         }
-    }
-
-    /// Fails a session after a panic in its terminal: its processes end, it keeps a blank screen
-    /// and stays listed, with `error`, until closed or restarted (`docs/02` §10).
-    pub(super) fn fail_session(&mut self, id: SessionId, error: &'static str) {
-        let _span = tracing::error_span!("session_failed", session = id.0).entered();
-        tracing::error!(error, "a session's terminal failed; the session is stopped");
-        let Some(size) = self.sessions.get(&id).map(|session| session.size) else { return };
-        let term = self.new_term(id, size);
-        let Some(mut session) = self.sessions.remove(&id) else { return };
-        self.drop_pty(&mut session);
-        session.term = Some(term);
-        session.pictures = Pictures::default();
-        session.status = failed_status(error);
-        (session.is_busy, session.pending_size) = (false, None);
-        session.pending_reads = PerClipboard::default(); // its program ended
-        session.pending_answers = PerClipboard::default();
-        self.sessions.insert(id, session);
-        self.renumbered(id);
-        self.publish(id, SessionEvent::Failed { error: Text::new(error) });
-        self.start_search(id); // it waited for the terminal that failed
+        self.publish(id, event);
     }
 }

@@ -1,0 +1,59 @@
+//! A session that ends while its terminal is lent to the worker, and is started again.
+
+use super::*;
+
+/// The first session with a long history, lent for a resize to a worker that waits for the test.
+fn lent() -> (Rig, Faults, TestClient, [SessionId; 2], std::sync::mpsc::Sender<()>) {
+    let (mut rig, faults, client, sessions) = two_sessions();
+    let lines = format!("{}old-end\r\n", "old\r\n".repeat(3_000));
+    rig.print(&client, sessions[0], &lines, "old-end");
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    let (release, held) = channel();
+    rig.daemon.submit(Job::Sweep(Arc::new(Held(Mutex::new(held))), SystemTime::now()));
+    let viewport = Viewport { cols: 30, rows: 6 };
+    rig.send(&client, &ClientMessage::Resize { session_id: sessions[0], viewport });
+    rig.turn();
+    assert!(rig.daemon.sessions[&sessions[0]].term.is_none(), "lent");
+    (rig, faults, client, sessions, release)
+}
+
+fn dump(rig: &Rig, id: SessionId) -> String {
+    rig.daemon.sessions[&id].term.as_deref().map(ferrum_vt::Terminal::dump).unwrap_or_default()
+}
+
+/// Until the worker did all it was given: a project is made through it.
+fn worker_is_done(rig: &mut Rig, client: &mut TestClient) {
+    let _through = rig.session(client);
+}
+
+#[test]
+fn the_terminal_of_a_failed_session_does_not_come_back() {
+    let (mut rig, faults, mut client, [doomed, _], release) = lent();
+    faults.set(Fault::Write);
+    rig.send(&client, &ClientMessage::Input { session_id: doomed, bytes: Bytes::new(b"x") });
+    rig.turn();
+    assert!(rig.daemon.sessions[&doomed].has_failed());
+    rig.send(&client, &ClientMessage::Restart { session_id: doomed });
+    rig.turn();
+    rig.print(&client, doomed, "fresh", "fresh");
+    release.send(()).unwrap();
+    worker_is_done(&mut rig, &mut client);
+    let dump = dump(&rig, doomed);
+    assert!(dump.contains("fresh") && !dump.contains("old"), "{dump}");
+}
+
+/// A program that ended by itself leaves its history to the next one, whose output comes after it.
+#[test]
+fn a_restart_waits_for_the_terminal_that_is_lent() {
+    let (mut rig, _, client, [session_id, _], release) = lent();
+    let session = rig.daemon.sessions.get_mut(&session_id).unwrap();
+    session.status = ferrum_proto::SessionStatus::Exited { code: Some(0) };
+    rig.send(&client, &ClientMessage::Restart { session_id });
+    rig.send(&client, &ClientMessage::Input { session_id, bytes: Bytes::new(b"fresh") });
+    rig.turn();
+    assert_eq!(dump(&rig, session_id), "", "it is still lent");
+    release.send(()).unwrap();
+    rig.until("the new output", |rig| dump(rig, session_id).contains("fresh"));
+    let dump = dump(&rig, session_id);
+    assert!(dump.find("old-end") < dump.find("fresh") && dump.contains("old-end"), "{dump}");
+}

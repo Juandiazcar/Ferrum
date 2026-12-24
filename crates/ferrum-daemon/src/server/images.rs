@@ -60,15 +60,16 @@ impl Daemon {
         if self.cell_size.replace(cell) == Some(cell) {
             return;
         }
-        self.fit_all_images();
-        let ids: Vec<SessionId> = self.sessions.keys().copied().collect();
-        for id in ids {
-            self.isolate(id, |daemon| daemon.tell_cells(id, cell));
-        }
+        self.each_session(|_| true, |daemon, id| daemon.tell_cells(id, cell));
     }
 
-    fn tell_cells(&self, id: SessionId, cell: (u16, u16)) {
-        let Some(session) = self.sessions.get(&id) else { return };
+    /// A terminal that is lent is told when it comes back (`fit_images`).
+    fn tell_cells(&mut self, id: SessionId, cell: (u16, u16)) {
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        if let Some(term) = session.term.as_deref_mut() {
+            term.set_image_room(&self.image_room);
+            term.set_cell_size(cell);
+        }
         let size = session.term.as_deref().map(ferrum_vt::Terminal::size);
         let size = size.and_then(|size| pty_size(size, Some(cell)));
         let (Some(pty), Some(size)) = (&session.pty, size) else { return };
@@ -88,15 +89,6 @@ impl Daemon {
         }
     }
 
-    /// Does so for every terminal that is here; a lent one is told when it comes back.
-    fn fit_all_images(&mut self) {
-        let Some(cell) = self.cell_size else { return };
-        for term in self.sessions.values_mut().filter_map(|session| session.term.as_deref_mut()) {
-            term.set_image_room(&self.image_room);
-            term.set_cell_size(cell);
-        }
-    }
-
     /// The settings changed: the images over a smaller room go, all of them when it is 0.
     pub(super) fn resize_image_room(&mut self) {
         self.image_room.set_limit(self.config.image_room());
@@ -109,26 +101,22 @@ impl Daemon {
         if std::mem::replace(&mut self.image_evictions, evictions) == evictions {
             return;
         }
-        let holders = self.sessions.values().filter(|session| !session.pictures.is_unused());
-        let holders: Vec<SessionId> = holders.map(|session| session.id).collect();
-        for id in holders {
-            self.isolate(id, |daemon| daemon.sync_images(id));
-            self.schedule_frame(id);
-        }
+        let holds_images = |session: &mut Session| !session.pictures.is_unused();
+        self.each_session(holds_images, |daemon, id| {
+            daemon.sync_images(id);
+            daemon.schedule_frame(id);
+        });
     }
 
     /// Gives up the images whose next piece did not come in time.
     pub(super) fn expire_transfers(&mut self) {
         let now = self.ports.clock.now();
-        let late = |session: &Session| session.transfer_deadline().is_some_and(|at| at <= now);
-        while let Some(id) = self.sessions.values().find(|s| late(s)).map(|s| s.id) {
-            let Some(session) = self.sessions.get_mut(&id) else { return };
-            session.pictures.sent(None, now); // first: a panic below does not find it again
-            self.isolate(id, |daemon| {
-                let term = daemon.sessions.get_mut(&id).and_then(|s| s.term.as_deref_mut());
-                term.into_iter().for_each(Term::abandon_image);
-            });
-        }
+        let is_late = |s: &mut Session| s.transfer_deadline().is_some_and(|at| at <= now);
+        self.each_session(is_late, |daemon, id| {
+            let Some(session) = daemon.sessions.get_mut(&id) else { return };
+            session.pictures.sent(None, now);
+            session.term.as_deref_mut().into_iter().for_each(Term::abandon_image);
+        });
     }
 
     /// Hands the image session `id` stopped at to the worker.

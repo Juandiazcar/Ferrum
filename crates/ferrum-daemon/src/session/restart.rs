@@ -28,27 +28,28 @@ fn prelude(term: Option<&Term>) -> Vec<u8> {
 pub(crate) enum Continued {
     /// The screen and history stay.
     Kept,
-    /// It has a blank terminal: the old one failed, or is lent to the worker and comes back.
+    /// It has a blank terminal: the old one failed.
     Blank,
 }
 
 impl Session {
     /// Takes over what `old`, the same session before its restart, leaves: the terminal, its
-    /// numbering and images, a size not applied yet, and the searches clients wait for.
-    pub(crate) fn continue_from(&mut self, mut old: Self) -> Continued {
+    /// numbering and images, a size not applied yet, and the searches clients wait for. A terminal
+    /// that is lent to the worker is still the session's: the new output waits until it is back.
+    pub(crate) fn continue_from(&mut self, old: &mut Self) -> Continued {
         self.numbering = old.numbering;
         self.searching = old.searching.take();
         self.pending_search = old.pending_search.take();
         self.pending_size = old.pending_size.take();
         self.reflow_cancel = std::sync::Arc::clone(&old.reflow_cancel);
         (self.reflow_budget, self.reflow_resume) = (old.reflow_budget, old.reflow_resume);
-        let kept = old.term.take().filter(|_| !old.has_failed());
-        if !old.has_failed() {
-            self.carry = prelude(kept.as_deref());
+        self.sealed_waiting = std::mem::take(&mut old.sealed_waiting);
+        self.pictures.adopt(std::mem::take(&mut old.pictures));
+        if old.has_failed() {
+            return Continued::Blank;
         }
-        let continued = if kept.is_some() { Continued::Kept } else { Continued::Blank };
-        self.term = kept.or(self.term.take());
-        self.pictures.adopt(old.pictures);
-        continued
+        self.carry = prelude(old.term.as_deref());
+        std::mem::swap(&mut self.term, &mut old.term);
+        Continued::Kept
     }
 }

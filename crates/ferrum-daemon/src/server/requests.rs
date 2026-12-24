@@ -24,7 +24,7 @@ impl Daemon {
             }
             ClientMessage::Detach { session_id } => self.detach(client, session_id),
             ClientMessage::Input { session_id, bytes } => {
-                self.isolate(session_id, |daemon| daemon.input(session_id, bytes.as_slice()));
+                self.input(session_id, bytes.as_slice());
             }
             ClientMessage::Resize { session_id, viewport } => self.resize(session_id, viewport),
             ClientMessage::Scroll { session_id, offset } => self.scroll(client, session_id, offset),
@@ -154,6 +154,30 @@ impl Daemon {
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
         view.history = Some(offset.saturating_sub(rows)..offset);
         self.schedule_frame(id);
+    }
+}
+
+/// The session a request is about: a panic in the request fails it.
+pub(super) fn session_of(message: &ClientMessage) -> Option<SessionId> {
+    match message {
+        ClientMessage::Attach { session_id, .. }
+        | ClientMessage::Detach { session_id }
+        | ClientMessage::Input { session_id, .. }
+        | ClientMessage::Resize { session_id, .. }
+        | ClientMessage::Scroll { session_id, .. }
+        | ClientMessage::Search { session_id, .. }
+        | ClientMessage::Find { session_id, .. }
+        | ClientMessage::ListPrompts { session_id, .. }
+        | ClientMessage::RefreshCwd { session_id }
+        | ClientMessage::GetImage { session_id, .. }
+        | ClientMessage::SelectStable { session_id, .. }
+        | ClientMessage::CopySelection { session_id, .. }
+        | ClientMessage::ClipboardReply { session_id, .. }
+        | ClientMessage::CloseSession { session_id }
+        | ClientMessage::Restart { session_id }
+        | ClientMessage::RenameSession { session_id, .. }
+        | ClientMessage::MoveSession { session_id, .. } => Some(*session_id),
+        _ => None,
     }
 }
 

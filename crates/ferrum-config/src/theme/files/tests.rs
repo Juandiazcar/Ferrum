@@ -68,3 +68,15 @@ fn a_light_theme_is_left_out_of_the_list() {
     let names: Vec<_> = user_themes(dir.path()).into_iter().map(|theme| theme.meta.name).collect();
     assert_eq!(names, ["Dark"]);
 }
+
+#[test]
+fn themes_are_listed_by_name_whatever_their_files_are_called() {
+    let dir = TempDir::new("themes").unwrap();
+    for (name, file) in [("Zed", "1.toml"), ("alpha", "2.toml"), ("Beta", "3.toml")] {
+        add_user_theme(dir.path(), theme(name), &[]).unwrap();
+        let stored = dir.path().join(format!("imported-{}.toml", name.to_lowercase()));
+        fs::rename(stored, dir.path().join(file)).unwrap();
+    }
+    let names: Vec<_> = user_themes(dir.path()).into_iter().map(|theme| theme.meta.name).collect();
+    assert_eq!(names, ["alpha", "Beta", "Zed"]);
+}

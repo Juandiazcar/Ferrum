@@ -319,9 +319,11 @@ fn toml_of(value: &SettingValue) -> Value {
         SettingValue::List(items) => {
             Value::Array(items.iter().cloned().map(Value::String).collect())
         }
-        SettingValue::Map(items) => Value::Table(
-            items.iter().map(|(name, text)| (name.clone(), Value::String(text.clone()))).collect(),
-        ),
+        SettingValue::Map(items) => {
+            let mut table = Table::new(); // not collected, which compiles a sort for the entries
+            table.extend(items.iter().map(|(name, text)| (name.clone(), text.clone().into())));
+            Value::Table(table)
+        }
     }
 }
 

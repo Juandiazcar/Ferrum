@@ -36,10 +36,10 @@ fn unsupported(what: &str) -> Encoded {
 
 /// `value` as the content of `variant` of an enum, if it is one.
 fn of_variant(variant: Option<&'static str>, value: Value) -> Value {
-    match variant {
-        None => value,
-        Some(variant) => Value::Table(Table::from_iter([(variant.to_owned(), value)])),
-    }
+    let Some(variant) = variant else { return value };
+    let mut table = Table::new(); // not collected, which compiles a sort for the entries
+    table.insert(variant.to_owned(), value);
+    Value::Table(table)
 }
 
 struct Encoder;

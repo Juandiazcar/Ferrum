@@ -30,15 +30,20 @@ pub fn user_themes(dir: &Path) -> Vec<Theme> {
         .collect();
     files.sort();
     let mut names = HashSet::new();
-    let mut themes: Vec<Theme> = files
+    let found = files
         .iter()
         .filter_map(|path| {
             let text = store::read_capped(path).ok()??;
             Some(store::parse::<Theme>(&text, &THEME_SCHEMA).ok()?.0)
         })
-        .filter(|theme| !theme.is_light() && names.insert(theme.meta.name.clone()))
-        .collect();
-    themes.sort_by_cached_key(|theme| theme.meta.name.to_lowercase());
+        .filter(|theme| !theme.is_light() && names.insert(theme.meta.name.clone()));
+    // Each at its place: a sort of the names would be 5 KB of code for this list only.
+    let mut themes: Vec<Theme> = Vec::new();
+    for theme in found {
+        let name = theme.meta.name.to_lowercase();
+        let at = themes.partition_point(|other| other.meta.name.to_lowercase() <= name);
+        themes.insert(at, theme);
+    }
     themes
 }
 

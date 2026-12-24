@@ -395,4 +395,6 @@ mod settings_tests;
 #[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]
+mod spinner_tests;
+#[cfg(test)]
 mod tests;

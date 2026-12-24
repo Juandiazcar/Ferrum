@@ -1,20 +1,19 @@
-//! Sessions with no program without a window (`FR-SESS-006`, `docs/09` §12), and the dots of the
-//! ones that run a command (`FR-UI-015`).
+//! Sessions with no program without a window (`FR-SESS-006`, `docs/09` §12).
 
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use super::pane_tests::{Pane, press, side_by_side};
 use super::*;
-use crate::action::{Command, Wake};
+use crate::action::Command;
 use crate::input::{Key, KeyEvent, NamedKey};
 use crate::model::{SessionEntry, SessionState, StartFailure};
 use crate::widgets::ended::EndedButton;
 
-const SIZE: (u32, u32) = (1_000, 700);
+pub(super) const SIZE: (u32, u32) = (1_000, 700);
 const FIRST: SessionId = SessionId(1);
 
 /// Changes the first session of the model.
-fn change(pane: &mut Pane, edit: impl FnOnce(&mut SessionEntry)) -> Vec<Action> {
+pub(super) fn change(pane: &mut Pane, edit: impl FnOnce(&mut SessionEntry)) -> Vec<Action> {
     let mut model = pane.view.model().clone();
     edit(&mut model.projects[0].sessions[0]);
     pane.view.set_model(model);
@@ -116,33 +115,6 @@ fn the_card_is_painted_and_goes_with_the_restart() {
     assert_eq!(paint(&mut pane), pane.view.theme.chrome.chrome_bg.pixel());
     let _attached = change(&mut pane, |entry| entry.state = SessionState::Running);
     assert_eq!(paint(&mut pane), running, "what it covered is painted again");
-}
-
-#[test]
-fn one_timer_beats_the_dots_while_a_command_runs_in_the_focused_window() {
-    let ticks = |out: &[Action]| {
-        let tick = Action::Wake(Wake::Spinner, Duration::from_secs(1));
-        out.iter().filter(|a| **a == tick).count()
-    };
-    let mut pane = Pane::new(SIZE, None);
-    let busy = |entry: &mut SessionEntry| entry.chips.is_busy = true;
-    assert_eq!(ticks(&change(&mut pane, busy)), 1);
-    let _unfocused = pane.event(&UiEvent::Focus(WindowFocus::Focused));
-    let step = |pane: &mut Pane| {
-        let mut out = Vec::new();
-        pane.view.wake(Wake::Spinner, &mut out);
-        pane.view.prepare(&pane.glyphs, &mut out).unwrap();
-        ticks(&out)
-    };
-    let still = pane.view.sidebar.clone();
-    assert_eq!(step(&mut pane), 1, "one for the next step");
-    assert_ne!(pane.view.sidebar, still, "the dot changed");
-    let _unfocused = pane.event(&UiEvent::Focus(WindowFocus::Unfocused));
-    assert_eq!(step(&mut pane), 0, "none without the keyboard");
-    assert_eq!(pane.view.sidebar, still);
-    assert_eq!(ticks(&pane.event(&UiEvent::Focus(WindowFocus::Focused))), 1);
-    let _done = change(&mut pane, |entry| entry.chips.is_busy = false);
-    assert_eq!(step(&mut pane), 0, "none once it ended");
 }
 
 /// `docs/09` §12: the panes stay while the daemon is away and are attached again after.

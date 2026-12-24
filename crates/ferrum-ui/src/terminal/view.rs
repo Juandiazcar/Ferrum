@@ -24,6 +24,7 @@ use crate::input::{
     Focus, KeyEvent, KittyKeyboard, MouseAction, MouseButton, MouseEvent, encode_focus, encode_key,
     encode_mouse,
 };
+use crate::widgets::RegionHistory;
 
 /// Whether the window has keyboard focus (unfocused: hollow cursor, `FR-TERM-017`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +55,8 @@ pub struct TerminalView {
     cache: Option<ViewportCache>,
     resolver: Resolver,
     painter: Painter,
+    /// The frames painted while no rows came yet.
+    blank: RegionHistory,
     pane: Rect,
     metrics: Option<CellMetrics>,
     padding: (u32, u32),
@@ -103,6 +106,7 @@ impl TerminalView {
             cache: None,
             resolver,
             painter: Painter::new(),
+            blank: RegionHistory::default(),
             pane: Rect::default(),
             metrics: None,
             padding: (0, 0),

@@ -28,12 +28,6 @@ struct BorderLook {
 impl WindowView {
     /// Paints the shown panes, or the empty terminal area when there is none.
     pub(super) fn paint_panes(&mut self, glyphs: &mut Glyphs, target: &mut Target<'_>, age: u8) {
-        if self.panes.geometry.frames.is_empty() {
-            let area = self.layout.terminal;
-            target.fill(area, self.panes.background());
-            self.damage.push(area);
-            return;
-        }
         self.panes.paint(glyphs, target, age, &mut self.damage);
         self.paint_drop_zone(target);
     }

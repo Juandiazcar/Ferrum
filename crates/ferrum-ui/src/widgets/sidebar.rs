@@ -21,7 +21,7 @@ use ferrum_render::Rect;
 
 use crate::action::{Action, Command, CursorIcon};
 use crate::geometry::{Point, Scale, split_bottom, split_top};
-use crate::model::Model;
+use crate::model::{Model, SessionEntry};
 
 pub(crate) use rename::RenameTarget;
 
@@ -109,19 +109,49 @@ pub struct Sidebar {
     last_click: Option<(SidebarRow, Instant)>,
     /// The row with keyboard focus, which shows the focus ring (`docs/09` §10).
     focused: Option<SidebarRow>,
-    /// The dots of sessions that run a command are small in this step (`FR-UI-015`).
-    is_small_beat: bool,
+    /// The step of the dots of sessions that run a command (`FR-UI-015`).
+    beat: Beat,
+}
+
+/// The size of the dots that beat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Beat {
+    /// Their own, and at rest.
+    #[default]
+    Full,
+    /// Half of it.
+    Small,
+}
+
+impl std::hash::Hash for Beat {
+    /// Not a part of the sidebar's look: the dots have a damage history of their own, so a step
+    /// paints nothing else (`window/paint.rs`).
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
 impl Sidebar {
-    /// The next step of the dots of sessions that run a command.
-    pub(crate) fn beat(&mut self) {
-        self.is_small_beat = !self.is_small_beat;
+    /// Shows the dots of sessions that run a command as `beat`.
+    pub(crate) fn set_beat(&mut self, beat: Beat) {
+        self.beat = beat;
     }
 
-    /// Those dots stand still.
-    pub(crate) fn rest(&mut self) {
-        self.is_small_beat = false;
+    /// The step those dots are in.
+    pub(crate) fn beat(&self) -> Beat {
+        self.beat
+    }
+
+    /// The sessions on screen whose dots beat, and their rows, in the expanded sidebar at
+    /// `place`.
+    pub(crate) fn beating<'a>(
+        &'a self,
+        model: &'a Model,
+        place: Place,
+    ) -> impl Iterator<Item = (SidebarRow, Rect)> + 'a {
+        self.rows(model, place.area, place.height).filter(|(row, rect)| {
+            let SidebarRow::Session(project, session) = *row else { return false };
+            let entry = model.projects.get(project).and_then(|p| p.sessions.get(session));
+            rect.height > 0 && entry.is_some_and(SessionEntry::is_beating)
+        })
     }
 
     /// The rows in order, as `(row, rect)`, for the sidebar rectangle `area` (no allocation:

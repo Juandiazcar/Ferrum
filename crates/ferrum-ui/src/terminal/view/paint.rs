@@ -1,6 +1,8 @@
 //! Where the grid lies in the pane, and painting it: the rows with the composition, the hovered
 //! link, the search matches and the images over them.
 
+use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+
 use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
 
 use super::TerminalView;
@@ -50,10 +52,18 @@ impl TerminalView {
     ) -> &'p [Rect] {
         let Some(grid) = self.grid() else { return &[] };
         let Some(cache) = self.cache.as_ref() else {
-            target.fill(self.pane, self.resolver.background());
             self.painter = Painter::new();
+            let look = (self.pane, self.resolver.background());
+            if !self
+                .blank
+                .record(buffer_age, BuildHasherDefault::<DefaultHasher>::default().hash_one(look))
+            {
+                return &[];
+            }
+            target.fill(self.pane, self.resolver.background());
             return std::slice::from_ref(&self.pane);
         };
+        self.blank.clear();
         let overlay = Overlay { cursor: self.cursor(cache), selection: self.painted_selection() };
         let underlined = self.underlined();
         let looks = match_looks(&self.resolver, self.chrome.match_tint.get());

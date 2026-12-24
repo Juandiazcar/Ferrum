@@ -8,16 +8,21 @@ use ferrum_render::{Glyphs, Rect, Target};
 
 use super::WindowView;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
+use crate::layout::SidebarMode;
 use crate::strings;
 use crate::tokens;
-use crate::widgets::sidebar::{Place, row_height};
+use crate::widgets::sidebar::{Beat, Place, row_height};
 
 /// A chrome region with its own damage history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Region {
     Titlebar,
     Sidebar,
+    /// The dots of the sidebar that beat (`FR-UI-015`).
+    Beats,
     Status,
+    /// The background while no pane is shown.
+    NoPane,
     /// The panes' borders (the focused one's accent) and the dividers.
     PaneBorder,
     /// The window's 1 px border.
@@ -28,8 +33,15 @@ enum Region {
 pub(super) const REGIONS: usize = Region::WindowBorder as usize + 1;
 
 impl Region {
-    const ALL: [Self; REGIONS] =
-        [Self::Titlebar, Self::Sidebar, Self::Status, Self::PaneBorder, Self::WindowBorder];
+    const ALL: [Self; REGIONS] = [
+        Self::Titlebar,
+        Self::Sidebar,
+        Self::Beats,
+        Self::Status,
+        Self::NoPane,
+        Self::PaneBorder,
+        Self::WindowBorder,
+    ];
 }
 
 /// Which regions a frame repaints.
@@ -60,7 +72,14 @@ impl WindowView {
         let card = self.empty_card();
         self.paint_bars(glyphs, target, repaint);
         self.paint_borders(target, repaint);
-        self.paint_panes(glyphs, target, buffer_age);
+        if self.panes.geometry.frames.is_empty() {
+            if repaint.has(Region::NoPane) {
+                target.fill(self.layout.terminal, self.panes.background());
+                self.damage.push(self.layout.terminal);
+            }
+        } else {
+            self.paint_panes(glyphs, target, buffer_age);
+        }
         let mut canvas = Canvas {
             target,
             glyphs,
@@ -103,11 +122,13 @@ impl WindowView {
             self.titlebar.paint(&mut canvas, layout.titlebar, project, self.spec.state);
             self.damage.push(layout.titlebar);
         }
+        let height = row_height(self.settings.density, &self.settings.chrome, self.spec.scale);
+        let place = Place { area: layout.sidebar, height };
         if repaint.has(Region::Sidebar) {
-            let height = row_height(self.settings.density, &self.settings.chrome, self.spec.scale);
-            let place = Place { area: layout.sidebar, height };
             self.sidebar.paint(&mut canvas, place, &self.model, self.spec.sidebar);
             self.damage.push(layout.sidebar);
+        } else if repaint.has(Region::Beats) && self.spec.sidebar != SidebarMode::Rail {
+            self.sidebar.paint_beats(&mut canvas, (&self.model, place), &mut self.damage);
         }
         if repaint.has(Region::Status) {
             if let Some(version) = &self.model.refused {
@@ -164,6 +185,11 @@ impl WindowView {
             }
             Region::Sidebar => {
                 hash_of((base, &self.sidebar, &self.model.projects, self.model.focused))
+            }
+            Region::Beats => hash_of((base, self.sidebar.beat() == Beat::Small)),
+            Region::NoPane => {
+                let is_empty = self.panes.geometry.frames.is_empty();
+                hash_of((base, is_empty, self.panes.background(), self.empty_card()))
             }
             Region::Status => {
                 let model = &self.model;

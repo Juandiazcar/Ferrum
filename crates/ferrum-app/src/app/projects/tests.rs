@@ -229,6 +229,18 @@ fn a_request_shows_its_own_session_only() {
 }
 
 #[test]
+fn a_new_session_gets_the_focus() {
+    let mut h = harness(PROTOCOL_VERSION.minor);
+    h.daemon(&[project(1, "work"), session(1, 1), DaemonMessage::Synced]);
+    let _earlier = h.sent();
+    assert_eq!(h.app.dispatch(Action::Command(ferrum_ui::Command::NewSession)), None);
+    let sent = h.sent();
+    assert!(matches!(&sent[..], [ClientMessage::CreateSession { root: 0, .. }]), "{sent:?}");
+    h.daemon(&[session(2, 1)]);
+    assert_eq!(h.app.focused, Some(SessionId(2)));
+}
+
+#[test]
 fn one_folder_picker_at_a_time_with_unique_tokens() {
     let mut h = harness(PROJECTS_MINOR);
     h.act(Action::PickFolders(PickPurpose::Folders(ferrum_ui::InputId::default())));

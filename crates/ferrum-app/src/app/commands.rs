@@ -3,7 +3,7 @@
 //! from the IPC thread.
 
 use ferrum_config::{FontSize, WindowState};
-use ferrum_proto::{ClientMessage, SessionKind};
+use ferrum_proto::ClientMessage;
 use ferrum_render::font::{Family, Fonts, SystemFonts};
 use ferrum_ui::{Action, Command};
 use winit::event_loop::ActiveEventLoop;
@@ -118,12 +118,7 @@ impl App {
         match command {
             Command::NewSession => {
                 if let Some(project_id) = self.shown {
-                    let root = self.new_session_root(project_id);
-                    self.send(&ClientMessage::CreateSession {
-                        project_id,
-                        kind: SessionKind::Terminal,
-                        root,
-                    });
+                    self.create_session(project_id, self.new_session_root(project_id));
                 }
             }
             Command::NewWindow => self.new_window(),

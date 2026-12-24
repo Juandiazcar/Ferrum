@@ -244,7 +244,7 @@ impl App {
     }
 
     /// A session in root `root` of `project_id` (1.0), shown when it is created.
-    fn create_session(&mut self, project_id: ProjectId, root: u16) {
+    pub(super) fn create_session(&mut self, project_id: ProjectId, root: u16) {
         self.pending.awaiting = Some(Awaiting::SessionIn(project_id));
         self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });
     }

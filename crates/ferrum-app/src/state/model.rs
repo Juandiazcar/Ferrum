@@ -88,6 +88,6 @@ fn name_of(project: &Project, session: &Session, naming: &Naming) -> String {
         .file_name()
         .map_or_else(|| directory.display().to_string(), |name| name.display().to_string());
     strings::PROFILE_AND_DIR
-        .replace(strings::PROFILE, &naming.profile)
+        .replace(strings::PROFILE, session.profile.as_ref().unwrap_or(&naming.profile))
         .replace(strings::DIR, &basename)
 }

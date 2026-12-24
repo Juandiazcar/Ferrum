@@ -49,8 +49,10 @@ pub enum SidebarMode {
 pub enum WindowState {
     /// A normal window.
     Normal,
-    /// Maximized or fullscreen.
+    /// Maximized.
     Maximized,
+    /// Fullscreen: as maximized, and macOS hides the traffic lights (`docs/11` §4.1).
+    Fullscreen,
 }
 
 /// What the layout depends on.
@@ -155,7 +157,7 @@ pub enum ResizeEdge {
 /// resize from Ferrum's pixels, and on macOS the window keeps its native frame, which the system
 /// resizes (`docs/11` §4.1: transparent titlebar, native traffic lights).
 pub fn resize_edge(spec: &LayoutSpec, point: Point) -> Option<ResizeEdge> {
-    if !is_client_drawn(spec) || spec.state == WindowState::Maximized {
+    if !is_client_drawn(spec) || spec.state != WindowState::Normal {
         return None;
     }
     let edge = spec.scale.line(tokens::RESIZE_EDGE);
@@ -229,11 +231,10 @@ mod tests {
         let native = WindowLayout::compute(&spec(Platform::Other, TitlebarStyle::Native));
         assert_eq!(native.titlebar.height, 0);
         assert_eq!(native.sidebar.y, 0);
-        let maximized = LayoutSpec {
-            state: WindowState::Maximized,
-            ..spec(Platform::Other, TitlebarStyle::Custom)
-        };
-        assert_eq!(WindowLayout::compute(&maximized).titlebar, Rect::new(0, 0, 1440, 36));
+        for state in [WindowState::Maximized, WindowState::Fullscreen] {
+            let whole = LayoutSpec { state, ..spec(Platform::Other, TitlebarStyle::Custom) };
+            assert_eq!(WindowLayout::compute(&whole).titlebar, Rect::new(0, 0, 1440, 36));
+        }
     }
 
     #[test]
@@ -270,8 +271,9 @@ mod tests {
         assert_eq!(at(6, 400), None);
         assert_eq!(at(700, 894), Some(ResizeEdge::South));
         assert_eq!(at(1434, 0), Some(ResizeEdge::NorthEast));
-        let maximized = LayoutSpec { state: WindowState::Maximized, ..spec };
-        assert_eq!(resize_edge(&maximized, Point::new(0, 0)), None);
+        for state in [WindowState::Maximized, WindowState::Fullscreen] {
+            assert_eq!(resize_edge(&LayoutSpec { state, ..spec }, Point::new(0, 0)), None);
+        }
         let native = LayoutSpec { titlebar: TitlebarStyle::Native, ..spec };
         assert_eq!(resize_edge(&native, Point::new(0, 0)), None);
         let mac = LayoutSpec { platform: Platform::Mac, ..spec };

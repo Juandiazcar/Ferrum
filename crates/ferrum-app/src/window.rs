@@ -117,7 +117,9 @@ impl AppWindow {
         self.presenter.resize((size.width, size.height));
         let scale_factor = self.window.scale_factor();
         self.view.handle(&UiEvent::Resized { size: (size.width, size.height), scale_factor }, out);
-        let state = if self.window.is_maximized() || self.window.fullscreen().is_some() {
+        let state = if self.window.fullscreen().is_some() {
+            WindowState::Fullscreen
+        } else if self.window.is_maximized() {
             WindowState::Maximized
         } else {
             WindowState::Normal

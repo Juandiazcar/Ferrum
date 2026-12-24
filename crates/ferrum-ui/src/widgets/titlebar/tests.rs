@@ -69,3 +69,19 @@ fn hover_changes_the_cursor_once() {
         [Action::SetCursor(CursorIcon::Pointer), Action::SetCursor(CursorIcon::Default)]
     );
 }
+
+/// `docs/11` §4.1: macOS hides the traffic lights in fullscreen, and the title takes their room.
+#[test]
+fn the_title_starts_at_the_edge_only_in_fullscreen_on_macos() {
+    let left = |platform, state| {
+        let titlebar = Titlebar::new(platform, 24);
+        let area = titlebar.parts(BAR, Scale::ONE, 200).title;
+        let title = titlebar.title_area(area, Scale::ONE, state);
+        assert_eq!(title.right(), area.right(), "the palette button stays");
+        title.x
+    };
+    assert_eq!(left(Platform::Mac, WindowState::Normal), 76);
+    assert_eq!(left(Platform::Mac, WindowState::Maximized), 76);
+    assert_eq!(left(Platform::Mac, WindowState::Fullscreen), 12);
+    assert_eq!(left(Platform::Other, WindowState::Fullscreen), 12);
+}

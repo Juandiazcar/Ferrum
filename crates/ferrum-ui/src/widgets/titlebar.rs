@@ -114,6 +114,16 @@ impl Titlebar {
         Parts { title, search, minimize, maximize, close }
     }
 
+    /// Where the title goes: in `area`, and in fullscreen on macOS also in the room of the traffic
+    /// lights, which are hidden then.
+    fn title_area(&self, area: Rect, scale: Scale, state: WindowState) -> Rect {
+        if self.platform != Platform::Mac || state != WindowState::Fullscreen {
+            return area;
+        }
+        let lights = scale.px(tokens::TRAFFIC_LIGHTS_WIDTH).min(area.x);
+        Rect { x: area.x - lights, width: area.width.saturating_add(lights), ..area }
+    }
+
     fn search_width(text_width: u32, scale: Scale) -> u32 {
         text_width.saturating_add(scale.px(tokens::SPACING * 6))
     }
@@ -234,7 +244,7 @@ impl Titlebar {
         );
         let search_text = canvas.text.width(strings::SEARCH_OR_RUN, TextSize::Small);
         let parts = self.parts(strip, scale, Self::search_width(search_text, scale));
-        paint_title(canvas, parts.title, project);
+        paint_title(canvas, self.title_area(parts.title, scale, state), project);
         self.paint_search(canvas, parts.search);
         self.paint_controls(canvas, &parts, state);
         if let Some(rect) = self.focused.and_then(|hit| parts.rect(hit)) {
@@ -249,7 +259,7 @@ impl Titlebar {
         if self.platform == Platform::Other {
             let maximize = match state {
                 WindowState::Normal => ControlGlyph::Maximize,
-                WindowState::Maximized => ControlGlyph::Restore,
+                WindowState::Maximized | WindowState::Fullscreen => ControlGlyph::Restore,
             };
             let pen = Pen {
                 side: canvas.metric(canvas.metrics.control_glyph.get()),

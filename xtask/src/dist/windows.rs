@@ -14,7 +14,7 @@ pub(super) fn pack(build: &Build) -> Result<()> {
     for program in PROGRAMS {
         sign(&dir.join(build.file_of(program)))?;
     }
-    put_legal(&dir)?;
+    put_legal(build, &dir)?;
     pack_msi(build, &dir)?;
     // Only the portable copy updates itself; the installer's belongs to Windows Installer.
     write(&dir.join(MARKER), "zip\n")?;
@@ -77,7 +77,21 @@ fn sign(path: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::CRATE_LICENSES;
     use super::*;
+
+    /// The installer lists its files one by one.
+    #[test]
+    fn the_installer_has_every_file_of_the_folder() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let text = std::fs::read_to_string(root.join("packaging/windows/ferrum.wxs")).unwrap();
+        let legal = super::super::LEGAL.map(|file| file.rsplit('/').next().unwrap().to_owned());
+        let programs = PROGRAMS.map(|program| format!("{program}.exe"));
+        let names = legal.into_iter().chain(programs).chain([CRATE_LICENSES.to_owned()]);
+        for name in names {
+            assert!(text.contains(&format!("$(Dir)\\{name}\"")), "{name}");
+        }
+    }
 
     #[test]
     fn windows_installer_gets_numbers() {

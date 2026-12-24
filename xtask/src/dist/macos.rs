@@ -18,7 +18,7 @@ pub(super) fn pack(build: &Build) -> Result<()> {
     let contents = app.join("Contents");
     let resources = contents.join("Resources");
     build.put_programs(&contents.join("MacOS"))?;
-    put_legal(&resources)?;
+    put_legal(build, &resources)?;
     write(&resources.join(MARKER), "dmg\n")?;
     icon::icns(&Path::new(WORK).join("ferrum.iconset"), &resources.join("ferrum.icns"))?;
     let info = std::fs::read_to_string("packaging/macos/Info.plist")?;

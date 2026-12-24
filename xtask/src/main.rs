@@ -115,6 +115,8 @@ enum DistStep {
         #[arg(long)]
         partial: bool,
     },
+    /// Write the licenses of the crates in the programs to `dist/LICENSES-CRATES.txt`.
+    Licenses,
 }
 
 #[derive(Subcommand)]
@@ -161,6 +163,7 @@ fn main() -> ExitCode {
         }),
         Command::Flood { against } => flood::run(against.as_deref()),
         Command::Latency { against } => latency::run(against.as_deref()),
+        Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),
         Command::Dist { step: Some(DistStep::Manifest { partial }), .. } => {
             dist::manifest::run(if partial {
                 dist::manifest::Platforms::Some

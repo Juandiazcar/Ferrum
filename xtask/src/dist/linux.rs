@@ -60,7 +60,7 @@ fn put_share(build: &Build) -> Result<()> {
         copy(Path::new(&icon::png(size)), &to)?;
     }
     copy(Path::new("assets/brand/ferrum-icon.svg"), &icons.join("scalable/apps/ferrum.svg"))?;
-    put_legal(&share.join("doc/ferrum"))?;
+    put_legal(build, &share.join("doc/ferrum"))?;
     let terminfo = share.join("terminfo");
     std::fs::create_dir_all(&terminfo)?;
     must(&["tic", "-x", "-o", arg(&terminfo)?, "assets/terminfo/xterm-ferrum.terminfo"])

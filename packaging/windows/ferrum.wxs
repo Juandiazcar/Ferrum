@@ -46,6 +46,12 @@
       <Component Directory="INSTALLFOLDER">
         <File Source="$(Dir)\THIRD_PARTY.md" />
       </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\OFL.txt" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\LICENSES-CRATES.txt" />
+      </Component>
       <Feature Id="Path" Title="Add to PATH" Level="2"
                Description="Lets you start ferrum from any shell.">
         <Component Directory="INSTALLFOLDER" Condition="MSIINSTALLPERUSER = 1" Guid="236A4ECD-E11E-4690-9722-3E8AD21DC610">

@@ -11,6 +11,7 @@
 
 mod archive;
 mod icon;
+pub(crate) mod licenses;
 mod linux;
 mod macos;
 pub(crate) mod manifest;
@@ -30,7 +31,10 @@ const MARKER: &str = "ferrum-package";
 /// The programs of every package.
 const PROGRAMS: [&str; 3] = ["ferrum", "ferrumd", "ferrum-update"];
 /// The legal texts of every package.
-const LEGAL: [&str; 3] = ["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY.md"];
+const LEGAL: [&str; 4] =
+    ["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY.md", "assets/fonts/OFL.txt"];
+/// The licenses of the crates in the programs (`dist/licenses.rs`).
+const CRATE_LICENSES: &str = "LICENSES-CRATES.txt";
 
 /// What is packed.
 struct Build {
@@ -153,8 +157,11 @@ fn copy(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-fn put_legal(dir: &Path) -> Result<()> {
-    LEGAL.iter().try_for_each(|file| copy(Path::new(file), &dir.join(file)))
+fn put_legal(build: &Build, dir: &Path) -> Result<()> {
+    for file in LEGAL.map(Path::new) {
+        copy(file, &dir.join(file.file_name().context("no name")?))?;
+    }
+    write(&dir.join(CRATE_LICENSES), &licenses::collect(&build.target)?)
 }
 
 /// Writes `text` to `path`, making its folder.

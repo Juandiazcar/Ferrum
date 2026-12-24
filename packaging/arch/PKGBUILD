@@ -27,6 +27,8 @@ prepare() {
 build() {
   cargo build --frozen --release -p ferrum-app -p ferrum-daemon \
     --manifest-path "$srcdir/ferrum-$_version/Cargo.toml" --target-dir "$srcdir/target"
+  cargo run --frozen -p xtask --manifest-path "$srcdir/ferrum-$_version/Cargo.toml" \
+    --target-dir "$srcdir/target" -- dist licenses
 }
 
 package() {
@@ -36,7 +38,8 @@ package() {
   install -Dm644 "$from/assets/brand/ferrum-icon.svg" "$share/icons/hicolor/scalable/apps/ferrum.svg"
   install -Dm644 "$from/assets/brand/png/ferrum-icon-256.png" \
     "$share/icons/hicolor/256x256/apps/ferrum.png"
-  install -Dm644 -t "$share/licenses/ferrum" "$from/LICENSE-MIT" "$from/THIRD_PARTY.md"
+  install -Dm644 -t "$share/licenses/ferrum" "$from"/LICENSE-{MIT,APACHE} "$from/THIRD_PARTY.md" \
+    "$from/assets/fonts/OFL.txt" "$from/dist/LICENSES-CRATES.txt"
   install -d "$share/terminfo"
   tic -x -o "$share/terminfo" "$from/assets/terminfo/xterm-ferrum.terminfo"
 }

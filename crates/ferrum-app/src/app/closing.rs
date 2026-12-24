@@ -5,17 +5,26 @@
 //! that is not the last one just goes: its sessions stay with the windows that are left. *Quit*
 //! closes them all, and asks once.
 
+use std::time::{Duration, Instant};
+
 use ferrum_config::{KeepSessions, WindowState};
 use ferrum_proto::{ClientMessage, DaemonMessage};
 use ferrum_ui::{Leaving, Notice};
 
 use super::App;
 
+/// While the window waits for its sessions to end, the time after which it asks again for those
+/// that are left: an import may have started them meanwhile, and a daemon older than this rule
+/// drops what comes faster than 32 at once and 20 a second.
+pub(super) const ASK_AGAIN: Duration = Duration::from_secs(1);
+
 /// How the app ends.
 #[derive(Debug, Default)]
 pub(super) struct Ending {
     /// The window closes once its sessions have.
     pub(super) is_leaving: bool,
+    /// When it asks again for the sessions that are left.
+    pub(super) again_at: Option<Instant>,
     /// The number of the window that closes for *Quit*.
     quitting: Option<u32>,
     /// Sessions that should have ended with the last launch go on.
@@ -99,24 +108,21 @@ impl App {
 
     /// The app ends. When the system ends it (*Quit* in the Dock, a logout) no window was closed:
     /// sessions that shall not be kept end here, without waiting for the daemon to say so, and
-    /// *Ask* keeps them. The state is saved first, whatever the daemon does. Sessions that cannot
-    /// be told to end go on, and the next launch says so ([`Self::news_of_sessions`]). What the
-    /// windows unpacked is removed, but for an import under way.
+    /// *Ask* keeps them. The state is saved first, whatever the daemon does. Whether they ended is
+    /// only known at the next launch, which tells of those that go on
+    /// ([`Self::tell_kept_sessions`]). What the windows unpacked is removed, but for an import
+    /// under way.
     pub(super) fn wrap_up(&mut self) {
         let is_never = self.settings.window.keep_sessions_on_close == KeepSessions::Never;
         let ends_sessions = !self.is_closed && (is_never || self.ending.is_leaving);
-        self.ending.has_kept_sessions |= ends_sessions && !self.is_known();
+        let have_ended = self.is_known() && self.state.session_count() == 0;
+        self.ending.has_kept_sessions |= ends_sessions && !have_ended;
         self.save_state();
         self.each_window(&mut Self::leave_transfer);
-        let are_told = ends_sessions && self.is_known();
-        if are_told {
+        if ends_sessions && self.is_known() {
             self.end_sessions();
         }
-        // Waits for the thread now: the process may end right after this.
-        if !self.ipc.stop() && are_told && self.state.session_count() > 0 {
-            self.ending.has_kept_sessions = true;
-            self.save_state();
-        }
+        self.ipc.stop(); // waits for the thread: the process may end right after this
     }
 
     /// The sessions that the last launch should have ended and could not, told once it is known
@@ -167,6 +173,15 @@ impl App {
     fn end_sessions(&mut self) {
         for session_id in self.state.session_ids() {
             self.send(&ClientMessage::CloseSession { session_id });
+        }
+        self.ending.again_at = Some(Instant::now() + ASK_AGAIN);
+    }
+
+    /// Asks again for the sessions that are left, when that is due at `now`.
+    pub(super) fn end_the_rest(&mut self, now: Instant) {
+        // Without a connection the next one's list asks for them.
+        if self.ending.again_at.take_if(|at| *at <= now).is_some() && self.is_known() {
+            self.end_sessions();
         }
     }
 

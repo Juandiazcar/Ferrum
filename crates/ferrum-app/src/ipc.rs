@@ -116,8 +116,6 @@ pub(crate) struct Link(u64);
 struct Outbox {
     link: u64,
     frames: Vec<u8>,
-    /// Some frame did not reach a daemon, in any connection so far ([`Ipc::stop`]).
-    has_lost: bool,
 }
 
 /// What the main thread asks of the IPC thread.
@@ -298,12 +296,10 @@ impl Ipc {
         {
             let mut outbox = lock(&self.requests.outbox);
             if outbox.link != link.0 {
-                outbox.has_lost = true;
                 return; // that connection ended
             }
             if outbox.frames.len().saturating_add(frame.len()) > OUTBOX_MAX {
                 tracing::warn!("the daemon is not reading; a frame to it is dropped");
-                outbox.has_lost = true;
                 return;
             }
             outbox.frames.extend_from_slice(frame);
@@ -333,28 +329,23 @@ impl Ipc {
 
 impl Drop for Ipc {
     fn drop(&mut self) {
-        let _written = self.stop(); // nobody is left to tell
+        self.stop();
     }
 }
 
 impl Ipc {
     /// Stops the thread once the frames queued are written: the flag, a wake (of its read or its
-    /// wait), then the join (`docs/05` §5). `false` when a frame may not have reached the daemon:
-    /// one was lost, or the thread did not end within [`STOP_WAIT`], for the daemon does not read;
-    /// it ends with the process then.
-    pub(crate) fn stop(&mut self) -> bool {
+    /// wait), then the join (`docs/05` §5). A thread that does not end within [`STOP_WAIT`], for
+    /// the daemon does not read, ends with the process.
+    pub(crate) fn stop(&mut self) {
         self.requests.stop.store(true, Ordering::Release);
         self.wake();
-        let Some((thread, ended)) = self.thread.take() else { return true };
+        let Some((thread, ended)) = self.thread.take() else { return };
         if ended.recv_timeout(STOP_WAIT) == Err(RecvTimeoutError::Timeout) {
             tracing::warn!("the daemon is not reading; the last frames to it are lost");
-            return false;
-        }
-        if thread.join().is_err() {
+        } else if thread.join().is_err() {
             tracing::error!("the IPC thread panicked");
-            return false;
         }
-        !lock(&self.requests.outbox).has_lost
     }
 }
 

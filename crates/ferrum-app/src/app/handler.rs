@@ -23,6 +23,7 @@ impl ApplicationHandler<UserEvent> for App {
         let StartCause::ResumeTimeReached { .. } = cause else { return };
         let now = Instant::now();
         self.each_window(&mut |app| app.wake_up(now));
+        self.end_the_rest(now);
         if self.release.take_due(now) {
             SystemMemory.release();
         }

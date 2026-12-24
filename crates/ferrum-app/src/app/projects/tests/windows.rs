@@ -511,7 +511,8 @@ fn an_app_that_the_system_ends_does_what_closing_does() {
             rest = rest.get(frame.consumed..).unwrap();
         }
         assert_eq!(frames, ended, "{keep:?}");
-        assert!(!kept(&h).has_kept_sessions, "{keep:?}");
+        // Whether they ended, only the next launch can see.
+        assert_eq!(kept(&h).has_kept_sessions, keep == KeepSessions::Never, "{keep:?}");
     }
 }
 
@@ -554,7 +555,7 @@ fn an_app_whose_daemon_does_not_listen_ends_all_the_same() {
         assert_eq!((kept(&h).width.get(), kept(&h).has_kept_sessions), (640, true));
     }
 
-    let mut h = harness_with(SETTINGS_MINOR, settings);
+    let mut h = harness_with(SETTINGS_MINOR, settings.clone());
     let _asked = seen::open(&mut h.app);
     let notice = |h: &Harness| h.app.window.as_ref().unwrap().view.notice().map(str::to_owned);
     h.app.ending.has_kept_sessions = true; // as the state says
@@ -565,4 +566,10 @@ fn an_app_whose_daemon_does_not_listen_ends_all_the_same() {
     h.app.window.as_mut().unwrap().view.notify(&ferrum_ui::Notice::NoLink);
     h.daemon(&[session(2, 1)]);
     assert_eq!(notice(&h).as_deref(), Some(strings::NO_LINK), "once");
+
+    let mut h = harness_with(SETTINGS_MINOR, settings);
+    let _asked = seen::open(&mut h.app);
+    h.app.ending.has_kept_sessions = true;
+    h.daemon(&[project(1, "one"), DaemonMessage::Synced]);
+    assert_eq!((notice(&h), h.app.ending.has_kept_sessions), (None, false), "they did end");
 }

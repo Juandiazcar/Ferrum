@@ -351,6 +351,7 @@ mod animate;
 mod branches;
 mod clipboard;
 mod frames;
+mod joins;
 #[cfg(target_os = "macos")]
 mod menus;
 mod older;

@@ -47,8 +47,10 @@ A second program of `ferrum-app`, started for a check and gone after it. Measure
 ## Decision: how an update is made
 
 1. A window gets the keyboard, a day has passed since the last check, and the setting allows it: `ferrum`
-   starts `ferrum-update --check`. No timer runs (`NFR-PERF-06`). *Check now* does not wait for the day
-   (PROVISIONAL: the user asked).
+   starts `ferrum-update --check`. No timer runs (`NFR-PERF-06`). *Check now* starts it too, but the
+   limit holds for it as well: within the day the helper makes no request and gives the last result and when
+   the next check is possible. A clock that was set back starts the day again: it allows no second check, and
+   one far in the future does not stop them for longer than a day.
 2. The helper notes the time **before** the request, so a failing server is not asked again that day. It
    reads `update.toml` and `update.toml.minisig` from the latest GitHub release, or for the beta channel
    from the release `channel-beta` (PROVISIONAL), which `release.yml` rewrites.
@@ -57,9 +59,12 @@ A second program of `ferrum-app`, started for a check and gone after it. Measure
 4. The payload is a `.tar.gz` for every system. Its size and SHA-256 are in the signed manifest. It is
    unpacked in the state directory, and its `ferrum --version` is run: a build that does not start here is
    never installed.
-5. The next start, when no other `ferrum` runs, hands over to the staged `ferrum-update --apply` (Unix: the
+5. The next start hands over to the staged `ferrum-update --apply` (Unix: the
    same process). Every file is copied beside its target and flushed, then renamed, the program first. The
-   mark of the update goes last, so a start after a crash finishes it. A failed rename takes back the others.
+   mark of the update goes last, so a start after a crash finishes it. After a failure every file goes back,
+   also those an earlier try replaced; if that fails too, the mark stays and the next start tries again.
+   Meanwhile it holds the lock `running` alone, which every `ferrum` shares while it runs: with one open the
+   update waits, and one that starts in between waits and then starts as the new version.
    The replaced files are kept in `update/previous` (R-12).
 
 What comes from the network is hostile until the signature says otherwise: three hosts, HTTPS only, at most
@@ -76,11 +81,21 @@ Scoop, a Homebrew cask and a build from source are told about a version and left
 
 ## Decision: keys
 
-`packaging/minisign.pub` is empty. While it is, a build makes **no** request and refuses updates; `release.yml`
-refuses a tag. The key is ed25519 (`docs/10` §5), although `minisign` 2 makes another kind by default.
+`packaging/minisign.pub` holds the public key, made on 2026-12-24. While it is empty a build makes **no**
+request and refuses updates, and `release.yml` refuses a tag. The secret key is in the environment `release`
+of GitHub, which asks for the maintainer's approval: one job reads it, which runs only `minisign`, on files
+whose hashes it checks. The key is ed25519 (`docs/10` §5), although `minisign` 2 makes another kind by default.
 `docs/release/signing.md` says how the maintainer makes it.
 
+## Decision: a fix of an older version
+
+A tag such as v0.5.1 after v0.6.0 is published, and neither the latest release nor `channel-beta` changes: both
+only go to a higher version. Users of 0.5.0 are offered 0.6.0, as before.
+
 ## Consequences
+
+- The packages carry the licenses of the linked crates, collected from their sources for each target.
+- A Homebrew with a folder of its own is not recognized, so that cask updates itself, as the `.dmg` does.
 
 - Each package has a third program; its size is in `PROGRESS.md`.
 - A file that a later version no longer has stays in the folder (`shortcut:` in `update/apply.rs`).

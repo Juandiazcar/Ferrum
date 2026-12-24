@@ -151,26 +151,29 @@ never run.**
 | Requirement | What there is | Covered by |
 |---|---|---|
 | `FR-DIST-001` | `cargo xtask dist`: `.dmg` on macOS; `.deb`, `.rpm`, AppImage, `.tar.gz` on Linux; `.msi`, `.zip` on Windows | the macOS package was built, opened and run; the others are not (below) |
-| `FR-DIST-002` | `ferrum-update` checks once a day at most, when the setting allows it; checks signature, size, hash and that the version runs; the next start uses it | `ferrum-app` `src/update/`, `app/projects/tests/updates.rs` |
+| `FR-DIST-002` | `ferrum-update` checks once a day at most, by itself when the setting allows it, or for *Check now*, which shows the last result and the time of the next check in between; checks signature, size, hash and that the version runs; the next start uses it | `ferrum-app` `src/update/`, `app/projects/tests/updates.rs` |
 | `FR-DIST-003` | templates of winget, Homebrew, Scoop and AUR, filled in by `cargo xtask dist manifest` | `every_manifest_of_a_package_manager_is_filled` |
 | `FR-DIST-004` | `docs/user/install.md` (warnings, sums), `docs/release/signing.md` (what is off and what it needs) | by reading |
 | `FR-DATA-005` | the check is the only request; with no key in the build it makes none | `without_a_key_there_is_no_update_and_no_request` |
-| `docs/06` §8 | `release.yml` (tag, or a dry run by hand) and `cargo xtask release prepare [--dry-run]` | syntax only |
+| `docs/06` §8 | `release.yml` (tag, or a dry run by hand) and `cargo xtask release prepare [--dry-run]` | `actionlint`; the choice of the channels with a stand-in for `gh` |
+| `docs/11` §6 | packaging smoke in `ci.yml`: build, install, run and remove, on the three systems | `actionlint`; it has not run yet |
+| `docs/10` §6 | every package has the licenses of the font and of the linked crates | `the_programs_carry_the_notices_of_what_they_link`, `the_installer_has_every_file_of_the_folder` |
 
 Hostile input, each with a test: another key, a changed comment, file or manifest, an older version, a withdrawn one,
 unknown hosts, `http`, endless redirects, files over their size, archives that unpack to too much, paths that leave
-the folder, links, a version that does not run, a stop after every replaced file, a file that cannot be replaced.
+the folder, links, a version that does not run, a stop after every replaced file, a file that cannot be replaced, and
+a second try that fails after a first one that stopped. Each of nine limits was taken out once, and a test failed.
 
 Measured on the maintainer's Mac (Apple M2, macOS arm64, release), 2026-12-24:
 
 | Measurement | Result |
 |---|---|
-| `ferrum` | 6 078 432 bytes: **33 120 more** than the 6 045 312 of `wp13-r3`; 78 432 over the 6 MB |
-| `ferrumd` | 3 389 456 bytes, the same as before |
-| `ferrum-update` (new) | 2 113 776 bytes |
-| Test suite | 1 661 passed, 0 failed, 22 skipped |
-| `.dmg`, download of an update | 5 695 418 and 5 616 423 bytes |
-| An update of `Ferrum.app` with these programs, staged by hand (before the last change, which finds the programs through a link) | same process, all files replaced, signature valid, the window opened and the daemon started |
+| `ferrum` | 6 230 352 bytes: **33 184 more** than the 6 197 168 of `7ab9d6ba`, before this package; 230 352 over the 6 MB |
+| `ferrumd` | 3 405 984 bytes, the same as before |
+| `ferrum-update` (new) | 2 130 304 bytes |
+| Test suite | 1 701 passed, 0 failed, 22 skipped |
+| `.dmg`, download of an update | 5 814 482 and 5 747 729 bytes |
+| Updates of `Ferrum.app` with these programs, staged by hand | a normal one; one stopped after the first file and finished by the second start; the same with a second start that fails, which put every file back; one that waited for a running `ferrum`. The signature was valid and the daemon ran each time |
 | A request to `github.com` with the system's certificates | 200, and 302 for the latest release |
 
 **Size (`NFR-SIZE-01`)**: with the code for HTTPS in `ferrum` it would grow by 1.15 MB, so it is a program of its
@@ -181,7 +184,6 @@ stack: not measured there. The gate was not touched.
 
 - WiX 5.0.2, not 7: later ones ask for a maintenance fee.
 - The `.msi` counts as a package manager, so it does not update itself.
-- *Check now* does not wait for the day to pass.
 - The beta channel is a GitHub release called `channel-beta` that each release rewrites.
 - The identifiers `io.github.juandiazcar.ferrum` (macOS, AppStream) and `Ferrum.Ferrum` (winget); the names `ferrum` for
   the `.deb`, `.rpm`, AUR package and cask.
@@ -191,14 +193,22 @@ Not verified:
 
 - Linux and Windows packages: no such system here. The layout of the `.deb` was looked at with empty programs; the `.rpm`, the
   AppImage and the `.msi` were never made. The code was type-checked for both systems.
-- `release.yml` on GitHub, signing with accounts, and the manifests with the package managers' own tools.
+- **Not done, waits for the CI phase**: the dry run of `release.yml`, `AC-DIST-01` on a pre-release tag, and the first run
+  of the packaging smoke.
+- Signing with accounts, and the manifests with the package managers' own tools.
+- The `gh` commands of `docs/release/signing.md`: the maintainer runs them. Until then a tag is refused.
 - Memory, latency and start time with the updater: not measured. A start reads two small files more.
 - `MV-18-1` to `MV-18-11` in `docs/manual-verification.md`.
 
 Known gap: `ferrum.exe` has no icon of its own (the shortcut has); it needs a resource, next to WP-16's manifest.
 
-The maintainer made the update key on 2026-12-24: its public half is `packaging/minisign.pub`, and the two
-secrets of `docs/release/signing.md` are set. Next: a dry run of `release.yml`.
+The maintainer made the update key on 2026-12-24: its public half is `packaging/minisign.pub`. The two secrets are still
+those of the repository. Next: the commands of `docs/release/signing.md`, which move them to the environment
+`release`, then a dry run of `release.yml`. The risks that stay (no expiry of the manifest, two files of the beta
+channel, tools pinned by version) are listed there.
+
+With the key in the build, every `ferrum` started with an empty state directory asks GitHub once, also in
+measurements and tests by hand.
 
 ## Several windows (`FR-UI-018`), stacked on WP-13
 

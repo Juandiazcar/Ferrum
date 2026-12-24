@@ -1,6 +1,7 @@
 //! `cargo xtask dist manifest`: with the packages of every platform in `dist/`, writes what goes
 //! with them: the source code, the manifest of the updater (`update.toml`, which `release.yml`
-//! signs), the manifests of the package managers (`FR-DIST-003`) and `SHA256SUMS`.
+//! signs), the manifests of the package managers (`FR-DIST-003`), also packed, and `SHA256SUMS` of
+//! every file of the release.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -9,6 +10,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use sha2::{Digest as _, Sha256};
 
+use super::archive::tar_gz;
 use super::{DIST, arg, must, packages, workspace, write};
 use crate::out;
 
@@ -39,6 +41,9 @@ const TEMPLATES: [(&str, &str); 6] = [
     ("packaging/arch/PKGBUILD", "arch/PKGBUILD"),
 ];
 
+/// What the updater reads (`ferrum_app::update`).
+const UPDATE: &str = "update.toml";
+
 /// Which packages must be there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Platforms {
@@ -64,7 +69,7 @@ pub(crate) fn run(platforms: Platforms) -> Result<bool> {
         "not in dist/: {}",
         missing.join(", ")
     );
-    write(&Path::new(DIST).join("update.toml"), &update(&files, &version)?)?;
+    write(&Path::new(DIST).join(UPDATE), &update(&files, &version)?)?;
     for (template, name) in TEMPLATES {
         let filled = fill(&std::fs::read_to_string(template)?, &files, &version);
         match filled {
@@ -73,12 +78,31 @@ pub(crate) fn run(platforms: Platforms) -> Result<bool> {
             Err(error) => return Err(error),
         }
     }
+    let managers = Path::new(DIST).join(format!("ferrum-{version}-package-managers.tar.gz"));
+    tar_gz(&Path::new(DIST).join("manifests"), &managers)?;
+    // Last, and read again: every file of the release is there now.
+    write(&Path::new(DIST).join("SHA256SUMS"), &sums(&read(&version)?)?)?;
+    super::report()
+}
+
+/// `SHA256SUMS`: the packages and `update.toml`.
+fn sums(files: &Files) -> Result<String> {
     let mut sums = String::new();
-    for (name, (_, sha256)) in &files {
+    for (name, (_, sha256)) in files {
         writeln!(sums, "{sha256}  {name}")?;
     }
-    write(&Path::new(DIST).join("SHA256SUMS"), &sums)?;
-    super::report()
+    writeln!(sums, "{}  {UPDATE}", describe(&Path::new(DIST).join(UPDATE))?.1)?;
+    Ok(sums)
+}
+
+/// The size and SHA-256 of a file.
+fn describe(path: &Path) -> Result<(u64, String)> {
+    let bytes = std::fs::read(path)?;
+    let mut sha256 = String::new();
+    for byte in Sha256::digest(&bytes) {
+        write!(sha256, "{byte:02x}")?;
+    }
+    Ok((u64::try_from(bytes.len())?, sha256))
 }
 
 /// The packages of `version` in `dist/`; those of another version are an error, not a release.
@@ -90,12 +114,7 @@ fn read(version: &str) -> Result<Files> {
             continue; // what this step writes itself
         }
         ensure!(name.starts_with(&format!("ferrum-{version}-")), "{name} is not of {version}");
-        let bytes = std::fs::read(&path)?;
-        let mut sha256 = String::new();
-        for byte in Sha256::digest(&bytes) {
-            write!(sha256, "{byte:02x}")?;
-        }
-        files.insert(name, (u64::try_from(bytes.len())?, sha256));
+        files.insert(name, describe(&path)?);
     }
     Ok(files)
 }

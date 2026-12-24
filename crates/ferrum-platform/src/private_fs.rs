@@ -37,6 +37,31 @@ pub fn create_private_dir(path: &Path) -> io::Result<()> {
     }
 }
 
+/// Who else may use a file that is meant to be shared ([`share`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    /// Everyone reads it.
+    File,
+    /// Everyone reads and runs it.
+    Program,
+}
+
+/// Gives the file `path` the permissions of an installed file: the owner writes it, everyone else
+/// uses it as `shared` says. On Windows a file has those of its folder already.
+///
+/// # Errors
+/// The I/O error.
+#[cfg_attr(windows, allow(unused_variables, clippy::unnecessary_wraps, reason = "see above"))]
+pub fn share(path: &Path, shared: Shared) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        let mode = if shared == Shared::Program { 0o755 } else { 0o644 };
+        let permissions = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(path, permissions)?;
+    }
+    Ok(())
+}
+
 /// Creates a new file for writing, readable by the owner only. Fails with
 /// [`io::ErrorKind::AlreadyExists`] if it exists; never replaces a file.
 ///

@@ -82,6 +82,23 @@ impl Launcher {
     }
 }
 
+/// Goes on as `command` (an update hands over to the program that applies it, and that one to the
+/// new version). Unix: the process becomes it, with the same id. Windows: it is started and this
+/// process exits. Returns only the error of starting it.
+pub fn become_program(mut command: Command) -> io::Error {
+    #[cfg(unix)]
+    {
+        std::os::unix::process::CommandExt::exec(&mut command)
+    }
+    #[cfg(windows)]
+    {
+        match command.spawn() {
+            Ok(_) => std::process::exit(0),
+            Err(error) => error,
+        }
+    }
+}
+
 /// This machine's host name, for `file://` URLs (`docs/10` §3 item 6: opened only when their
 /// host is this machine).
 pub fn host_name() -> Option<String> {
@@ -143,6 +160,8 @@ mod tests {
             launcher.reap();
         }
         assert!(launcher.run(OsStr::new("ferrum-no-such-program"), &[]).is_err());
+        let error = become_program(Command::new("ferrum-no-such-program"));
+        assert_eq!(error.kind(), io::ErrorKind::NotFound, "this process goes on");
         assert!(host_name().is_some_and(|name| !name.is_empty()));
     }
 }

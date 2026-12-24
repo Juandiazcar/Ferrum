@@ -17,7 +17,7 @@ use std::path::Path;
 use anyhow::Context as _;
 use ferrum_config::archive::{ArchiveLimits, StagingFs};
 use ferrum_config::store::{parse, to_toml_string};
-use ferrum_config::{ArchiveError, ConfigError, SETTINGS_FILE, SETTINGS_SCHEMA, Schema, Settings};
+use ferrum_config::{ArchiveError, ConfigError, SETTINGS_FILE, Schema, Settings};
 use ferrum_platform::Dirs;
 use ferrum_platform::private_fs::{create_private_dir, create_private_file};
 use ferrum_project::transfer::{TransferFailure, TransferJob, TransferOutcome, staging_dir};
@@ -110,7 +110,7 @@ fn body<T>(mut table: BTreeMap<String, T>) -> Result<T, ConfigError> {
 
 /// The settings in `dir`; the defaults when they cannot be read.
 fn settings_in(dir: &Path) -> Settings {
-    let settings = ferrum_config::store::load(&dir.join(SETTINGS_FILE), &SETTINGS_SCHEMA);
+    let settings = Settings::read(&dir.join(SETTINGS_FILE));
     settings.map_or_else(|_| Settings::default(), |loaded| loaded.value)
 }
 

@@ -80,7 +80,7 @@ impl Home {
 
     fn settings(&self) -> Settings {
         let path = self.dirs.config.join(SETTINGS_FILE);
-        ferrum_config::store::load(&path, &SETTINGS_SCHEMA).unwrap().value
+        Settings::read(&path).unwrap().value
     }
 
     fn keybindings(&self) -> Keybindings {

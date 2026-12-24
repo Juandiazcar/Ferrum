@@ -98,6 +98,15 @@ impl Settings {
         store::load_or_recover(path, &SETTINGS_SCHEMA, now)
     }
 
+    /// Reads `path` like [`load`](Self::load) but leaves an unusable file where it is. Callers in
+    /// other crates use this, not [`store::load`], so the decoder is compiled once, for size, here.
+    ///
+    /// # Errors
+    /// See [`store::load`].
+    pub fn read(path: &Path) -> Result<Loaded<Self>, ConfigError> {
+        store::load(path, &SETTINGS_SCHEMA)
+    }
+
     /// Writes the settings atomically to `path` at the current schema version.
     ///
     /// # Errors

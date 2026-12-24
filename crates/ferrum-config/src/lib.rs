@@ -29,6 +29,7 @@
 
 pub mod archive;
 mod contrast;
+mod decode;
 mod edit;
 mod error;
 mod incoming;

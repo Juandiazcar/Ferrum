@@ -20,7 +20,7 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
 use ferrum_config::store::{Loaded, Source};
-use ferrum_config::{SETTINGS_FILE, SETTINGS_SCHEMA, Settings};
+use ferrum_config::{SETTINGS_FILE, Settings};
 use ferrum_daemon::echo_pty::{ECHO_PTY_VAR, EchoBackend};
 use ferrum_daemon::logging::RotatingFile;
 use ferrum_daemon::{ClipSweep, Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
@@ -163,7 +163,7 @@ impl OldClips {
 impl ClipSweep for OldClips {
     fn sweep(&self, now: SystemTime) -> Option<SystemTime> {
         // Only read: an unusable file is set aside where the settings are used, not here.
-        let read = ferrum_config::store::load::<Settings>(&self.settings, &SETTINGS_SCHEMA);
+        let read = Settings::read(&self.settings);
         if let Ok(settings) = read {
             let dir = clips_dir(&settings.value, &self.default_dir);
             self.dirs.lock().unwrap_or_else(PoisonError::into_inner).insert(dir);

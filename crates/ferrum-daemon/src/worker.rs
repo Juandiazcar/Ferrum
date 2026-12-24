@@ -355,7 +355,7 @@ impl Desk<'_> {
 
 /// The settings in `file`; `None` when it is missing or cannot be used (`docs/02` §10).
 pub(crate) fn read_settings(file: &std::path::Path) -> Option<ferrum_config::Settings> {
-    let loaded = ferrum_config::store::load(file, &ferrum_config::SETTINGS_SCHEMA).ok()?;
+    let loaded = ferrum_config::Settings::read(file).ok()?;
     (!matches!(loaded.source, ferrum_config::Source::Defaults)).then_some(loaded.value)
 }
 

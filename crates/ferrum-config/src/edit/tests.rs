@@ -216,3 +216,16 @@ fn a_change_is_refused_while_an_import_holds_the_files() {
     drop(held);
     assert_eq!(patch_settings(&path, &change).unwrap().appearance.font_size.get(), 20.0);
 }
+
+#[test]
+fn a_file_that_would_not_load_is_not_written() {
+    let dir = TempDir::new("edit-refused").unwrap();
+    let path = dir.path().join("settings.toml");
+    // A structure written as an array of its fields: `toml` itself takes it.
+    let list = "schema_version = 1\nupdates = []\n";
+    std::fs::write(&path, list).unwrap();
+    assert!(Settings::read(&path).is_err());
+    let change = Change::set("appearance.font_size", SettingValue::Int(20));
+    assert!(patch_settings(&path, &[change]).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
+}

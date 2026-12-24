@@ -12,8 +12,7 @@ use std::time::Instant;
 
 use ferrum_config::{
     ActionName, CONFIG_WAIT, Change, ConfigError, KEYBINDINGS_FILE, KEYBINDINGS_SCHEMA,
-    Keybindings, MAX_THEME_BYTES, Rebind, SETTINGS_FILE, SETTINGS_SCHEMA, Settings, THEMES_DIR,
-    Theme, store,
+    Keybindings, MAX_THEME_BYTES, Rebind, SETTINGS_FILE, Settings, THEMES_DIR, Theme, store,
 };
 use ferrum_ui::edit::settings::{SettingsNews, ThemeChoice};
 use ferrum_ui::layout::Platform;
@@ -202,7 +201,7 @@ fn keys_answers(
 
 /// The files as they are; one that cannot be used is left alone (the next start sets it aside).
 fn on_disk(config: &Path) -> Files {
-    let settings = store::load(&config.join(SETTINGS_FILE), &SETTINGS_SCHEMA).ok();
+    let settings = Settings::read(&config.join(SETTINGS_FILE)).ok();
     let keys = store::load(&config.join(KEYBINDINGS_FILE), &KEYBINDINGS_SCHEMA).ok();
     Files { settings: settings.map(|file| file.value), keys: keys.map(|file| file.value) }
 }

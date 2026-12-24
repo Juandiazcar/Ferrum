@@ -15,6 +15,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use toml::Table;
 
+use crate::decode::decode;
 use crate::error::ConfigError;
 use crate::schema::Schema;
 
@@ -73,8 +74,7 @@ pub struct Loaded<T> {
 pub fn parse<T: DeserializeOwned>(text: &str, schema: &Schema) -> Result<(T, u32), ConfigError> {
     let table: Table = text.parse()?;
     let migrated = schema.migrate(table)?;
-    let value = T::deserialize(migrated.table).map_err(|e| ConfigError::Invalid(e.to_string()))?;
-    Ok((value, migrated.from))
+    Ok((decode(migrated.table)?, migrated.from))
 }
 
 /// Serializes `value` with `schema_version` set to `schema.current`.

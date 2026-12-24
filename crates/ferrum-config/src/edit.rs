@@ -16,6 +16,7 @@ use std::time::Duration;
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
+use crate::decode::decode;
 use crate::error::ConfigError;
 use crate::keybindings::{ActionName, Binding, Chord, KEYBINDINGS_SCHEMA, Keybindings};
 use crate::schema::Schema;
@@ -232,7 +233,7 @@ fn patch<T: DeserializeOwned>(
 }
 
 fn typed<T: DeserializeOwned>(table: &Table) -> Result<T, ConfigError> {
-    T::deserialize(table.clone()).map_err(|error| ConfigError::Invalid(error.to_string()))
+    decode(table.clone())
 }
 
 fn apply(table: &mut Table, changes: &[Change]) -> Result<(), ConfigError> {

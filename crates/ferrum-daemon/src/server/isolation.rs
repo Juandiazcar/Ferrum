@@ -12,7 +12,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use ferrum_proto::{SessionEvent, SessionId, Text};
-use ferrum_pty::PtyChild;
+use ferrum_pty::{PtyChild, PtyReader};
 
 use super::Daemon;
 use crate::os_source;
@@ -88,11 +88,32 @@ impl Daemon {
         self.start_search(id); // it waited for the terminal that failed
     }
 
-    /// Drops the PTY of session `id`; one that cannot be cleaned up fails the session.
-    pub(super) fn drop_pty(&mut self, id: SessionId) {
-        if !self.end_pty(id) {
+    /// The output of session `id` ended: nothing more is read or written. Its child stays, and
+    /// stays watched: on macOS the output ends a moment before the exit is told, and only
+    /// `child_exited` tells the clients. What cannot be cleaned up fails the session.
+    pub(super) fn end_output(&mut self, id: SessionId) {
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        (session.readable, session.writable) = (false, false);
+        let Some(pty) = session.pty.as_mut() else { return };
+        pty.watching_room = false;
+        let is_done = if pty.child.is_some() {
+            let (reader, input) = (pty.reader.take(), pty.input.take());
+            let is_closed = self.end_reader(reader);
+            guarded(|| drop(input)).is_some() && is_closed
+        } else {
+            self.end_pty(id) // its exit was told before
+        };
+        if !is_done {
             self.fail_session(id, FAILED_INSIDE);
         }
+    }
+
+    /// Takes `reader` out of the poller and drops it; false when a step of that panicked.
+    fn end_reader(&self, reader: Option<Box<dyn PtyReader>>) -> bool {
+        let Some(reader) = reader else { return true };
+        let registry = self.poll.registry();
+        let out = guarded(|| os_source::deregister(registry, reader.readiness())).is_some();
+        guarded(|| drop(reader)).is_some() && out
     }
 
     /// Takes the PTY out of session `id` and ends it; false when a step of that panicked.
@@ -106,11 +127,9 @@ impl Daemon {
     /// Ends `pty`, of session `id`: its program, its registrations and its handles.
     pub(super) fn end(&mut self, id: SessionId, pty: Pty) -> bool {
         let Pty { reader, resize, child, input, .. } = pty;
-        let registry = self.poll.registry();
         let steps = [
-            guarded(|| os_source::deregister(registry, reader.readiness())).is_some(),
             self.release(id, input, child),
-            guarded(|| drop(reader)).is_some(),
+            self.end_reader(reader),
             guarded(|| drop(resize)).is_some(),
         ];
         steps.into_iter().all(|is_done| is_done)
@@ -124,6 +143,7 @@ impl Daemon {
         input: Option<Input>,
         child: Option<Box<dyn PtyChild>>,
     ) -> bool {
+        self.exiting.retain(|&exiting| exiting != id);
         let is_unwatched = guarded(|| self.ports.exits.unwatch(id.0)).is_some();
         if let Some(child) = child {
             self.submit(Job::Close(child));

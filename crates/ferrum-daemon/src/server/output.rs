@@ -42,7 +42,7 @@ impl Daemon {
             }
             Pump::Ended => {
                 self.after_output(id);
-                self.drop_pty(id);
+                self.end_output(id);
             }
             Pump::Panicked => self.fail_session(id, FAILED_IN_PARSER),
         }

@@ -6,7 +6,7 @@ use ferrum_vt::Mode;
 use super::*;
 
 /// Every event of `session_id` that `pick` takes.
-fn events<T>(client: &TestClient, pick: impl Fn(&SessionEvent) -> Option<T>) -> Vec<T> {
+pub(super) fn events<T>(client: &TestClient, pick: impl Fn(&SessionEvent) -> Option<T>) -> Vec<T> {
     let of = |message: &DaemonMessage| match message {
         DaemonMessage::SessionEvent { event, .. } => pick(event),
         _ => None,

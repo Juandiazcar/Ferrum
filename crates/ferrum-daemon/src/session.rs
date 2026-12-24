@@ -79,7 +79,7 @@ pub(crate) enum Pump {
     Drained,
     /// The quantum was used up; more output may be waiting.
     More,
-    /// The output ended (the session was closed).
+    /// The output ended: the terminal was closed, or (macOS) its session leader is exiting.
     Ended,
     /// Parsing panicked; the session must be failed.
     Panicked,
@@ -285,7 +285,11 @@ impl Session {
                 break;
             }
             let Some(pty) = self.pty.as_mut() else { return Pump::Drained };
-            let read = match pty.reader.try_read(buf) {
+            let Some(reader) = pty.reader.as_mut() else {
+                self.readable = false;
+                return Pump::Drained;
+            };
+            let read = match reader.try_read(buf) {
                 Ok(Some(0)) => return Pump::Ended,
                 Ok(Some(read)) => read,
                 Ok(None) => {
@@ -294,6 +298,8 @@ impl Session {
                 }
                 Err(error) => {
                     tracing::warn!(session = self.id.0, %error, "PTY read failed");
+                    // Nobody sees what the program does any more: it ends, and that is reported.
+                    let _killed = pty.child.as_mut().map(|child| child.kill());
                     return Pump::Ended;
                 }
             };

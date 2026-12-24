@@ -1,0 +1,259 @@
+//! The exit of a session's program is told once, whichever of the end of its output and the exit
+//! the daemon sees first (`FR-SESS-006`). The test says when each happens.
+
+use std::sync::MutexGuard;
+
+use ferrum_proto::SessionStatus;
+use ferrum_pty::{
+    ExitSource, ExitStatus, ExitWatch, Notify, PtyBackend, PtyChild, PtyError, PtyKiller,
+    PtyReader, PtySession, Readiness, SpawnSpec,
+};
+
+use super::restarting::events;
+use super::*;
+use crate::echo_pty::EchoBackend;
+
+/// What the system knows of the one program.
+#[derive(Default)]
+struct State {
+    has_output_ended: bool,
+    status: Option<ExitStatus>,
+    cannot_read: bool,
+    cannot_watch: bool,
+    /// The next call of the watcher takes the exits out and fails.
+    loses_exits: bool,
+    watched: Vec<u64>,
+    told: Vec<u64>,
+}
+
+/// The program, its terminal and the exit watcher.
+#[derive(Clone, Default)]
+struct Program(Arc<Mutex<State>>);
+
+impl Program {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.0.lock().unwrap()
+    }
+}
+
+impl PtyBackend for Program {
+    fn spawn(&self, spec: &SpawnSpec) -> Result<PtySession, PtyError> {
+        let session = EchoBackend.spawn(spec)?;
+        (self.state().has_output_ended, self.state().status) = (false, None);
+        let reader = Reader(session.reader, self.clone());
+        let child = Child(session.child, self.clone());
+        Ok(PtySession { reader: Box::new(reader), child: Box::new(child), ..session })
+    }
+}
+
+struct Reader(Box<dyn PtyReader>, Program);
+
+impl PtyReader for Reader {
+    fn readiness(&self) -> Readiness {
+        self.0.readiness()
+    }
+    fn read(&mut self, buf: &mut [u8]) -> Result<usize, PtyError> {
+        self.0.read(buf)
+    }
+    fn try_read(&mut self, buf: &mut [u8]) -> Result<Option<usize>, PtyError> {
+        if self.1.state().cannot_read {
+            return Err(PtyError::Closed);
+        }
+        let read = self.0.try_read(buf)?;
+        Ok(read.or(self.1.state().has_output_ended.then_some(0)))
+    }
+    fn set_notify(&mut self, notify: Notify) {
+        self.0.set_notify(notify);
+    }
+}
+
+struct Child(Box<dyn PtyChild>, Program);
+
+impl PtyChild for Child {
+    fn pid(&self) -> Option<u32> {
+        Some(1)
+    }
+    fn try_wait(&mut self) -> Result<Option<ExitStatus>, PtyError> {
+        Ok(self.1.state().status)
+    }
+    fn exit_source(&self) -> ExitSource {
+        ExitSource::Pid(1)
+    }
+    fn kill(&mut self) -> Result<(), PtyError> {
+        self.1.state().status = Some(ExitStatus::Killed);
+        Ok(())
+    }
+    fn killer(&self) -> Box<dyn PtyKiller> {
+        self.0.killer()
+    }
+    fn close(self: Box<Self>) -> Result<(), PtyError> {
+        self.0.close()
+    }
+}
+
+impl ExitWatch for Program {
+    fn readiness(&self) -> Readiness {
+        Readiness::Notify
+    }
+    fn watch(&mut self, key: u64, _: ExitSource) -> Result<(), PtyError> {
+        if self.state().cannot_watch {
+            return Err(PtyError::InvalidSpec("no room"));
+        }
+        self.state().watched.push(key);
+        Ok(())
+    }
+    fn unwatch(&mut self, key: u64) {
+        self.state().watched.retain(|&watched| watched != key);
+    }
+    fn take_exited(&mut self, out: &mut Vec<u64>) -> Result<(), PtyError> {
+        if std::mem::take(&mut self.state().loses_exits) {
+            self.state().told.clear();
+            return Err(PtyError::Closed);
+        }
+        // One at a time, as a system that has more exits than fit in one call.
+        out.extend(self.state().told.pop());
+        Ok(())
+    }
+}
+
+/// A daemon whose sessions run `Program`, a client, and its session.
+fn running() -> (Rig, TestClient, SessionId, Program) {
+    let mut rig = Rig::new();
+    let program = Program::default();
+    rig.daemon.ports.pty = Box::new(program.clone());
+    rig.daemon.ports.exits = Box::new(program.clone());
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    (rig, client, session, program)
+}
+
+fn end_output(rig: &mut Rig, session: SessionId, program: &Program) {
+    program.state().has_output_ended = true;
+    rig.daemon.sessions.get_mut(&session).unwrap().readable = true;
+}
+
+/// The watcher tells of the exit, if it still watches.
+fn tell_exit(rig: &mut Rig, program: &Program) {
+    let mut state = program.state();
+    let watched = std::mem::take(&mut state.watched);
+    state.told.extend(watched);
+    rig.daemon.exits_ready = true;
+}
+
+fn ends(rig: &mut Rig, client: &mut TestClient) -> Vec<SessionEvent> {
+    rig.turn();
+    client.receive();
+    events(client, |event| {
+        matches!(event, SessionEvent::Exited { .. } | SessionEvent::Killed).then(|| event.clone())
+    })
+}
+
+const EXITED: SessionEvent = SessionEvent::Exited { code: Some(3) };
+
+/// It can be started again, and the end of the new program is told too.
+fn restarts(rig: &mut Rig, client: &mut TestClient, session: SessionId, program: &Program) {
+    rig.send(client, &ClientMessage::Restart { session_id: session });
+    rig.until("it runs again", |rig| {
+        rig.daemon.sessions[&session].status == SessionStatus::Running
+    });
+    rig.print(client, session, "again", "again");
+    end_output(rig, session, program);
+    rig.turn();
+    program.state().status = Some(ExitStatus::Exited(3));
+    tell_exit(rig, program);
+    assert_eq!(ends(rig, client), [EXITED, EXITED]);
+}
+
+#[test]
+fn an_exit_seen_after_the_end_of_the_output_is_told() {
+    let (mut rig, mut client, session, program) = running();
+    end_output(&mut rig, session, &program);
+    assert_eq!(ends(&mut rig, &mut client), []);
+    assert_eq!(rig.daemon.sessions[&session].status, SessionStatus::Running, "not known yet");
+    let input = ClientMessage::Input { session_id: session, bytes: Bytes::new(b"x".as_slice()) };
+    rig.send(&client, &input); // goes nowhere
+    rig.turn();
+    program.state().status = Some(ExitStatus::Exited(3));
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), [EXITED]);
+    assert!(rig.daemon.sessions[&session].pty.is_none(), "nothing of it is kept");
+    restarts(&mut rig, &mut client, session, &program);
+}
+
+#[test]
+fn an_exit_seen_before_the_end_of_the_output_is_told_and_the_output_read() {
+    let (mut rig, mut client, session, program) = running();
+    let last = ClientMessage::Input { session_id: session, bytes: Bytes::new(b"last".as_slice()) };
+    rig.send(&client, &last); // the echo prints it in the turn after the exit
+    program.state().status = Some(ExitStatus::Exited(3));
+    rig.daemon.serve_clients();
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), [EXITED]);
+    end_output(&mut rig, session, &program);
+    rig.until("the output ends", |rig| rig.daemon.sessions[&session].pty.is_none());
+    assert!(rig.daemon.sessions[&session].term.as_deref().unwrap().dump().contains("last"));
+    assert_eq!(ends(&mut rig, &mut client), [EXITED], "once");
+    restarts(&mut rig, &mut client, session, &program);
+}
+
+/// macOS tells of an exit a moment before the status can be read.
+#[test]
+fn an_exit_told_before_its_status_is_asked_for_again() {
+    let (mut rig, mut client, _, program) = running();
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), []);
+    let soon = rig.daemon.ports.clock.now() + EXIT_RETRY;
+    assert!(rig.daemon.deadline().is_some_and(|at| at <= soon), "the loop does not sleep on it");
+    program.state().status = Some(ExitStatus::Exited(3));
+    assert_eq!(ends(&mut rig, &mut client), [EXITED]);
+    assert!(rig.daemon.exiting.is_empty());
+}
+
+/// More exits at once than one call of the watcher takes: the poller tells only once.
+#[test]
+fn every_exit_told_at_once_is_reported() {
+    let (mut rig, mut client, _, program) = running();
+    for _ in 0..2 {
+        rig.session(&mut client);
+    }
+    program.state().status = Some(ExitStatus::Exited(3));
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), [EXITED, EXITED, EXITED]);
+}
+
+/// The exits a watcher that fails took out are not known, nor is a status there at once.
+#[test]
+fn an_exit_the_watcher_lost_is_found_by_asking() {
+    let (mut rig, mut client, session, program) = running();
+    program.state().loses_exits = true;
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), []);
+    assert!(rig.daemon.exiting.is_empty(), "a program that runs is not asked every moment");
+    program.state().status = Some(ExitStatus::Exited(3));
+    let at = rig.daemon.ports.clock.now() + RETRY;
+    assert!(rig.daemon.deadline().is_some_and(|next| next <= at));
+    rig.pass(RETRY);
+    assert_eq!(ends(&mut rig, &mut client), [EXITED]);
+    assert_eq!(rig.daemon.ask_all_at, None);
+    restarts(&mut rig, &mut client, session, &program);
+}
+
+#[test]
+fn a_program_whose_output_cannot_be_read_is_ended_and_told() {
+    let (mut rig, mut client, session, program) = running();
+    program.state().cannot_read = true;
+    end_output(&mut rig, session, &program);
+    rig.turn();
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), [SessionEvent::Killed]);
+}
+
+#[test]
+fn a_program_whose_exit_cannot_be_watched_does_not_start() {
+    let (mut rig, mut client, _, program) = running();
+    program.state().cannot_watch = true;
+    let session = rig.session(&mut client);
+    let session = &rig.daemon.sessions[&session];
+    assert_eq!(session.status, SessionStatus::Exited { code: None });
+    assert_eq!(session.start_failure.as_ref().unwrap().reason.as_str(), lifecycle::NOT_CONNECTED);
+}

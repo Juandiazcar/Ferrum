@@ -74,6 +74,9 @@ const EVENTS_PER_POLL: usize = 256;
 /// Most clients at once. One UI per window plus a few tools fit; the cap bounds the client
 /// buffers (`client.rs`) against a local process that opens connections in a loop (`docs/10` §2).
 const MAX_CLIENTS: usize = 16;
+/// How soon the status of an exiting child is asked for again: macOS tells of an exit a moment
+/// before the status can be read.
+const EXIT_RETRY: Duration = Duration::from_millis(1);
 /// Least time between two returns of freed memory to the OS: a call walks the allocator's heaps
 /// (about a millisecond for a large heap), so typing, which makes the loop idle between keys,
 /// does not pay it at every key.
@@ -153,9 +156,14 @@ pub struct Daemon {
     /// When freed memory was last given back, and whether work happened since.
     released_at: Option<Instant>,
     accept_ready: bool,
+    /// The exit watcher may have something to tell.
     exits_ready: bool,
     /// A step of the loop panicked in this turn (`isolation.rs`).
     must_retry: bool,
+    /// Sessions whose child is exiting, but the system has no status for it yet.
+    exiting: Vec<SessionId>,
+    /// When every child is asked for its status, after the exit watcher failed.
+    ask_all_at: Option<Instant>,
 }
 
 impl Daemon {
@@ -202,6 +210,8 @@ impl Daemon {
             accept_ready: true,
             exits_ready: false,
             must_retry: false,
+            exiting: Vec::new(),
+            ask_all_at: None,
             config,
         };
         daemon.begin()?;
@@ -334,6 +344,7 @@ impl Daemon {
     /// A backlog is not: the worker wakes the loop when it has room.
     fn deadline(&self) -> Option<Instant> {
         let busy = self.sessions.values().any(Session::is_ready)
+            || self.exits_ready
             || self.sessions.values().any(|s| s.writable)
             || self.clients.values().any(|client| client.readable)
             || self.transfer.has_sessions_to_start();
@@ -344,7 +355,14 @@ impl Daemon {
         let frames = self.sessions.values().filter_map(|session| session.frame_due);
         let transfers = self.sessions.values().filter_map(Session::transfer_deadline);
         let handshake = self.next_handshake_deadline();
-        frames.chain(idle_end).chain(transfers).chain(handshake).min()
+        let exits = (!self.exiting.is_empty()).then(|| self.ports.clock.now() + EXIT_RETRY);
+        frames
+            .chain(idle_end)
+            .chain(transfers)
+            .chain(handshake)
+            .chain(exits)
+            .chain(self.ask_all_at)
+            .min()
     }
 
     /// Gives freed memory back before a sleep with nothing pending, unless that was done less

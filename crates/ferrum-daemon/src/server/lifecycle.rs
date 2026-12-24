@@ -8,12 +8,12 @@ use std::sync::atomic::Ordering;
 
 use ferrum_project::{Project, ProjectId as ProjectKey, SessionEntry};
 use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
-use ferrum_pty::{PtyError, PtySize, shell_integration};
+use ferrum_pty::{ExitSource, PtyError, PtySize, shell_integration};
 use ferrum_scrollback::Scrollback;
 use ferrum_vt::{Size, Terminal};
 use mio::Interest;
 
-use super::isolation::FAILED_INSIDE;
+use super::isolation::{FAILED_INSIDE, RETRY};
 use super::lend::pty_size;
 use super::{Daemon, EXITS, SESSION_BIT, TIMER, session_token};
 use crate::encode::Term;
@@ -23,8 +23,8 @@ use crate::session::sink::Sink;
 use crate::session::spawn::{Launch, command_line, spawn_spec};
 use crate::session::{Parts, Pty, Session, SessionKind, StartFailure, guarded};
 
-/// Why a session whose output cannot be read did not start.
-const NOT_CONNECTED: &str = "the terminal could not be read";
+/// Why a session whose terminal or exit cannot be watched did not start.
+pub(super) const NOT_CONNECTED: &str = "the terminal could not be read";
 
 /// `error` in words for the user, with the system's own when it has any (no user data: see
 /// [`PtyError`]).
@@ -65,6 +65,15 @@ impl Start {
         };
         project.sessions().iter().map(start).collect()
     }
+}
+
+/// Why a child is asked for its exit status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asked {
+    /// The watcher told of its exit.
+    Told,
+    /// Every one is, as the watcher failed.
+    All,
 }
 
 impl Daemon {
@@ -183,8 +192,9 @@ impl Daemon {
             let _woken = waker.wake(); // the flag stays set for the next turn
         });
         let slot = Slot { token: session_token(session.id), interest: Interest::READABLE };
-        match os_source::register(self.poll.registry(), pty.reader.readiness(), slot, output) {
-            Ok(Some(notify)) => pty.reader.set_notify(notify),
+        let Some(reader) = pty.reader.as_mut() else { return false };
+        match os_source::register(self.poll.registry(), reader.readiness(), slot, output) {
+            Ok(Some(notify)) => reader.set_notify(notify),
             Ok(None) => {}
             Err(error) => {
                 tracing::error!(%error, "a session's output could not be registered");
@@ -200,14 +210,17 @@ impl Daemon {
                 let _woken = waker.wake();
             }));
         }
-        let watched = pty
-            .child
-            .as_ref()
-            .map(|child| self.ports.exits.watch(session.id.0, child.exit_source()));
-        if let Some(Err(error)) = watched {
-            // Without the watcher the exit is still seen when the session is closed.
-            tracing::warn!(%error, "a session's exit cannot be watched");
+        let source = pty.child.as_ref().map(|child| child.exit_source());
+        let Some(source) = source else { return true };
+        // `Polling`: the echo PTY of the tests, which has no process that could exit.
+        if let Err(error) = self.ports.exits.watch(session.id.0, source)
+            && source != ExitSource::Polling
+        {
+            // Its end could never be told: it does not start.
+            tracing::error!(%error, "a session's exit cannot be watched");
+            return false;
         }
+        self.exits_ready = true; // it may have exited before it was watched
         true
     }
 
@@ -223,28 +236,45 @@ impl Daemon {
         pty.watching_room = waiting;
         let interest =
             if waiting { Interest::READABLE | Interest::WRITABLE } else { Interest::READABLE };
+        let Some(reader) = pty.reader.as_ref() else { return };
         let slot = Slot { token: session_token(id), interest };
-        os_source::reregister(self.poll.registry(), pty.reader.readiness(), slot);
+        os_source::reregister(self.poll.registry(), reader.readiness(), slot);
     }
 
     /// Children that exited: their status is read and announced, and their terminals closed.
     pub(super) fn handle_exits(&mut self) {
-        if !std::mem::take(&mut self.exits_ready) {
+        let must_ask_all = self.ask_all_at.is_some_and(|at| at <= self.ports.clock.now());
+        if !std::mem::take(&mut self.exits_ready) && self.exiting.is_empty() && !must_ask_all {
             return;
         }
         let mut keys = Vec::new();
-        let taken = guarded(|| self.ports.exits.take_exited(&mut keys));
-        if !matches!(taken, Some(Ok(()))) {
-            // What it took out is not known: every child is asked.
-            tracing::error!(?taken, "the exit watcher failed");
-            keys = self.sessions.keys().map(|id| id.0).collect();
+        let (mut is_known, now) = (true, self.ports.clock.now());
+        loop {
+            let told = keys.len();
+            let taken = guarded(|| self.ports.exits.take_exited(&mut keys));
+            if !matches!(taken, Some(Ok(()))) {
+                tracing::error!(?taken, "the exit watcher failed");
+                is_known = false;
+                break;
+            }
+            if keys.len() == told {
+                break; // a call may leave some for the next one, and the poller tells only once
+            }
         }
-        for key in keys {
-            self.isolate(SessionId(key), |daemon| daemon.child_exited(SessionId(key)));
+        let retried = std::mem::take(&mut self.exiting);
+        for id in keys.into_iter().map(SessionId).chain(retried) {
+            self.isolate(id, |daemon| daemon.child_exited(id, Asked::Told));
+        }
+        if must_ask_all || !is_known {
+            // What a watcher that failed took out is not known: every child is asked, and again
+            // later, since the status of one that has just exited may not be there yet.
+            self.ask_all_at = (!is_known).then(|| now + RETRY);
+            let all = |daemon: &mut Self, id| daemon.child_exited(id, Asked::All);
+            self.each_session(|session| session.pty.is_some(), all);
         }
     }
 
-    fn child_exited(&mut self, id: SessionId) {
+    fn child_exited(&mut self, id: SessionId, asked: Asked) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let status =
             session.pty.as_mut().and_then(|pty| pty.child.as_mut()).map(|child| child.try_wait());
@@ -254,8 +284,10 @@ impl Daemon {
                 tracing::warn!(%error, "an exit status could not be read");
                 session.status = SessionStatus::Exited { code: None };
             }
-            // Not exited after all (or already closed): keep watching.
-            _ => return,
+            // It is exiting, and no longer watched: its status is asked for again.
+            Some(Ok(None)) if asked == Asked::Told => return self.exiting.push(id),
+            Some(Ok(None)) => return,
+            None => return, // closed meanwhile
         }
         let _span = tracing::info_span!("session_exit", session = id.0).entered();
         let event = match session.status {
@@ -264,8 +296,10 @@ impl Daemon {
         };
         // The output written before the exit is still read: the reader ends after the close.
         let Some(pty) = session.pty.as_mut() else { return };
+        let has_output = pty.reader.is_some();
         let (input, child) = (pty.input.take(), pty.child.take());
-        if !self.release(id, input, child) {
+        let is_released = self.release(id, input, child);
+        if !is_released || (!has_output && !self.end_pty(id)) {
             return self.fail_session(id, FAILED_INSIDE);
         }
         self.publish(id, event);

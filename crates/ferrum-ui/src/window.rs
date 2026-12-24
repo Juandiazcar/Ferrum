@@ -171,6 +171,8 @@ struct Layers {
     repaint_all: bool,
     /// What is drawn over the panes, by the age of the buffer: where it was, they repaint.
     over_panes: RegionHistory,
+    /// Frames presented since `repaint_all`: a buffer older than that has unknown contents.
+    since_repaint: u8,
 }
 
 /// Which way the window is drawn.
@@ -395,6 +397,8 @@ mod pane_flow_tests;
 mod pane_tests;
 #[cfg(test)]
 mod pane_zoom_tests;
+#[cfg(test)]
+mod repaint_tests;
 #[cfg(test)]
 mod scrollbar_tests;
 #[cfg(test)]

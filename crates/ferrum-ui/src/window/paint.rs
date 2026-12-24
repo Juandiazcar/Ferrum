@@ -10,7 +10,9 @@ use super::WindowView;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::layout::SidebarMode;
 use crate::strings;
+use crate::terminal::TerminalView;
 use crate::tokens;
+use crate::widgets::RegionHistory;
 use crate::widgets::sidebar::{Beat, Place, row_height};
 
 /// A chrome region with its own damage history.
@@ -56,7 +58,9 @@ impl Repaint {
 
 impl WindowView {
     /// Paints the window into `target` (the window buffer, whose age is `buffer_age`, 0 when
-    /// unknown) and returns the damaged rectangles.
+    /// unknown) and returns the rectangles that differ from the frame painted before, or from what
+    /// the buffer held. With none the frame must not be presented; when it cannot be, call
+    /// [`frame_lost`](Self::frame_lost).
     pub fn paint(
         &mut self,
         glyphs: &mut Glyphs,
@@ -64,7 +68,11 @@ impl WindowView {
         buffer_age: u8,
     ) -> &[Rect] {
         self.damage.clear();
-        let buffer_age = if std::mem::take(&mut self.layers.repaint_all) { 0 } else { buffer_age };
+        if std::mem::take(&mut self.layers.repaint_all) {
+            self.layers.since_repaint = 0;
+        }
+        let is_unknown = buffer_age > self.layers.since_repaint || self.has_panel();
+        let buffer_age = if is_unknown { 0 } else { buffer_age };
         let over_panes = self.over_panes();
         let moved = self.layers.over_panes.record(buffer_age, over_panes);
         let buffer_age = if moved { 0 } else { buffer_age };
@@ -72,14 +80,20 @@ impl WindowView {
         let card = self.empty_card();
         let details = self.ended_details().map(|(card, details)| (card.session(), details));
         self.paint_bars(glyphs, target, repaint);
-        self.paint_borders(target, repaint);
+        self.paint_window_border(target, repaint);
         if self.panes.geometry.frames.is_empty() {
             if repaint.has(Region::NoPane) {
                 target.fill(self.layout.terminal, self.panes.background());
                 self.damage.push(self.layout.terminal);
             }
         } else {
-            self.paint_panes(glyphs, target, buffer_age);
+            // The shake moves the border over the padding, which is the pane's to paint.
+            let has_borders = repaint.has(Region::PaneBorder) || self.pane_state.refusal.is_some();
+            self.panes.paint(glyphs, target, buffer_age, &mut self.damage);
+            if has_borders {
+                self.paint_pane_borders(target);
+            }
+            self.paint_drop_zone(target);
         }
         let mut canvas = Canvas {
             target,
@@ -111,7 +125,37 @@ impl WindowView {
             self.damage.push(card.rect());
         }
         super::overlays::paint_layers(&self.layers, card, &mut canvas, &mut self.damage);
+        self.count_frame();
         &self.damage
+    }
+
+    /// Whether a panel or a button lies over the regions: its round corners blend with what is
+    /// under them, which must be painted again with it.
+    fn has_panel(&self) -> bool {
+        self.layers.overlay.is_some()
+            || self.layers.tooltip.is_some()
+            || self.search.bar.is_some()
+            || self.set_aside.card.is_some()
+            || self.empty_card().is_some()
+            || self.ended_details().is_some()
+            || self.panes.shown().any(TerminalView::has_chip)
+    }
+
+    /// Counts the frame just painted, unless it has no damage: such a frame is not presented, so
+    /// the ages of the buffers do not count it either.
+    fn count_frame(&mut self) {
+        if self.damage.iter().any(|rect| !rect.is_empty()) {
+            self.layers.since_repaint = self.layers.since_repaint.saturating_add(1);
+            return;
+        }
+        self.regions.iter_mut().for_each(RegionHistory::drop_last);
+        self.layers.over_panes.drop_last();
+        self.panes.drop_last();
+    }
+
+    /// The frame just painted could not be presented: the next one repaints everything.
+    pub fn frame_lost(&mut self) {
+        self.layers.repaint_all = true;
     }
 
     /// Paints the titlebar, the sidebar and the status bar where they changed.
@@ -157,13 +201,10 @@ impl WindowView {
         }
     }
 
-    /// Paints the panes' borders and dividers and the window's border where they changed.
-    fn paint_borders(&mut self, target: &mut Target<'_>, repaint: Repaint) {
+    /// Paints the window's border when it changed.
+    fn paint_window_border(&mut self, target: &mut Target<'_>, repaint: Repaint) {
         let layout = self.layout;
         let chrome = self.theme.chrome;
-        if repaint.has(Region::PaneBorder) {
-            self.paint_pane_borders(target);
-        }
         let frame = crate::layout::window_border(&self.spec);
         if repaint.has(Region::WindowBorder) && frame > 0 {
             // The window's 1 px border in the theme's border color (`docs/09` §1.1).

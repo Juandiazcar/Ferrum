@@ -163,6 +163,7 @@ impl AppWindow {
             Presented::Failed(PresentError::Empty) => self.retry.clear(),
             Presented::Failed(error) => {
                 self.retry.clear();
+                self.view.frame_lost(); // it may have been painted
                 tracing::warn!(%error, "the frame could not be presented");
             }
         }

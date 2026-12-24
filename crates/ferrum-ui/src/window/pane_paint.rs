@@ -7,13 +7,14 @@
 //! for the shake, at most the horizontal padding. The band is cleared before the border is drawn,
 //! so the shake never covers or erases the pane's text.
 
-use ferrum_render::{Glyphs, Rect, Target};
+use ferrum_render::{Rect, Target};
 
 use super::WindowView;
 use super::pane_events::SHAKE_STEPS;
 use super::pane_state::Refusal;
 use crate::action::Direction;
 use crate::panes::Placement;
+use crate::terminal::TerminalView;
 use crate::tokens;
 
 /// How a pane's border is drawn this frame.
@@ -26,12 +27,6 @@ struct BorderLook {
 }
 
 impl WindowView {
-    /// Paints the shown panes, or the empty terminal area when there is none.
-    pub(super) fn paint_panes(&mut self, glyphs: &mut Glyphs, target: &mut Target<'_>, age: u8) {
-        self.panes.paint(glyphs, target, age, &mut self.damage);
-        self.paint_drop_zone(target);
-    }
-
     /// Paints every pane's border (the accent on the focused one, `docs/09` §1: "One pane has
     /// focus (accent border, 1–2 px)") and the dividers in the theme's border color, the one
     /// hovered or dragged in the accent.
@@ -40,7 +35,10 @@ impl WindowView {
         let chrome = self.theme.chrome;
         let background = self.panes.background();
         for frame in &self.panes.geometry.frames {
-            clear_band(target, frame.rect, look, background);
+            // The band is padding: the pane's own background (reverse video has another).
+            let padding =
+                self.panes.view(frame.session).map_or(background, TerminalView::background);
+            clear_band(target, frame.rect, look, padding);
             let focused = self.model.focused == Some(frame.session);
             let (rect, color) = match self.pane_state.refusal {
                 _ if self.pane_state.ringing == Some(frame.session) => (frame.rect, chrome.warning),
@@ -65,17 +63,18 @@ impl WindowView {
     }
 
     /// The border's width and how far the shake may move it: `appearance.chrome.shake_offset`,
-    /// never past the horizontal padding (the grid starts there).
+    /// never past the horizontal padding (the grid starts there); 0 while it does not shake.
     fn border_look(&self) -> BorderLook {
         let line = self.spec.scale.line(u32::from(self.settings.chrome.focus_border.get()));
         let shake = self.spec.scale.px(u32::from(self.settings.chrome.shake_offset.get()));
         let padding = self.pane_state.laid_out.map_or(0, |(_, cell)| cell.padding.0);
-        BorderLook { line, reach: shake.min(padding) }
+        let is_shaking = matches!(self.pane_state.refusal, Some(Refusal::Shaking(_)));
+        BorderLook { line, reach: if is_shaking { shake.min(padding) } else { 0 } }
     }
 
     /// The half (or the whole) of the pane a dragged session would land on, outlined with the
     /// 2 px accent drop line (`docs/09` §2).
-    fn paint_drop_zone(&mut self, target: &mut Target<'_>) {
+    pub(super) fn paint_drop_zone(&mut self, target: &mut Target<'_>) {
         let Some((_, pane, placement)) = self.pane_state.drop else { return };
         let Some(frame) = self.panes.geometry.frame_of(pane) else { return };
         let zone = zone_rect(frame.rect, placement);

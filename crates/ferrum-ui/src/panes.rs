@@ -389,6 +389,11 @@ impl Panes {
             damage.extend_from_slice(pane.view.paint(glyphs, target, buffer_age));
         }
     }
+
+    /// The frame just painted was not presented.
+    pub(crate) fn drop_last(&mut self) {
+        self.list.iter_mut().filter(|pane| pane.shown).for_each(|pane| pane.view.drop_last());
+    }
 }
 
 /// The session whose text `message` changes: a new screen, or a frame that is more than a cursor.

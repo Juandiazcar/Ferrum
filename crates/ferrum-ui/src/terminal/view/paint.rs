@@ -3,7 +3,7 @@
 
 use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
 
-use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
+use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Rgb, Target};
 
 use super::TerminalView;
 use super::find::{MatchRows, match_looks};
@@ -27,6 +27,11 @@ impl TerminalView {
             metrics,
             background: self.resolver.background(),
         })
+    }
+
+    /// The color of the padding and of the cells without their own.
+    pub(crate) fn background(&self) -> Rgb {
+        self.resolver.background()
     }
 
     /// The cell under `point`, clamped to the grid.
@@ -75,6 +80,12 @@ impl TerminalView {
         let rows = ImageRows { inner: &rows, images: &self.images, first, cell, cols: grid.cols };
         let frame = Frame { grid, rows: &rows, overlay, buffer_age };
         self.painter.paint(glyphs, target, &frame)
+    }
+
+    /// The frame just painted had no damage and was not presented: buffer ages do not count it.
+    pub fn drop_last(&mut self) {
+        self.painter.drop_last();
+        self.blank.drop_last();
     }
 }
 

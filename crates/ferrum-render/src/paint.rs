@@ -2,8 +2,8 @@
 //!
 //! Every row carries a content hash (cells, cluster text, the highlights, images,
 //! cursor and selection on it). A row
-//! is repainted when its hash differs from the frame whose pixels the buffer holds, which is the
-//! buffer's age (`softbuffer`'s `Buffer::age`, ADR 0025): age 0 (contents undefined, as macOS
+//! is repainted when its hash differs from the frame on screen or from the one whose pixels the
+//! buffer holds, which is the buffer's age (`softbuffer`'s `Buffer::age`, ADR 0025): age 0 (contents undefined, as macOS
 //! always reports), an age older than the history, or a new layout repaints everything,
 //! padding included, so the first frame touches every pixel. The dirty rows are returned as
 //! rectangles for `present_with_damage` (`docs/02` §6). Painting allocates nothing once the
@@ -141,8 +141,13 @@ impl Painter {
                 push_damage(&mut self.damage, grid.row_rect(y).intersect(&clip));
             }
         }
-        self.history.commit();
+        self.history.finish();
         &self.damage
+    }
+
+    /// The frame just painted had no damage and was not presented: buffer ages do not count it.
+    pub fn drop_last(&mut self) {
+        self.history.drop_last();
     }
 
     /// Starts a frame: a new layout, or a buffer that holds no frame of this layout, means a full
@@ -153,6 +158,7 @@ impl Painter {
         frame: &Frame<'_, R>,
         glyphs: u64,
     ) -> bool {
+        self.history.begin();
         let layout = Layout { grid: frame.grid, target: (target.width(), target.height()), glyphs };
         if self.layout != Some(layout) {
             self.layout = Some(layout);

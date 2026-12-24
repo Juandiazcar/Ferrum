@@ -9,6 +9,8 @@ use ferrum_ui::{Action, Wake, WindowView};
 
 use super::App;
 use super::projects::Pending;
+use crate::ipc::Visibility;
+use crate::window::AppWindow;
 
 impl App {
     /// Runs the actions of the search and the scrollbar; others are returned.
@@ -22,13 +24,27 @@ impl App {
                 self.send(&ClientMessage::ListPrompts { session_id: session, request, line });
             }
             Action::Wake(wake, delay) => {
-                if let Some(at) = self.pending.wake_at(wake) {
+                let is_hidden = |window: &AppWindow| window.visibility == Visibility::Hidden;
+                if wake == Wake::Spinner && self.window.as_ref().is_some_and(is_hidden) {
+                    // `pace_dots` asks for it when the window is shown.
+                } else if let Some(at) = self.pending.wake_at(wake) {
                     *at = Some(Instant::now() + delay);
                 }
             }
             other => return Some(other),
         }
         None
+    }
+
+    /// The sidebar's running dots rest while the window is hidden, which can keep the keyboard (a
+    /// locked screen, another desktop): nobody sees them (`NFR-PERF-06`).
+    pub(super) fn pace_dots(&mut self, seen: Visibility) {
+        match (seen, &mut self.window) {
+            (Visibility::Visible, Some(window)) => {
+                window.view.wake(Wake::Spinner, &mut self.actions);
+            }
+            _ => self.pending.spinner_at = None,
+        }
     }
 
     /// The focused session got the keyboard: a daemon that can looks up its working directory

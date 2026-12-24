@@ -189,18 +189,19 @@ impl AppWindow {
     ) -> WindowChange {
         match event {
             WindowEvent::CloseRequested => return WindowChange::Close,
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                let size = match event {
+                    WindowEvent::Resized(size) => *size,
+                    _ => self.window.inner_size(),
+                };
                 let before = self.visibility;
-                self.resized(*size, glyphs, out);
+                self.resized(size, glyphs, out);
                 if before != self.visibility {
                     return WindowChange::Visibility(self.visibility);
                 }
                 return self.placement();
             }
             WindowEvent::Moved(_) => return self.placement(),
-            WindowEvent::ScaleFactorChanged { .. } => {
-                self.resized(self.window.inner_size(), glyphs, out);
-            }
             WindowEvent::Occluded(occluded) => {
                 let seen = if *occluded { Visibility::Hidden } else { Visibility::Visible };
                 return self.occlusion(seen, glyphs, out);

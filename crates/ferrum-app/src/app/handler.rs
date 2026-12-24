@@ -272,7 +272,10 @@ impl App {
     fn window_changed(&mut self, change: WindowChange) {
         match change {
             WindowChange::Close => self.actions.push(Action::CloseWindow), // run next
-            WindowChange::Visibility(_) => self.tell_visibility(),
+            WindowChange::Visibility(seen) => {
+                self.tell_visibility();
+                self.pace_dots(seen);
+            }
             WindowChange::Focused => {
                 self.check_when_due();
                 self.refresh_cwd();

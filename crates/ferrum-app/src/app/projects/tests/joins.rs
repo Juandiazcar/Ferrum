@@ -3,11 +3,43 @@
 use std::time::{Duration, Instant};
 
 use ferrum_config::KeepSessions;
-use ferrum_proto::PROTOCOL_VERSION;
+use ferrum_proto::{PROTOCOL_VERSION, SESSION_STATE_MINOR};
+use winit::event::WindowEvent;
 
-use super::seen::open;
+use super::seen::{open, settle};
 use super::*;
 use crate::app::closing::ASK_AGAIN;
+
+/// Running dot (gaps) and hidden windows (WP-17).
+#[test]
+fn a_hidden_window_arms_no_timer_for_the_running_dot() {
+    let mut h = harness(SESSION_STATE_MINOR);
+    let _asked = open(&mut h.app);
+    let system = h.app.window.as_ref().unwrap().window.id();
+    let size = UiEvent::Resized { size: (1_200, 800), scale_factor: 1.0 };
+    let focus = UiEvent::Focus(ferrum_ui::terminal::WindowFocus::Focused);
+    for event in [size, focus] {
+        h.app.window.as_mut().unwrap().view.handle(&event, &mut h.app.actions);
+    }
+    let session_id = SessionId(1);
+    let busy = SessionEvent::Command { is_running: true };
+    h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+    h.daemon(&[DaemonMessage::SessionEvent { session_id, event: busy }]);
+    settle(&mut h);
+    assert!(h.app.pending.spinner_at.is_some(), "seen: it beats");
+    assert!(h.app.deliver(system, &WindowEvent::Occluded(true)));
+    settle(&mut h);
+    assert_eq!(h.app.pending.spinner_at, None, "hidden: it rests");
+    // Another command starts, and the dot of the first is due: nothing is armed.
+    let busy = SessionEvent::Command { is_running: true };
+    h.daemon(&[session(2, 1)]);
+    h.daemon(&[DaemonMessage::SessionEvent { session_id: SessionId(2), event: busy }]);
+    settle(&mut h);
+    assert_eq!(h.app.pending.spinner_at, None);
+    assert!(h.app.deliver(system, &WindowEvent::Occluded(false)));
+    settle(&mut h);
+    assert!(h.app.pending.spinner_at.is_some(), "shown again: it beats on");
+}
 
 /// *End sessions* asks for each at once, and again for those that are left: a daemon of before
 /// `waiting.rs` ends 32 and says nothing of the others, and an import starts some meanwhile.

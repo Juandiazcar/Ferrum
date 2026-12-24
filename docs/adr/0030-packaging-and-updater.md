@@ -57,8 +57,8 @@ A second program of `ferrum-app`, started for a check and gone after it. Measure
 2. The helper notes the time **before** the request, so a failing server is not asked again that day. It
    reads `update.toml` and `update.toml.minisig` from the latest GitHub release, or for the beta channel
    from the release `channel-beta` (PROVISIONAL), which `release.yml` rewrites.
-3. A version that is not newer ends it, and drops a staged one that was withdrawn. So does a pre-release on
-   the stable channel.
+3. A version that is not newer, or a channel without any release, ends it, and drops a staged one that was
+   withdrawn. So does a pre-release on the stable channel.
 4. The payload is a `.tar.gz` for every system. Its size and SHA-256 are in the signed manifest. It is
    unpacked in the state directory, and its `ferrum --version` is run: a build that does not start here is
    never installed.

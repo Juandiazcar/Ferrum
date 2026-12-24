@@ -212,6 +212,9 @@ never run.**
 | `docs/11` §6 | packaging smoke in `ci.yml`: build, install, run and remove, on the three systems | `actionlint`; it has not run yet |
 | `docs/10` §6 | every package has the licenses of the font and of the linked crates | `the_programs_carry_the_notices_of_what_they_link`, `the_installer_has_every_file_of_the_folder` |
 
+Each result of *Check now* names its own cause (`wp18-r4`): a missing updater, no release yet, no connection, an error
+of the page, a package that is not signed or not usable, no room, an update that could not be put in place.
+
 Hostile input, each with a test: another key, a changed comment, file or manifest, an older version, a withdrawn one,
 unknown hosts, `http`, endless redirects, files over their size, archives that unpack to too much, paths that leave
 the folder, links, a version that does not run, a stop after every replaced file, a file that cannot be replaced, and

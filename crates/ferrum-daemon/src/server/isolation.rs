@@ -79,7 +79,8 @@ impl Daemon {
         session.sealed_waiting = Vec::new();
         session.pictures = Pictures::default();
         session.status = failed_status(error);
-        (session.is_busy, session.pending_size) = (false, None);
+        session.stop_work();
+        session.pending_size = None;
         session.pending_reads = PerClipboard::default(); // its program ended
         session.pending_answers = PerClipboard::default();
         let _dropped = guarded(|| drop(old)); // its spill store

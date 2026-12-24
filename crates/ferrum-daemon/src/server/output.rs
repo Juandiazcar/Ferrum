@@ -2,7 +2,7 @@
 //! reported (replies to the PTY, session events, history chunks to seal, a damage frame or an
 //! `Activity`); write waiting input when the PTY has room again.
 
-use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, Text};
+use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, SessionStatus, Text};
 use ferrum_vt::ProgressState as VtProgress;
 
 use super::Daemon;
@@ -139,22 +139,37 @@ impl Daemon {
         if changes.bell {
             self.publish(id, SessionEvent::Bell);
         }
-        if let Some((state, value)) = changes.progress {
-            let value = Percent::try_from(value.min(100)).unwrap_or_default();
-            self.publish(id, SessionEvent::Progress { state: progress(state), value });
-        }
-        if let Some(is_running) = changes.command
-            && let Some(session) = self.sessions.get_mut(&id)
-            && std::mem::replace(&mut session.is_busy, is_running) != is_running
-        {
-            self.publish(id, SessionEvent::Command { is_running });
-        }
+        self.report_work(id, changes);
         if changes.spill_disabled {
             // docs/02 §10: spill disabled for this session, oldest lines dropped, user notified
             // once (the scrollback reports it once).
             let _span = tracing::warn_span!("spill", session = id.0).entered();
             tracing::warn!("scrollback spill disabled; old lines are dropped");
             self.publish(id, SessionEvent::SpillDisabled);
+        }
+    }
+
+    /// Tells the progress of the program and whether the shell runs a command, when they changed.
+    /// Of a program that ended, whose last output may be read after its exit, there is neither.
+    fn report_work(&mut self, id: SessionId, changes: Changes) {
+        let session = self.sessions.get_mut(&id);
+        let Some(session) = session.filter(|s| s.status == SessionStatus::Running) else { return };
+        let mut events = [None, None];
+        if let Some((state, value)) = changes.progress {
+            let value = Percent::try_from(value.min(100)).unwrap_or_default();
+            let state = progress(state);
+            let now = (state != ProgressState::Remove).then_some((state, value));
+            if std::mem::replace(&mut session.progress, now) != now {
+                events[0] = Some(SessionEvent::Progress { state, value });
+            }
+        }
+        if let Some(is_running) = changes.command
+            && std::mem::replace(&mut session.is_busy, is_running) != is_running
+        {
+            events[1] = Some(SessionEvent::Command { is_running });
+        }
+        for event in events.into_iter().flatten() {
+            self.publish(id, event);
         }
     }
 

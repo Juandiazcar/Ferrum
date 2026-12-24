@@ -20,7 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
+use ferrum_proto::{
+    Percent, ProgressState, ProjectId, SessionEvent, SessionId, SessionStatus, Text,
+};
 use ferrum_pty::ExitStatus;
 use ferrum_vt::{Pause, Size};
 
@@ -130,6 +132,8 @@ pub(crate) struct Session {
     pub(crate) writable: bool,
     /// Its shell runs a command (`OSC 133`), as the clients know it.
     pub(crate) is_busy: bool,
+    /// The progress its program reports (`OSC 9;4`), as the clients know it.
+    pub(crate) progress: Option<(ProgressState, Percent)>,
     /// It was restarted, and its terminal has not forgotten the last program yet.
     pub(crate) starts_program: bool,
     /// Why it has no process, when that could not be started.
@@ -232,6 +236,7 @@ impl Session {
             readable: true,
             writable: false,
             is_busy: false,
+            progress: None,
             starts_program: false,
             start_failure: None,
             notified: Arc::new(Notified::default()),
@@ -347,9 +352,14 @@ impl Session {
         self.pictures.transfer_deadline().filter(|_| self.term.is_some())
     }
 
+    /// Its program ended: it runs no command and has no progress.
+    pub(crate) fn stop_work(&mut self) {
+        (self.is_busy, self.progress) = (false, None);
+    }
+
     /// Records the exit status of the child.
     pub(crate) fn exited(&mut self, status: ExitStatus) {
-        self.is_busy = false;
+        self.stop_work();
         self.status = match status {
             // Windows codes such as 0xC000013A keep their bits, as the OS tools show them.
             ExitStatus::Exited(code) => SessionStatus::Exited { code: Some(code.cast_signed()) },

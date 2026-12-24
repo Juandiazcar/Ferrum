@@ -1,6 +1,6 @@
 //! Sessions that ended or never started, and starting them again (`FR-SESS-006`, `docs/09` §12).
 
-use ferrum_proto::{SESSION_STATE_MINOR, SessionStatus};
+use ferrum_proto::{ProgressState, SESSION_STATE_MINOR, SessionStatus};
 use ferrum_vt::Mode;
 
 use super::*;
@@ -125,4 +125,31 @@ fn a_command_of_the_shell_is_told_when_it_begins_and_ends() {
     rig.print(&client, session, "\x1b]133;D;0\x07\x1b]133;A\x07two", "two");
     client.receive();
     assert_eq!(commands(&client), [true, false], "each change once");
+}
+
+#[test]
+fn the_progress_is_told_once_and_to_clients_that_come_later() {
+    let progress = |client: &TestClient| {
+        events(client, |event| match event {
+            SessionEvent::Progress { state, value } => Some((*state, value.get())),
+            _ => None,
+        })
+    };
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    rig.print(&client, session, "\x1b]9;4;2;40\x07\x1b]9;4;2;40\x07one", "one");
+    let mut late = rig.connect(PROTOCOL_VERSION);
+    late.receive();
+    assert_eq!(progress(&late), [(ProgressState::Error, 40)], "part of the state");
+    rig.print(&client, session, "\x1b]9;4;2;40\x07two\x1b]9;4;0\x07three", "three");
+    client.receive();
+    let told = progress(&client);
+    assert_eq!(told, [(ProgressState::Error, 40), (ProgressState::Remove, 0)], "each change once");
+    let mut late = rig.connect(PROTOCOL_VERSION);
+    late.receive();
+    assert_eq!(progress(&late), [], "over");
+    rig.print(&client, session, "\x1b]9;4;1;7\x07four", "four");
+    restart(&mut rig, &mut client, session);
+    assert_eq!(rig.daemon.sessions[&session].progress, None, "the new program has none");
 }

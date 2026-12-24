@@ -282,6 +282,7 @@ impl Daemon {
             Some(Ok(Some(status))) => session.exited(status),
             Some(Err(error)) => {
                 tracing::warn!(%error, "an exit status could not be read");
+                session.stop_work();
                 session.status = SessionStatus::Exited { code: None };
             }
             // It is exiting, and no longer watched: its status is asked for again.

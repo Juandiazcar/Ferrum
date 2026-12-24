@@ -3,7 +3,7 @@
 
 use std::sync::MutexGuard;
 
-use ferrum_proto::SessionStatus;
+use ferrum_proto::{ProgressState, SessionStatus};
 use ferrum_pty::{
     ExitSource, ExitStatus, ExitWatch, Notify, PtyBackend, PtyChild, PtyError, PtyKiller,
     PtyReader, PtySession, Readiness, SpawnSpec,
@@ -148,13 +148,29 @@ fn ends(rig: &mut Rig, client: &mut TestClient) -> Vec<SessionEvent> {
     })
 }
 
+/// What the client was told of commands and progress.
+fn work(rig: &mut Rig, client: &mut TestClient) -> Vec<SessionEvent> {
+    rig.turn();
+    client.receive();
+    events(client, |event| {
+        let is_work = matches!(event, SessionEvent::Command { .. } | SessionEvent::Progress { .. });
+        is_work.then(|| event.clone())
+    })
+}
+
+fn forty() -> SessionEvent {
+    SessionEvent::Progress { state: ProgressState::Normal, value: 40.try_into().unwrap() }
+}
+
+const RUNS: SessionEvent = SessionEvent::Command { is_running: true };
 const EXITED: SessionEvent = SessionEvent::Exited { code: Some(3) };
 
 /// It can be started again, and the end of the new program is told too.
 fn restarts(rig: &mut Rig, client: &mut TestClient, session: SessionId, program: &Program) {
     rig.send(client, &ClientMessage::Restart { session_id: session });
     rig.until("it runs again", |rig| {
-        rig.daemon.sessions[&session].status == SessionStatus::Running
+        let session = &rig.daemon.sessions[&session];
+        session.status == SessionStatus::Running && session.announced
     });
     rig.print(client, session, "again", "again");
     end_output(rig, session, program);
@@ -194,6 +210,27 @@ fn an_exit_seen_before_the_end_of_the_output_is_told_and_the_output_read() {
     assert!(rig.daemon.sessions[&session].term.as_deref().unwrap().dump().contains("last"));
     assert_eq!(ends(&mut rig, &mut client), [EXITED], "once");
     restarts(&mut rig, &mut client, session, &program);
+}
+
+/// What the program printed at its end may be read after its exit was told: by then no command
+/// runs and there is no progress, for the clients of now and the ones that come later.
+#[test]
+fn a_command_or_progress_read_after_the_exit_is_not_told() {
+    let (mut rig, mut client, session, program) = running();
+    rig.print(&client, session, "\x1b]133;C\x07\x1b]9;4;1;40\x07busy", "busy");
+    assert_eq!(work(&mut rig, &mut client), [forty(), RUNS]);
+    let last = b"\x1b]133;D\x07\x1b]133;C\x07\x1b]9;4;1;41\x07last".as_slice();
+    rig.send(&client, &ClientMessage::Input { session_id: session, bytes: Bytes::new(last) });
+    program.state().status = Some(ExitStatus::Exited(3));
+    rig.daemon.serve_clients();
+    tell_exit(&mut rig, &program);
+    assert_eq!(ends(&mut rig, &mut client), [EXITED]);
+    rig.until("the last output", |rig| {
+        rig.daemon.sessions[&session].term.as_deref().is_some_and(|t| t.dump().contains("last"))
+    });
+    assert_eq!(work(&mut rig, &mut client), [forty(), RUNS], "nothing after the exit");
+    let mut late = rig.connect(PROTOCOL_VERSION);
+    assert_eq!(work(&mut rig, &mut late), []);
 }
 
 /// macOS tells of an exit a moment before the status can be read.

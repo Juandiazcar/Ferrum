@@ -154,7 +154,11 @@ impl Daemon {
                 messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 let cwd = session.cwd.uri.clone().map(SessionEvent::CwdChanged);
                 let busy = session.is_busy.then_some(SessionEvent::Command { is_running: true });
-                for event in self.started_event(id).into_iter().chain(cwd).chain(busy) {
+                let progress = session.progress;
+                let progress =
+                    progress.map(|(state, value)| SessionEvent::Progress { state, value });
+                let work = busy.into_iter().chain(progress);
+                for event in self.started_event(id).into_iter().chain(cwd).chain(work) {
                     messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 }
             }

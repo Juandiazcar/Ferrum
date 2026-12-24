@@ -377,17 +377,7 @@ impl App {
     }
 }
 
-/// Whether `message` acts on a session the window shows.
+/// Whether `message` has the number of a session: the one it is about, or those of a layout.
 fn names_session(message: &ClientMessage) -> bool {
-    matches!(
-        message,
-        ClientMessage::Input { .. }
-            | ClientMessage::Attach { .. }
-            | ClientMessage::Resize { .. }
-            | ClientMessage::CloseSession { .. }
-            | ClientMessage::Restart { .. }
-            | ClientMessage::RenameSession { .. }
-            | ClientMessage::MoveSession { .. }
-            | ClientMessage::SaveLayout { .. }
-    )
+    message.session_id().is_some() || matches!(message, ClientMessage::SaveLayout { .. })
 }

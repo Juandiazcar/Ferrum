@@ -157,30 +157,6 @@ impl Daemon {
     }
 }
 
-/// The session a request is about: a panic in the request fails it.
-pub(super) fn session_of(message: &ClientMessage) -> Option<SessionId> {
-    match message {
-        ClientMessage::Attach { session_id, .. }
-        | ClientMessage::Detach { session_id }
-        | ClientMessage::Input { session_id, .. }
-        | ClientMessage::Resize { session_id, .. }
-        | ClientMessage::Scroll { session_id, .. }
-        | ClientMessage::Search { session_id, .. }
-        | ClientMessage::Find { session_id, .. }
-        | ClientMessage::ListPrompts { session_id, .. }
-        | ClientMessage::RefreshCwd { session_id }
-        | ClientMessage::GetImage { session_id, .. }
-        | ClientMessage::SelectStable { session_id, .. }
-        | ClientMessage::CopySelection { session_id, .. }
-        | ClientMessage::ClipboardReply { session_id, .. }
-        | ClientMessage::CloseSession { session_id }
-        | ClientMessage::Restart { session_id }
-        | ClientMessage::RenameSession { session_id, .. }
-        | ClientMessage::MoveSession { session_id, .. } => Some(*session_id),
-        _ => None,
-    }
-}
-
 /// The request number of a 1.3 request that is answered with `Answered`.
 fn request_of(message: &ClientMessage) -> Option<u64> {
     match message {

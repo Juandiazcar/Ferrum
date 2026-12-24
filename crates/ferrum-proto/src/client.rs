@@ -299,6 +299,33 @@ pub enum ClientMessage {
     },
 }
 
+impl ClientMessage {
+    /// The session the message is about, if it is about one.
+    pub fn session_id(&self) -> Option<SessionId> {
+        match self {
+            Self::Attach { session_id, .. }
+            | Self::Detach { session_id }
+            | Self::Input { session_id, .. }
+            | Self::Resize { session_id, .. }
+            | Self::Scroll { session_id, .. }
+            | Self::Select { session_id, .. }
+            | Self::Search { session_id, .. }
+            | Self::Find { session_id, .. }
+            | Self::ListPrompts { session_id, .. }
+            | Self::RefreshCwd { session_id }
+            | Self::GetImage { session_id, .. }
+            | Self::SelectStable { session_id, .. }
+            | Self::CopySelection { session_id, .. }
+            | Self::ClipboardReply { session_id, .. }
+            | Self::CloseSession { session_id }
+            | Self::Restart { session_id }
+            | Self::RenameSession { session_id, .. }
+            | Self::MoveSession { session_id, .. } => Some(*session_id),
+            _ => None,
+        }
+    }
+}
+
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewProject {

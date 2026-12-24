@@ -34,7 +34,7 @@ mod settings;
 mod transfer;
 mod updates;
 
-const MARK: SessionId = SessionId(u64::MAX);
+const MARK: u128 = u128::MAX;
 
 /// An app connected to a fake daemon that welcomed it with protocol 1.`minor`; the folder
 /// pickers started are recorded.
@@ -44,7 +44,7 @@ struct Harness {
     events: Receiver<UserEvent>,
     seen: usize,
     /// Marker frames sent so far.
-    marks: u64,
+    marks: u128,
     started: Arc<Mutex<Vec<(u64, crate::pick::Task)>>>,
     /// The clipboard the IPC thread reads and writes.
     clipboard: crate::ipc::fakes::FakeClipboard,
@@ -109,7 +109,8 @@ impl Harness {
     /// they all arrived).
     fn sent(&mut self) -> Vec<ClientMessage> {
         self.marks += 1;
-        let mark = ClientMessage::Detach { session_id: SessionId(MARK.0 - self.marks) };
+        let project_id = ProjectId(Uuid::from_u128(MARK - self.marks));
+        let mark = ClientMessage::RemoveProject { project_id };
         self.app.send(&mark);
         let mut marker = Vec::new();
         ferrum_proto::encode_frame(&mark, &mut marker).unwrap();

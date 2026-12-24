@@ -8,7 +8,6 @@ use ferrum_proto::{ClientMessage, DaemonMessage, Nonce, SessionId, answer_hello}
 use mio::Interest;
 
 use super::isolation::FAILED_INSIDE;
-use super::requests::session_of;
 use super::{Daemon, MAX_CLIENTS, client_token};
 use crate::client::{Client, FRAMES_PER_TURN, Phase, Received};
 use crate::session::guarded;
@@ -92,7 +91,7 @@ impl Daemon {
                     return;
                 }
             };
-            let session = session_of(&message);
+            let session = message.session_id();
             if guarded(|| self.handle_message(id, message)).is_none() {
                 self.request_failed(id, session);
             }

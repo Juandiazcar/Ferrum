@@ -108,6 +108,9 @@ impl App {
         if !self.speaks_clipboard() {
             return tracing::debug!("the daemon is older than the selection messages");
         }
+        if self.state.is_frozen {
+            return; // it would not be sent, and no answer would end the wait
+        }
         if self.clip.copies.len() >= MAX_DESK_CHORES {
             return tracing::warn!("the daemon has not answered the earlier copies");
         }

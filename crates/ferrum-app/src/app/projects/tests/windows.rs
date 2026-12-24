@@ -6,7 +6,7 @@ use std::sync::atomic::Ordering;
 
 use ferrum_config::{KeepSessions, OpenProjectIn};
 use ferrum_project::transfer::{ImportMode, Preview, TransferOutcome};
-use ferrum_proto::{CLIPBOARD_MINOR, ClipboardTarget, SETTINGS_MINOR};
+use ferrum_proto::{CLIPBOARD_MINOR, ClipboardTarget, SETTINGS_MINOR, SearchOptions, SelectAction};
 use ferrum_ui::Command;
 use ferrum_ui::edit::TransferRequest;
 
@@ -220,13 +220,35 @@ fn every_window_finds_its_project_again_when_the_daemon_restarts() {
     h.app.link = link;
     let _earlier = h.sent();
     h.daemon(&[DaemonMessage::Welcome { protocol_version: PROTOCOL_VERSION }]);
-    let typed = Action::Input { session: SessionId(1), bytes: b"rm".to_vec() };
-    assert_eq!(h.app.dispatch(typed), None);
+    for act in acts_on(SessionId(1)) {
+        assert_eq!(h.app.dispatch(act), None);
+    }
     assert_eq!(h.sent(), [], "session 1 may be another one now");
     h.daemon(&[project(1, "one"), project(2, "two"), session(1, 1), session(2, 2)]);
     assert_eq!(windows(&h), frozen, "not before it knows them all");
     h.daemon(&[DaemonMessage::Synced]);
     assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(2))]);
+    for act in acts_on(SessionId(1)) {
+        let what = format!("{act:?}");
+        assert_eq!(h.app.dispatch(act), None);
+        assert_eq!(h.sent().len(), 1, "it is known again: {what}");
+    }
+}
+
+/// What a window asks about a session with the keyboard, the pointer and by itself.
+fn acts_on(session: SessionId) -> [Action; 9] {
+    let query = "x".to_owned();
+    [
+        Action::Input { session, bytes: b"rm".to_vec() },
+        Action::Scroll { session, offset: 3 },
+        Action::DetachSession(session),
+        Action::Find { session, request: 1, query, options: SearchOptions::default() },
+        Action::CopySelection { session, board: ClipboardTarget::Clipboard },
+        Action::ListPrompts { session, request: 1, line: 0 },
+        Action::Images(ClientMessage::GetImage { session_id: session, image: 1, offset: 0 }),
+        Action::Select { session, action: SelectAction::Clear },
+        Action::RestartSession(session),
+    ]
 }
 
 /// Each answer goes to the window that asked, whichever is in hand when it comes.

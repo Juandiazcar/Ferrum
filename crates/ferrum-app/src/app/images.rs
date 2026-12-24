@@ -77,6 +77,9 @@ impl App {
     /// Sends what the window in hand tells or asks about images, a request in its turn.
     pub(super) fn image_request(&mut self, message: &ClientMessage) {
         let is_request = matches!(message, ClientMessage::GetImage { .. });
+        if is_request && self.state.is_frozen {
+            return; // it would not be sent, and no answer would let the next one go
+        }
         if !is_request || self.image_requests.ask(self.number, message.clone()) {
             self.send(message);
         }

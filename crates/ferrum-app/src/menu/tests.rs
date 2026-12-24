@@ -2,7 +2,7 @@
 
 use ferrum_config::{ActionName, Binding, Chord, Keybindings, Settings};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
-use ferrum_ui::{Theme, WindowStyle};
+use ferrum_ui::{SettingsChange, Theme, WindowStyle};
 
 use super::*;
 
@@ -43,6 +43,13 @@ fn the_items_show_the_shortcuts_in_force() {
     expected[3] = None;
     expected[4] = "ctrl+shift+f5".parse().ok();
     assert_eq!(keys(&mut other, Front::Window), expected);
+
+    // Changed in the settings, they change in the menu.
+    let settings = Settings::default();
+    let change =
+        SettingsChange { before: &settings, after: &settings, bindings: &Keybindings::default() };
+    other.apply_settings(change, Theme::ferrum_dark().unwrap());
+    assert_eq!(keys(&mut other, Front::Window), chords(DEFAULT));
 }
 
 /// `docs/09` §7: in pass-through every key is the program's, `Cmd+Q` and `Cmd+H` too.

@@ -339,3 +339,22 @@ fn the_negotiated_protocol_reaches_the_terminal_pane() {
 }
 
 mod focus;
+
+/// `docs/11` §4.1: in fullscreen on macOS the title is drawn where the traffic lights were.
+#[test]
+fn the_title_is_painted_at_the_edge_in_fullscreen_on_macos() {
+    let (mut view, mut glyphs) = window(Platform::Mac);
+    let mut is_drawn = |state| {
+        view.handle(&UiEvent::State(state), &mut Vec::new());
+        let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
+        let mut target = Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
+        let _damage = view.paint(&mut glyphs, &mut target, 0);
+        let row = (view.layout().titlebar.height / 2 * SIZE.0) as usize;
+        let lights = row + 4..row + tokens::TRAFFIC_LIGHTS_WIDTH as usize;
+        let empty = pixels[lights.start];
+        pixels[lights].iter().any(|pixel| *pixel != empty)
+    };
+    assert!(!is_drawn(layout::WindowState::Normal), "the lights are there");
+    assert!(!is_drawn(layout::WindowState::Maximized));
+    assert!(is_drawn(layout::WindowState::Fullscreen));
+}

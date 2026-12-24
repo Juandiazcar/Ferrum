@@ -11,7 +11,6 @@ use std::time::Instant;
 use ferrum_config::{OptionAsAlt, Settings, WindowState as SavedWindow};
 use ferrum_platform::present::{PresentError, Presented};
 use ferrum_render::Glyphs;
-use ferrum_ui::layout::WindowState;
 use ferrum_ui::terminal::WindowFocus;
 use ferrum_ui::widgets::{Click, PointerButton};
 use ferrum_ui::{Action, ButtonState, Keymap, Point, UiEvent, WheelDelta, WindowStyle, WindowView};
@@ -27,7 +26,7 @@ use crate::paint::{FrameRetry, Presenter, ReleaseCheck};
 mod convert;
 mod option;
 mod placement;
-use convert::{attributes, cursor, direction};
+use convert::{attributes, cursor, direction, state_of};
 use placement::placed;
 
 /// What a window event changed that the application follows.
@@ -120,14 +119,7 @@ impl AppWindow {
         self.presenter.resize((size.width, size.height));
         let scale_factor = self.window.scale_factor();
         self.view.handle(&UiEvent::Resized { size: (size.width, size.height), scale_factor }, out);
-        let state = if self.window.fullscreen().is_some() {
-            WindowState::Fullscreen
-        } else if self.window.is_maximized() {
-            WindowState::Maximized
-        } else {
-            WindowState::Normal
-        };
-        self.view.handle(&UiEvent::State(state), out);
+        self.view.handle(&UiEvent::State(state_of(&*self.window)), out);
         if let Err(error) = self.view.prepare(glyphs, out) {
             tracing::warn!(%error, "the window cannot be laid out");
         }

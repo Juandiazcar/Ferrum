@@ -1,6 +1,6 @@
 //! The UI's window style, resize edges and cursors as `winit`'s.
 
-use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle};
+use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle, WindowState};
 use ferrum_ui::{CursorIcon, WindowStyle};
 use winit::window::{CursorIcon as WinitCursor, ResizeDirection, Window, WindowAttributes};
 
@@ -53,6 +53,33 @@ fn mac_titlebar(attributes: WindowAttributes) -> WindowAttributes {
     attributes
 }
 
+/// How the system shows a window.
+pub(super) trait Shown {
+    fn is_fullscreen(&self) -> bool;
+    fn is_maximized(&self) -> bool;
+}
+
+impl Shown for Window {
+    fn is_fullscreen(&self) -> bool {
+        self.fullscreen().is_some()
+    }
+
+    fn is_maximized(&self) -> bool {
+        self.is_maximized()
+    }
+}
+
+/// The state of `window`; one in fullscreen may say that it is maximized too.
+pub(super) fn state_of(window: &impl Shown) -> WindowState {
+    if window.is_fullscreen() {
+        WindowState::Fullscreen
+    } else if window.is_maximized() {
+        WindowState::Maximized
+    } else {
+        WindowState::Normal
+    }
+}
+
 pub(super) fn direction(edge: ResizeEdge) -> ResizeDirection {
     match edge {
         ResizeEdge::North => ResizeDirection::North,
@@ -79,5 +106,31 @@ pub(super) fn cursor(icon: CursorIcon) -> WinitCursor {
         CursorIcon::Resize(ResizeEdge::NorthWest) => WinitCursor::NwResize,
         CursorIcon::Resize(ResizeEdge::SouthEast) => WinitCursor::SeResize,
         CursorIcon::Resize(ResizeEdge::SouthWest) => WinitCursor::SwResize,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fullscreen, maximized.
+    struct Fake(bool, bool);
+
+    impl Shown for Fake {
+        fn is_fullscreen(&self) -> bool {
+            self.0
+        }
+
+        fn is_maximized(&self) -> bool {
+            self.1
+        }
+    }
+
+    #[test]
+    fn fullscreen_is_not_maximized() {
+        assert_eq!(state_of(&Fake(true, true)), WindowState::Fullscreen);
+        assert_eq!(state_of(&Fake(true, false)), WindowState::Fullscreen);
+        assert_eq!(state_of(&Fake(false, true)), WindowState::Maximized);
+        assert_eq!(state_of(&Fake(false, false)), WindowState::Normal);
     }
 }

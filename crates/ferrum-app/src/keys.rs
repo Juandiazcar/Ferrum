@@ -25,6 +25,15 @@ enum OptionSide {
     Right,
 }
 
+/// A system with a rule of its own for the modifiers of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum System {
+    Windows,
+    Other,
+}
+
+const SYSTEM: System = if cfg!(windows) { System::Windows } else { System::Other };
+
 /// The modifiers of `state`.
 pub(crate) fn modifiers(state: ModifiersState) -> Modifiers {
     [
@@ -78,11 +87,16 @@ pub(crate) fn convert<'a>(
             out.modifiers = composing(&out, shortcuts);
         }
     }
-    if cfg!(windows) {
-        out.modifiers = without_altgr(&out);
-    }
-    out.modifiers = with_own(&out, held);
+    out.modifiers = settled(out, held, SYSTEM);
     Some(out)
+}
+
+/// The modifiers of `event` as `system` means them, its own key included.
+fn settled(mut event: KeyEvent<'_>, held: WinitModifiers, system: System) -> Modifiers {
+    if system == System::Windows {
+        event.modifiers = without_altgr(&event);
+    }
+    with_own(&event, held)
 }
 
 /// The modifiers of `event` on Windows, where `AltGr` arrives as Ctrl+Alt with the character it
@@ -347,6 +361,13 @@ mod tests {
             assert_eq!(without_altgr(&event), altgr, "{event:?}");
         }
         assert_eq!(without_altgr(&KeyEvent::typed("a", Modifiers::ALT)), Modifiers::ALT);
+
+        // Only Windows reports it so.
+        let held = WinitModifiers::from(ModifiersState::CONTROL | ModifiersState::ALT);
+        let at = KeyEvent::typed("@", altgr);
+        assert_eq!(settled(at, held, System::Windows), Modifiers::NONE);
+        assert_eq!(settled(at, held, System::Other), altgr);
+        assert_eq!(SYSTEM == System::Windows, cfg!(windows));
     }
 
     #[test]

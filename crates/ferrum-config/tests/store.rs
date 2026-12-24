@@ -37,33 +37,18 @@ fn default_settings_round_trip_through_a_file() {
 #[test]
 fn only_the_unfinished_writes_of_the_named_files_are_removed() {
     let dir = TempDir::new("config-store").unwrap();
-    let others = [
-        ".a.toml",
-        ".a.toml.+7-0.tmp",
-        ".a.toml.7-.tmp",
-        ".a.toml.7-0-1.tmp",
-        ".a.toml.7.tmp",
-        ".a.toml.8-0.tmp",
-        ".b.toml.7-0.tmp",
-        ".my-notes.tmp",
-        ".syncthing.a.toml.tmp",
-        "a.tmp",
-        "a.toml",
-        "a.toml.7-0.tmp",
-    ];
-    for name in others.into_iter().chain([".a.toml.7-0.tmp", ".a.toml.7-31.tmp"]) {
+    let others =
+        [".a.toml", ".my-notes.tmp", ".syncthing.a.toml.tmp", "a.tmp", "a.toml", "a.toml.tmp"];
+    for name in others {
         std::fs::write(dir.join(name), b"x").unwrap();
     }
-    // What a write leaves is of the form that is looked for.
-    let of_a = |file: &str, pid| file == "a.toml" && pid == 7;
-    store::remove_unfinished(dir.path(), of_a);
-    let mut left: Vec<_> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    left.sort();
-    assert_eq!(left, others);
-    store::remove_unfinished(&dir.join("missing"), of_a);
+    let left_of = |file| store::write_unfinished(&dir.join(file), b"half").unwrap();
+    let (ours, theirs) = (left_of("a.toml"), left_of("b.toml"));
+    let is_ours = |file: &str| file == "a.toml";
+    store::remove_unfinished(dir.path(), is_ours);
+    assert!(!ours.exists(), "a leftover stays");
+    assert!(theirs.exists() && others.iter().all(|name| dir.join(name).exists()));
+    store::remove_unfinished(&dir.join("missing"), is_ours);
 }
 
 #[test]

@@ -80,7 +80,7 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   through `StagingFs` (the product passes `ferrum-platform`'s owner-only 0700/0600 functions) and
   removes it on any error.
 - **`store::remove_unfinished`** (WP-17) removes the temporary files a killed process left in the middle of
-  `write_atomic`: only names of exactly that form, of the files and ended processes its caller accepts.
+  `write_atomic`: only of the files its caller accepts, which holds the lock of their writers.
 - **`incoming_settings`**, **`incoming_keybindings`** (WP-14): the text an import stores for one file, from
   the archive's version and, to merge, the one here. Both are migrated and validated first. A
   merge keeps every key and named item (`name`, `action`) that is here and adds the missing

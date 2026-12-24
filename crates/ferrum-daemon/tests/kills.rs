@@ -18,12 +18,14 @@ mod ui_layout;
 use std::fs::{File, TryLockError};
 use std::io::Write;
 use std::path::Path;
-use std::process::Child;
 use std::time::{Duration, Instant};
 
 use ferrum_config::SpillThresholdLines;
 use ferrum_platform::{instance::NONCE_FILE, ipc::SOCKET_FILE};
-use ferrum_proto::{ClientMessage, DaemonMessage, SessionEvent, SessionId, SessionStatus};
+use ferrum_proto::{
+    ClientMessage, DaemonMessage, ProjectChange, ProjectId, SessionEvent, SessionId, SessionStatus,
+    Text,
+};
 use harness::{Client, DEADLINE, Home, kill, wait_exit};
 
 /// How often each test kills.
@@ -59,14 +61,31 @@ fn spill_files(home: &Home) -> Vec<String> {
     names(&home.run_dir(), |name| name.starts_with("spill-"))
 }
 
-/// The temporary files of project files, but for those that `daemon` may be writing now.
-fn unfinished_files(home: &Home, daemon: &Child) -> Vec<String> {
-    let own = format!(".{}-", daemon.id());
-    let is_unfinished = |name: &str| {
-        Path::new(name).extension().is_some_and(|ext| ext == "tmp") && !name.contains(&own)
-    };
+/// A file of another program next to those of the projects.
+const FOREIGN: &str = ".x.toml.tmp";
+
+/// The temporary files of project files.
+fn unfinished_files(home: &Home) -> Vec<String> {
+    let is_unfinished =
+        |name: &str| Path::new(name).extension().is_some_and(|ext| ext == "tmp") && name != FOREIGN;
     let dir = home.dir("data");
     [names(&dir, is_unfinished), names(&dir.join("projects"), is_unfinished)].concat()
+}
+
+/// Has the daemon write the file of `project` again and again, and returns in the middle of one.
+fn write_projects(client: &mut Client, home: &Home, project: ProjectId) {
+    let start = Instant::now();
+    for change in 0.. {
+        let change = ProjectChange::Rename(Text::new(format!("name {change}")));
+        client.send(&ClientMessage::UpdateProject { project_id: project, change });
+        let sent = Instant::now();
+        while sent.elapsed() < Duration::from_millis(100) {
+            if !unfinished_files(home).is_empty() {
+                return;
+            }
+        }
+        assert!(start.elapsed() < DEADLINE, "no write was seen");
+    }
 }
 
 /// The sessions the daemon listed for a new client, all of which must run.
@@ -115,23 +134,27 @@ fn a_daemon_killed_again_and_again_starts_clean_and_restores_its_sessions() {
     let mut client = home.connect();
     let project = client.create_project(&home.dir("data"));
     let sessions = [client.create_session(project), client.create_session(project)];
+    let foreign = home.dir("data").join("projects").join(FOREIGN);
+    std::fs::write(&foreign, b"half").unwrap();
+    let mut caught = 0;
     for round in 0..ROUNDS {
         work(&mut client, &home, (sessions[round % 2], &held));
+        write_projects(&mut client, &home, project);
         kill(&mut daemon);
         wait_released(&held);
-        // What a kill in the middle of a write leaves, and a file of another program.
-        let (killed, uuid) = (daemon.id(), project.0);
-        let order = format!(".project-order.toml.{killed}-9.tmp");
-        let file = format!("projects/.{uuid}.toml.{killed}-9.tmp");
-        for name in [order.as_str(), &file, "projects/.x.toml.tmp"] {
-            std::fs::write(home.dir("data").join(name), b"half").unwrap();
-        }
+        caught += unfinished_files(&home).len();
         daemon = home.start_daemon();
         client = home.connect();
         assert_eq!(running(&client), sessions, "round {round}");
         assert_eq!(spill_files(&home), [""; 0], "round {round}: the old history");
-        assert_eq!(unfinished_files(&home, &daemon), [".x.toml.tmp"], "round {round}");
+        // One may be there for a moment: the new daemon writes too.
+        let start = Instant::now();
+        while !unfinished_files(&home).is_empty() {
+            assert!(start.elapsed() < DEADLINE, "round {round}: a half-written file stays");
+        }
+        assert!(foreign.exists(), "round {round}: a file of another program is gone");
     }
+    assert_ne!(caught, 0, "no kill hit a write: the test shows nothing");
     for session_id in sessions {
         client.send(&ClientMessage::CloseSession { session_id });
     }

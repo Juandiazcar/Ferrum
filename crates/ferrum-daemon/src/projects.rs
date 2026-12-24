@@ -15,7 +15,6 @@ use std::time::SystemTime;
 
 use ferrum_config::store::{self, Source};
 use ferrum_config::{ConfigError, Schema};
-use ferrum_platform::autostart::is_running;
 use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
@@ -65,11 +64,10 @@ impl Projects {
     /// [`ConfigError`] when the directory cannot be listed (a missing one is empty).
     pub(crate) fn load(data_dir: &Path) -> Result<Self, ConfigError> {
         let dir = data_dir.join(PROJECTS_DIR);
-        // What a killed daemon was writing; this one holds the instance lock, but another program
-        // may have its process id by now, and those files stay until it ended.
-        let is_project = |file: &str| ProjectId::from_file_name(file).is_some();
-        store::remove_unfinished(&dir, |file, pid| is_project(file) && !is_running(pid));
-        store::remove_unfinished(data_dir, |file, pid| file == ORDER_FILE && !is_running(pid));
+        // What a killed daemon was writing. Only a daemon writes these files, and this one holds
+        // the instance lock and has not started to: no live writer uses them.
+        store::remove_unfinished(&dir, |file| ProjectId::from_file_name(file).is_some());
+        store::remove_unfinished(data_dir, |file| file == ORDER_FILE);
         legacy::migrate(&dir);
         let order_path = data_dir.join(ORDER_FILE);
         let mut items = HashMap::new();

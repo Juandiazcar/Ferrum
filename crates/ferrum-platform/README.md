@@ -43,8 +43,7 @@
 - `autostart::spawn_daemon` (WP-08): starts `ferrumd` detached (Unix: `setsid` in the child;
   Windows: `DETACHED_PROCESS` in a new process group), `FR-SESS-003`, `docs/11` §2; and
   `autostart::terminate_daemon`, which stops a daemon that refused the UI's protocol version
-  when the user restarts it (`docs/02` §4): `SIGTERM`, or `TerminateProcess`. `autostart::is_running`
-  says whether a process id is in use (WP-17), so the files of a live process are left alone.
+  when the user restarts it (`docs/02` §4): `SIGTERM`, or `TerminateProcess`.
 - `installed_shells` (WP-13, `FR-SESS-004`): the shells the settings offer as profiles, at most
   `MAX_SHELLS` (32: a computer has a handful, and `/etc/shells` is not ours to trust with the
   size): the login shell, `/etc/shells`, `bash`, `zsh`, `fish` and `pwsh` on the `PATH`; on Windows

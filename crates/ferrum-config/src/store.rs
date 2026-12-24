@@ -22,7 +22,9 @@ use crate::schema::Schema;
 /// memory against a corrupt or hostile file.
 pub const MAX_FILE_BYTES: u64 = 1_024 * 1_024;
 
-/// Suffix of the temporary file an atomic write goes through (hidden: a leading dot is added).
+/// What the temporary file an atomic write goes through has around the name of the file written
+/// (hidden: a leading dot). [`temp_path`] and [`remove_unfinished`] both go by these.
+const TEMP_PREFIX: &str = ".";
 const TEMP_SUFFIX: &str = ".tmp";
 
 /// Most numbered backup names tried (`.bad-<secs>`, `-1`, …). Anti-loop cap: it takes more than
@@ -144,37 +146,42 @@ pub fn save<T: Serialize>(path: &Path, value: &T, schema: &Schema) -> Result<(),
 /// # Errors
 /// [`ConfigError::Io`] naming the file that failed; the temporary file is removed on failure.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
-    let (dir, temp) = temp_path(path)?;
-    fs::create_dir_all(&dir).map_err(|e| ConfigError::io(&dir, e))?;
-    let written = write_synced(&temp, bytes).and_then(|()| fs::rename(&temp, path));
-    written.map_err(|e| {
-        // Best effort: the temporary file may not exist, and the original error matters more.
-        let _cleanup = fs::remove_file(&temp);
+    let temp = write_unfinished(path, bytes)?;
+    fs::rename(&temp, path).map_err(|e| {
+        let _cleanup = fs::remove_file(&temp); // best effort: the original error matters more
         ConfigError::io(path, e)
     })
 }
 
+/// The first half of [`write_atomic`]: what is on disk when its process is killed before the
+/// rename. Public for the tests of [`remove_unfinished`].
+#[doc(hidden)]
+pub fn write_unfinished(path: &Path, bytes: &[u8]) -> Result<PathBuf, ConfigError> {
+    let (dir, temp) = temp_path(path)?;
+    fs::create_dir_all(&dir).map_err(|e| ConfigError::io(&dir, e))?;
+    write_synced(&temp, bytes).map_err(|e| {
+        // Best effort: the temporary file may not exist, and the original error matters more.
+        let _cleanup = fs::remove_file(&temp);
+        ConfigError::io(path, e)
+    })?;
+    Ok(temp)
+}
+
 /// Removes the temporary files [`write_atomic`] left in `dir` when its process was killed in the
-/// middle: those of the exact form it gives them for which `is_leftover` accepts the name of the
-/// file written and the id of the process that wrote it. Other programs keep temporary files of
-/// other forms there (a synchronized directory). Best effort: a leftover only costs disk space.
-pub fn remove_unfinished(dir: &Path, is_leftover: impl Fn(&str, u32) -> bool) {
+/// middle, of the files whose name `is_ours` accepts: other programs keep temporary files there
+/// too (a synchronized directory). The caller holds what keeps other writers of these files out,
+/// or it takes the file of a live one away. Best effort: a leftover only costs disk space.
+pub fn remove_unfinished(dir: &Path, is_ours: impl Fn(&str) -> bool) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.filter_map(Result::ok) {
         let name = entry.file_name();
-        if name.to_str().and_then(temp_origin).is_some_and(|(file, pid)| is_leftover(file, pid)) {
+        let written = name
+            .to_str()
+            .and_then(|name| name.strip_prefix(TEMP_PREFIX)?.strip_suffix(TEMP_SUFFIX));
+        if written.is_some_and(&is_ours) {
             let _removed = fs::remove_file(entry.path());
         }
     }
-}
-
-/// The file and the process a name of [`temp_path`]'s form is of.
-fn temp_origin(name: &str) -> Option<(&str, u32)> {
-    let (file, writer) = name.strip_prefix('.')?.strip_suffix(TEMP_SUFFIX)?.rsplit_once('.')?;
-    let (pid, number) = writer.split_once('-')?;
-    let is_number = |text: &str| text.bytes().all(|byte| byte.is_ascii_digit());
-    let _write: u64 = number.parse().ok().filter(|_| is_number(number))?;
-    Some((file, pid.parse().ok().filter(|_| is_number(pid))?))
 }
 
 /// Opens the regular file `path` for reading. A pipe, a socket or a device is refused without
@@ -223,7 +230,7 @@ fn temp_path(path: &Path) -> Result<(PathBuf, PathBuf), ConfigError> {
     let not_a_file = || ConfigError::io(path, io::Error::from(io::ErrorKind::InvalidInput));
     let name = path.file_name().ok_or_else(not_a_file)?;
     let dir = path.parent().map_or_else(PathBuf::new, Path::to_path_buf);
-    let mut temp_name = std::ffi::OsString::from(".");
+    let mut temp_name = std::ffi::OsString::from(TEMP_PREFIX);
     temp_name.push(name);
     temp_name.push(TEMP_SUFFIX);
     let temp = dir.join(temp_name);

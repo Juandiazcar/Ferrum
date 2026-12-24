@@ -8,8 +8,6 @@ use anyhow::{Context, Result};
 use super::{Build, MARKER, PROGRAMS, WORK, arg, icon, must, put_legal, write};
 use crate::tools;
 
-/// The oldest macOS (`docs/11` §3), also in `Info.plist`.
-pub(super) const MIN_VERSION: &str = "12.0";
 const ENTITLEMENTS: &str = "packaging/macos/ferrum.entitlements";
 
 pub(super) fn pack(build: &Build) -> Result<()> {

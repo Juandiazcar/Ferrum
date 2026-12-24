@@ -67,10 +67,14 @@ pub(crate) fn run(argv: &[&str], envs: &[(&str, &str)]) -> Result<bool> {
     Ok(status.success())
 }
 
-/// As [`run`] for a release build, with `flags` for the compiler besides those of `RUSTFLAGS`. The
-/// programs hold the paths of the crates' source files: here without the folder they are in on
-/// this computer, which is of no use elsewhere and makes them larger (`NFR-SIZE-01`).
-pub(crate) fn build_release(argv: &[&str], envs: &[(&str, &str)], flags: &[&str]) -> Result<bool> {
+/// The oldest macOS (`docs/11` §3), also in `Info.plist`.
+pub(crate) const MIN_MACOS: &str = "12.0";
+
+/// As [`run`] for a release build, the same for the packages and for what is measured: with the
+/// flags of `RUSTFLAGS` and those of a release. The programs hold the paths of the crates' source
+/// files: here without the folder they are in on this computer, which is of no use elsewhere and
+/// makes them larger (`NFR-SIZE-01`).
+pub(crate) fn build_release(argv: &[&str]) -> Result<bool> {
     let metadata = MetadataCommand::new()
         .other_options(["--locked".to_owned()])
         .exec()
@@ -79,8 +83,11 @@ pub(crate) fn build_release(argv: &[&str], envs: &[(&str, &str)], flags: &[&str]
     let folders: BTreeSet<&str> = downloaded
         .filter_map(|package| Some(package.manifest_path.parent()?.parent()?.as_str()))
         .collect();
+    // The C runtime inside the programs: a new Windows has no `vcruntime140.dll`.
+    let flags: &[&str] = if cfg!(windows) { &["-Ctarget-feature=+crt-static"] } else { &[] };
     let flags = release_flags(&std::env::var("RUSTFLAGS").unwrap_or_default(), flags, &folders);
-    run(argv, &[envs, &[("CARGO_ENCODED_RUSTFLAGS", &flags)]].concat())
+    let envs = [("CARGO_ENCODED_RUSTFLAGS", &*flags), ("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)];
+    run(argv, &envs)
 }
 
 /// The value of `CARGO_ENCODED_RUSTFLAGS`, whose separator lets a folder have a space.

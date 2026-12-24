@@ -148,7 +148,7 @@ fn build_daemon(manifest: &Path, target: &Path) -> Result<Option<PathBuf>> {
         "--bin",
         "ferrumd",
     ];
-    anyhow::ensure!(tools::build_release(&build, &[], &[])?, "a release ferrumd did not build");
+    anyhow::ensure!(tools::build_release(&build)?, "a release ferrumd did not build");
     let exe = format!("ferrumd{}", std::env::consts::EXE_SUFFIX);
     Ok(Some(target.join("release").join(exe)))
 }

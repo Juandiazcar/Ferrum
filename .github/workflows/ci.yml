@@ -208,13 +208,6 @@ jobs:
       - name: Reference scenario with the UI (AC-MEM-01)
         if: env.HOT == 'true'
         run: ${{ matrix.run }} cargo xtask memcheck
-      - name: Size of the binaries just measured (NFR-SIZE-01)
-        if: env.HOT == 'true'
-        run: |
-          ext=${{ matrix.name == 'windows' && '.exe' || '' }}
-          wc -c "target/release/ferrumd$ext" "target/release/ferrum$ext"
-          test "$(wc -c < "target/release/ferrumd$ext")" -le 3000000
-          test "$(wc -c < "target/release/ferrum$ext")" -le 6000000
       - name: One empty session (AC-MEM-02)
         if: ${{ !cancelled() && env.HOT == 'true' }}
         run: ${{ matrix.run }} cargo xtask memcheck --idle

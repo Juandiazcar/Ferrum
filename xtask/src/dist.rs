@@ -30,6 +30,8 @@ const WORK: &str = "dist/work";
 const MARKER: &str = "ferrum-package";
 /// The programs of every package.
 const PROGRAMS: [&str; 3] = ["ferrum", "ferrumd", "ferrum-update"];
+/// The most bytes of the programs that have a limit (`NFR-SIZE-01`).
+const MAX_BYTES: [(&str, u64); 2] = [("ferrum", 6_000_000), ("ferrumd", 3_000_000)];
 /// The legal texts of every package.
 const LEGAL: [&str; 4] =
     ["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY.md", "assets/fonts/OFL.txt"];
@@ -86,12 +88,10 @@ pub(crate) fn run(target: Option<String>) -> Result<bool> {
     let (version, directory) = workspace()?;
     let programs = directory.join(&target).join("release");
     let build = Build { version, target, os, arch, programs };
-    let envs = [("MACOSX_DEPLOYMENT_TARGET", macos::MIN_VERSION)];
-    // The C runtime inside the programs: a new Windows has no `vcruntime140.dll`.
-    let flags: &[&str] = if os == "windows" { &["-Ctarget-feature=+crt-static"] } else { &[] };
-    if !tools::build_release(&build_command(&build), &envs, flags)? {
+    if !tools::build_release(&build_command(&build))? {
         return Ok(false);
     }
+    check_sizes(&build)?;
     let work = Path::new(WORK);
     if work.exists() {
         std::fs::remove_dir_all(work).context("dist/work could not be emptied")?;
@@ -102,6 +102,19 @@ pub(crate) fn run(target: Option<String>) -> Result<bool> {
         _ => windows::pack(&build)?,
     }
     report()
+}
+
+/// Checks `NFR-SIZE-01` on the programs that go into the packages. The one place for it: `ci.yml`
+/// and `release.yml` build every package of every system and architecture with [`run`].
+fn check_sizes(build: &Build) -> Result<()> {
+    let mut is_over = false;
+    for (program, most) in MAX_BYTES {
+        let bytes = build.programs.join(build.file_of(program)).metadata()?.len();
+        out::info(&format!("{program}: {bytes} bytes, at most {most} (NFR-SIZE-01)"));
+        is_over |= bytes > most;
+    }
+    ensure!(!is_over, "a program is over its limit (NFR-SIZE-01)");
+    Ok(())
 }
 
 /// The repository's root, where all the paths here start.
@@ -229,6 +242,30 @@ mod tests {
         assert_eq!(platform("aarch64-apple-darwin").unwrap(), ("macos", "aarch64"));
         assert_eq!(platform("x86_64-pc-windows-msvc").unwrap(), ("windows", "x86_64"));
         assert!(platform("wasm32-unknown-unknown").is_err());
+    }
+
+    #[test]
+    fn a_program_over_its_limit_is_not_packed() {
+        let programs = std::env::temp_dir().join(format!("ferrum-sizes-{}", std::process::id()));
+        std::fs::create_dir_all(&programs).unwrap();
+        let build = Build {
+            version: "1.2.3".into(),
+            target: String::new(),
+            os: "linux",
+            arch: "x86_64",
+            programs: programs.clone(),
+        };
+        let size = |program: &str, bytes| {
+            let file = std::fs::File::create(programs.join(program)).unwrap();
+            file.set_len(bytes).unwrap();
+        };
+        size("ferrum", 6_000_000);
+        size("ferrumd", 3_000_000);
+        check_sizes(&build).unwrap();
+        size("ferrumd", 3_000_001);
+        assert!(check_sizes(&build).is_err());
+        std::fs::remove_dir_all(&programs).unwrap();
+        assert!(check_sizes(&build).is_err(), "nothing was built");
     }
 
     /// A change of any of these is a change of the programs.

@@ -5,15 +5,16 @@
 //! one, a newer image of a session and a newer walk of a view their cancelled one, a newer
 //! write of a file replaces the older one where it stands (it carries every change before it, so
 //! an announcement queued after the older write still follows a write that holds its change), and
-//! mutations (announcements) are refused while the backlog
-//! holds [`MAX_BACKLOG_JOBS`] jobs (`requests.rs`).
+//! mutations (announcements) wait while the backlog holds
+//! [`MAX_BACKLOG_JOBS`] jobs (`waiting.rs`), but for the end of a session, which is bounded by the
+//! sessions too.
 
 use std::collections::VecDeque;
 
 use super::Daemon;
 use crate::worker::Job;
 
-/// Jobs above which mutations are refused: far more than a burst of a person's actions, and a
+/// Jobs above which mutations wait: far more than a burst of a person's actions, and a
 /// few hundred small jobs at most (a write is one project file of a few KiB).
 const MAX_BACKLOG_JOBS: usize = 256;
 

@@ -100,7 +100,7 @@ impl Daemon {
 
     /// A request panicked: the session it is about fails; one about none costs its client the
     /// connection.
-    fn request_failed(&mut self, client: u64, session: Option<SessionId>) {
+    pub(super) fn request_failed(&mut self, client: u64, session: Option<SessionId>) {
         if let Some(id) = session.filter(|id| self.sessions.contains_key(id)) {
             self.fail_session(id, FAILED_INSIDE);
         } else if let Some(client) = self.clients.get_mut(&client) {

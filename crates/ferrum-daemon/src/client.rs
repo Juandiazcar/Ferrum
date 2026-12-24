@@ -48,11 +48,6 @@ pub(crate) const FRAMES_PER_TURN: usize = 64;
 /// Time a connection has to complete the handshake (`docs/10` §2): a connection that never says
 /// `Hello` cannot hold a slot, nor keep an idle daemon alive (FR-SESS-003).
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Mutations (sessions and projects created, changed, closed) a client may send in a burst, and
-/// the interval in which one more is allowed (`docs/10` §2: per-connection rate limit). A person
-/// clicking never comes near; a process creating projects in a loop is held to 20 per second.
-const MUTATION_BURST: u32 = 32;
-const MUTATION_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Where a client is in its connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,13 +67,6 @@ pub(crate) enum Received {
     Open,
     /// The peer closed or the connection failed.
     Gone,
-}
-
-/// A token bucket.
-#[derive(Debug, Clone, Copy)]
-struct Bucket {
-    tokens: u32,
-    since: Instant,
 }
 
 /// What is known about the other end.
@@ -109,7 +97,6 @@ pub(crate) struct Client {
     pub(crate) listings: Listings,
     /// The pixels of an image this client waits for.
     pub(crate) wanted_piece: Option<Piece>,
-    mutations: Bucket,
     inbox: Vec<u8>,
     encode: Vec<u8>,
     /// The output of all clients, and the number of this one's queue there.
@@ -132,7 +119,6 @@ impl Client {
             copies: Copies::default(),
             listings: Listings::default(),
             wanted_piece: None,
-            mutations: Bucket { tokens: MUTATION_BURST, since: now },
             inbox: Vec::new(),
             encode: Vec::new(),
             outputs,
@@ -170,30 +156,12 @@ impl Client {
 
     /// The next whole frame, decoded. A malformed frame is an error: the caller drops the client.
     pub(crate) fn next_message(&mut self) -> Result<Option<ClientMessage>, ProtoError> {
-        let Some(frame) = split_frame(&self.inbox)? else { return Ok(None) };
-        let used = frame.consumed;
-        let message = decode_message(frame.payload)?;
-        self.inbox.drain(..used);
+        let Some(message) = take_message(&mut self.inbox)? else { return Ok(None) };
         if self.inbox.is_empty() && self.inbox.capacity() > KEEP_INBOX_BYTES {
             // docs/03 §3 rule 7: a large frame does not keep its buffer.
             self.inbox.shrink_to(KEEP_INBOX_BYTES);
         }
         Ok(Some(message))
-    }
-
-    /// Whether one more mutation is allowed at `now` (and counts it).
-    pub(crate) fn allow_mutation(&mut self, now: Instant) -> bool {
-        let interval = MUTATION_INTERVAL.as_nanos().max(1);
-        let earned = now.saturating_duration_since(self.mutations.since).as_nanos() / interval;
-        if earned > 0 {
-            let earned = u32::try_from(earned).unwrap_or(u32::MAX);
-            self.mutations.tokens =
-                self.mutations.tokens.saturating_add(earned).min(MUTATION_BURST);
-            self.mutations.since = now;
-        }
-        let allowed = self.mutations.tokens > 0;
-        self.mutations.tokens = self.mutations.tokens.saturating_sub(1);
-        allowed
     }
 
     /// Queues `message`; a client that fell too far behind is marked closing.
@@ -268,6 +236,15 @@ impl Client {
             _ => None,
         }
     }
+}
+
+/// Takes the first whole frame out of `frames`, decoded.
+pub(crate) fn take_message(frames: &mut Vec<u8>) -> Result<Option<ClientMessage>, ProtoError> {
+    let Some(frame) = split_frame(frames)? else { return Ok(None) };
+    let used = frame.consumed;
+    let message = decode_message(frame.payload)?;
+    frames.drain(..used);
+    Ok(Some(message))
 }
 
 impl Drop for Client {

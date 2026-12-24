@@ -1,12 +1,10 @@
 //! Requests about what a client shows and types: attach, detach, input, resize and scroll
 //! (`docs/02` §4); searches and prompts are in `find` and `listing`. Mutations of
-//! sessions and projects are in `mutations`, held to the client's rate limit (`docs/10` §2).
+//! sessions and projects are in `mutations`, held to the client's rate limit in `waiting`.
 
 use std::sync::atomic::Ordering;
 
-use ferrum_proto::{
-    CLIPBOARD_MINOR, ClientMessage, DaemonMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport,
-};
+use ferrum_proto::{CLIPBOARD_MINOR, ClientMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport};
 use ferrum_vt::Size;
 
 use super::Daemon;
@@ -51,7 +49,7 @@ impl Daemon {
             ClientMessage::StageProjects { .. } | ClientMessage::ImportProjects { .. } => {
                 self.handle_transfer(client, &message);
             }
-            other => self.limited_mutation(client, other),
+            other => self.mutate(client, other),
         }
     }
 
@@ -73,29 +71,6 @@ impl Daemon {
             }
             _ => {}
         }
-    }
-
-    /// A mutation, unless the client exceeded its rate, the worker's backlog is full or an import
-    /// replaces the projects.
-    fn limited_mutation(&mut self, client: u64, message: ClientMessage) {
-        let now = self.ports.clock.now();
-        let Some(c) = self.clients.get_mut(&client) else { return };
-        if !c.allow_mutation(now) || self.is_backlog_full() || self.transfer.is_importing() {
-            tracing::warn!("a request sent too fast or during an import was dropped");
-            // A dropped request is still answered, so the client stops waiting for it. It caused
-            // nothing the answer has to follow, so that takes no job: the queue stays bounded.
-            if let Some(request) = request_of(&message) {
-                self.replies.push((client, DaemonMessage::Answered { request, session: None }));
-            }
-            // So is a dropped layout: the window goes back to the stored one.
-            if let ClientMessage::SaveLayout { project_id, .. } = message {
-                self.layout_reply(client, project_id);
-            } else if let ClientMessage::SetRecipe { project_id, .. } = message {
-                self.recipe_reply(client, project_id);
-            }
-            return;
-        }
-        self.handle_mutation(client, message);
     }
 
     fn attach(&mut self, client: u64, id: SessionId, viewport: Viewport, history: u16) {
@@ -154,16 +129,5 @@ impl Daemon {
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
         view.history = Some(offset.saturating_sub(rows)..offset);
         self.schedule_frame(id);
-    }
-}
-
-/// The request number of a 1.3 request that is answered with `Answered`.
-fn request_of(message: &ClientMessage) -> Option<u64> {
-    match message {
-        ClientMessage::NewProject(spec) => Some(spec.request),
-        ClientMessage::OpenProject { request, .. }
-        | ClientMessage::QuickTerminal { request, .. }
-        | ClientMessage::DuplicateLayout { request, .. } => Some(*request),
-        _ => None,
     }
 }

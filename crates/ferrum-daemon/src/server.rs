@@ -3,8 +3,10 @@
 //! what goes to the worker. It sleeps without a timeout when nothing is pending (NFR-PERF-06: no
 //! timer fires while idle); the only timers are the next damage frame of a visible session, a
 //! handshake deadline, the end of an image that a program is sending (`images.rs`), the idle exit
-//! (FR-SESS-003), the day of a pasted image (`clips.rs`) and, once after large operations, the
-//! return of what they freed to the OS (`docs/03` §3 rule 7, [`ReleaseTimer`]).
+//! (FR-SESS-003), the day of a pasted image (`clips.rs`), the turn of a change that came too fast
+//! (`waiting.rs`), the status of a program that closed its terminal ([`EXIT_RETRY`]), another try
+//! of what failed ([`RETRY`]) and, once after large operations, the return of what they freed to
+//! the OS (`docs/03` §3 rule 7, [`ReleaseTimer`]).
 
 mod backlog;
 mod clients;
@@ -28,6 +30,7 @@ mod select;
 mod settings;
 mod state;
 mod transfer;
+mod waiting;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -56,6 +59,7 @@ use backlog::Backlog;
 use isolation::RETRY;
 use lifecycle::Exiting;
 use transfer::Transfers;
+use waiting::Waiting;
 
 /// Token of the IPC endpoint.
 const LISTENER: Token = Token(0);
@@ -124,6 +128,8 @@ pub struct Daemon {
     replies: Vec<(u64, DaemonMessage)>,
     worker: Worker,
     backlog: Backlog,
+    /// Changes the clients asked for that wait their turn, and how many more they may ask for.
+    waiting: Waiting,
     /// The export or import under way (`transfer.rs`).
     transfer: Transfers,
     bus: EventBus,
@@ -189,6 +195,7 @@ impl Daemon {
             replies: Vec::new(),
             worker,
             backlog: Backlog::default(),
+            waiting: Waiting::default(),
             transfer: Transfers::new(&config.data_dir),
             bus: EventBus::default(),
             read_buf: vec![0; READ_CHUNK_BYTES],
@@ -291,13 +298,14 @@ impl Daemon {
 
     /// One pass over everything that may have work.
     fn turn(&mut self) {
-        const STEPS: [fn(&mut Daemon); 22] = [
+        const STEPS: [fn(&mut Daemon); 23] = [
             Daemon::accept_clients,
             Daemon::drain_worker,
             Daemon::advance_transfer,
             Daemon::handle_exits,
             Daemon::pump_sessions,
             Daemon::serve_clients,
+            Daemon::run_waiting,
             Daemon::flush_inputs,
             Daemon::expire_handshakes,
             Daemon::expire_transfers,
@@ -343,6 +351,7 @@ impl Daemon {
             .chain(idle_end)
             .chain(transfers)
             .chain(handshake)
+            .chain(self.waiting_deadline())
             .chain(self.exit_retry())
             .chain(self.ask_all_at)
             .min()
@@ -369,9 +378,12 @@ impl Daemon {
     }
 
     fn update_idle(&mut self) {
-        // An import whose client is gone ends first: what it held back is still written.
-        let is_idle =
-            self.sessions.is_empty() && self.clients.is_empty() && !self.transfer.is_importing();
+        // What a client that is gone asked for is done first: its import ends, and what that held
+        // back is still written.
+        let is_idle = self.sessions.is_empty()
+            && self.clients.is_empty()
+            && !self.transfer.is_importing()
+            && self.waiting.is_empty();
         self.idle_since = match (is_idle, self.idle_since) {
             (true, None) => Some(self.ports.clock.now()),
             (true, since) => since,

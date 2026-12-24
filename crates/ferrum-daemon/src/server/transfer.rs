@@ -4,9 +4,9 @@
 //!
 //! - **Export**: the projects as they are now, then, when asked, one session's history after the
 //!   other, each once its terminal is here. It stops when its client is gone.
-//! - **Import**: while the worker replaces the files, no client changes a project and the project
-//!   writes and announcements that come up wait; it stops between two slices when its client is
-//!   gone. Once the files are in place the settings are read again, for the imported sessions
+//! - **Import**: while the worker replaces the files, clients change no project but by closing
+//!   sessions (`waiting.rs`), and the project writes and announcements that come up wait; it stops
+//!   between two slices when its client is gone. Once the files are in place the settings are read again, for the imported sessions
 //!   may name imported profiles; the old projects (when replacing) end with their sessions, the
 //!   new ones are announced, and their sessions start one per turn, so starting many shells never
 //!   holds up the others' frames.
@@ -56,8 +56,8 @@ pub(super) enum Stage {
     Import {
         asker: Asker,
         mode: ImportMode,
-        /// Writes and announcements that wait for the import. Clients change nothing meanwhile,
-        /// so these are the sessions' working directories: at most a write per project.
+        /// Writes and announcements that wait for the import. Clients only close sessions
+        /// meanwhile: at most a write per project, and what tells of each session that ended.
         held: Backlog,
     },
 }
@@ -123,7 +123,7 @@ impl Daemon {
         };
         let asker = Asker { client, request, transfer };
         let now = self.ports.clock.now();
-        let is_allowed = self.clients.get_mut(&client).is_some_and(|c| c.allow_mutation(now));
+        let is_allowed = self.waiting.allow(client, now);
         if !is_allowed || self.is_backlog_full() || self.transfer.is_busy() {
             // Nothing was done that the answer has to follow, so it takes no job.
             let result = TransferResult::Busy;

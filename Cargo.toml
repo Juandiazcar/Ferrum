@@ -200,6 +200,14 @@ wayland-protocols = { opt-level = "z" }
 wayland-cursor = { opt-level = "z" }
 smithay-client-toolkit = { opt-level = "z" }
 calloop = { opt-level = "z" }
+# Measured: 7 % slower than "s" for a glyph that is not cached yet; swash at "z" would be 60 % slower.
+skrifa = { opt-level = "z" }
+# They run when a settings or project file is read or written.
+toml = { opt-level = "z" }
+toml_parser = { opt-level = "z" }
+toml_writer = { opt-level = "z" }
+toml_datetime = { opt-level = "z" }
+serde_spanned = { opt-level = "z" }
 
 [profile.release-debug]          # profiling: keeps symbols
 inherits = "release"

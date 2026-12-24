@@ -244,14 +244,12 @@ impl HelperPicker {
 
     /// Starts a check for updates unless one runs.
     fn start_update(&mut self, token: u64, task: &Task) -> Vec<(u64, Picked)> {
-        if self.updating.is_none() {
-            let name = format!("ferrum-update{}", std::env::consts::EXE_SUFFIX);
-            self.updating = run(&self.exe.with_file_name(name), token, task);
-            if self.updating.is_some() {
-                return Vec::new();
-            }
+        if self.updating.is_some() {
+            return vec![(token, Picked::Failed)];
         }
-        vec![(token, Picked::Failed)]
+        let name = format!("ferrum-update{}", std::env::consts::EXE_SUFFIX);
+        self.updating = run(&self.exe.with_file_name(name), token, task);
+        if self.updating.is_some() { Vec::new() } else { vec![(token, Picked::NoUpdater)] }
     }
 }
 

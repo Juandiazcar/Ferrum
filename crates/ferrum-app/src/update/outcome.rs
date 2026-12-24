@@ -12,14 +12,20 @@ use super::version::Version;
 pub enum Problem {
     /// This build has no update key.
     NoKey,
-    /// The server could not be reached or did not answer as expected.
+    /// The server could not be reached, or the connection broke.
     Network,
+    /// The server answered with an error or something unexpected.
+    Answer,
     /// What came is not what the maintainer signed.
     Untrusted,
+    /// It is what the maintainer signed, and this version cannot use it.
+    Unusable,
     /// The new version does not run on this computer.
     DoesNotRun,
     /// A file could not be written.
     Disk,
+    /// The new version was staged, and a start could not put it in place.
+    NotPlaced,
     /// The check was stopped before its end.
     Interrupted,
 }
@@ -46,7 +52,14 @@ impl From<&UpdateError> for Outcome {
         Self::Failed(match error {
             UpdateError::Busy | UpdateError::InUse => return Self::Busy,
             UpdateError::NoKey => Problem::NoKey,
-            UpdateError::Network | UpdateError::Status(_) => Problem::Network,
+            UpdateError::Network => Problem::Network,
+            UpdateError::Missing
+            | UpdateError::Status(_)
+            | UpdateError::Address
+            | UpdateError::Redirects => Problem::Answer,
+            UpdateError::Manifest | UpdateError::Archive | UpdateError::Unpacked => {
+                Problem::Unusable
+            }
             UpdateError::DoesNotRun => Problem::DoesNotRun,
             UpdateError::Io(_) => Problem::Disk,
             _ => Problem::Untrusted,
@@ -55,12 +68,15 @@ impl From<&UpdateError> for Outcome {
 }
 
 /// The problems and their words.
-const PROBLEMS: [(Problem, &str); 6] = [
+const PROBLEMS: [(Problem, &str); 9] = [
     (Problem::NoKey, "no-key"),
     (Problem::Network, "network"),
+    (Problem::Answer, "answer"),
     (Problem::Untrusted, "untrusted"),
+    (Problem::Unusable, "unusable"),
     (Problem::DoesNotRun, "does-not-run"),
     (Problem::Disk, "disk"),
+    (Problem::NotPlaced, "not-placed"),
     (Problem::Interrupted, "interrupted"),
 ];
 
@@ -136,6 +152,29 @@ impl FromStr for Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_is_told_as_what_it_is() {
+        for (error, problem) in [
+            (UpdateError::NoKey, Problem::NoKey),
+            (UpdateError::Network, Problem::Network),
+            (UpdateError::Missing, Problem::Answer),
+            (UpdateError::Status(500), Problem::Answer),
+            (UpdateError::Address, Problem::Answer),
+            (UpdateError::Redirects, Problem::Answer),
+            (UpdateError::Signature, Problem::Untrusted),
+            (UpdateError::Hash, Problem::Untrusted),
+            (UpdateError::TooLarge, Problem::Untrusted),
+            (UpdateError::Manifest, Problem::Unusable),
+            (UpdateError::Archive, Problem::Unusable),
+            (UpdateError::Unpacked, Problem::Unusable),
+            (UpdateError::DoesNotRun, Problem::DoesNotRun),
+            (UpdateError::Io(std::io::ErrorKind::StorageFull.into()), Problem::Disk),
+        ] {
+            assert_eq!(Outcome::from(&error), Outcome::Failed(problem), "{error}");
+        }
+        assert_eq!(Outcome::from(&UpdateError::Busy), Outcome::Busy);
+    }
 
     #[test]
     fn outcomes_come_back_as_they_were() {

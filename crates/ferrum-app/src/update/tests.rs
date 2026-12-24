@@ -159,8 +159,9 @@ fn one_check_a_day_also_when_it_fails_and_the_last_answer_in_between() {
     let mut world = World::new();
     let due = |world: &World| world.ask(Channel::Stable, Some(world.installation()));
     let next = world.now + CHECK_EVERY;
-    let failed = Answer { outcome: Outcome::Failed(Problem::Network), next };
-    assert_eq!(due(&world), failed, "no release yet");
+    let failed = Answer { outcome: Outcome::Failed(Problem::Answer), next };
+    world.server.file(LATEST, b"");
+    assert_eq!(due(&world), failed, "it has no signature");
     world.release("0.2.0", LATEST);
     let asked = world.server.asked().len();
     world.now += Duration::from_hours(23);
@@ -172,10 +173,37 @@ fn one_check_a_day_also_when_it_fails_and_the_last_answer_in_between() {
     let asked = world.server.asked().len();
     assert_eq!(due(&world), ready);
     Stage::open(&world.state()).unwrap().clear().unwrap();
-    assert_eq!(due(&world).outcome, Outcome::Failed(Problem::Disk), "dropped since");
+    assert_eq!(due(&world).outcome, Outcome::Failed(Problem::NotPlaced), "dropped since");
     world.now -= Duration::from_mins(1);
     assert!(due(&world).next > world.now + CHECK_EVERY, "the clock went back");
     assert_eq!(world.server.asked().len(), asked, "no request");
+}
+
+/// GitHub has no page then, on either channel.
+#[test]
+fn without_a_release_there_is_nothing_newer() {
+    let mut world = World::new();
+    let ours = Some(world.installation());
+    for channel in [Channel::Stable, Channel::Beta] {
+        assert_eq!(world.check_as(channel, ours.clone()), Outcome::Current, "{channel:?}");
+    }
+    world.release("0.2.0", LATEST);
+    assert_eq!(world.check(), Outcome::Ready(version("0.2.0")));
+    world.server = Server::default();
+    assert_eq!(world.check(), Outcome::Current);
+    assert_eq!(Stage::open(&world.state()).unwrap().ready(), None, "it was withdrawn");
+}
+
+/// GitHub redirects to the release first: there is one, so this is not the newest version.
+#[test]
+fn a_release_without_its_files_is_an_error_of_the_page() {
+    let mut world = World::new();
+    let file = "https://github.com/Juandiazcar/ferrum/releases/download/v0.2.0/update.toml";
+    world.server.redirect(LATEST, file);
+    assert_eq!(world.check(), Outcome::Failed(Problem::Answer), "no manifest");
+    world.server = Server::default();
+    world.server.file(LATEST, b"");
+    assert_eq!(world.check(), Outcome::Failed(Problem::Answer), "no signature");
 }
 
 #[test]
@@ -265,7 +293,7 @@ fn nothing_unsigned_or_changed_is_staged() {
     world.server.file(file, b"something else");
     assert_eq!(world.check(), Outcome::Failed(Problem::Untrusted), "another file");
     world.release_with("0.2.0", LATEST, &archive(&[Entry::file("top/readme", b"x")]));
-    assert_eq!(world.check(), Outcome::Failed(Problem::Untrusted), "without the programs");
+    assert_eq!(world.check(), Outcome::Failed(Problem::Unusable), "without the programs");
     assert_eq!(apply(&world.state()).unwrap(), Applied::Nothing);
     assert_eq!(world.installed(), all("old"));
 }

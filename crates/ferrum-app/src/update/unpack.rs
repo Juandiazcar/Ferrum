@@ -28,7 +28,7 @@ const DEVICES: [&str; 6] = ["con", "prn", "aux", "nul", "com", "lpt"];
 /// Unpacks `archive` into the empty folder `into`; returns the files, their paths relative to it.
 ///
 /// # Errors
-/// [`UpdateError::Archive`] for an archive that is not one of ours, [`UpdateError::TooLarge`],
+/// [`UpdateError::Archive`] for an archive that is not one of ours, [`UpdateError::Unpacked`],
 /// or the write's error.
 pub(super) fn unpack(archive: File, into: &Path) -> Result<BTreeSet<PathBuf>, UpdateError> {
     let limited = Limited { inner: GzDecoder::new(archive), left: MAX_UNPACKED };
@@ -81,7 +81,7 @@ fn write_file(entry: &mut impl Read, target: &Path) -> Result<(), UpdateError> {
 #[allow(clippy::needless_pass_by_value, reason = "used as a function of `map_err`")]
 fn unreadable(error: io::Error) -> UpdateError {
     if error.kind() == io::ErrorKind::FileTooLarge {
-        UpdateError::TooLarge
+        UpdateError::Unpacked
     } else {
         UpdateError::Archive
     }
@@ -214,7 +214,7 @@ mod tests {
         assert!(matches!(unpacked(&many).1, Err(UpdateError::Archive)), "too many files");
         let mut limited = Limited { inner: io::repeat(0), left: 100_000 };
         let error = io::copy(&mut limited, &mut io::sink()).unwrap_err();
-        assert!(matches!(unreadable(error), UpdateError::TooLarge));
+        assert!(matches!(unreadable(error), UpdateError::Unpacked));
     }
 
     /// 129 MiB of zeros are 600 KB packed.
@@ -233,7 +233,7 @@ mod tests {
         builder.into_inner().unwrap().finish().unwrap();
         fs::create_dir(dir.join("in")).unwrap();
         let result = unpack(File::open(dir.join("a")).unwrap(), &dir.join("in"));
-        assert!(matches!(result, Err(UpdateError::TooLarge)));
+        assert!(matches!(result, Err(UpdateError::Unpacked)));
         let written = fs::metadata(dir.join("in").join("ferrum")).unwrap().len();
         assert!(written <= MAX_UNPACKED, "{written}");
     }

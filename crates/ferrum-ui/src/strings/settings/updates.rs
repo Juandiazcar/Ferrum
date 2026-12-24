@@ -26,10 +26,19 @@ const CURRENT: &str = "This is the newest version.";
 const READY: &str = "Ferrum {a} is ready. It is used the next time Ferrum starts.";
 const AVAILABLE: &str = "Ferrum {a} is available. Update it the way you installed Ferrum.";
 const NO_KEY: &str = "This build cannot check updates, so it does not look for any.";
-const UNREACHABLE: &str = "The page of releases did not answer.";
+const NO_UPDATER: &str =
+    "The part of Ferrum that updates it is missing or does not start. Install Ferrum again.";
+const UNREACHABLE: &str =
+    "The page of releases did not answer. Is this computer connected to the internet?";
+const BAD_ANSWER: &str = "The page of releases answered with an error.";
 const UNTRUSTED: &str = "An update was refused: it is not what Ferrum's maintainer signed.";
+const UNUSABLE: &str =
+    "This Ferrum cannot use the package of the new version. Install that version by hand.";
 const DOES_NOT_RUN: &str = "The new version does not run on this computer, so this one stays.";
-const NOT_STORED: &str = "The update could not be saved. Is there space on the disk?";
+const NOT_STORED: &str =
+    "Ferrum could not write to its state folder. Is the disk full, or the folder protected?";
+const NOT_PLACED: &str =
+    "The new version was downloaded but could not be put in place, so this one stays.";
 
 /// When Ferrum can look again.
 const NEXT_HOUR: &str = " The next check is possible within the hour.";
@@ -55,10 +64,14 @@ pub(crate) fn update_text(news: &UpdateNews) -> (String, bool) {
         UpdateNews::OtherChannel => (OTHER_CHANNEL, false),
         UpdateNews::Interrupted => (INTERRUPTED, true),
         UpdateNews::NoKey => (NO_KEY, true),
+        UpdateNews::NoUpdater => (NO_UPDATER, true),
         UpdateNews::Unreachable => (UNREACHABLE, true),
+        UpdateNews::BadAnswer => (BAD_ANSWER, true),
         UpdateNews::Untrusted => (UNTRUSTED, true),
+        UpdateNews::Unusable => (UNUSABLE, true),
         UpdateNews::DoesNotRun => (DOES_NOT_RUN, true),
         UpdateNews::NotStored => (NOT_STORED, true),
+        UpdateNews::NotPlaced => (NOT_PLACED, true),
     };
     (text.to_owned(), is_problem)
 }
@@ -78,6 +91,7 @@ mod tests {
         assert_eq!(next_check(None), "");
         assert!(next_check(Some(Duration::from_secs(3_600))).ends_with("within the hour."));
         assert!(next_check(Some(Duration::from_secs(3_601))).ends_with("in 2 hours."));
+        assert!(update_text(&UpdateNews::NoUpdater).0.ends_with("Install Ferrum again."));
         assert!(update_text(&UpdateNews::Untrusted).1 && !update_text(&UpdateNews::Current).1);
     }
 }

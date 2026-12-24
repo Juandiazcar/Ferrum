@@ -73,7 +73,7 @@ impl Updater<'_> {
                 Outcome::Current
             }
             // Dropped since, as it could not be put in place.
-            Outcome::Ready(_) if stage.ready().is_none() => Outcome::Failed(Problem::Disk),
+            Outcome::Ready(_) if stage.ready().is_none() => Outcome::Failed(Problem::NotPlaced),
             outcome => outcome,
         }
     }
@@ -81,7 +81,11 @@ impl Updater<'_> {
     /// Asks for the manifest. What was staged before stays usable or is dropped, never half
     /// changed.
     fn look(&self, stage: &Stage, channel: Channel) -> Result<Outcome, UpdateError> {
-        let manifest = self.manifest(channel)?;
+        let Some(manifest) = self.manifest(channel)? else {
+            // As below: no release, or none any more.
+            stage.clear()?;
+            return Ok(Outcome::Current);
+        };
         let version = manifest.version;
         if version <= self.version || (version.is_prerelease() && channel == Channel::Stable) {
             // Also a staged one that was withdrawn since.
@@ -110,7 +114,8 @@ impl Updater<'_> {
         staged.map(|()| Outcome::Ready(version))
     }
 
-    fn manifest(&self, channel: Channel) -> Result<Manifest, UpdateError> {
+    /// The manifest of the newest release of `channel`; `None` when it has no release.
+    fn manifest(&self, channel: Channel) -> Result<Option<Manifest>, UpdateError> {
         // GitHub's "latest" is the newest release that is no pre-release; the newest of all is
         // copied to a release of its own (`.github/workflows/release.yml`).
         let from = match channel {
@@ -118,11 +123,14 @@ impl Updater<'_> {
             _ => "latest/download",
         };
         let url = format!("{RELEASES}/{from}/update.toml");
-        let manifest = document(self.transport, &url, MAX_MANIFEST)?;
+        let manifest = match document(self.transport, &url, MAX_MANIFEST) {
+            Err(UpdateError::Missing) => return Ok(None),
+            manifest => manifest?,
+        };
         let signature = document(self.transport, &format!("{url}.minisig"), MAX_SIGNATURE)?;
         let signature = String::from_utf8(signature).map_err(|_| UpdateError::Signature)?;
         verify(self.keys, &manifest, &signature)?;
-        Manifest::parse(&manifest)
+        Manifest::parse(&manifest).map(Some)
     }
 
     /// Downloads, checks, unpacks and tries the new version, then declares it ready.

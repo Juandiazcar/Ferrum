@@ -76,6 +76,8 @@ pub(crate) enum Picked {
     Installed(Installed),
     /// What a check for updates found.
     Update(Answer),
+    /// The updater could not start.
+    NoUpdater,
     /// No answer: the helper could not start, failed, or was ended.
     Failed,
 }

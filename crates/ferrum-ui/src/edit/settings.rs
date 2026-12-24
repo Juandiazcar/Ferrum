@@ -142,14 +142,22 @@ pub enum UpdateNews {
     Available(String),
     /// This build cannot check updates.
     NoKey,
-    /// The server did not answer.
+    /// The updater is missing or does not start.
+    NoUpdater,
+    /// The server could not be reached.
     Unreachable,
+    /// The server answered with an error or something unexpected.
+    BadAnswer,
     /// What came is not what the maintainer signed.
     Untrusted,
+    /// It is what the maintainer signed, and this version cannot use it.
+    Unusable,
     /// The new version does not run on this computer.
     DoesNotRun,
-    /// It could not be saved, or the updater did not start.
+    /// A file could not be written.
     NotStored,
+    /// The new version was downloaded, and a start could not put it in place.
+    NotPlaced,
     /// The last check was stopped before its end.
     Interrupted,
 }

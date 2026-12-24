@@ -236,7 +236,11 @@ impl App {
                     window.window.request_redraw();
                 }
             }
-            Picked::Failed | Picked::Transferred(_) | Picked::Installed(_) | Picked::Update(_) => {
+            Picked::NoUpdater
+            | Picked::Failed
+            | Picked::Transferred(_)
+            | Picked::Installed(_)
+            | Picked::Update(_) => {
                 self.picker_failed(purpose);
             }
         }

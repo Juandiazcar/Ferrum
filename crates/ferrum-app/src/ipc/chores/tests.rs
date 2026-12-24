@@ -195,7 +195,7 @@ fn an_update_check_runs_beside_the_other_helpers() {
     let found = "0 ready 1.2.3".parse().unwrap();
     assert_eq!(answer(&mut picker), (2, Picked::Update(found)));
     let mut alone = HelperPicker::new(dir.join("elsewhere").join("ferrum"));
-    assert_eq!(alone.start(4, &task), [(4, Picked::Failed)], "no updater there");
+    assert_eq!(alone.start(4, &task), [(4, Picked::NoUpdater)], "no updater there");
 }
 
 /// The settings of one window wait for the list while a picker of another is open: cancelling that

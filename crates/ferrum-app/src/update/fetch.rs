@@ -43,7 +43,7 @@ pub trait Transport {
 /// Requests `url` and follows redirects between the known hosts.
 fn open(transport: &dyn Transport, url: &str) -> Result<Box<dyn Read>, UpdateError> {
     let mut url = url.to_owned();
-    for _ in 0..=MAX_REDIRECTS {
+    for redirects in 0..=MAX_REDIRECTS {
         if !HOSTS.iter().any(|host| url.starts_with(host)) {
             return Err(UpdateError::Address);
         }
@@ -51,6 +51,8 @@ fn open(transport: &dyn Transport, url: &str) -> Result<Box<dyn Read>, UpdateErr
         match (reply.status, reply.location) {
             (200, _) => return Ok(reply.body),
             (301 | 302 | 303 | 307 | 308, Some(next)) => url = next,
+            // After a redirect there is a release, without the file it should have.
+            (404, _) if redirects == 0 => return Err(UpdateError::Missing),
             (status, _) => return Err(UpdateError::Status(status)),
         }
     }
@@ -138,7 +140,7 @@ mod tests {
         server.file(URL, b"12345");
         assert!(matches!(document(&server, URL, 4), Err(UpdateError::TooLarge)));
         let missing = document(&server, "https://github.com/none", 4);
-        assert!(matches!(missing, Err(UpdateError::Status(404))));
+        assert!(matches!(missing, Err(UpdateError::Missing)));
     }
 
     #[test]

@@ -78,13 +78,10 @@ impl App {
         let Some(running) = self.updates.running.take_if(|running| running.token == token) else {
             return false;
         };
-        let (news, wait) = match picked {
-            Picked::Update(answer) => {
-                self.updates.next = self.updates.next.map(|_| answer.next);
-                (news_of(answer.outcome), wait_of(answer))
-            }
-            _ => (UpdateNews::NotStored, None),
-        };
+        if let Picked::Update(answer) = picked {
+            self.updates.next = self.updates.next.map(|_| answer.next);
+        }
+        let (news, wait) = news_after(picked);
         if matches!(news, UpdateNews::Ready(_) | UpdateNews::Available(_)) && !running.is_asked {
             self.notify(&Notice::Update(news.clone()));
         }
@@ -125,6 +122,16 @@ fn wait_of(answer: &Answer) -> Option<Duration> {
     }
 }
 
+/// What the updater's answer tells the user, and how long until the next check is possible.
+fn news_after(picked: &Picked) -> (UpdateNews, Option<Duration>) {
+    match picked {
+        Picked::Update(answer) => (news_of(answer.outcome), wait_of(answer)),
+        Picked::NoUpdater => (UpdateNews::NoUpdater, None),
+        // It started and ended without an answer.
+        _ => (UpdateNews::Interrupted, None),
+    }
+}
+
 fn news_of(outcome: Outcome) -> UpdateNews {
     let text = |version: Version| version.to_string();
     match outcome {
@@ -135,9 +142,12 @@ fn news_of(outcome: Outcome) -> UpdateNews {
         Outcome::Available(version) => UpdateNews::Available(text(version)),
         Outcome::Failed(Problem::NoKey) => UpdateNews::NoKey,
         Outcome::Failed(Problem::Network) => UpdateNews::Unreachable,
+        Outcome::Failed(Problem::Answer) => UpdateNews::BadAnswer,
         Outcome::Failed(Problem::Untrusted) => UpdateNews::Untrusted,
+        Outcome::Failed(Problem::Unusable) => UpdateNews::Unusable,
         Outcome::Failed(Problem::DoesNotRun) => UpdateNews::DoesNotRun,
         Outcome::Failed(Problem::Disk) => UpdateNews::NotStored,
+        Outcome::Failed(Problem::NotPlaced) => UpdateNews::NotPlaced,
         Outcome::Failed(Problem::Interrupted) => UpdateNews::Interrupted,
     }
 }
@@ -171,5 +181,25 @@ mod tests {
         assert_eq!(notice_of(Update::Halfway), Some(Notice::HalfUpdated));
         assert_eq!(notice_of(Update::Stuck), Some(Notice::UpdateStuck));
         assert_eq!(notice_of(Update::Waits), None);
+    }
+
+    /// Each names its own cause.
+    #[test]
+    fn the_user_is_told_why_a_check_failed() {
+        assert_eq!(news_after(&Picked::NoUpdater), (UpdateNews::NoUpdater, None));
+        assert_eq!(news_after(&Picked::Failed), (UpdateNews::Interrupted, None));
+        for (problem, news) in [
+            (Problem::NoKey, UpdateNews::NoKey),
+            (Problem::Network, UpdateNews::Unreachable),
+            (Problem::Answer, UpdateNews::BadAnswer),
+            (Problem::Untrusted, UpdateNews::Untrusted),
+            (Problem::Unusable, UpdateNews::Unusable),
+            (Problem::DoesNotRun, UpdateNews::DoesNotRun),
+            (Problem::Disk, UpdateNews::NotStored),
+            (Problem::NotPlaced, UpdateNews::NotPlaced),
+            (Problem::Interrupted, UpdateNews::Interrupted),
+        ] {
+            assert_eq!(news_of(Outcome::Failed(problem)), news);
+        }
     }
 }

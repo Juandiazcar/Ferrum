@@ -12,6 +12,9 @@ pub enum UpdateError {
     /// The server could not be reached, or the connection broke.
     #[error("the network failed")]
     Network,
+    /// There is nothing at the address that was asked for.
+    #[error("the server has no such page")]
+    Missing,
     /// The server answered with this status.
     #[error("the server answered {0}")]
     Status(u16),
@@ -36,6 +39,9 @@ pub enum UpdateError {
     /// An archive that holds what an update never does.
     #[error("the archive is not usable")]
     Archive,
+    /// An archive that unpacks to more than an update ever does.
+    #[error("the archive unpacks to more than allowed")]
+    Unpacked,
     /// The new version does not run on this computer.
     #[error("the new version does not run here")]
     DoesNotRun,

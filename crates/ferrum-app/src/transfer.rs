@@ -9,7 +9,6 @@
 //! (`ferrum_project::transfer`, protocol 1.5). An import swaps both parts all or nothing
 //! (`import.rs`); one cut short is ended at the next start or import ([`recover`]).
 
-use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Read as _, Write as _};
 use std::path::Path;
@@ -21,6 +20,7 @@ use ferrum_config::{ArchiveError, ConfigError, SETTINGS_FILE, Schema, Settings};
 use ferrum_platform::Dirs;
 use ferrum_platform::private_fs::{create_private_dir, create_private_file};
 use ferrum_project::transfer::{TransferFailure, TransferJob, TransferOutcome, staging_dir};
+use serde::{Deserialize, Serialize};
 
 mod concerns;
 mod contents;
@@ -35,8 +35,12 @@ pub(crate) use recovery::{Presence, recover};
 
 /// How a job or an outcome travels: a table with one key, since TOML has no other top level.
 const PIPE_SCHEMA: Schema = Schema { name: "transfer", current: 1, migrations: &[] };
-/// The one key of that table.
-const PIPE_KEY: &str = "body";
+
+/// That table.
+#[derive(Serialize, Deserialize)]
+struct Message<T> {
+    body: T,
+}
 
 /// Directories and files of an archive are created readable by their owner only.
 const PRIVATE_FS: StagingFs =
@@ -85,15 +89,15 @@ fn perform(dirs: &Dirs, job: TransferJob) -> TransferOutcome {
 /// # Errors
 /// [`ConfigError`] when a path is not UTF-8 (the dialogs let none through).
 pub(crate) fn encode_job(job: &TransferJob) -> Result<String, ConfigError> {
-    to_toml_string(&BTreeMap::from([(PIPE_KEY, job)]), &PIPE_SCHEMA)
+    to_toml_string(&Message { body: job }, &PIPE_SCHEMA)
 }
 
 fn decode_job(text: &str) -> Result<TransferJob, ConfigError> {
-    body(parse::<BTreeMap<String, TransferJob>>(text, &PIPE_SCHEMA)?.0)
+    Ok(parse::<Message<TransferJob>>(text, &PIPE_SCHEMA)?.0.body)
 }
 
 fn encode_outcome(outcome: &TransferOutcome) -> Result<String, ConfigError> {
-    to_toml_string(&BTreeMap::from([(PIPE_KEY, outcome)]), &PIPE_SCHEMA)
+    to_toml_string(&Message { body: outcome }, &PIPE_SCHEMA)
 }
 
 /// The outcome a helper printed.
@@ -101,11 +105,7 @@ fn encode_outcome(outcome: &TransferOutcome) -> Result<String, ConfigError> {
 /// # Errors
 /// [`ConfigError`] when it is not one.
 pub(crate) fn decode_outcome(text: &str) -> Result<TransferOutcome, ConfigError> {
-    body(parse::<BTreeMap<String, TransferOutcome>>(text, &PIPE_SCHEMA)?.0)
-}
-
-fn body<T>(mut table: BTreeMap<String, T>) -> Result<T, ConfigError> {
-    table.remove(PIPE_KEY).ok_or_else(|| ConfigError::Invalid("no body".into()))
+    Ok(parse::<Message<TransferOutcome>>(text, &PIPE_SCHEMA)?.0.body)
 }
 
 /// The settings in `dir`; the defaults when they cannot be read.

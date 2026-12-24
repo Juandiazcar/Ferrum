@@ -42,8 +42,11 @@ impl App {
 
     /// The window in hand follows a daemon message.
     fn follow(&mut self, message: &DaemonMessage) {
-        self.project_message(message);
-        self.pane_message(message);
+        if self.state.is_synced {
+            // Before it, `Created` tells of what was there, not of what a window waits for.
+            self.project_message(message);
+            self.pane_message(message);
+        }
         if let DaemonMessage::Welcome { protocol_version } = message {
             if let Some(window) = &mut self.window {
                 window.view.set_protocol_minor(protocol_version.minor);

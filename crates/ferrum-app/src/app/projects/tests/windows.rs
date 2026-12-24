@@ -251,6 +251,36 @@ fn acts_on(session: SessionId) -> [Action; 9] {
     ]
 }
 
+/// `docs/09` §12: what is asked for while the daemon is away is not done, and the sessions that
+/// come back are not taken for it.
+#[test]
+fn what_was_asked_while_away_moves_no_focus_after_the_recovery() {
+    let asks: [fn(&mut Harness); 3] = [
+        |h| h.act(Action::EditProject(id(1), ProjectEdit::NewSessionIn(0))),
+        |h| {
+            let axis = ferrum_project::Axis::Horizontal;
+            assert_eq!(h.app.dispatch(Action::SplitPane { session: SessionId(3), axis }), None);
+        },
+        |h| h.act(Action::QuickTerminal),
+    ];
+    for (at, ask) in asks.into_iter().enumerate() {
+        let mut h = harness(PROTOCOL_VERSION.minor);
+        let told = [project(1, "one"), project(2, "Scratch"), session(1, 1), session(3, 1)];
+        h.daemon(&told);
+        h.daemon(&[DaemonMessage::Synced]);
+        h.app.focus(SessionId(3));
+        let before = windows(&h);
+        let link = h.app.link;
+        h.app.disconnected();
+        ask(&mut h);
+        h.app.link = link;
+        h.daemon(&[DaemonMessage::Welcome { protocol_version: PROTOCOL_VERSION }]);
+        h.daemon(&told);
+        h.daemon(&[DaemonMessage::Synced]);
+        assert_eq!(windows(&h), before, "ask {at}");
+    }
+}
+
 /// Each answer goes to the window that asked, whichever is in hand when it comes.
 #[test]
 fn an_answer_goes_to_the_window_that_asked() {

@@ -49,8 +49,11 @@ A second program of `ferrum-app`, started for a check and gone after it. Measure
 1. A window gets the keyboard, a day has passed since the last check, and the setting allows it: `ferrum`
    starts `ferrum-update --check`. No timer runs (`NFR-PERF-06`). *Check now* starts it too, but the
    limit holds for it as well: within the day the helper makes no request and gives the last result and when
-   the next check is possible. A clock that was set back starts the day again: it allows no second check, and
-   one far in the future does not stop them for longer than a day.
+   the next check is possible, or that the other channel was the one looked at. The time of the last check is
+   kept when the clock is set back, so a clock that is right again allows no second check. While the clock is
+   more than a day behind that time, a day is counted from the first start that saw it, so the checks do not
+   stop for good either (in the worst case, a clock just over a day behind, for two days). A clock set
+   *forward* looks like time that passed, and allows one.
 2. The helper notes the time **before** the request, so a failing server is not asked again that day. It
    reads `update.toml` and `update.toml.minisig` from the latest GitHub release, or for the beta channel
    from the release `channel-beta` (PROVISIONAL), which `release.yml` rewrites.
@@ -62,9 +65,13 @@ A second program of `ferrum-app`, started for a check and gone after it. Measure
 5. The next start hands over to the staged `ferrum-update --apply` (Unix: the
    same process). Every file is copied beside its target and flushed, then renamed, the program first. The
    mark of the update goes last, so a start after a crash finishes it. After a failure every file goes back,
-   also those an earlier try replaced; if that fails too, the mark stays and the next start tries again.
-   Meanwhile it holds the lock `running` alone, which every `ferrum` shares while it runs: with one open the
-   update waits, and one that starts in between waits and then starts as the new version.
+   also those an earlier try replaced; if that fails too, the user is told, the mark stays and the next start
+   tries again. `ferrum` itself is never moved aside in either direction, so there is always one to start, and
+   the folders are flushed before the mark changes. Meanwhile the updater holds the lock `running` alone,
+   which every `ferrum` shares while it runs: with one open the update waits. A start in between waits, 15 s
+   at most, and then starts over as the version in place; when the time is up it goes on and tells the user.
+   One that began before the update and looks after it finds in `update/installed` that it is the older one,
+   and starts over too, once.
    The replaced files are kept in `update/previous` (R-12).
 
 What comes from the network is hostile until the signature says otherwise: three hosts, HTTPS only, at most
@@ -94,7 +101,8 @@ only go to a higher version. Users of 0.5.0 are offered 0.6.0, as before.
 
 ## Consequences
 
-- The packages carry the licenses of the linked crates, collected from their sources for each target.
+- The packages carry the licenses of the linked crates and of the code of others inside them (such as mimalloc),
+  collected from their sources for each target.
 - A Homebrew with a folder of its own is not recognized, so that cask updates itself, as the `.dmg` does.
 
 - Each package has a third program; its size is in `PROGRESS.md`.

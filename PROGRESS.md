@@ -176,7 +176,8 @@ never run.**
 Hostile input, each with a test: another key, a changed comment, file or manifest, an older version, a withdrawn one,
 unknown hosts, `http`, endless redirects, files over their size, archives that unpack to too much, paths that leave
 the folder, links, a version that does not run, a stop after every replaced file, a file that cannot be replaced, and
-a second try that fails after a first one that stopped. Each of nine limits was taken out once, and a test failed.
+a second try that fails after a first one that stopped. Each limit and each step of going back was taken
+out once (28 changes), and a test failed.
 
 Measured on the maintainer's Mac (Apple M2, macOS arm64, release), 2026-12-24:
 

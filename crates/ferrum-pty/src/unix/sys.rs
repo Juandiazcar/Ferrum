@@ -10,16 +10,18 @@ use std::os::unix::process::CommandExt;
 
 use super::start::{directory_failed, terminal_failed};
 
-/// Makes the number of `fd` one of `/dev/null`, in one step, whoever else uses it.
+/// Makes the number of `fd` one of `null`, in one step, whoever else uses it.
 #[cfg(target_os = "macos")]
-pub(super) fn make_null(fd: &OwnedFd) -> std::io::Result<()> {
+pub(super) fn make_null(fd: &OwnedFd, null: &OwnedFd) -> std::io::Result<()> {
     use std::os::fd::AsRawFd;
-    let null = std::fs::File::open("/dev/null")?;
     // SAFETY: both numbers are open for the whole call, borrowed from their owners. The number of
     // `fd` stays open and owned by `fd`; only what it refers to changes, which no code relies on
     // for memory safety.
-    if unsafe { libc::dup2(null.as_raw_fd(), fd.as_raw_fd()) } < 0 {
-        return Err(std::io::Error::last_os_error());
+    while unsafe { libc::dup2(null.as_raw_fd(), fd.as_raw_fd()) } < 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(error);
+        }
     }
     Ok(rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC)?)
 }

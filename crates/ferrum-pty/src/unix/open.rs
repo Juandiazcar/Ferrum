@@ -69,10 +69,12 @@ use guarded::pair;
 mod guarded {
     use std::io;
     use std::os::fd::OwnedFd;
-    use std::sync::Arc;
-    use std::sync::mpsc::sync_channel;
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
     use std::time::Duration;
 
+    use super::super::{lock, sys};
     use super::{PtySize, open_device, winsize};
 
     /// How long a grant may take, which is microseconds when it works.
@@ -80,7 +82,12 @@ mod guarded {
     /// The smallest stack of `docs/03` §3 rule 9: the thread makes one system call.
     const STACK_BYTES: usize = 256 * 1_024;
 
-    type Grant = fn(&OwnedFd) -> rustix::io::Result<()>;
+    type Granted = rustix::io::Result<()>;
+    type Grant = fn(&OwnedFd) -> Granted;
+
+    /// The threads that were past the limit. They end by themselves in a moment; the next terminal
+    /// joins those that did, so that no caller waits for one.
+    static LATE: Mutex<Vec<JoinHandle<Granted>>> = Mutex::new(Vec::new());
 
     pub(super) fn pair(size: PtySize) -> io::Result<(OwnedFd, OwnedFd)> {
         pair_with(size, |master| rustix::pty::grantpt(master))
@@ -95,30 +102,40 @@ mod guarded {
         Ok((master, slave))
     }
 
+    /// Grants the terminal of `master`, on a thread that has ended when this returns or is in
+    /// [`LATE`].
     fn granted(master: OwnedFd, grant: Grant) -> io::Result<OwnedFd> {
+        join_late();
+        // Opened first: without descriptors left later, nothing would end a call that never returns.
+        let null = open_device("/dev/null")?;
         let master = Arc::new(master);
-        let (done, result) = sync_channel(1);
         let shared = Arc::clone(&master);
+        let (running, ended) = sync_channel::<()>(0);
         let thread = std::thread::Builder::new().name("pty-grant".into()).stack_size(STACK_BYTES);
-        let _ends_by_itself = thread.spawn(move || {
-            let result = grant(&shared);
-            drop(shared); // first: the caller takes the descriptor back
-            let _late = done.send(result); // nobody waits any more past the limit
+        let thread = thread.spawn(move || {
+            let _until_it_ends = running;
+            grant(&shared)
         })?;
-        let Ok(result) = result.recv_timeout(LIMIT) else {
+        if ended.recv_timeout(LIMIT) == Err(RecvTimeoutError::Timeout) {
+            lock(&LATE).push(thread);
             // The number stays taken until the thread lets go of it, so it is never another file.
-            super::super::sys::make_null(&master)?;
+            sys::make_null(&master, &null)?;
             return Err(io::ErrorKind::TimedOut.into());
-        };
-        result?;
+        }
+        thread.join().map_err(|_panicked| io::ErrorKind::Other)??;
         Arc::into_inner(master).ok_or_else(|| io::ErrorKind::Other.into())
+    }
+
+    fn join_late() {
+        for thread in lock(&LATE).extract_if(.., |thread| thread.is_finished()) {
+            let _late = thread.join(); // its terminal was given up
+        }
     }
 
     #[cfg(test)]
     mod tests {
         use std::num::NonZeroU16;
         use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::{Mutex, PoisonError};
         use std::time::Instant;
 
         use super::super::super::io_error;
@@ -146,27 +163,82 @@ mod guarded {
             std::fs::read_dir("/dev/fd").unwrap().count()
         }
 
-        #[test]
-        fn a_grant_that_never_returns_ends_at_the_limit_and_leaves_nothing() {
-            let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-            let (before, start) = (descriptors(), Instant::now());
+        fn alone() -> std::sync::MutexGuard<'static, ()> {
+            let alone = lock(&ALONE);
             CALLS.store(0, Ordering::SeqCst);
             ENDED.store(0, Ordering::SeqCst);
-            assert_eq!(pair_with(SIZE, never).unwrap_err().kind(), io::ErrorKind::TimedOut);
-            assert_eq!(CALLS.load(Ordering::SeqCst), 1);
-            while ENDED.load(Ordering::SeqCst) < 1 || descriptors() > before {
+            alone
+        }
+
+        /// Every thread ends and is joined, and `before` descriptors are open.
+        fn nothing_is_left(before: usize) {
+            let start = Instant::now();
+            loop {
+                join_late();
+                if lock(&LATE).is_empty() && descriptors() == before {
+                    break;
+                }
                 assert!(
                     start.elapsed() < Duration::from_secs(30),
-                    "a thread or a descriptor is left"
+                    "a thread or descriptor is left"
                 );
                 std::thread::yield_now();
             }
+            assert_eq!(ENDED.load(Ordering::SeqCst), CALLS.load(Ordering::SeqCst));
+        }
+
+        #[test]
+        fn a_grant_that_never_returns_ends_at_the_limit_and_leaves_nothing() {
+            let _alone = alone();
+            let before = descriptors();
+            assert_eq!(pair_with(SIZE, never).unwrap_err().kind(), io::ErrorKind::TimedOut);
+            assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+            assert_eq!(lock(&LATE).len(), 1, "its handle is kept for the next terminal to join");
+            nothing_is_left(before);
+        }
+
+        /// Whatever number of descriptors is left when it starts.
+        #[test]
+        fn a_grant_that_never_returns_ends_without_descriptors_left() {
+            use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+            let _alone = alone();
+            let (before, limit) = (descriptors(), getrlimit(Resource::Nofile));
+            setrlimit(Resource::Nofile, Rlimit { current: Some(64), ..limit }).unwrap();
+            for free in 0..4 {
+                let mut taken = Vec::new();
+                while let Ok(fd) = open_device("/dev/null") {
+                    taken.push(fd);
+                }
+                taken.truncate(taken.len() - free);
+                pair_with(SIZE, never).unwrap_err();
+                drop(taken);
+                nothing_is_left(before);
+            }
+            setrlimit(Resource::Nofile, limit).unwrap();
+            assert_eq!(CALLS.load(Ordering::SeqCst), 2, "it starts only with two or more");
+        }
+
+        #[test]
+        fn a_grant_that_panics_is_an_error_and_leaves_nothing() {
+            let _alone = alone();
+            let before = descriptors();
+            assert!(pair_with(SIZE, |_| panic!("the panic the test injected")).is_err());
+            nothing_is_left(before);
+        }
+
+        #[test]
+        fn a_descriptor_made_null_is_close_on_exec() {
+            let null = open_device("/dev/null").unwrap();
+            let fd = open_device("/dev/zero").unwrap();
+            sys::make_null(&fd, &null).unwrap();
+            assert_eq!(rustix::io::read(&fd, &mut [0; 1]).unwrap(), 0, "it is /dev/null");
+            let flags = rustix::io::fcntl_getfd(&fd).unwrap();
+            assert!(flags.contains(rustix::io::FdFlags::CLOEXEC));
         }
 
         #[test]
         fn a_terminal_opens_after_one_whose_grant_never_returned() {
-            let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
-            CALLS.store(0, Ordering::SeqCst);
+            let _alone = alone();
             let once: Grant = |master| match CALLS.load(Ordering::SeqCst) {
                 0 => never(master),
                 _ => rustix::pty::grantpt(master),

@@ -70,6 +70,15 @@ pub(crate) fn run(argv: &[&str], envs: &[(&str, &str)]) -> Result<bool> {
 /// The oldest macOS (`docs/11` §3), also in `Info.plist`.
 pub(crate) const MIN_MACOS: &str = "12.0";
 
+/// The C runtime of the programs. Its part of the compiler is inside them: a new Windows has no
+/// `vcruntime140.dll`. The rest, the Universal CRT, is a part of Windows 10 and later, so it is
+/// taken from there instead of being in each program (`NFR-SIZE-01`).
+const WINDOWS_RUNTIME: &[&str] = &[
+    "-Ctarget-feature=+crt-static",
+    "-Clink-arg=/NODEFAULTLIB:libucrt.lib",
+    "-Clink-arg=/DEFAULTLIB:ucrt.lib",
+];
+
 /// As [`run`] for a release build, the same for the packages and for what is measured: with the
 /// flags of `RUSTFLAGS` and those of a release. The programs hold the paths of the crates' source
 /// files: here without the folder they are in on this computer, which is of no use elsewhere and
@@ -83,8 +92,7 @@ pub(crate) fn build_release(argv: &[&str]) -> Result<bool> {
     let folders: BTreeSet<&str> = downloaded
         .filter_map(|package| Some(package.manifest_path.parent()?.parent()?.as_str()))
         .collect();
-    // The C runtime inside the programs: a new Windows has no `vcruntime140.dll`.
-    let flags: &[&str] = if cfg!(windows) { &["-Ctarget-feature=+crt-static"] } else { &[] };
+    let flags = if cfg!(windows) { WINDOWS_RUNTIME } else { &[] };
     let flags = release_flags(&std::env::var("RUSTFLAGS").unwrap_or_default(), flags, &folders);
     let envs = [("CARGO_ENCODED_RUSTFLAGS", &*flags), ("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)];
     run(argv, &envs)

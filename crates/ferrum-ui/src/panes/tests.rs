@@ -85,6 +85,36 @@ fn panes_attach_once_sized_route_messages_and_detach_when_they_go() {
     assert!(panes.view(SessionId(3)).is_none());
 }
 
+/// The windows of two Ferrums on one session: its size is that of the one used last, and neither
+/// answers the other's.
+#[test]
+fn a_session_resized_by_another_window_is_claimed_with_the_keyboard_only() {
+    let mut panes = panes();
+    let mut out = Vec::new();
+    let session = SessionId(1);
+    panes.show(None, Some(session));
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    let own = panes.view(session).unwrap().grid_size().unwrap();
+    assert!(panes.apply(&snapshot(1, own), &mut out).unwrap());
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    out.clear();
+
+    let other = Viewport { cols: own.cols / 2, ..own };
+    assert!(panes.apply(&snapshot(1, other), &mut out).unwrap());
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    assert_eq!(out, [], "the other window keeps its size");
+
+    panes.sync_focus(Some(session), WindowFocus::Focused, &mut out);
+    let claim = Action::ResizeSession { session, viewport: own };
+    for _ in 0..2 {
+        panes.lay_out(AREA, SIZES, cell(), &mut out);
+        assert_eq!(out, std::slice::from_ref(&claim), "once");
+    }
+    assert!(panes.apply(&snapshot(1, own), &mut out).unwrap());
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    assert_eq!(out, [claim]);
+}
+
 #[test]
 fn a_session_left_and_shown_again_before_the_next_layout_ends_attached() {
     let mut panes = panes();

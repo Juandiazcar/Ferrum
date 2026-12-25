@@ -85,6 +85,9 @@ fn a_new_pane_size_asks_for_a_session_resize() {
     let resize = view.set_layout(Rect::new(0, 0, 400, 600), metrics, (8, 6));
     let Some(Action::ResizeSession { viewport, .. }) = resize else { panic!("a resize") };
     assert!(viewport.cols < size.cols && viewport.rows == size.rows);
+    // Back before the daemon's answer, whose size would else stay.
+    let back = view.set_layout(Rect::new(0, 0, 800, 600), metrics, (8, 6));
+    assert_eq!(back, Some(Action::ResizeSession { session: SESSION, viewport: size }));
 }
 
 #[test]

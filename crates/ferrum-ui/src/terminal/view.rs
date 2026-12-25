@@ -94,6 +94,8 @@ pub struct TerminalView {
     pub(crate) images: Images,
     /// View rows the search bar covers.
     covered_rows: u16,
+    /// The size of the pane when the session last got it, or had it.
+    told: Option<Viewport>,
     /// The chrome's sizes and tints.
     chrome: Chrome,
 }
@@ -132,6 +134,7 @@ impl TerminalView {
             scrollbar: scrollbar::Scrollbar::default(),
             images: Images::default(),
             covered_rows: 0,
+            told: None,
             chrome: Chrome::default(),
         }
     }
@@ -177,7 +180,8 @@ impl TerminalView {
     }
 
     /// Sets the pane, cell metrics and padding (physical pixels); returns the new grid size
-    /// when it differs from the attached session's.
+    /// when it differs from the attached session's. Once for each size: the window of another
+    /// Ferrum can show the session too, and two that insist would resize it in turns for ever.
     pub fn set_layout(
         &mut self,
         pane: Rect,
@@ -187,8 +191,15 @@ impl TerminalView {
         (self.pane, self.metrics, self.padding) = (pane, Some(metrics), padding);
         let size = self.grid_size()?;
         let cache = self.cache.as_ref()?;
-        (cache.size() != size)
+        let before = self.told.replace(size);
+        // A size that changed is told also when the session seems to have it: an answer may be due.
+        (before != Some(size) && (before.is_some() || cache.size() != size))
             .then(|| Action::ResizeSession { session: cache.session(), viewport: size })
+    }
+
+    /// The next layout gives the session the size of the pane again, if another window changed it.
+    pub(crate) fn claim_size(&mut self) {
+        self.told = None;
     }
 
     /// Sets the window focus; returns the focus report for the program, if it asked for one.
@@ -208,7 +219,7 @@ impl TerminalView {
     /// Detaches from the session shown.
     pub fn clear(&mut self) {
         (self.hovered, self.hover_cell, self.picked) = (None, None, None);
-        (self.cache, self.images) = (None, Images::default());
+        (self.cache, self.images, self.told) = (None, Images::default(), None);
         self.painter = Painter::new();
         self.select = select::Selecting::default();
         self.find = find::Finder::default();

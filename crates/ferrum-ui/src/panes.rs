@@ -315,7 +315,12 @@ impl Panes {
         window: WindowFocus,
         out: &mut Vec<Action>,
     ) {
+        let gets_keys = window == WindowFocus::Focused
+            && self.list.iter().any(|p| Some(p.session) == focused && p.focus != window);
         for pane in &mut self.list {
+            if gets_keys {
+                pane.view.claim_size();
+            }
             let focus = if Some(pane.session) == focused { window } else { WindowFocus::Unfocused };
             if pane.focus != focus {
                 pane.focus = focus;

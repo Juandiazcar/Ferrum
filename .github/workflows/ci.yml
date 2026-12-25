@@ -283,6 +283,10 @@ jobs:
           # A container has no FUSE.
           export APPIMAGE_EXTRACT_AND_RUN=1
           runs "$name.AppImage"
+      # On one system: the crates and their order are much the same on the others.
+      - name: The tool that attributes the size of the programs to crates (docs/03 §6)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: cargo install --locked cargo-bloat@0.12.1
       - name: Sizes, compared with the base commit (docs/03 §6)
         if: ${{ !cancelled() && github.event_name == 'pull_request' }}
         env:

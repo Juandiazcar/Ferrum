@@ -203,8 +203,9 @@ Choices where the spec is open (PROVISIONAL):
   after the frame before, since the daemon joins faster ones, and the first 500 ms after the last output, whose frame the daemon would
   make it wait for. The window has 1440×900 real pixels. In CI (`--against`) its p50 and p99 are
   compared with the base in 3 pairs of runs, as the latency's are, and every frame is held to 8 ms. That comparison has not run yet.
-- Sizes: `xtask dist sizes --against` builds both and compares the three programs as a whole, without a share for each crate, in the
-  packaging job of pull requests. The label is read from the event, so after adding `size-ok` the job has to start from a new push or
+- Sizes: `xtask dist sizes --against` builds both and compares the three programs as a whole, in the packaging job of pull requests.
+  Where `cargo bloat` is installed (in CI on Linux) it also prints the ten largest crates in the code of `ferrum` and `ferrumd` and how
+  they changed, without a limit; 0.12.1 leaves about 46 KB of `ferrumd` without a crate. The label is read from the event, so after adding `size-ok` the job has to start from a new push or
   from closing and opening the pull request. **The label does not exist on GitHub yet.**
 - `UI-BASE` of `memcheck`: `before_window` is read on another thread while macOS makes the menu, so it moves between runs. No limit.
 

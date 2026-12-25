@@ -15,6 +15,7 @@ pub(crate) mod licenses;
 mod linux;
 mod macos;
 pub(crate) mod manifest;
+mod parts;
 mod windows;
 
 use std::path::{Path, PathBuf};
@@ -130,7 +131,7 @@ pub(crate) enum Growth {
 
 /// Compares the sizes of the programs with those of `rev` (`docs/03` §6): `Ok(false)` when one is
 /// more than [`MAX_GROWTH_PERCENT`] larger, unless `growth` is accepted. Both are built here,
-/// with the same toolchain and flags.
+/// with the same toolchain and flags. Then says what they are made of (`dist/parts.rs`).
 pub(crate) fn sizes(rev: &str, growth: Growth) -> Result<bool> {
     enter_root()?;
     let target = host()?;
@@ -147,6 +148,7 @@ pub(crate) fn sizes(rev: &str, growth: Growth) -> Result<bool> {
     ensure!(tools::build_release(&base)?, "the programs of {rev} did not build");
     let previous = previous.join(&head.target).join("release");
     let grown = grown(&head, &previous)?;
+    parts::report(&tree.path, &std::env::current_dir()?, &scratch.join("parts"))?;
     if grown.is_empty() || growth == Growth::Accepted {
         return Ok(true);
     }

@@ -2,6 +2,24 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## What the logs of the soak showed (branch `late-rows`)
+
+- **"row cells take more than the 50 columns of the row" was a defect of the daemon.** A reflow of over 1000 lines that
+  gives way to a newer size leaves the terminal at the size in between, which no client was told. A frame that was due then
+  went out as damage of that width. The window dropped the message from the first row that did not fit: rows moved by the
+  scroll, the rest and the cursor old. The snapshot at the end of the next reflow, which always follows, put it right, so
+  nothing stayed wrong for longer than that reflow. Such a frame is a snapshot now, with its own size. History rows are cut to the
+  screen's width and were never too wide.
+- The message stays a warning: a row that does not fit its snapshot is again a defect of the daemon.
+- **A new session took the keyboard from a session chosen after asking for it.** The later choice wins now: a click or key
+  that goes to a session or project, also the one on screen (the soak pressed `Alt+1` in session 1). A split and a drop
+  are made all the same, without the focus. With no choice in between, or when only the shown session ended, the new one
+  takes the focus as before.
+- PROVISIONAL: the spec does not say who wins (`docs/09` §2 has only the click). Two edges stay: a click into the pane that has the focus is no
+  choice; with *Open projects in: New window* a new project still opens its window in front after the user went to another window.
+- Scripts of the tests: only the soak goes on right after asking for sessions, and it chooses its own next, which now holds.
+  The others wait for the text of the session they type into.
+
 ## What the measurement jobs found (branch `ci-gates`)
 
 From the CI runs 51805518265 and 51810824200. No limit changed. Fixed; the three in Ferrum have a test that fails without it:

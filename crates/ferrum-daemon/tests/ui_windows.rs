@@ -156,6 +156,8 @@ fn a_project_opens_in_a_new_window_and_moves_between_them() {
         tell("in-bravo"),
         steps(&["window 1"]),
         tell("in-alpha"),
+        // Of two titles in one batch of output the daemon tells the last one.
+        steps(&["wait-text OUT:seen-alpha"]),
         steps(&["close-window", "windows 1", "window 2", &format!("chord {NEW_WINDOW}")]),
         steps(&["window 3", "wait-text READY"]), // it shows the project shown last, alpha
         tell("alpha-again"),
@@ -165,6 +167,7 @@ fn a_project_opens_in_a_new_window_and_moves_between_them() {
     let mut desk = Desk::new("winnew", OpenProjectIn::NewWindow, &script);
     desk.expect(1, "in-bravo");
     desk.expect(0, "in-alpha");
+    desk.print(0, "seen-alpha");
     desk.expect(0, "alpha-again");
     desk.print(0, "mark-alpha");
     wait_ui_exit(&mut desk.ui, &desk.home, DEADLINE);

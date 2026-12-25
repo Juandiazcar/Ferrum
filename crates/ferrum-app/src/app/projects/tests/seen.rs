@@ -53,6 +53,7 @@ fn two(settings: Settings) -> (Harness, [Rc<Asked>; 2]) {
     new_window(&mut h);
     let second = h.app.with_parked(0, open);
     settle(&mut h);
+    settle(&mut h); // both claim the sizes of their sessions
     let _attached = h.sent();
     (h, [first, second])
 }

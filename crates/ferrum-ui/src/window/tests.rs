@@ -114,7 +114,8 @@ fn attach(view: &mut WindowView, glyphs: &Glyphs, modes: Modes) -> Viewport {
     view.apply(&snapshot(SessionId(1), viewport, modes), &mut Vec::new()).unwrap();
     let mut out = Vec::new();
     view.prepare(glyphs, &mut out).unwrap();
-    assert!(out.is_empty(), "the snapshot has the pane's size");
+    // The snapshot has the pane's size: the window with the keyboard claims it, nothing else.
+    assert_eq!(out, [Action::ResizeSession { session: SessionId(1), viewport }]);
     viewport
 }
 

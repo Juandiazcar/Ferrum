@@ -48,6 +48,7 @@ impl Term {
         let top = DaemonMessage::ScreenTop { session_id: SESSION, numbering: 0, line: 0 };
         view.apply(&top, &mut out).unwrap();
         view.apply(&snapshot(viewport, modes), &mut out).unwrap();
+        view.prepare(&glyphs, &mut out).unwrap(); // claims the size
         let cursor = view.ime_area().unwrap(); // the cursor is at column 2, row 0
         let origin = (cursor.x - 2 * cursor.width, cursor.y);
         Self { view, glyphs, origin, cell: (cursor.width, cursor.height) }

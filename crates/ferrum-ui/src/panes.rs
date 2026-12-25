@@ -45,6 +45,8 @@ pub(crate) struct Pane {
     pub(crate) view: TerminalView,
     /// `Attach` went out for it.
     attached: bool,
+    /// The next layout claims the session's size for it: its window has the keyboard.
+    claims: bool,
     /// The focus its program was last told about.
     focus: WindowFocus,
     /// It has a frame (not hidden by a zoomed pane).
@@ -76,6 +78,8 @@ pub(crate) struct Panes {
     detached: Vec<SessionId>,
     /// A hash of the frames and dividers last laid out (a change repaints them).
     look: u64,
+    /// Whether the window has the keyboard.
+    window: WindowFocus,
 }
 
 impl Panes {
@@ -94,6 +98,7 @@ impl Panes {
             images: images::ImagePull::default(),
             detached: Vec::new(),
             look: 0,
+            window: WindowFocus::Unfocused,
         }
     }
 
@@ -230,6 +235,7 @@ impl Panes {
             session,
             view,
             attached: false,
+            claims: false,
             focus: WindowFocus::Unfocused,
             shown: false,
             footer_height: None,
@@ -274,11 +280,17 @@ impl Panes {
             pane.shown = true;
             let rect = pane.take_footer(inset(frame.rect, cell.border, cell.border));
             out.extend(pane.view.set_layout(rect, cell.metrics, cell.padding));
-            if !pane.attached
-                && let Some(viewport) = pane.view.grid_size()
-            {
+            let Some(viewport) = pane.view.grid_size() else { continue };
+            let session = pane.session;
+            if !pane.attached {
                 pane.attached = true;
-                out.push(Action::AttachSession { session: pane.session, viewport });
+                pane.view.attached_at(viewport);
+                pane.claims |= self.window == WindowFocus::Focused;
+                out.push(Action::AttachSession { session, viewport });
+            }
+            // The size it was told already, once more: that is how a claim is told.
+            if pane.view.has_told(viewport) && std::mem::take(&mut pane.claims) {
+                out.push(Action::ResizeSession { session, viewport });
             }
         }
         self.detach_hidden(out);
@@ -317,10 +329,9 @@ impl Panes {
     ) {
         let gets_keys = window == WindowFocus::Focused
             && self.list.iter().any(|p| Some(p.session) == focused && p.focus != window);
+        self.window = window;
         for pane in &mut self.list {
-            if gets_keys {
-                pane.view.claim_size();
-            }
+            pane.claims |= gets_keys;
             let focus = if Some(pane.session) == focused { window } else { WindowFocus::Unfocused };
             if pane.focus != focus {
                 pane.focus = focus;

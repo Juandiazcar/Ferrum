@@ -94,7 +94,7 @@ pub struct TerminalView {
     pub(crate) images: Images,
     /// View rows the search bar covers.
     covered_rows: u16,
-    /// The size of the pane when the session last got it, or had it.
+    /// The size of the pane that the daemon was told last, or that the session had.
     told: Option<Viewport>,
     /// The chrome's sizes and tints.
     chrome: Chrome,
@@ -180,8 +180,8 @@ impl TerminalView {
     }
 
     /// Sets the pane, cell metrics and padding (physical pixels); returns the new grid size
-    /// when it differs from the attached session's. Once for each size: the window of another
-    /// Ferrum can show the session too, and two that insist would resize it in turns for ever.
+    /// when it differs from the attached session's. Once for each size: the session can have
+    /// that of another Ferrum's window, and two that insist would resize it in turns for ever.
     pub fn set_layout(
         &mut self,
         pane: Rect,
@@ -197,9 +197,14 @@ impl TerminalView {
             .then(|| Action::ResizeSession { session: cache.session(), viewport: size })
     }
 
-    /// The next layout gives the session the size of the pane again, if another window changed it.
-    pub(crate) fn claim_size(&mut self) {
-        self.told = None;
+    /// The daemon was told `size` with the attachment.
+    pub(crate) fn attached_at(&mut self, size: Viewport) {
+        self.told = Some(size);
+    }
+
+    /// Whether `size` is the last one the daemon was told.
+    pub(crate) fn has_told(&self, size: Viewport) -> bool {
+        self.told == Some(size)
     }
 
     /// Sets the window focus; returns the focus report for the program, if it asked for one.
@@ -219,7 +224,7 @@ impl TerminalView {
     /// Detaches from the session shown.
     pub fn clear(&mut self) {
         (self.hovered, self.hover_cell, self.picked) = (None, None, None);
-        (self.cache, self.images, self.told) = (None, Images::default(), None);
+        (self.cache, self.images) = (None, Images::default());
         self.painter = Painter::new();
         self.select = select::Selecting::default();
         self.find = find::Finder::default();

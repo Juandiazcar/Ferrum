@@ -115,6 +115,79 @@ fn a_session_resized_by_another_window_is_claimed_with_the_keyboard_only() {
     assert_eq!(out, [claim]);
 }
 
+/// The pane of session 1 as the only one of a window with the keyboard or without it, attached and
+/// with its first screen; and its size.
+fn shown(window: WindowFocus) -> (Panes, Viewport) {
+    let mut panes = panes();
+    let mut out = Vec::new();
+    let session = SessionId(1);
+    panes.show(None, Some(session));
+    panes.sync_focus(Some(session), window, &mut out);
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    let own = panes.view(session).unwrap().grid_size().unwrap();
+    let attach = Action::AttachSession { session, viewport: own };
+    let claim = Action::ResizeSession { session, viewport: own };
+    let expected = if window == WindowFocus::Focused { vec![attach, claim] } else { vec![attach] };
+    assert_eq!(out, expected, "the keyboard claims the size, nothing else does");
+    panes.apply(&snapshot(1, own), &mut out).unwrap();
+    (panes, own)
+}
+
+/// What a layout of `width` px tells the daemon.
+fn told(panes: &mut Panes, width: u32) -> Vec<Viewport> {
+    let mut out = Vec::new();
+    panes.lay_out(Rect { width, ..AREA }, SIZES, cell(), &mut out);
+    let size = |action: &Action| match action {
+        Action::ResizeSession { viewport, .. } | Action::AttachSession { viewport, .. } => {
+            Some(*viewport)
+        }
+        _ => None,
+    };
+    out.iter().filter_map(size).collect()
+}
+
+/// A pane that changes its size and has it again before the daemon answered, the keyboard coming in
+/// between: the last size told is its own.
+#[test]
+fn a_size_that_came_back_beside_the_keyboard_is_told() {
+    let (mut panes, own) = shown(WindowFocus::Unfocused);
+    let narrow = told(&mut panes, 600)[0];
+    assert_ne!(narrow, own);
+    panes.sync_focus(Some(SessionId(1)), WindowFocus::Focused, &mut Vec::new());
+    assert_eq!(told(&mut panes, AREA.width), [own, own], "the size, then the claim of it");
+    assert_eq!(told(&mut panes, AREA.width), [], "once");
+    // Both in one layout, or the claim would be taken for a size that changed.
+    panes.sync_focus(Some(SessionId(1)), WindowFocus::Unfocused, &mut Vec::new());
+    panes.sync_focus(Some(SessionId(1)), WindowFocus::Focused, &mut Vec::new());
+    assert_eq!(told(&mut panes, 600), [narrow, narrow]);
+}
+
+/// After a restart of the daemon, which knows of no claim, the window with the keyboard claims
+/// again; so it does a session that another one shows at its own size.
+#[test]
+fn the_window_with_the_keyboard_claims_what_it_attaches() {
+    for (window, count) in [(WindowFocus::Focused, 2), (WindowFocus::Unfocused, 1)] {
+        let (mut panes, own) = shown(window);
+        panes.reconnect();
+        assert_eq!(told(&mut panes, AREA.width), vec![own; count], "{window:?}");
+    }
+}
+
+/// A claim that waits for the first screen is one of the size the pane has then.
+#[test]
+fn a_pane_that_changed_before_its_first_screen_claims_its_size() {
+    let mut panes = panes();
+    let session = SessionId(1);
+    panes.show(None, Some(session));
+    let first = told(&mut panes, AREA.width);
+    panes.sync_focus(Some(session), WindowFocus::Focused, &mut Vec::new());
+    assert_eq!(told(&mut panes, 600), [], "it would be no claim, but a size that changed");
+    panes.apply(&snapshot(1, first[0]), &mut Vec::new()).unwrap();
+    let sizes = told(&mut panes, 600);
+    assert_eq!(sizes.len(), 2, "{sizes:?}");
+    assert!(sizes[0] == sizes[1] && sizes[0] != first[0]);
+}
+
 #[test]
 fn a_session_left_and_shown_again_before_the_next_layout_ends_attached() {
     let mut panes = panes();

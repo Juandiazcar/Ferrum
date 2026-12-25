@@ -46,6 +46,7 @@ impl Pane {
         model.projects[0].sessions.push(session(3, "tests"));
         view.set_model(Model { layout, ..model });
         view.prepare(&glyphs, &mut out).unwrap();
+        view.prepare(&glyphs, &mut out).unwrap(); // claims the sizes
         Self { view, glyphs }
     }
 

@@ -221,7 +221,9 @@ refreshes, so the same programs give 60.00 or 50.6. With the first 8 retries spr
 **Scrolling, open (`Q-58` of `docs/14`).** Fixed: each notch painted two frames, one with blank rows before the answer, and the second often had no free
 surface (17 ms); the memory figure's own frame did the same every 2 s; the first character that the font lacks made the
 main thread read all of the system's fonts (31 ms), which the scan now does on its own thread. Left: 8 frames of 3 334 take 4.0 to 5.5 ms.
-Eight runs of the same scene had a p50 of 0.8 to 2.6 ms and a slowest frame of 5.5 to 22 ms; none was within 4. The cause of what is
+Eight runs of the same scene had a p50 of 0.8 to 2.6 ms and a slowest frame of 5.5 to 22 ms; none was within 4. A ninth, on
+battery right after builds, had a p50 of 2.90 ms, 338 frames over and the slowest at 8.02: the state of the computer moves this a lot,
+and whether a change of `gates-3` does too is not known. The cause of what is
 left is not proven: the clock of an idle processor on battery is likely, and the whole pane is painted at each notch. Options: measure
 on mains power first; move the rows that stay instead of painting them again. Asking macOS to run the threads of `ferrumd` and of
 `ipc` in its class for interactive work gave 6.5, 19 and 22 ms, no clear gain, and is left out.

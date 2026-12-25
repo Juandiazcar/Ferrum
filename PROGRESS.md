@@ -19,10 +19,28 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
   choice; with *Open projects in: New window* a new project still opens its window in front after the user went to another window.
 - Scripts of the tests: only the soak goes on right after asking for sessions, and it chooses its own next, which now holds.
   The others wait for the text of the session they type into.
+- **An answer could come after a change made later.** `sessions_closed_during_an_import_end` failed once on Linux (run
+  51831482357): the project's removal, which waits for the import, was told before the import's answer. The import had
+  happened and nothing was lost. The worker's answers waited for the end of the loop turn while project events went out at once, so with a slow
+  loop both were in one turn. An answer goes out in its place now. 60 runs under load did not show it here; with a delay in
+  the loop the test failed 3 of 3 times without the fix and passed 3 of 3 with it.
+- **The size of a session that two Ferrums show** (audit, finding 5) is decided by the daemon, which knows both panes; a
+  window cannot know of the other. A window tells the size of its pane, and the same size again when it gets the keyboard:
+  that is the claim. The last claim decides; when that window goes, the one before; with no claim, the client that came first.
+  No message is new, and one window alone behaves as before. A window that opens takes itself to have the keyboard until the
+  system says that it has not.
+- **A window restored on X11 without the keyboard stayed blank** (finding 4): a frame that the system asks for shows it.
+- A soak of 3 minutes on the Mac with the first two fixes logged no row that did not fit. It is too short to judge memory:
+  the histories were still filling, and its growth check failed for that.
+
+Not verified: two Ferrums on one session by hand, and the restored window on a real X11 desktop.
 
 ## What the measurement jobs found (branch `ci-gates`)
 
-From the CI runs 51805518265 and 51810824200. No limit changed. Fixed; the three in Ferrum have a test that fails without it:
+From the CI runs 51805518265 and 51810824200. **One gate asks less on Windows than
+before, by decision of the maintainer (2026-12-25, ADR 0033)**: with the window in view it asked for 120 s of all threads on every system
+(Q-30), which never passed on Windows; now Windows asks for 30 s of all threads and 120 s of the threads of Ferrum. The 30 s of
+`AC-PERF-06` are asked everywhere, as they were, and no other limit changed. Fixed; the three in Ferrum have a test that fails without it:
 
 | Found by | Cause | Now, on the runners |
 |---|---|---|
@@ -32,7 +50,8 @@ From the CI runs 51805518265 and 51810824200. No limit changed. Fixed; the three
 | The case above once fixed, Linux: 200 wake-ups a second in both windows and the daemon | **Ferrum**: two windows of different sizes on one session (`ferrum` started twice) answered each other's size for ever. A size is told once, and again with the keyboard | 0 in 30 s |
 | `a_project_opens_in_a_new_window_and_moves_between_them`, Windows, now and then | The test: two titles within 13 ms, of which the daemon tells the last. No wake-up was lost, and it has nothing to do with the launch | old script 23 of 25, new 60 of 60 |
 
-- PROVISIONAL: a session shown by two Ferrums has the size of the window that got the keyboard last; the spec says nothing of it.
+- PROVISIONAL: a session shown by two Ferrums has the size of the window that got the keyboard last; the spec says nothing of it
+  (how it is kept: `late-rows`, above).
 - Wayland tells nobody that a window is minimized: the cursor of one that keeps the keyboard goes on blinking there.
 
 **`AC-PERF-06` in view on Windows: the wake-ups were the system's.** A kernel trace (context switches with stacks) from
@@ -47,9 +66,10 @@ before the start to the end: from second 20 to 363 none of the seven threads of 
 | 203 | the same threads | the pool ends them after 111 s |
 | 302 | `ntdll` thread pool | timers; whose was not found out |
 
-The gate asks for both now (decided by the coordinator; the spec and its 30 s are as they were): no wake-up of any thread for 30 s,
-on every system; and in view for 120 s, on Windows of the threads of Ferrum, elsewhere of all. A thread is the system's only if it
-started in `ntdll` or `combase`; any other is ours, also an unknown one. The wake-ups of all threads are printed.
+The gate asks for both now (ADR 0033): no wake-up of any thread for 30 s, on
+every system; and in view for 120 s, on Windows of the threads of Ferrum, elsewhere of all. A thread is the system's only if it
+started in `ntdll` or `combase`; any other is ours, also an unknown one. The wake-ups of all threads
+are printed until the watch ends, also after their 30 s are met.
 
 - On windows-latest it passed 3 of 3 times in view, and once in each other state. With a timer of 60 s put into a thread of
   `ferrum` it failed: the 30 s did not see it, the 120 s did.

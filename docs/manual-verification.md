@@ -272,7 +272,8 @@ What needs a person or the system:
 | MV-16-13 | *Ferrum, Secure Keyboard Entry*: unchecked at launch. Checked, `ioreg -l -w 0 \| grep SecureInput` names Ferrum's process while its window has the keyboard, and not with another app or *About* in front, after unchecking it, after *Quit*, nor after `kill -9` | n/a | partial: launch, checked, another app, `kill -9` | n/a |
 | MV-16-14 | With *Never* and `ferrumd` stopped (`kill -STOP`), *Quit* in the Dock ends Ferrum within about 2 s and keeps its size and place. After `kill -CONT` the sessions end; if they could not be ended, the status bar says so at the next launch | pending | partial: all but the notice, ended with `NSRunningApplication` instead of the Dock | pending |
 | MV-16-15 | `NFR-PERF-06`, a minimized window on Wayland (GNOME, KDE Plasma, Sway's scratchpad): no compositor tells a program of it. With the default settings and nothing running, minimize Ferrum by its button and leave it for 30 s: `grep ctxt /proc/$(pgrep -x ferrum)/task/*/status` twice, 10 s apart, has the same numbers. If they grow, the window kept the keyboard and its cursor blinks unseen: note the compositor | pending | n/a | n/a |
-| MV-16-16 | The same on X11 under GNOME and KDE Plasma, and the window shows its session at once when it is restored (CI has `openbox` only) | pending | n/a | n/a |
+| MV-16-16 | The same on X11 under GNOME and KDE Plasma, and the window shows its session at once when it is restored, also by a *restore all* that leaves the keyboard elsewhere (CI has `openbox` only) | pending | n/a | n/a |
+| MV-16-17 | Two Ferrums on one session (`ferrum` started twice), windows of different sizes: the session has the size of the one clicked last; resizing the other changes nothing; closing the one clicked last gives the other its own size at once | pending | pending | pending |
 
 ## Packages and updates (WP-18, ADR 0030)
 

@@ -13,9 +13,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use ferrum_config::store::{self, Source};
+use ferrum_config::store::{self, Loaded, Source};
 use ferrum_config::{ConfigError, Schema};
-use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
+use ferrum_project::{PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use ferrum_project::ORDER_FILE;
@@ -73,19 +73,20 @@ impl Projects {
         let mut items = HashMap::new();
         let mut set_aside = Vec::new();
         for path in project_files(&dir)? {
-            let loaded = load::<Option<Project>>(&path, &PROJECT_SCHEMA, &mut set_aside);
+            let loaded = used(Project::load(&path, SystemTime::now()), &path, &mut set_aside);
             if let Some(project) = loaded.flatten() {
                 items.insert(project.id(), project);
             }
         }
-        let saved = load::<OrderFile>(&order_path, &ORDER_SCHEMA, &mut set_aside)
-            .map(|file| file.order)
-            .unwrap_or_default();
+        let saved =
+            store::load_or_recover::<OrderFile>(&order_path, &ORDER_SCHEMA, SystemTime::now());
+        let saved =
+            used(saved, &order_path, &mut set_aside).map(|file| file.order).unwrap_or_default();
         let mut order: Vec<ProjectId> =
             saved.into_iter().filter(|id| items.contains_key(id)).collect();
         let mut rest: Vec<ProjectId> =
             items.keys().filter(|id| !order.contains(id)).copied().collect();
-        rest.sort_by_key(|id| items.get(id).map(|project| project.name().to_owned()));
+        rest.sort_unstable_by_key(|id| items.get(id).map(|project| project.name().to_owned()));
         order.append(&mut rest);
         Ok(Self { dir, order_path, order, items, set_aside })
     }
@@ -175,7 +176,7 @@ impl Projects {
     pub(crate) fn file_of(&self, id: ProjectId) -> Option<Write> {
         let project = self.items.get(&id)?;
         let path = self.path_of(id);
-        match store::to_toml_string(project, &PROJECT_SCHEMA) {
+        match project.to_toml() {
             Ok(text) => Some(Write { path, text }),
             Err(error) => {
                 tracing::error!(kind = error.kind(), "a project could not be serialized");
@@ -193,13 +194,14 @@ impl Projects {
     }
 }
 
-/// Reads one file; an unusable one is set aside (recorded in `set_aside`) and gives the default.
-fn load<T: serde::de::DeserializeOwned + Default>(
+/// The value read from the file `path`; an unusable one was set aside (recorded in `set_aside`) and
+/// gave the default.
+fn used<T>(
+    loaded: Result<Loaded<T>, ConfigError>,
     path: &Path,
-    schema: &Schema,
     set_aside: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Option<T> {
-    match store::load_or_recover::<T>(path, schema, SystemTime::now()) {
+    match loaded {
         Ok(loaded) => {
             if let Source::Recovered { backup, .. } = loaded.source {
                 tracing::error!("an unusable project file was set aside");
@@ -243,7 +245,7 @@ pub(crate) fn project_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
         .map(|entry| entry.path())
         .filter(|path| path.extension().is_some_and(|ext| ext == PROJECT_EXTENSION))
         .collect();
-    files.sort();
+    files.sort_unstable();
     Ok(files)
 }
 

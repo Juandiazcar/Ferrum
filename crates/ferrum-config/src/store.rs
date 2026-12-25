@@ -18,7 +18,7 @@ use toml::Table;
 use crate::decode::decode;
 use crate::encode::encode;
 use crate::error::ConfigError;
-use crate::schema::Schema;
+use crate::schema::{Migrated, Schema};
 
 /// Largest configuration or project file read: 1 MiB. Real files are a few KiB; the cap bounds
 /// memory against a corrupt or hostile file.
@@ -73,9 +73,13 @@ pub struct Loaded<T> {
 /// [`ConfigError::Syntax`], the migration errors of [`Schema::migrate`], or
 /// [`ConfigError::Invalid`] when the migrated table is not a valid `T`.
 pub fn parse<T: DeserializeOwned>(text: &str, schema: &Schema) -> Result<(T, u32), ConfigError> {
-    let table: Table = text.parse()?;
-    let migrated = schema.migrate(table)?;
+    let migrated = read_table(text, schema)?;
     Ok((decode(migrated.table)?, migrated.from))
+}
+
+/// The part of [`parse`] that is the same for every `T`, compiled once and here.
+fn read_table(text: &str, schema: &Schema) -> Result<Migrated, ConfigError> {
+    schema.migrate(text.parse()?)
 }
 
 /// Serializes `value` with `schema_version` set to `schema.current`.
@@ -83,7 +87,11 @@ pub fn parse<T: DeserializeOwned>(text: &str, schema: &Schema) -> Result<(T, u32
 /// # Errors
 /// [`ConfigError::Serialize`] if `value` cannot be represented as a `TOML` table.
 pub fn to_toml_string<T: Serialize>(value: &T, schema: &Schema) -> Result<String, ConfigError> {
-    let table = encode(value)?;
+    write_table(encode(value)?, schema)
+}
+
+/// The part of [`to_toml_string`] that is the same for every `T`, compiled once and here.
+fn write_table(table: Table, schema: &Schema) -> Result<String, ConfigError> {
     Ok(toml::to_string_pretty(&schema.stamp(table))?)
 }
 

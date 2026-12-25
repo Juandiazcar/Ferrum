@@ -1,5 +1,6 @@
-//! The visible grid: a ring of rows (`docs/02` §3.1) with their cells in one block, which glibc
-//! maps apart and so gives back as soon as a session closes (`AC-MEM-03`, ADR 0032).
+//! The visible grid: a ring of rows (`docs/02` §3.1) with their cells in one block. From 32 KiB on
+//! (2 048 cells; 80×24 has 1 920) `ferrumd` has glibc map such a block apart, and so give it back
+//! as soon as a session closes (`AC-MEM-03`, ADR 0032).
 //!
 //! Scrolling the whole screen only advances the ring start, so the common case (a program
 //! printing lines at the bottom) moves no cells. Scrolling a partial region swaps row headers.
@@ -268,6 +269,17 @@ mod tests {
         assert_eq!(labels(&grid), "123 ");
         grid.scroll_down(0, 3, 2, Cell::default());
         assert_eq!(labels(&grid), "  12");
+    }
+
+    #[test]
+    fn a_new_number_of_rows_keeps_the_rows_and_has_a_block_of_its_size() {
+        for (lines, kept) in [(6, "123   "), (2, "12"), (4, "123 ")] {
+            let mut grid = grid_with_labels(4);
+            grid.scroll_up(0, 3, 1, Cell::default()); // the ring starts at another row
+            grid.set_lines(lines);
+            assert_eq!((labels(&grid).as_str(), grid.size().rows()), (kept, lines));
+            assert_eq!((grid.cells.len(), grid.cells.capacity()), (lines * 3, lines * 3));
+        }
     }
 
     #[test]

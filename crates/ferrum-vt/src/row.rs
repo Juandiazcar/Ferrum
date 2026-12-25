@@ -243,6 +243,19 @@ mod tests {
         }
     }
 
+    /// Else the history gives the whole row the style of its text.
+    #[test]
+    fn a_fill_ends_the_one_style_of_a_printed_row() {
+        for filler in [Cell::default(), Cell::styled('x', 1, 0, 0)] {
+            let (mut cells, mut line) = (vec![Cell::default(); 4], Line::blank(0));
+            let mut row = RowMut::new(&mut cells, &mut line);
+            row.write_ascii(0, b"abcd", (7, 0, 0));
+            assert_eq!(row.as_row().ascii_style(), Some(((7, 0, 0), 4)));
+            row.fill(1, 2, filler);
+            assert_eq!(row.as_row().ascii_style(), None);
+        }
+    }
+
     #[test]
     fn flags_are_set_and_cleared_independently() {
         let (mut cells, mut line) = (vec![Cell::default(); 1], Line::blank(0));

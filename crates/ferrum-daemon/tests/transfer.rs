@@ -237,3 +237,30 @@ fn sessions_closed_during_an_import_end() {
     let done = DaemonMessage::Transferred { request: 1, result: TransferResult::Done };
     assert!(seen.contains(&done), "and the import happened");
 }
+
+/// *End sessions* during an import: none of its sessions starts, and the next daemon has them, with
+/// their history.
+#[test]
+fn an_import_starts_nothing_after_the_end_of_all_and_is_there_later() {
+    let home = Home::new("t-end");
+    let (mut daemon, mut client, _) = with_history(&home);
+    staging(&home, 7);
+    assert_eq!(export(&mut client, 7), TransferResult::Done);
+    hand_over(&home, 7, 8);
+    let mode = ImportMode::Replace;
+    client.send_together(&[
+        &ClientMessage::ImportProjects { request: 1, transfer: 8, mode },
+        &ClientMessage::EndSessions { request: 2 },
+    ]);
+    let answer = DaemonMessage::Answered { request: 2, session: None };
+    let seen = collect(&mut client, "the answer", |seen| seen.last() == Some(&answer));
+    let done = DaemonMessage::Transferred { request: 1, result: TransferResult::Done };
+    assert!(seen.contains(&done) && created_sessions(&seen).is_empty());
+    kill(&mut daemon.0);
+    let _daemon = home.start_daemon();
+    let mut client = home.connect();
+    let sessions = created_sessions(&client.state);
+    assert_eq!(sessions.len(), 1);
+    client.attach(sessions[0].0, 200);
+    client.wait_text(sessions[0].0, "its history", |text| text.contains("DONE100"));
+}

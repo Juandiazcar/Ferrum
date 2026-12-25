@@ -254,6 +254,10 @@ impl App {
             }
         }
         self.refresh_model();
+        // The system asks for the first frame only later, once the window is shown: with this one
+        // the window comes up painted (`NFR-PERF-05`). Elsewhere a frame before that can be lost.
+        #[cfg(target_os = "macos")]
+        self.paint();
     }
 
     /// Paints and presents a frame; asks for the system fonts when a character needs them.

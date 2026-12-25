@@ -77,3 +77,35 @@ fn a_restart_waits_for_the_terminal_that_is_lent() {
     let dump = dump(&rig, session_id);
     assert!(dump.find("old-end") < dump.find("fresh") && dump.contains("old-end"), "{dump}");
 }
+
+/// A reflow that gives way to a newer size leaves the terminal at a width no client was told: the
+/// frame that is due then says the size of its rows.
+#[test]
+fn every_row_has_the_width_of_the_last_snapshot() {
+    let (mut rig, _, mut client, [session_id, _], release) = lent();
+    client.receive();
+    client.got.clear();
+    let viewport = Viewport { cols: 40, rows: 6 };
+    rig.send(&client, &ClientMessage::Resize { session_id, viewport });
+    rig.send(&client, &ClientMessage::Input { session_id, bytes: Bytes::new(b"fresh") });
+    rig.turn();
+    release.send(()).unwrap();
+    let mut widths = vec![SCREEN.cols];
+    rig.until("the last size", |rig| {
+        rig.daemon.schedule_frame(session_id);
+        let new = client.receive();
+        for message in &client.got[new..] {
+            let (rows, told) = match message {
+                DaemonMessage::Snapshot(s) => (&s.rows, Some(s.viewport.cols)),
+                DaemonMessage::Damage(damage) => (&damage.rows, None),
+                _ => continue,
+            };
+            widths.extend(told);
+            for row in rows.rows() {
+                assert_eq!(Some(&row.unwrap().1.cols()), widths.last());
+            }
+        }
+        widths.last() == Some(&40)
+    });
+    assert_eq!(widths, [SCREEN.cols, 30, 40], "the size it gave way at was shown too");
+}

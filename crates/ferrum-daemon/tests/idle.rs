@@ -79,6 +79,8 @@ const MAX_CPU_SHARE: f64 = 0.000_5;
 /// Titles the script makes the session's helper set: at rest, and after its report.
 const REST_TITLE: &str = "ui-at-rest";
 const REPORT_TITLE: &str = "ui-reported";
+/// The title once the window that takes the keyboard shows the session.
+const OTHER_TITLE: &str = "other-at-rest";
 /// What the test types after the watch.
 const DONE_MARK: &str = "watched";
 
@@ -177,7 +179,7 @@ fn watch(state: &State, settings: impl FnOnce(&mut Settings)) -> String {
     let mut ui = start_ui(&ui_executable(), &home, &home.run_dir(), &script);
     let (_, session) = wait_for_ui_session(&mut client);
     wait_for_title_in(&home, &mut client, (session, REST_TITLE));
-    let other = state.has_other_window.then(OtherWindow::open);
+    let other = state.has_other_window.then(|| OtherWindow::open(&home, &mut client, session));
     wait_for_rest(state.name, &[("window", ui.id()), ("daemon", daemon.id())], state.quiet);
     let text = report_after(&home, &mut client, session, &report);
     drop(other);
@@ -189,27 +191,26 @@ fn watch(state: &State, settings: impl FnOnce(&mut Settings)) -> String {
     text
 }
 
-/// A small window of another Ferrum, which has the keyboard since it opened last.
+/// A small second window of the same daemon (a user has one), which has the keyboard since it
+/// opened last.
 struct OtherWindow {
     _ui: Guard,
-    _daemon: Guard,
     _home: Home,
 }
 
 impl OtherWindow {
-    fn open() -> Self {
+    /// Opens it on `session` of the daemon of `first`.
+    fn open(first: &Home, client: &mut Client, session: SessionId) -> Self {
         let home = Home::new("other");
         let mut size = WindowState::default();
         size.width = WindowWidth::new(OTHER_WINDOW.0).unwrap();
         size.height = WindowHeight::new(OTHER_WINDOW.1).unwrap();
         size.save(&home.dir("state").join(WINDOW_STATE_FILE)).unwrap();
-        let daemon = home.start_daemon();
-        let mut client = home.connect();
-        let script = script(&home, &[], &home.dir("report.txt"));
-        let ui = start_ui(&ui_executable(), &home, &home.run_dir(), &script);
-        let (_, session) = wait_for_ui_session(&mut client);
-        wait_for_title_in(&home, &mut client, (session, REST_TITLE));
-        Self { _ui: ui, _daemon: daemon, _home: home }
+        let steps = ["wait-text READY", &format!("type title {OTHER_TITLE}"), "key Enter"];
+        let script = write_script(&home, &steps.map(str::to_owned));
+        let ui = start_ui(&ui_executable(), &home, &first.run_dir(), &script);
+        wait_for_title_in(&home, client, (session, OTHER_TITLE));
+        Self { _ui: ui, _home: home }
     }
 }
 

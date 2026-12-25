@@ -80,7 +80,9 @@ variables move the per-user directories (`docs/11` §1).
   `WindowPresenter` (`softbuffer` on Linux and Windows, the `IOSurface` presenter on macOS,
   `docs/11` §3), is painted in place with the buffer age it reports and presented with the
   damage rectangles; nothing is presented when nothing changed. A frame from the daemon is
-  painted when it arrives (the daemon paces frames). When the compositor still reads every buffer
+  painted when it arrives (the daemon paces frames); one that brings no rows (a title, the pointer,
+  a blink) is painted at most once per display interval, and beside output with the daemon's next
+  frame (`FrameRetry::has_turn`). When the compositor still reads every buffer
   the presenter may paint, nothing is painted and the frame is asked again one display interval
   later (`paint/retry.rs`: the event loop's deadline, only while a frame waits, at most 120 times
   per frame, then at the next event: output, input, focus, the window shown again), the view

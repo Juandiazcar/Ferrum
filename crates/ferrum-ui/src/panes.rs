@@ -331,7 +331,8 @@ impl Panes {
             && self.list.iter().any(|p| Some(p.session) == focused && p.focus != window);
         self.window = window;
         for pane in &mut self.list {
-            pane.claims |= gets_keys;
+            // One not told yet goes with the keyboard, which another window may have by then.
+            pane.claims = window == WindowFocus::Focused && (pane.claims || gets_keys);
             let focus = if Some(pane.session) == focused { window } else { WindowFocus::Unfocused };
             if pane.focus != focus {
                 pane.focus = focus;

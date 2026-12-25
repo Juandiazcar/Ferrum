@@ -188,6 +188,32 @@ fn a_pane_that_changed_before_its_first_screen_claims_its_size() {
     assert!(sizes[0] == sizes[1] && sizes[0] != first[0]);
 }
 
+/// A claim that could not be told yet goes with the keyboard, which another window may have when it
+/// could be: that of a pane that a zoom hid, and that of one without its first screen.
+#[test]
+fn a_claim_ends_with_the_keyboard() {
+    let session = Some(SessionId(1));
+    let visit = |panes: &mut Panes, width| {
+        for window in [WindowFocus::Focused, WindowFocus::Unfocused] {
+            panes.sync_focus(session, window, &mut Vec::new());
+            told(panes, width);
+        }
+    };
+    let (mut zoomed, mut waiting) = (panes(), panes());
+    zoomed.show(Some(&three()), session);
+    let own = told(&mut zoomed, AREA.width);
+    zoomed.toggle_zoom(SessionId(1));
+    visit(&mut zoomed, AREA.width);
+    zoomed.end_zoom();
+    assert_eq!(told(&mut zoomed, AREA.width), own[1..], "attached, not claimed");
+
+    waiting.show(None, session);
+    let first = told(&mut waiting, AREA.width);
+    visit(&mut waiting, 600);
+    waiting.apply(&snapshot(1, first[0]), &mut Vec::new()).unwrap();
+    assert_eq!(told(&mut waiting, 600).len(), 1, "its size, no claim");
+}
+
 #[test]
 fn a_session_left_and_shown_again_before_the_next_layout_ends_attached() {
     let mut panes = panes();

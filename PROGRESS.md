@@ -2,6 +2,26 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## Exits of programs on Windows (branch `win-exits`)
+
+The first CI run of everything together found that no exit was told on Windows.
+
+- **Defect, in Ferrum**: a program that ended there stayed "running", with no exit code and no *Restart*, until another
+  session started. The exit watcher of Windows notifies from its own thread, and that woke the loop without saying why;
+  only the descriptor of Unix did. It was so since the first daemon. The unit tests set the flag by hand, which hid it;
+  `an_exit_that_the_watcher_notifies_of_is_told` goes through the notification and the poller, on every OS.
+- **Input is not lost on Windows**: a line written before ConPTY's cursor query is answered, with the answer or after it
+  reached a plain reader, `cmd.exe` and Windows PowerShell in 72 of 72 tries (build 26100). Startup commands of recipes
+  are typed that early.
+- On windows-latest `every_exit_is_told_and_the_session_starts_again` passed 7 of 7 times, and all 321 tests of
+  `ferrum-daemon`, `ferrum-pty` and `ferrum-testkit`.
+- **`every_exit_of_a_shell_is_told` on Linux was the test's fault**: the `/etc/zsh/zshrc` of Ubuntu runs `compinit`, which
+  on the runner asks whether to go on with insecure directories. The answer took the first letter of the line, with and
+  without our shell integration; the rest ran. bash kept lines typed early in every variant. The test turns
+  `compinit` off and names the shell, line and round when it fails; it passed 6 of 6 times on ubuntu-latest.
+
+Not verified: other builds of Windows, PowerShell 7, and the app's window on Windows.
+
 ## The empty window below its limit (branch `window-floor`, on tag `int-22`)
 
 `AC-MEM-02` on macOS **passes by its metric**: the system's allocator now offers what `AppKit` frees to macOS (ADR 0031, accepted by the maintainer on 2026-12-25).

@@ -32,6 +32,7 @@ mod memory;
 #[path = "support/ui_process.rs"]
 mod ui_process;
 
+use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -46,7 +47,26 @@ use ui_process::{
 #[test]
 #[ignore = "the session child of the soak test, started by ferrumd"]
 fn helper_child() {
-    helper::run_if_child();
+    helper::run_if_child_with(numbered_step);
+}
+
+/// `step <turn> <command>`: the command's output, then the title that tells of its end. A line that
+/// something got into is another command and sets no title, so the soak cannot take it for done.
+fn numbered_step(line: &str, out: &mut dyn Write) -> Option<std::io::Result<()>> {
+    let (turn, command) = line.strip_prefix("step ")?.split_once(' ')?;
+    let title = format!("title {DONE_TITLE}{turn}");
+    Some(helper::answer(out, command).and_then(|()| helper::answer(out, &title)))
+}
+
+#[test]
+fn only_a_whole_command_is_told_as_done() {
+    let told = |line: &str| {
+        let mut out = Vec::new();
+        numbered_step(line, &mut out).map(|done| done.map(|()| String::from_utf8(out).unwrap()))
+    };
+    let done = told("step 7 lines 2").unwrap().unwrap();
+    assert_eq!(done, format!("LINE0\nLINE1\nDONE2\n\x1b]2;{DONE_TITLE}7\x07TITLE-OK\n"));
+    assert!(told("aaaastep 7 lines 2").is_none());
 }
 
 /// `docs/03` §6: 60 minutes.
@@ -60,6 +80,9 @@ const SECONDS_PER_HOUR: f64 = 3_600.0;
 const SAMPLE_EVERY: Duration = Duration::from_secs(10);
 /// The first sixth of the run (10 minutes of an hour) is warm-up: caches and pools fill.
 const WARM_UP_DIVISOR: u32 = 6;
+/// Least time measured after the warm-up, that of a run of half an hour. The window's surface alone
+/// (above) gives the slope a standard error of 0.4 MB/h then, and of 4.6 MB/h after 5 minutes.
+const MIN_MEASURED: Duration = Duration::from_secs(24 * SECONDS_PER_MINUTE);
 /// `AC-MEM-05`: at most 1 MB/h of growth after the warm-up.
 const LIMIT_BYTES_PER_HOUR: f64 = 1_000_000.0;
 /// Sessions: the UI's own and three it opens, which the test drives (up to 4 are visible in the
@@ -177,7 +200,7 @@ fn ui_script(duration: Duration, home: &Path, random: &mut Lcg) -> Vec<String> {
     steps
 }
 
-/// Title the helper sets after a step's output (`title <prefix><turn>`): the end of the output,
+/// Title the helper sets after a step's output (this and the turn, `numbered_step`): the end of the output,
 /// told by an event every client gets whatever its viewport (the UI may have resized the session).
 const DONE_TITLE: &str = "soak-done-";
 
@@ -193,11 +216,31 @@ fn step(client: &mut Client, session: SessionId, random: &mut Lcg, turn: usize) 
             return client.send(&ClientMessage::Resize { session_id: session, viewport });
         }
     };
-    let title = format!("{DONE_TITLE}{turn}");
-    // One input: a session the UI opened may take the focus after its script went back to the
-    // first one. It then types in here, and a key between the lines would spoil the title.
-    client.type_line(session, &format!("{command}\rtitle {title}"));
-    wait_for_title(client, session, &title);
+    client.type_line(session, &format!("step {turn} {command}"));
+    wait_for_title(client, session, &format!("{DONE_TITLE}{turn}"));
+}
+
+/// The samples after `warm_up`.
+///
+/// # Panics
+/// They cover less than [`MIN_MEASURED`].
+fn after_warm_up(samples: &[(f64, f64)], warm_up: Duration) -> &[(f64, f64)] {
+    let first = samples.partition_point(|(at, _)| *at < warm_up.as_secs_f64());
+    let steady = samples.get(first..).unwrap_or_default();
+    let measured = steady.first().zip(steady.last()).map_or(0.0, |(from, to)| to.0 - from.0);
+    let least = MIN_MEASURED.as_secs_f64();
+    assert!(measured >= least, "too short to measure growth: {measured:.0} s of {least:.0}");
+    steady
+}
+
+/// Many samples of a short run are still a short run.
+#[test]
+fn a_soak_is_measured_by_its_time_and_not_by_its_samples() {
+    let every_second = |seconds: u32| (0..=seconds).map(|at| (f64::from(at), 1.0)).collect();
+    let (short, long): (Vec<_>, Vec<_>) = (every_second(1_739), every_second(1_740));
+    let warm_up = Duration::from_secs(300);
+    assert_eq!(after_warm_up(&long, warm_up).len(), 1_441);
+    assert!(std::panic::catch_unwind(|| after_warm_up(&short, warm_up).len()).is_err());
 }
 
 /// Least-squares slope of `(seconds, bytes)` in bytes per hour.
@@ -258,9 +301,8 @@ fn combined_memory_does_not_grow() {
     assert!(matches!(ui.try_wait(), Ok(None)), "the UI ended during the soak");
     println!("SOAK rounds of the window, all in view: {}", rounds_in_view(home.root.path()));
     let warm_up = duration / WARM_UP_DIVISOR;
-    let steady: Vec<(f64, f64)> =
-        samples.iter().copied().filter(|(at, _)| *at >= warm_up.as_secs_f64()).collect();
-    let slope = slope_per_hour(&steady);
+    let steady = after_warm_up(&samples, warm_up);
+    let slope = slope_per_hour(steady);
     println!(
         "SOAK growth after {} s of warm-up: {slope:.0} bytes/h over {} samples (limit {LIMIT_BYTES_PER_HOUR:.0})",
         warm_up.as_secs(),
@@ -268,6 +310,5 @@ fn combined_memory_does_not_grow() {
     );
     kill(&mut ui);
     kill(&mut daemon);
-    assert!(steady.len() >= 2, "too short to measure growth");
     assert!(slope <= LIMIT_BYTES_PER_HOUR, "AC-MEM-05: memory grows more than 1 MB/h");
 }

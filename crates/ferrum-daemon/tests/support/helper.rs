@@ -52,7 +52,8 @@ pub fn run_if_child_with(extra: Extra) {
     std::process::exit(0);
 }
 
-fn answer(out: &mut impl Write, line: &str) -> std::io::Result<()> {
+/// Answers `line`, as the table above says.
+pub fn answer(out: &mut dyn Write, line: &str) -> std::io::Result<()> {
     if let Some(count) = line.strip_prefix("lines ") {
         let count: u64 = count.parse().unwrap_or(0);
         for index in 0..count {
@@ -80,7 +81,7 @@ fn answer(out: &mut impl Write, line: &str) -> std::io::Result<()> {
 }
 
 /// Writes numbered lines forever in large blocks, one `write` per block, as `yes` does.
-fn flood(out: &mut impl Write) -> std::io::Result<()> {
+fn flood(out: &mut dyn Write) -> std::io::Result<()> {
     let mut block = Vec::with_capacity(FLOOD_BLOCK_BYTES + 128);
     let (mut index, mut since_mark, mut marks) = (0_u64, 0, 0_u64);
     loop {
@@ -103,7 +104,7 @@ fn flood(out: &mut impl Write) -> std::io::Result<()> {
 }
 
 /// Reports `dir` as the working directory with `OSC 7`.
-fn osc7(out: &mut impl Write, dir: &str) -> std::io::Result<()> {
+fn osc7(out: &mut dyn Write, dir: &str) -> std::io::Result<()> {
     let path = dir.replace('\\', "/");
     let path = if path.starts_with('/') { path } else { format!("/{path}") };
     write!(out, "\x1b]7;file://localhost{}\x07", path.replace(' ', "%20"))

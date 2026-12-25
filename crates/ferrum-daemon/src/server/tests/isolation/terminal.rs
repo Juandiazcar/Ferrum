@@ -68,7 +68,12 @@ fn fails(guard: (&'static str, usize), error: &str, lead: fn(&mut Case<'_>)) {
     lead(&mut Case { rig: &mut rig, faults: &faults, client: &mut client, id, guard });
     let error = format!("internal error while {error}");
     let is_told = |event: &SessionEvent| matches!(event, SessionEvent::Failed { error: e } if e.as_str() == error);
-    rig.until(&error, |_| told(&mut client, id).iter().any(is_told));
+    rig.until(&error, |rig| {
+        let is_told = told(&mut client, id).iter().any(is_told);
+        let is_owed = injected::has_struck() && !is_told;
+        assert!(!is_owed || rig.daemon.next_wait() == Some(Duration::ZERO), "it sleeps on it");
+        is_told
+    });
     assert!(injected::has_struck());
     rig.print(&client, sessions[1], "alive", "alive");
     assert!(rig.daemon.clients.contains_key(&client.id), "the client stays");

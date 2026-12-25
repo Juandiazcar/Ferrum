@@ -80,3 +80,21 @@ fn a_window_that_goes_leaves_the_size_to_the_one_before() {
         assert_eq!(cols(&rig, id), 30, "nobody shows it: it keeps its size");
     }
 }
+
+/// Nothing else wakes the daemon for the size that a window which went leaves.
+#[test]
+fn the_size_that_a_window_leaves_is_applied_without_a_wait() {
+    let (mut rig, [first, second, _], id) = rig();
+    show(&mut rig, &first, id, 30);
+    show(&mut rig, &second, id, 40);
+    resize(&mut rig, &second, id, 40);
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    let client = rig.daemon.clients.get_mut(&second.id).unwrap();
+    client.phase = crate::client::Phase::Closing;
+    rig.turn();
+    assert!(!rig.daemon.clients.contains_key(&second.id));
+    while cols(&rig, id) != 30 {
+        assert_eq!(rig.daemon.next_wait(), Some(Duration::ZERO), "it sleeps on the size");
+        rig.turn();
+    }
+}

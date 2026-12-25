@@ -17,7 +17,7 @@ use ferrum_vt::{Reflowed, Size};
 
 use super::Daemon;
 use crate::encode::Term;
-use crate::session::{Session, guarded};
+use crate::session::guarded;
 use crate::worker::{Done, Job, REFLOW_BUDGET, ReflowJob, ReflowTarget};
 
 /// History lines above which a reflow goes to the worker: below this a reflow takes well under a
@@ -42,12 +42,7 @@ fn is_large(done: &Done) -> bool {
 impl Daemon {
     /// Applies the pending size of every session whose terminal is here.
     pub(super) fn dispatch_resizes(&mut self) {
-        // A yielded reflow resumes once the frame showing the output read meanwhile went out.
-        let is_waiting = |s: &mut Session| {
-            let resume = s.reflow_resume.is_some() && s.frame_due.is_none();
-            s.term.is_some() && (s.pending_size.is_some() || resume)
-        };
-        self.each_session(is_waiting, Self::dispatch_resize);
+        self.each_session(|session| session.is_to_resize(), Self::dispatch_resize);
     }
 
     fn dispatch_resize(&mut self, id: SessionId) {

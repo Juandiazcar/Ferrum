@@ -283,6 +283,13 @@ impl Session {
         self.readable && self.term.is_some() && self.pty.is_some() && !self.pictures.is_busy()
     }
 
+    /// Whether a size is to be applied, or a reflow that yielded to go on, and can be now. That one
+    /// resumes once the frame showing the output read meanwhile went out.
+    pub(crate) fn is_to_resize(&self) -> bool {
+        let resumes = self.reflow_resume.is_some() && self.frame_due.is_none();
+        self.term.is_some() && (self.pending_size.is_some() || resumes)
+    }
+
     /// Reads and parses output until nothing is ready, the quantum is used up, an image is to be
     /// decoded, images took their share of work, or a synchronized update ended and `ends` says
     /// that its frame may go now.

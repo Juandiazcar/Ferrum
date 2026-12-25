@@ -30,6 +30,11 @@ impl EventBus {
         self.queue.push((session, event));
     }
 
+    /// Whether events wait for their delivery.
+    pub(crate) fn has_events(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     /// Hands the queued events to the subscribers, then to `also` (the clients), in order.
     pub(crate) fn deliver(&mut self, mut also: impl FnMut(SessionId, &SessionEvent)) {
         let mut queue = std::mem::take(&mut self.queue);

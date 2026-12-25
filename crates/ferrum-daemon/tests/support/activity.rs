@@ -3,8 +3,8 @@
 //!
 //! Windows makes threads of its own in every process: the pool of `ntdll` and the workers of COM.
 //! They are told apart by the address a thread started at, which lies in one of those two DLLs.
-//! Every other thread is Ferrum's, also one that nothing is known about. The code of Ferrum that runs
-//! in the pool cannot be told from the system's: it has none, and must not set a timer there.
+//! Every other thread is Ferrum's, also one that nothing is known about. The code of Ferrum that
+//! runs in the pool cannot be told from the system's: it has none, and must not set a timer there.
 
 #![allow(
     clippy::unwrap_used,

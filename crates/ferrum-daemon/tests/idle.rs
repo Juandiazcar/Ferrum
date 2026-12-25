@@ -13,12 +13,13 @@
 //! Windows runs threads of its own in every process, for minutes after it began. There the 120 s
 //! are asked of the threads of Ferrum, and the 30 s of all of them, those too.
 //!
-//! What it can see: a timer that comes back within 120 s in the first state, and within 30 s in the
-//! others. A slower one passes; so would one of over 30 s in the thread pool of Windows, where
-//! Ferrum sets none, and its wake-ups would be printed as the system's. The quiet time may begin later than the watch: what the work before
-//! armed (one return of freed memory at most 30 s later) and what the system does to a window (the
-//! pointer over it, a change of the desktop) are events, not timers. A run whose window was not in
-//! the state it is about (covered, with the keyboard, not minimized) fails: nothing was measured.
+//! What it can see: a timer that comes back within 120 s in the first state, and within 30 s in
+//! the others. A slower one passes; so would one of over 30 s in the thread pool of Windows, where
+//! Ferrum sets none; its wake-ups are printed with those of all threads until the watch ends. The
+//! quiet time may begin later than the watch: what the work before armed (one return of freed
+//! memory at most 30 s later) and what the system does to a window (the pointer over it, a change
+//! of the desktop) are events, not timers. A run whose window was not in the state it is about
+//! (covered, with the keyboard, not minimized) fails: nothing was measured.
 
 #![allow(
     clippy::unwrap_used,
@@ -55,7 +56,8 @@ fn helper_child() {
     helper::run_if_child();
 }
 
-/// How long no thread, and no thread of Ferrum, may wake, within what time that has to begin, and how often it is looked.
+/// How long no thread, and no thread of Ferrum, may wake, within what time that has to begin, and
+/// how often it is looked.
 #[derive(Debug, Clone, Copy)]
 struct Quiet {
     lasts: Duration,
@@ -116,12 +118,14 @@ impl Watched for &[(&str, u32)] {
 
 fn wait_for_rest(state: &str, mut pids: &[(&str, u32)], quiet: Quiet) {
     let names: Vec<&str> = pids.iter().map(|&(name, _)| name).collect();
-    rest(state, &names, &mut pids, quiet);
+    let wakes = rest(state, &names, &mut pids, quiet);
+    println!("IDLE {state}: all threads woke {wakes} times in the whole watch");
 }
 
 /// Waits for the two `quiet` times in which the processes `names` do nothing, which need not be the
-/// same time. One in the middle of something starts all of them again.
-fn rest(state: &str, names: &[&str], watched: &mut impl Watched, quiet: Quiet) {
+/// same time. One in the middle of something starts all of them again. The wake-ups of all threads
+/// are printed until both are over; returns how many there were.
+fn rest(state: &str, names: &[&str], watched: &mut impl Watched, quiet: Quiet) -> u64 {
     let first = watched.look();
     let start = watched.now();
     let span = |makers, lasts| Span { makers, lasts, since: start, first: first.clone() };
@@ -130,15 +134,21 @@ fn rest(state: &str, names: &[&str], watched: &mut impl Watched, quiet: Quiet) {
         span(&[Maker::Ferrum], quiet.lasts_for_ours),
     ];
     let mut done = [false; 2];
+    let mut wakes = 0;
     while done != [true; 2] {
         watched.wait(quiet.look_every);
         let (now, at) = (watched.look(), watched.now());
-        for (span, done) in spans.iter_mut().zip(&mut done).filter(|(_, done)| !**done) {
-            *done = span.has_rested(state, names, (&now, at));
+        for (span, done) in spans.iter_mut().zip(&mut done) {
+            let woke = span.woke(state, names, (&now, at));
+            if span.makers.contains(&Maker::System) {
+                wakes += woke;
+            }
+            *done = *done || (woke == 0 && span.has_rested(state, names, (&now, at)));
             let in_time = *done || at.duration_since(start) < quiet.begins_within;
             assert!(in_time, "AC-PERF-06: {state}: {span}: no {:?} without a wake-up", span.lasts);
         }
     }
+    wakes
 }
 
 /// The time since a thread of `makers` woke, and what the processes had done by then.
@@ -156,25 +166,26 @@ impl std::fmt::Display for Span {
 }
 
 impl Span {
-    /// Whether nothing woke for long enough at `at`; begins again when something did.
-    fn has_rested(
-        &mut self,
-        state: &str,
-        names: &[&str],
-        (now, at): (&[Activity], Instant),
-    ) -> bool {
+    /// How often something woke until `at`: that is printed, and the span begins again.
+    fn woke(&mut self, state: &str, names: &[&str], (now, at): (&[Activity], Instant)) -> u64 {
         let rested = at.duration_since(self.since);
         let wakes = |(now, first): (&Activity, &Activity)| -> u64 {
             self.makers.iter().map(|&maker| now.wakes_since(first, maker)).sum()
         };
         let woke: Vec<u64> = now.iter().zip(&self.first).map(wakes).collect();
-        if woke.iter().any(|&times| times > 0) {
+        let total = woke.iter().sum();
+        if total > 0 {
             for (name, times) in names.iter().zip(woke) {
                 println!("IDLE {state}: {name}: {self} woke {times} times in {rested:.0?}");
             }
             (self.since, self.first) = (at, now.to_vec());
-            return false;
         }
+        total
+    }
+
+    /// Whether the span, in which nothing woke, is long enough at `at`.
+    fn has_rested(&self, state: &str, names: &[&str], (now, at): (&[Activity], Instant)) -> bool {
+        let rested = at.duration_since(self.since);
         if rested < self.lasts {
             return false;
         }
@@ -344,4 +355,32 @@ fn a_slow_timer_is_not_rest() {
     assert!(!rests(pool, 25, QUIET) && !rests(pool, 25, LONG_QUIET), "the pool is watched too");
     // The limit of the gate, which its documentation names: one of the system looks the same.
     assert_eq!(rests(pool, 60, LONG_QUIET), cfg!(windows));
+}
+
+/// The wake-ups of the system's threads are counted also after the 30 s asked of them (the times of
+/// Windows, on every system).
+#[test]
+fn the_wake_ups_of_the_pool_are_told_until_the_end() {
+    let quiet = Quiet { lasts: QUIET.lasts, ..LONG_QUIET };
+    let start = Instant::now();
+    let mut timer =
+        Timer { every: Duration::from_secs(50), maker: Maker::System, start, now: start };
+    assert_eq!(rest("test", &["a pool timer"], &mut timer, quiet), 2, "at 50 s and 100 s");
+    assert_eq!(timer.now - start, quiet.lasts_for_ours, "and they start the others' rest no more");
+}
+
+/// A thread that ended or began between two looks was awake.
+#[test]
+fn threads_that_end_or_begin_count_as_wake_ups() {
+    let look = |threads: &[(u32, Maker, u64)]| Activity {
+        threads: threads.iter().map(|&(id, maker, wakes)| (id, (maker, wakes))).collect(),
+        cpu: Duration::ZERO,
+    };
+    let (ours, pool) = (Maker::Ferrum, Maker::System);
+    let before = look(&[(1, ours, 5), (2, ours, 7), (3, pool, 9)]);
+    assert_eq!(before.wakes_since(&before, ours), 0);
+    let ended = look(&[(1, ours, 5)]);
+    assert_eq!((ended.wakes_since(&before, ours), ended.wakes_since(&before, pool)), (1, 1));
+    let began = look(&[(1, ours, 5), (2, ours, 7), (3, pool, 9), (4, ours, 0), (5, pool, 3)]);
+    assert_eq!((began.wakes_since(&before, ours), began.wakes_since(&before, pool)), (1, 3));
 }

@@ -26,6 +26,8 @@ pub(super) struct Spot {
     pub(super) offset: (u16, u16),
     /// Its size in screen pixels.
     pub(super) size: (u32, u32),
+    /// The columns and rows it takes, when the program says so.
+    pub(super) area: Option<(u16, u16)>,
     pub(super) source: [u32; 4],
     pub(super) z: i32,
     pub(super) hold: Hold,
@@ -42,6 +44,7 @@ impl Spot {
             at: None,
             offset: (0, 0),
             size,
+            area: None,
             source: [0, 0, original.0, original.1],
             z: 0,
             hold: Hold::Cells,
@@ -90,8 +93,9 @@ impl<S: EventSink> Core<S> {
     /// Places image `key` and moves the cursor.
     pub(super) fn show(&mut self, key: u32, spot: &Spot) {
         let cell = self.cell_size;
-        let (cols, rows) =
-            (cells(spot.offset.0, spot.size.0, cell.0), cells(spot.offset.1, spot.size.1, cell.1));
+        let cols = cells(spot.offset.0, spot.size.0, cell.0);
+        let rows = cells(spot.offset.1, spot.size.1, cell.1);
+        let (cols, rows) = spot.area.unwrap_or((cols, rows));
         let cursor = self.screen().cursor;
         let (x, y) = spot.at.unwrap_or((cursor.x, cursor.y));
         let covered = match spot.motion {

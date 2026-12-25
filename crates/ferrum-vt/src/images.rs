@@ -11,12 +11,18 @@ use crate::image::{
     Hold, Image, ImageError, ImageJob, ImageRoom, ImageSource, Images, NoRoom, Page, Pending,
     Picture, Placement, Request, Scrolled,
 };
-use crate::limits::MAX_IMAGE_WORK;
+use crate::limits::{MAX_IMAGE_SIDE, MAX_IMAGE_WORK};
 use crate::terminal::Terminal;
 
+mod iterm;
+mod kitty;
+mod receive;
 mod reflow;
 mod show;
 
+pub(crate) use iterm::InlineImage;
+use kitty::Problem;
+pub(crate) use receive::Transfer;
 pub(crate) use reflow::{Anchors, cut_image};
 
 /// Images and placements a command looks at for the work of moving one row ([`Core::charge`]).
@@ -35,6 +41,12 @@ fn signed(value: usize) -> i64 {
 
 fn line_number(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
+}
+
+/// `length` of a side scaled as the other one was, `from` to `to`.
+fn in_proportion(length: u32, from: u32, to: u32) -> u32 {
+    let scaled = u64::from(length) * u64::from(to) / u64::from(from.max(1));
+    u32::try_from(scaled).unwrap_or(MAX_IMAGE_SIDE).clamp(1, MAX_IMAGE_SIDE)
 }
 
 impl<S: EventSink> Core<S> {
@@ -232,9 +244,12 @@ impl<S: EventSink> Core<S> {
         result: Result<Picture, ImageError>,
     ) -> Option<(u32, Picture)> {
         match (request, result) {
+            (Request::Kitty(command), result) => self.kitty_decoded(&command, result),
             (Request::Sixel(ground), Ok(picture)) => self.show_sixel(ground, picture),
-            (Request::Sixel(_), Err(error)) => {
-                tracing::debug!(%error, "sixel image not shown");
+            (Request::Inline(image), Ok(picture)) => self.show_inline(image, picture),
+            (Request::Sixel(_) | Request::Inline(_), Err(error)) => {
+                // Their protocols have no answer.
+                tracing::debug!(%error, "image not shown");
                 None
             }
         }

@@ -88,7 +88,7 @@ mod tests {
             settings_file: PathBuf::new(),
         };
         let one = NonZeroU16::MIN;
-        let size = PtySize { cols: one, rows: one };
+        let size = PtySize { cols: one, rows: one, cell: (0, 0) };
         let cwd = PathBuf::new();
         spawn_spec(&config, &Launch { session: 1, project: "p".into(), profile: None, cwd, size })
     }

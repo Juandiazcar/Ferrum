@@ -261,6 +261,23 @@ pub enum ClientMessage {
         /// Merge or replace.
         mode: ImportMode,
     },
+    /// The size in pixels of the cells this client shows (protocol 1.6): programs ask for it to
+    /// size their images.
+    CellSize {
+        /// Width.
+        width: u16,
+        /// Height.
+        height: u16,
+    },
+    /// Send pixels of an image from byte `offset` on (protocol 1.6). Answered with `ImageData`.
+    GetImage {
+        /// The session.
+        session_id: SessionId,
+        /// The image (`ImagePlacement::image`).
+        image: u32,
+        /// Bytes the client already has.
+        offset: u32,
+    },
 }
 
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.

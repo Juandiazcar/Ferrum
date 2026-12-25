@@ -26,6 +26,8 @@ use serde::de::DeserializeOwned;
 
 #[path = "support/clipboard_1_4.rs"]
 mod clipboard_1_4;
+#[path = "support/images_1_6.rs"]
+mod images_1_6;
 #[path = "support/projects_1_3.rs"]
 mod projects_1_3;
 #[path = "support/sample.rs"]
@@ -84,6 +86,7 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
         clipboard_1_4::client(),
         search_1_5::client(),
         transfer_1_5::client(),
+        images_1_6::client(),
     ]
     .concat()
 }
@@ -154,6 +157,7 @@ fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
         clipboard_1_4::daemon(),
         search_1_5::daemon(),
         transfer_1_5::daemon(),
+        images_1_6::daemon(),
     ]
     .concat()
 }
@@ -419,12 +423,13 @@ fn clipboard_values() -> Vec<Golden> {
     .collect()
 }
 
-/// The enums protocol 1.5 adds.
+/// The enums of the transfers of protocol 1.5 and the images of 1.6.
 fn transfer_values() -> Vec<Golden> {
     [
         bare("stage_scope", transfer_1_5::scopes()),
         bare("import_mode", transfer_1_5::modes()),
         bare("transfer_result", transfer_1_5::results()),
+        bare("image_hold", images_1_6::holds()),
     ]
     .into_iter()
     .flatten()

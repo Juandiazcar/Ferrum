@@ -19,7 +19,7 @@ fn sleep_in(cwd: &Path) -> SpawnSpec {
         args: vec!["60".into()],
         cwd: cwd.to_path_buf(),
         env: Vec::new(),
-        size: PtySize { cols: 80.try_into().unwrap(), rows: 24.try_into().unwrap() },
+        size: PtySize { cols: 80.try_into().unwrap(), rows: 24.try_into().unwrap(), cell: (0, 0) },
     }
 }
 

@@ -134,7 +134,11 @@ impl Daemon {
             project: ProjectKey(start.project.0).to_string(),
             profile: start.profile.as_deref(),
             cwd: start.cwd.clone(),
-            size: PtySize { cols: to_cells(size.cols()), rows: to_cells(size.rows()) },
+            size: PtySize {
+                cols: to_cells(size.cols()),
+                rows: to_cells(size.rows()),
+                cell: (0, 0),
+            },
         };
         let spec = spawn_spec(&self.config, &launch);
         match self.ports.pty.spawn(&spec) {

@@ -4,10 +4,11 @@
 //!
 //! 1. **Runs of printable ASCII and plain C0 controls** go straight to the grid when `vte` is
 //!    known to be in its ground state, so the common case never pays a callback per character.
-//! 2. **OSC strings are captured here** (`strings.rs`), not by `vte`: its OSC buffer is unbounded in
-//!    `std` mode and 1 KiB without it. Ferrum keeps its own buffer, capped at `MAX_OSC_BYTES`, and
-//!    resynchronizes `vte` with a harmless `ESC \` first. `vte` therefore never sees an OSC.
-//! 3. Everything else (CSI, ESC, DCS, APC, PM, SOS, non-ASCII text) is fed to `vte`, which calls
+//! 2. **OSC and APC strings are captured here** (`strings.rs`), not by `vte`: its OSC buffer is
+//!    unbounded in `std` mode and 1 KiB without it, and it drops an APC. Ferrum keeps its own
+//!    buffer, capped at `MAX_OSC_BYTES`, and resynchronizes `vte` with a harmless `ESC \` first.
+//!    `vte` therefore never sees either.
+//! 3. Everything else (CSI, ESC, DCS, PM, SOS, non-ASCII text) is fed to `vte`, which calls
 //!    the handlers in `perform.rs`.
 //!
 //! How the front end knows the state of `vte`: it follows the same bytes with the small mirror of
@@ -15,10 +16,11 @@
 //! dispatch, however the stream is cut into reads.
 //!
 //! The watchdog (`docs/10` §3 item 9): a sequence or string may take at most `MAX_SEQUENCE_BYTES`
-//! (an OSC payload `MAX_OSC_BYTES`). At the first byte over the cap it is cancelled: its buffer is
-//! freed, `vte` is reset, a DCS string is forgotten unanswered, and the rest of it is dropped
-//! without being stored up to the byte that ends it (its final byte, ST, BEL for an OSC, CAN or
-//! SUB; an ESC is kept, it starts the next sequence). Nothing of its payload reaches the screen.
+//! (an OSC or APC payload `MAX_OSC_BYTES`). At the first byte over the cap it is cancelled: its
+//! buffer is freed, `vte` is reset, a DCS string is forgotten unanswered, and the rest of it is
+//! dropped without being stored up to the byte that ends it (its final byte, ST, BEL for an OSC,
+//! CAN or SUB; an ESC is kept, it starts the next sequence). Nothing of its payload reaches the
+//! screen.
 
 use memchr::memmem::Finder;
 
@@ -30,8 +32,8 @@ use crate::sgr_fast;
 mod sequence;
 mod strings;
 
-use sequence::{ESC, OSC_INTRODUCER, Seq};
-use strings::{EscSeen, Strings};
+use sequence::{APC_INTRODUCER, ESC, OSC_INTRODUCER, Seq};
+use strings::{EscSeen, Family, Strings};
 
 const DEL: u8 = 0x7F;
 const FIRST_PRINTABLE: u8 = 0x20;
@@ -132,7 +134,7 @@ impl Input {
             }
             let limit = osc_at.unwrap_or(bytes.len());
             if pos >= limit {
-                self.begin_osc(core, EscSeen::InBytes);
+                self.begin_string(core, Family::Osc, EscSeen::InBytes);
                 pos += OSC_INTRODUCER_BYTES;
                 osc_at = self.next_osc(bytes, pos);
                 continue;
@@ -158,7 +160,11 @@ impl Input {
             VteState::Ground => self.step_ground(core, slice, first),
             VteState::Utf8Tail => self.feed_tail_byte(core, first),
             VteState::Sequence(Seq::Escape) if first == OSC_INTRODUCER => {
-                self.begin_osc(core, EscSeen::Consumed);
+                self.begin_string(core, Family::Osc, EscSeen::Consumed);
+                1
+            }
+            VteState::Sequence(Seq::Escape) if first == APC_INTRODUCER => {
+                self.begin_string(core, Family::Apc, EscSeen::Consumed);
                 1
             }
             VteState::Sequence(seq) => self.feed_sequence(core, seq, slice),
@@ -266,8 +272,8 @@ impl Input {
         self.vte_state = VteState::Discard(seq);
     }
 
-    /// Starts the capture of an OSC string; `vte` is first brought back to its ground state.
-    fn begin_osc<S: EventSink>(&mut self, core: &mut Core<S>, esc: EscSeen) {
+    /// Starts the capture of an OSC or APC string; `vte` is first brought back to its ground state.
+    fn begin_string<S: EventSink>(&mut self, core: &mut Core<S>, family: Family, esc: EscSeen) {
         match (esc, self.vte_state) {
             (EscSeen::Consumed, _) => {
                 self.feed_vte(core, b"\\");
@@ -279,7 +285,7 @@ impl Input {
         }
         self.vte_state = VteState::Ground;
         self.sequence_bytes = 0;
-        self.strings.open();
+        self.strings.open(family);
     }
 
     /// Drops the bytes of a cancelled sequence up to its terminator.

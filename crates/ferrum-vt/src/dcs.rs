@@ -80,6 +80,7 @@ impl<S: EventSink> Core<S> {
                     Ground::Background
                 };
                 let shape = SixelShape::from_macro(args.mode(0));
+                self.image_starts();
                 Dcs::Sixel { shape, ground, bytes: ImageBytes::new(&self.image_room) }
             }
             _ => Dcs::Ignore,
@@ -97,6 +98,7 @@ impl<S: EventSink> Core<S> {
                 None => *overflow = true,
             },
             Dcs::Sixel { bytes, .. } => {
+                self.image_received = self.image_received.wrapping_add(1);
                 if bytes.push(&[byte]).is_err() {
                     tracing::debug!("a sixel image without room was discarded");
                     self.dcs = Dcs::Ignore;

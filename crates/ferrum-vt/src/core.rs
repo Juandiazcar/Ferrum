@@ -83,6 +83,9 @@ pub(crate) struct Core<S> {
     pub(crate) image_keys: u32,
     /// The memory of the images; without any while its owner does not show images.
     pub(crate) image_room: crate::image::ImageRoom,
+    /// Counts the images whose data began to come, and the pieces of all.
+    pub(crate) image_transfers: u32,
+    pub(crate) image_received: u32,
     /// Work done for images in this step of the parser ([`Core::charge`]).
     pub(crate) image_work: usize,
     /// Width and height of a cell in pixels.
@@ -117,6 +120,8 @@ impl<S: EventSink> Core<S> {
             image_serial: 0,
             image_keys: 0,
             image_room: crate::image::ImageRoom::new(0),
+            image_transfers: 0,
+            image_received: 0,
             image_work: 0,
             cell_size: crate::image::DEFAULT_CELL,
             repaint: None,

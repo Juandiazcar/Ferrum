@@ -8,6 +8,7 @@
 
 mod bytes;
 mod job;
+mod kitty;
 mod placement;
 mod png;
 mod raw;
@@ -25,6 +26,7 @@ pub use room::{Album, ImageRoom};
 pub use sixel::SixelShape;
 
 pub(crate) use bytes::NoRoom;
+pub(crate) use kitty::{Action, Command};
 pub(crate) use placement::{Area, DEFAULT_CELL, Scrolled};
 pub(crate) use records::Records;
 pub(crate) use room::Reserved;

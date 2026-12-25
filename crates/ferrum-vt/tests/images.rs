@@ -358,3 +358,20 @@ fn the_number_of_images_is_bounded() {
     assert_eq!(term.image_placements().len(), MAX_IMAGES);
     const { assert!(MAX_IMAGES <= MAX_PLACEMENTS) };
 }
+
+#[test]
+fn the_oldest_place_of_an_image_goes_first_whatever_is_above_it() {
+    let mut term = terminal();
+    term.parse(b"\x1b_Ga=t,i=1,q=2,s=1,v=1;AAAA/w==\x1b\\");
+    let place = |id: usize, z: i32| format!("\x1b_Ga=p,i=1,q=2,C=1,p={id},z={z}\x1b\\");
+    let all: String = (1..=MAX_PLACEMENTS).map(|id| place(id, 5)).collect();
+    // The newest one is the lowest.
+    term.parse(format!("\x1b[1;1H{}\x1b[2;1H{}", place(5_000, 9), all).as_bytes());
+    let zs = |term: &Terminal<Replies>| -> Vec<i32> {
+        term.image_placements().iter().map(|p| p.z).collect()
+    };
+    assert_eq!(zs(&term), [5; MAX_PLACEMENTS], "the first one was the oldest");
+    term.parse(format!("{}{}", place(6_000, -1), place(6_001, 7)).as_bytes());
+    let zs = zs(&term);
+    assert_eq!((zs.len(), zs[0], zs[zs.len() - 1]), (MAX_PLACEMENTS, -1, 7));
+}

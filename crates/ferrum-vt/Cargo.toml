@@ -40,6 +40,10 @@ harness = false
 
 # `dhat` counts every thread: run on the main thread (ferrum-testkit `single_test`).
 [[test]]
+name = "alloc_images"
+harness = false
+
+[[test]]
 name = "alloc_parse"
 harness = false
 

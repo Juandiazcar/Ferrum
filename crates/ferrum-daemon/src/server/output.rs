@@ -2,6 +2,8 @@
 //! reported (replies to the PTY, session events, history chunks to seal, a damage frame or an
 //! `Activity`); write waiting input when the PTY has room again.
 
+use std::time::{Duration, Instant};
+
 use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, SessionStatus, Text};
 use ferrum_vt::ProgressState as VtProgress;
 
@@ -52,10 +54,8 @@ impl Daemon {
 
     /// Whether the end of a synchronized update of session `id` can be shown at once.
     fn update_ends(&self, id: SessionId) -> UpdateEnds {
-        let last = self.sessions.get(&id).and_then(|session| session.last_frame);
-        let due = last.is_none_or(|last| {
-            self.ports.clock.now().duration_since(last) >= self.config.frame_interval()
-        });
+        let next = self.sessions.get(&id).and_then(|s| next_frame(s, self.config.frame_interval()));
+        let due = next.is_none_or(|next| next <= self.ports.clock.now());
         if due && self.is_visible(id) { UpdateEnds::Show } else { UpdateEnds::Pass }
     }
 
@@ -214,9 +214,15 @@ impl Daemon {
         if session.frame_due.is_some() {
             return;
         }
-        let next = session.last_frame.map_or(now, |last| last + interval);
-        session.frame_due = Some(next.max(now));
+        session.frame_due = Some(next_frame(session, interval).map_or(now, |next| next.max(now)));
     }
+}
+
+/// When the next frame of `session` may go out: in the next interval, and not right after a frame
+/// that was late in its own.
+fn next_frame(session: &Session, interval: Duration) -> Option<Instant> {
+    let next = session.last_frame.map(|last| last + interval);
+    next.max(session.frame_sent.map(|sent| sent + interval / 2))
 }
 
 fn progress(state: VtProgress) -> ProgressState {

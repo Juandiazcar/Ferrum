@@ -158,8 +158,8 @@ pub(crate) struct Session {
     pub(crate) frame_due: Option<Instant>,
     /// When the interval of its last frame began, from which the next one counts.
     pub(crate) last_frame: Option<Instant>,
-    /// The boundary that made a frame due now.
-    pub(crate) boundary: Option<Instant>,
+    /// When its last frame went out, which may be late in its interval.
+    pub(crate) frame_sent: Option<Instant>,
     /// Since when synchronized output (mode 2026) holds the damage back.
     pub(crate) sync_since: Option<Instant>,
     /// The program ended a synchronized update since the last look (it may have begun another).
@@ -258,7 +258,7 @@ impl Session {
             pictures: Pictures::default(),
             frame_due: None,
             last_frame: None,
-            boundary: None,
+            frame_sent: None,
             searching: None,
             cwd: crate::cwd::Known::default(),
             sealed_waiting: Vec::new(),

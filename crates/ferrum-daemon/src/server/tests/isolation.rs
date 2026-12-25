@@ -420,8 +420,7 @@ fn a_failed_session_keeps_its_size() {
     assert_eq!(term.size(), ferrum_vt::Size::new(30, 6));
 }
 
-/// A loop that comes late to each frame still sends them at their rate (`NFR-PERF-04`), and never
-/// two in one interval.
+/// A loop that comes late to each frame still sends them at their rate (`NFR-PERF-04`).
 #[test]
 fn late_turns_do_not_slow_the_frames_down() {
     let mut rig = Rig::new();
@@ -443,4 +442,33 @@ fn late_turns_do_not_slow_the_frames_down() {
         }
     }
     assert!((59..=61).contains(&frames), "{frames} frames in a second");
+}
+
+/// Each interval has one frame at most, and a frame late in its own is not followed at once.
+#[test]
+fn a_late_frame_keeps_its_distance_from_the_next() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    rig.pass(Duration::from_secs(1));
+    let mut sent = Vec::new();
+    // Now and then a turn comes almost an interval late to its frame, the others soon.
+    for turn in 0..3_000 {
+        rig.daemon.schedule_frame(session);
+        rig.pass(Duration::from_micros(if turn % 100 == 0 { 16_300 } else { 200 }));
+        let state = rig.daemon.sessions.get_mut(&session).unwrap();
+        state.term.as_mut().unwrap().parse(b"x\r\n");
+        let before = state.frame_sent;
+        rig.daemon.send_frames();
+        if rig.daemon.sessions[&session].frame_sent != before {
+            sent.push(rig.clock.now());
+        }
+    }
+    let interval = rig.daemon.config.frame_interval();
+    let is_apart = |pair: &[Instant]| pair[1].duration_since(pair[0]) >= interval / 2;
+    assert!(sent.windows(2).all(is_apart), "{sent:?}");
+    let slot = |at: &Instant| at.duration_since(sent[0]).as_nanos() / interval.as_nanos();
+    let slots: Vec<u128> = sent.iter().map(slot).collect();
+    assert!(slots.windows(2).all(|pair| pair[1] > pair[0]), "two in one interval: {slots:?}");
 }

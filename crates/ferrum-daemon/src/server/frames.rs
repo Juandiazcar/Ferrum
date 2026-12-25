@@ -1,6 +1,8 @@
 //! Damage frames (`docs/02` §4): at most one per frame interval and session, from the session's
-//! accumulated damage to every view that is not congested. Pacing is per session, so a busy
-//! session never delays the first frame of another one (NFR-PERF-04). Synchronized output (mode
+//! accumulated damage to every view that is not congested. The intervals follow each other without
+//! a gap while frames do, so a frame that goes out late in its interval does not put the next one
+//! off, but that one goes out half an interval later at the earliest. Pacing is per session, so a
+//! busy session never delays the first frame of another one (NFR-PERF-04). Synchronized output (mode
 //! 2026, FR-TERM-007) holds a session's damage back until the program ends the update, or at
 //! most `performance.sync_hold_ms` (a program that never ends its update cannot freeze its view);
 //! the frame goes at the next frame boundary once it ends. Each update has its own hold, and when a
@@ -33,17 +35,16 @@ impl Daemon {
     pub(super) fn send_frames(&mut self) {
         let now = self.ports.clock.now();
         let interval = self.config.frame_interval();
-        let is_due = |session: &mut Session| {
-            session.boundary = session.frame_due.take_if(|at| *at <= now);
-            session.boundary.is_some()
-        };
+        let is_due = |session: &mut Session| session.frame_due.take_if(|at| *at <= now).is_some();
         self.each_session(is_due, |daemon, id| {
             if daemon.collect_damage(id) {
                 if let Some(session) = daemon.sessions.get_mut(&id) {
                     // A loop that was a little late does not put the next frames off as well, or
                     // a flood is shown below its rate (`NFR-PERF-04`).
-                    let is_near = |at: &Instant| now.duration_since(*at) < interval;
-                    session.last_frame = session.boundary.filter(is_near).or(Some(now));
+                    let is_now = |at: &Instant| (*at..*at + interval).contains(&now);
+                    let next = session.last_frame.map(|last| last + interval);
+                    session.last_frame = next.filter(is_now).or(Some(now));
+                    session.frame_sent = Some(now);
                 }
                 daemon.send_views(id);
             }

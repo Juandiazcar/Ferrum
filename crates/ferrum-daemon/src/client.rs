@@ -165,6 +165,7 @@ impl Client {
     }
 
     /// Queues `message`; a client that fell too far behind is marked closing.
+    #[inline(never)] // it is called from everywhere (NFR-SIZE-01)
     pub(crate) fn send(&mut self, message: &DaemonMessage) {
         if self.phase == Phase::Closing {
             return;

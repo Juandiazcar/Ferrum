@@ -164,7 +164,13 @@ impl Daemon {
             Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
             Done::Replaying(replay) => self.replaying(replay),
             Done::Announced(message) => self.announced(*message),
-            Done::Replied { client, message } => self.replies.push((client, *message)),
+            Done::Replied { client, message } => {
+                // At once, after the session events before it: a project event that the worker
+                // finished later in this turn is broadcast at once too.
+                self.deliver_events();
+                self.replies.push((client, *message));
+                self.deliver_replies();
+            }
         }
     }
 

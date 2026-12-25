@@ -234,8 +234,10 @@ fn sessions_closed_during_an_import_end() {
         seen.last() == Some(&removed)
     });
     assert!(open.is_empty(), "{open:?}");
+    let answers: Vec<_> =
+        seen.iter().filter(|m| matches!(m, DaemonMessage::Transferred { .. })).collect();
     let done = DaemonMessage::Transferred { request: 1, result: TransferResult::Done };
-    assert!(seen.contains(&done), "and the import happened");
+    assert_eq!(answers, [&done], "the import happened, and was answered before the removal");
 }
 
 /// *End sessions* during an import: none of its sessions starts, and the next daemon has them, with

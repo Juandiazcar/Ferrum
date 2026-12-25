@@ -159,7 +159,7 @@ was measured **on battery**, at a load of 2 to 5; the runs before it on mains po
 
 | Gate | Limit | Before | Now |
 |---|---|---|---|
-| `AC-PERF-05` warm, first frame, slowest of 10 | 120 ms | 140 to 162 ms, then 103 to 107 (139 on battery, **failed**) | 91 and 93 ms (median 83 and 90) |
+| `AC-PERF-05` warm, first frame, slowest of 10 | 120 ms | 140 to 162 ms | 103 to 107 ms on mains power, 113 and 139 on battery (**failed**): to be measured again |
 | `AC-PERF-05` cold, first frame with the session, slowest of 10 | 250 ms | 168 to 191 ms | 173 and 174 ms (median 164) |
 | `AC-PERF-04` window that shows the flood, 20 sessions | 60 fps | 55 to 56, **failed** | 60.00 in 3 of 12 runs, 50.6 to 59.8 in the others: **not met**, see below |
 | `docs/03` §4, wheel through 10 000 lines, slowest frame | 4 ms | 29.7 ms at scale 2 (p50 5.15, p99 21.88) | 5.47 ms at scale 1 (p50 1.26, p99 3.76; 8 of 3 334 over): **not met** |
@@ -171,9 +171,12 @@ was measured **on battery**, at a load of 2 to 5; the runs before it on mains po
 Causes fixed:
 
 - Launch: on macOS the menu bar was made before the first frame, and `winit` made its own first. It is now made right after the frame.
-  The first frame then waited for the system to ask for it, 8 ms after the window was there: it is now painted with the window, so
-  the window comes up painted, about 20 ms sooner (104 to 84 ms in 12 launches each). Of the rest, about 30 ms make the
-  application object, 12 end its launch and 30 make the window, all inside AppKit; Ferrum's own part is 1 ms before and 5 ms of paint.
+  Of the time, about 30 ms make the application object, 12 end its launch and 30 make the window, all inside AppKit; Ferrum's own part
+  is 1 ms before and 5 ms of paint.
+- **Taken back: 91 and 93 ms for that launch.** On macOS the frame was painted together with the window, still inside the launch, and
+  counted there. The system can send a frame to the screen only when the launch has ended, so at least part of the 20 ms gained was the
+  clock and not the screen. It was also a difference between systems that the spec does not have. The frame is painted when the
+  system asks for it again, on all three.
 - Frame rate: the daemon counted each interval from when the frame went out, so every late turn put all the later frames off. It
   counts from when the frame was due; and the interval was 16 667 µs, which is below 60 a second, now 16 666.
 
@@ -227,7 +230,7 @@ on mains power first; move the rows that stay instead of painting them again. As
 
 - `AC-PERF-01`: p50 went from 0.17 to 0.53 and p99 from 2.18 to 6.99 ms, both within the limit. The cause is not known. Battery is likely
   (other runs on it gave a p99 of 1.8 and 7.4 in turn for one program), but `latency --against int-22` was not run.
-- `AC-PERF-05`, the first frame. `AC-PERF-04`, the 60 frames a second. The 4 ms of the scrolling.
+- `AC-PERF-05`, both rows: the cold one was measured with that frame too. `AC-PERF-04`, the 60 frames a second. The 4 ms of the scrolling.
 
 One `memcheck` of nine failed at `gates-r1`. The cause is still unknown.
 

@@ -68,7 +68,7 @@ impl Waiting {
         is_allowed
     }
 
-    fn holds(&self, client: u64) -> bool {
+    pub(super) fn holds(&self, client: u64) -> bool {
         self.0.get(&client).is_some_and(|queue| !queue.frames.is_empty())
     }
 

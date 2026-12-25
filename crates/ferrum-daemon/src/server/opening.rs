@@ -36,6 +36,7 @@ impl Daemon {
         let (request, session) = match message {
             ClientMessage::NewProject(spec) => (spec.request, self.new_project(spec)),
             ClientMessage::OpenProject { project_id, request } => {
+                self.wants_sessions(client);
                 (request, self.open_project(project_id))
             }
             ClientMessage::QuickTerminal { name, root, request } => {

@@ -14,6 +14,7 @@ mod clipboard;
 mod clips;
 pub(crate) mod copy;
 mod cwd;
+mod ending;
 mod find;
 mod frames;
 pub(crate) mod images;
@@ -130,6 +131,8 @@ pub struct Daemon {
     backlog: Backlog,
     /// Changes the clients asked for that wait their turn, and how many more they may ask for.
     waiting: Waiting,
+    /// The clients that ended all sessions and wait for the answer, with their request numbers.
+    endings: BTreeMap<u64, u64>,
     /// The export or import under way (`transfer.rs`).
     transfer: Transfers,
     bus: EventBus,
@@ -196,6 +199,7 @@ impl Daemon {
             worker,
             backlog: Backlog::default(),
             waiting: Waiting::default(),
+            endings: BTreeMap::new(),
             transfer: Transfers::new(&config.data_dir),
             bus: EventBus::default(),
             read_buf: vec![0; READ_CHUNK_BYTES],
@@ -299,7 +303,7 @@ impl Daemon {
 
     /// One pass over everything that may have work.
     fn turn(&mut self) {
-        const STEPS: [fn(&mut Daemon); 23] = [
+        const STEPS: [fn(&mut Daemon); 24] = [
             Daemon::accept_clients,
             Daemon::drain_worker,
             Daemon::advance_transfer,
@@ -307,6 +311,7 @@ impl Daemon {
             Daemon::pump_sessions,
             Daemon::serve_clients,
             Daemon::run_waiting,
+            Daemon::finish_endings,
             Daemon::flush_inputs,
             Daemon::expire_handshakes,
             Daemon::expire_transfers,

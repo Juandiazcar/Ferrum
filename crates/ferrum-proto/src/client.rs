@@ -297,6 +297,15 @@ pub enum ClientMessage {
         /// The recipe now; none: the project opens with one session.
         recipe: Option<StoredRecipe>,
     },
+    /// End every session, as `CloseSession` of each, and those that what this client asked for
+    /// before still starts (protocol 1.9, `docs/09` §8 *Keep sessions running when the window
+    /// closes*). An import under way starts none; its sessions stay listed and start when a client
+    /// connects or opens a project. Answered with `Answered` once all that is done, after the last
+    /// `Closed`; of two requests of a client that are not answered yet only the later one is.
+    EndSessions {
+        /// The client's number for this request, echoed in `Answered`.
+        request: u64,
+    },
 }
 
 impl ClientMessage {

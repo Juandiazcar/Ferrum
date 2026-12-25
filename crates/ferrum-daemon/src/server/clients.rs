@@ -126,6 +126,7 @@ impl Daemon {
                 client.phase = accepted;
                 if matches!(accepted, Phase::Ready(_)) {
                     self.sweep_for_client();
+                    self.wants_sessions(id);
                     self.send_state(id);
                 }
             }

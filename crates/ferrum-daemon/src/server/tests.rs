@@ -21,6 +21,7 @@ use crate::test_wire::Wire;
 
 mod clips;
 mod cwd;
+mod ending;
 mod exiting;
 mod finding;
 mod images;

@@ -108,13 +108,13 @@ fn a_project_removed_during_an_import_goes_after_it() {
 }
 
 /// Spends the changes `client` may do at once: its next ones wait.
-fn spend(rig: &mut Rig, client: &TestClient) {
+pub(super) fn spend(rig: &mut Rig, client: &TestClient) {
     let now = rig.clock.now();
     while rig.daemon.waiting.allow(client.id, now) {}
 }
 
 /// `client` starts the import of staged transfer 7.
-fn begin_import(rig: &mut Rig, client: &TestClient, mode: ferrum_proto::ImportMode) {
+pub(super) fn begin_import(rig: &mut Rig, client: &TestClient, mode: ferrum_proto::ImportMode) {
     rig.pass(Duration::from_secs(60)); // a full burst again
     rig.send(client, &ClientMessage::ImportProjects { request: 1, transfer: 7, mode });
     rig.daemon.serve_clients();

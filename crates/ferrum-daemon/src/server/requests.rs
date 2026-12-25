@@ -44,6 +44,7 @@ impl Daemon {
                     c.phase = Phase::Closing;
                 }
             }
+            ClientMessage::EndSessions { request } => self.end_all(client, request),
             ClientMessage::ReloadSettings => self.reload_settings(client),
             ClientMessage::GetRecipe { project_id } => self.recipe_reply(client, project_id),
             ClientMessage::StageProjects { .. } | ClientMessage::ImportProjects { .. } => {

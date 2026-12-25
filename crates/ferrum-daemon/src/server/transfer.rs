@@ -62,11 +62,24 @@ pub(super) enum Stage {
     },
 }
 
+/// Whether imported sessions start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Starts {
+    /// One a turn.
+    Go,
+    /// *End sessions* came after the import (`ending.rs`): they stay listed, as those of a daemon
+    /// that is not running, until a client comes that may show them.
+    Held,
+    /// One came, but *End sessions* is not done yet.
+    Wanted,
+}
+
 /// The export or import under way, and what imports left to do.
 pub(super) struct Transfers {
     pub(super) stage: Option<Stage>,
     /// Imported sessions that have not started.
     starting: VecDeque<Start>,
+    starts: Starts,
     /// Sessions whose imported history was not read back yet.
     histories: HashSet<u64>,
     /// Terminals lent to read a history.
@@ -78,6 +91,7 @@ impl Transfers {
         Self {
             stage: None,
             starting: VecDeque::new(),
+            starts: Starts::Go,
             histories: waiting_histories(data_dir),
             replaying: HashSet::new(),
         }
@@ -102,7 +116,27 @@ impl Transfers {
     }
 
     pub(super) fn has_sessions_to_start(&self) -> bool {
-        !self.starting.is_empty()
+        self.starts == Starts::Go && !self.starting.is_empty()
+    }
+
+    /// Starts none of the sessions that an import brought or will bring.
+    pub(super) fn hold_starts(&mut self) {
+        if self.is_importing() || !self.starting.is_empty() {
+            self.starts = Starts::Held;
+        }
+    }
+
+    pub(super) fn want_starts(&mut self) {
+        if self.starts == Starts::Held {
+            self.starts = Starts::Wanted;
+        }
+    }
+
+    /// *End sessions* is done.
+    pub(super) fn settle_starts(&mut self) {
+        if self.starts == Starts::Wanted {
+            self.starts = Starts::Go;
+        }
     }
 
     fn is_busy(&self) -> bool {
@@ -121,6 +155,7 @@ impl Daemon {
         else {
             return;
         };
+        self.wants_sessions(client); // until they started the daemon is busy
         let asker = Asker { client, request, transfer };
         let now = self.ports.clock.now();
         let is_allowed = self.waiting.allow(client, now);
@@ -187,7 +222,9 @@ impl Daemon {
     /// Starts the next piece of a transfer that waits for this thread: a history whose terminal
     /// is here, or an imported session.
     pub(super) fn advance_transfer(&mut self) {
-        if let Some(start) = self.transfer.starting.pop_front() {
+        if self.transfer.has_sessions_to_start()
+            && let Some(start) = self.transfer.starting.pop_front()
+        {
             let listed = self.projects.owner_of(start.id.0).is_some(); // or removed meanwhile
             if listed {
                 self.launch(&start, None);

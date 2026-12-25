@@ -92,6 +92,7 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
         transfer_1_5::client(),
         images_1_6::client(),
         settings_1_7::client(),
+        vec![("end_sessions", ClientMessage::EndSessions { request: 300 })], // 1.9
     ]
     .concat()
 }

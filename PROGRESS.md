@@ -4,7 +4,7 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
 
 ## The empty window below its limit (branch `window-floor`, on tag `int-22`)
 
-`AC-MEM-02` on macOS **passes by its metric**: the system's allocator now offers what `AppKit` frees to macOS (ADR 0031, PROVISIONAL).
+`AC-MEM-02` on macOS **passes by its metric**: the system's allocator now offers what `AppKit` frees to macOS (ADR 0031, accepted by the maintainer on 2026-12-25).
 **Of the 4.3 MB less, about 0.4 MB leave RAM at once. About 3.9 MB stay there, free and marked for macOS to take back when it needs
 them, and `phys_footprint`, the metric of `docs/03` §1, does not count those.** Counted, the window would be at 24.5 MB, above the limit:
 
@@ -290,7 +290,7 @@ sessions just after a release, so it **is expected to fail on Linux** until this
 2. Larger blocks for the rows of the screen (about 185 KB a session in small ones), beside 1, if its share is too small.
 3. A decision of the maintainer on `AC-MEM-03` or rule 7, if neither works.
 
-`AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the gate passes with ADR 0031**, which is PROVISIONAL (*The empty window below its limit*,
+`AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the gate passes with ADR 0031**, accepted by the maintainer on 2026-12-25 (*The empty window below its limit*,
 above). What follows was measured before it.
 
 **The limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under

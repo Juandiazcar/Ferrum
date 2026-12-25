@@ -1,6 +1,6 @@
 # 0031. The system heap's space-efficient mode on macOS
 
-- Status: proposed (PROVISIONAL in `PROGRESS.md`; for the maintainer to accept)
+- Status: accepted (maintainer decision 2026-12-25)
 - Date: 2026-12-24
 
 ## Context
@@ -53,6 +53,7 @@ The Rust code keeps `mimalloc` (ADR 0016). `ferrumd` and the helpers are not cha
   of one row. Measured in the bare window with the share of rows that hold something in a real empty session (4 of 15 strips of 64
   rows at scale 1, 7 of 29 at scale 2): 1.5 instead of 5.2 MB, and 5.2 instead of 20.8 MB. A window full of text takes 0.5 to 0.7 MB
   more than today. Not done: `docs/11` §3 and ADR 0029 give the window one surface, up to three, and the limit holds without it.
+  Maintainer decision 2026-12-25: looked at again after v1.0.
 - **The window's color space set to sRGB**: 0.4 MB less, but it changes how colors are converted. Not done.
 - Window tabs off, no restoration, no separator, no shadow, no images in menus: nothing beyond the noise. Without a menu bar 0.3 to
   0.7 MB, against `docs/11` §3.

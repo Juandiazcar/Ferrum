@@ -36,7 +36,6 @@ impl App {
 
     /// Runs `step`; `false` while it waits.
     fn script_step(&mut self, step: &Step, event_loop: &ActiveEventLoop) -> bool {
-        self.note_covered();
         let Some(window) = &mut self.window else { return false };
         let input = matches!(
             step,
@@ -65,10 +64,10 @@ impl App {
                 }
             }
             Step::Snapshot(path) => return self.snapshot(path),
-            Step::Latency { .. } | Step::Scroll { .. } => return self.latency(step),
-            Step::Frames { path, .. } | Step::Shown { path, .. } => {
-                return self.write_times(path, step);
-            }
+            Step::Latency { .. }
+            | Step::Scroll { .. }
+            | Step::Frames { .. }
+            | Step::Shown { .. } => return self.timed_step(step),
             Step::Ready(path) => self.ipc.script(Chore::Write(path.clone(), Vec::new())),
             Step::Report(path) => self.report(path),
             Step::Desktop(path) => return self.describe_desktop(path),
@@ -99,8 +98,17 @@ impl App {
         true
     }
 
+    /// A step that times something, void while the window cannot be seen; whether it is done.
+    pub(super) fn timed_step(&mut self, step: &Step) -> bool {
+        self.note_covered();
+        match step {
+            Step::Frames { path, .. } | Step::Shown { path, .. } => self.write_times(path, step),
+            _ => self.latency(step),
+        }
+    }
+
     /// Tells the script when the window cannot be seen.
-    pub(super) fn note_covered(&mut self) {
+    fn note_covered(&mut self) {
         if self.window.as_ref().is_some_and(|window| window.visibility == Visibility::Hidden)
             && let Some(script) = &mut self.script
         {
@@ -150,7 +158,7 @@ impl App {
 
     /// Types one key, or turns the wheel by one notch, at a time; each is timed until the frame
     /// that shows its echo, or the rows it brought, is presented.
-    pub(super) fn latency(&mut self, step: &Step) -> bool {
+    fn latency(&mut self, step: &Step) -> bool {
         let (Step::Latency { count, path } | Step::Scroll { count, path }) = step else {
             return true;
         };

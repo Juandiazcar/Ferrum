@@ -34,7 +34,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_config::KeepSessions;
 use harness::{DEADLINE, Home};
-use ui_process::{start_ui, ui_executable, wait_ui_exit, write_script};
+use ui_process::{start_ui, times_in_view, ui_executable, wait_ui_exit, write_script};
 
 /// The session child; ignored when run directly.
 #[test]
@@ -120,8 +120,8 @@ fn launch(home: &Home, first_step: &str) -> (Duration, Duration) {
     wait_ui_exit(&mut ui, home, DEADLINE);
     let text = std::fs::read_to_string(&times).unwrap();
     std::fs::remove_file(&times).unwrap();
-    let mut frames = text.lines().map(|line| {
-        let at = UNIX_EPOCH + Duration::from_micros(line.parse().unwrap());
+    let mut frames = times_in_view(&text).into_iter().map(|micros| {
+        let at = UNIX_EPOCH + Duration::from_micros(micros);
         at.duration_since(launched).expect("the clock was set back: run it again")
     });
     (frames.next().unwrap(), frames.next().unwrap())

@@ -1,4 +1,5 @@
-//! When the frames of a window are painted (`docs/02` §6), with windows that need no display. The display's interval is an hour here, so that what
+//! When the frames of a window are painted (`docs/02` §6), and what a script that times them is
+//! told, with windows that need no display. The display's interval is an hour here, so that what
 //! waits for it waits for good: no test sleeps, nor depends on how long it takes.
 
 use std::rc::Rc;
@@ -9,6 +10,7 @@ use winit::event::{Ime, WindowEvent};
 use super::seen::{open, screen, settle, two};
 use super::windows::three;
 use super::*;
+use crate::ipc::Visibility;
 use crate::script::Script;
 use crate::window::AppWindow;
 use crate::window::fakes::{Asked, Presents};
@@ -144,6 +146,20 @@ fn the_interval_is_that_of_the_monitor() {
     assert_eq!(window(&mut h).interval().as_micros(), 6_944, "a change of the display's mode");
 }
 
+/// Nothing is painted in a covered window, so what is timed there is void, and says so.
+#[test]
+fn what_is_timed_in_a_covered_window_ends_at_once() {
+    for step in ["latency 2 {}", "scroll 2 {}", "frames 2 {}", "shown {} READY"] {
+        let (mut h, _asked) = two(Settings::default());
+        let times = h.dir.join("times").display().to_string();
+        h.app.script = Some(Script::new(&step.replace("{}", &times)));
+        let step = h.app.script.as_ref().unwrap().current().unwrap().clone();
+        window(&mut h).visibility = Visibility::Hidden;
+        assert!(h.app.timed_step(&step), "{step:?}");
+        assert!(h.app.script.unwrap().keystroke.is_none());
+    }
+}
+
 /// The loop sleeps while a timed key waits for its frame, as it does for a key of the user.
 #[test]
 fn a_timed_key_leaves_no_deadline_that_has_passed() {
@@ -152,7 +168,7 @@ fn a_timed_key_leaves_no_deadline_that_has_passed() {
     let step = script.current().unwrap().clone();
     script.resume_at = Some(Instant::now());
     h.app.script = Some(script);
-    assert!(!h.app.latency(&step), "it waits for the frame");
+    assert!(!h.app.timed_step(&step), "it waits for the frame");
     assert!(h.app.script.as_ref().unwrap().keystroke.is_some());
     let now = Instant::now();
     assert!(h.app.timers().all(|at| at > now));

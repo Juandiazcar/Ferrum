@@ -11,6 +11,9 @@
 //! sessions with the next-session shortcut (detach, attach, a fresh snapshot into its viewport
 //! cache). The test, as a second client, makes the driven sessions print random output, resizes
 //! them and detaches and reattaches them.
+//!
+//! A window that is covered or minimized meanwhile paints nothing and keeps no surface, and its
+//! rounds end at once, so the rest of the run would measure an idle window: the run is void.
 
 #![allow(
     clippy::unwrap_used,
@@ -35,8 +38,8 @@ use std::time::{Duration, Instant};
 use ferrum_proto::{ClientMessage, SessionId, Viewport};
 use harness::{Client, Home, kill};
 use ui_process::{
-    start_ui, ui_executable, wait_for_new_session, wait_for_title, wait_for_ui_session,
-    write_script,
+    start_ui, times_in_view, ui_executable, wait_for_new_session, wait_for_title,
+    wait_for_ui_session, write_script,
 };
 
 /// The session child; ignored when run directly.
@@ -118,20 +121,55 @@ impl Lcg {
     }
 }
 
+/// Where the times of a round go: this and its number.
+const ROUND_FILE: &str = "ui-round-";
+
+/// How many rounds the UI has done, all of them in view.
+///
+/// # Panics
+/// The window was covered during one of them: the run is void.
+fn rounds_in_view(home: &Path) -> usize {
+    let mut rounds = 0;
+    for file in std::fs::read_dir(home).unwrap().map(|entry| entry.unwrap()) {
+        if file.file_name().to_string_lossy().starts_with(ROUND_FILE) {
+            let _times = times_in_view(&std::fs::read_to_string(file.path()).unwrap());
+            rounds += 1;
+        }
+    }
+    rounds
+}
+
+/// A covered window ends a soak at its next sample, also when it is in view again by then.
+#[test]
+fn a_soak_with_a_covered_window_is_void() {
+    let home = Home::new("soak-covered");
+    let round = |number, times| {
+        let name = format!("{ROUND_FILE}{number}.txt");
+        std::fs::write(home.root.join(name), times).unwrap();
+    };
+    round(0, "1\n2\n");
+    round(1, "3\n");
+    assert_eq!(rounds_in_view(home.root.path()), 2);
+    round(2, "4\ncovered\n");
+    round(3, "5\n");
+    assert!(std::panic::catch_unwind(|| rounds_in_view(home.root.path())).is_err());
+}
+
 /// The UI's script: open the driven sessions, then rounds that last the whole run (each at
 /// least [`KEYS_PER_ROUND`] × [`TYPING_INTERVAL`]).
-fn ui_script(duration: Duration, latency: &Path, random: &mut Lcg) -> Vec<String> {
+fn ui_script(duration: Duration, home: &Path, random: &mut Lcg) -> Vec<String> {
     let [new_session, first_session, next_session] = SHORTCUTS;
     let mut steps = vec!["quick-terminal".to_owned(), "wait-text READY".to_owned()];
     steps.extend((1..SESSIONS).map(|_| format!("chord {new_session}")));
     let round = TYPING_INTERVAL * u32::try_from(KEYS_PER_ROUND).unwrap();
     let rounds = duration.as_millis().div_ceil(round.as_millis());
-    for _ in 0..rounds {
+    for round in 0..rounds {
         steps.push(format!("chord {first_session}"));
         let (width, height) =
             (random.next(WIDTH_MIN, WIDTH_SPAN), random.next(HEIGHT_MIN, HEIGHT_SPAN));
         steps.push(format!("resize {width} {height}"));
-        steps.push(format!("latency {KEYS_PER_ROUND} {}", latency.display()));
+        let times = home.join(format!("{ROUND_FILE}{round}.txt"));
+        steps.push(format!("latency {KEYS_PER_ROUND} {}", times.display()));
         steps.push("key Enter".to_owned());
         let switches = random.next(SWITCHES_MIN, SWITCHES_SPAN);
         steps.extend((0..switches).map(|_| format!("chord {next_session}")));
@@ -175,7 +213,7 @@ fn slope_per_hour(samples: &[(f64, f64)]) -> f64 {
 
 /// Starts the UI on its script and returns it with the sessions it opened for the test.
 fn start(home: &Home, client: &mut Client, duration: Duration) -> (harness::Guard, Vec<SessionId>) {
-    let script = ui_script(duration, &home.dir("ui-latency.txt"), &mut Lcg(SEED));
+    let script = ui_script(duration, home.root.path(), &mut Lcg(SEED));
     let ui = start_ui(&ui_executable(), home, &home.run_dir(), &write_script(home, &script));
     let (_project, _own) = wait_for_ui_session(client);
     let driven: Vec<SessionId> = (1..SESSIONS).map(|_| wait_for_new_session(client)).collect();
@@ -202,6 +240,7 @@ fn combined_memory_does_not_grow() {
     let mut turn = 0;
     while start.elapsed() < duration {
         if Instant::now() >= next_sample {
+            let _so_far = rounds_in_view(home.root.path());
             let bytes =
                 memory::process_memory(ui.id()).bytes + memory::process_memory(daemon.id()).bytes;
             samples.push((start.elapsed().as_secs_f64(), bytes as f64));
@@ -217,6 +256,7 @@ fn combined_memory_does_not_grow() {
         step(&mut client, session, &mut random, turn);
     }
     assert!(matches!(ui.try_wait(), Ok(None)), "the UI ended during the soak");
+    println!("SOAK rounds of the window, all in view: {}", rounds_in_view(home.root.path()));
     let warm_up = duration / WARM_UP_DIVISOR;
     let steady: Vec<(f64, f64)> =
         samples.iter().copied().filter(|(at, _)| *at >= warm_up.as_secs_f64()).collect();

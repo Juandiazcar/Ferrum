@@ -79,7 +79,7 @@ adds (`FR-UI-018`, `cargo xtask memcheck` too); `latency.rs`: keystroke to frame
 `ferrumd` on the fake PTY echo (`cargo xtask latency [--against <rev>]`, `NFR-PERF-01`,
 `docs/08` §8); `soak.rs`: `ferrum` and `ferrumd` for an hour, the test driving random output,
 resizes and attach/detach on the daemon side and the UI's script resizing its window, opening
-and switching sessions and typing (`cargo xtask soak`, `AC-MEM-05`). The UI tests drive
+and switching sessions and typing (`cargo xtask soak`, `AC-MEM-05`; void when the window was covered). The UI tests drive
 `ferrum` with its test script (`support/ui_process.rs`) and wait on events: daemon
 messages and titles the script makes a session's helper set, or the UI's exit. Two watch it from outside instead and look every
 few seconds: `idle.rs`, and `memcheck_ui.rs` while it samples the memory. `benches/search.rs`: the search path over

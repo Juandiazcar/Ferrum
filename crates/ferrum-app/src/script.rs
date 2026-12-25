@@ -167,7 +167,12 @@ impl Script {
     pub(crate) fn covered(&mut self) {
         self.is_covered |= matches!(
             self.current(),
-            Some(Step::Latency { .. } | Step::Scroll { .. } | Step::Frames { .. })
+            Some(
+                Step::Latency { .. }
+                    | Step::Scroll { .. }
+                    | Step::Frames { .. }
+                    | Step::Shown { .. }
+            )
         );
     }
 
@@ -219,10 +224,14 @@ impl Script {
         Some(self.end_times(times))
     }
 
-    /// The times of the app's first frame and of the first one with the text.
+    /// The times of the app's first frame and of the first one with the text, once there are both
+    /// or they are void.
     pub(crate) fn shown(&mut self) -> Option<String> {
-        let text = self.text_frame.take()?;
-        Some(epoch_lines(self.first_frame.into_iter().chain([text])))
+        if self.text_frame.is_none() && !self.is_covered {
+            return None;
+        }
+        let times = epoch_lines(self.first_frame.into_iter().chain(self.text_frame.take()));
+        Some(self.end_times(times))
     }
 
     /// Whether `stage` is reached for the first time and its sample is wanted.
@@ -305,7 +314,7 @@ mod tests {
 
     #[test]
     fn the_times_of_a_covered_window_say_so() {
-        let mut script = Script::new("wait-text a\nlatency 1 a\nscroll 1 b\nframes 1 c");
+        let mut script = Script::new("wait-text a\nlatency 1 a\nscroll 1 b\nframes 1 c\nshown d e");
         script.covered();
         script.advance();
         script.latencies.push(7);
@@ -329,5 +338,10 @@ mod tests {
         script.pane_shown(UNIX_EPOCH, "text".to_owned());
         script.covered();
         assert_eq!(script.frames(2).as_deref(), Some("0\ncovered\n"));
+        script.advance();
+        script.frame_shown(UNIX_EPOCH);
+        assert_eq!(script.shown(), None, "the text is to come");
+        script.covered();
+        assert_eq!(script.shown().as_deref(), Some("0\ncovered\n"));
     }
 }

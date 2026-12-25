@@ -263,10 +263,13 @@ jobs:
       - run: cargo xtask dist manifest --partial
       - name: Install, run and remove
         run: |
+          set -x # a failed test says nothing by itself
           runs() { test "$("$1" --version)" = "ferrum $VERSION"; }
           VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
           name="dist/ferrum-$VERSION-linux-x86_64"
-          apt-get install -y --no-install-recommends "./$name.deb"
+          # This image leaves the documentation of packages out, and with it the licenses.
+          apt-get install -y --no-install-recommends \
+            -o "Dpkg::Options::=--path-include=/usr/share/doc/ferrum/*" "./$name.deb"
           runs /usr/bin/ferrum
           # One test for each line: `bash -e` ignores a failure on the left of `&&`.
           test -x /usr/bin/ferrumd

@@ -66,8 +66,10 @@ impl App {
                 self.send(&ClientMessage::Resize { session_id: session, viewport });
             }
             Action::FocusSession(session) => {
-                self.user_chose();
-                self.go_to_session(session);
+                match self.state.project_of(session) {
+                    Some(project) => self.go_to_chosen(project, |app| app.focus(session)),
+                    None => self.focus(session), // it just ended
+                }
             }
             Action::AttachSession { session, viewport } => self.attach(session, viewport),
             Action::Images(message) => self.image_request(&message),

@@ -142,20 +142,33 @@ impl App {
         self.others.iter().any(|other| other.window.as_ref().is_some_and(shows))
     }
 
-    /// Runs `show`, which shows `project`, in the window that shows it already, else where
-    /// `window.open_project_in` says: in this one, or in a new one unless this one shows none.
-    pub(super) fn go_to(&mut self, project: ProjectId, show: impl FnOnce(&mut Self)) {
-        if self.shown == Some(project) {
-            return show(self);
-        }
-        let known = self.parked_with(project);
+    /// Whether [`Self::go_to`] shows `project` in this window.
+    pub(super) fn opens_here(&self, project: ProjectId) -> bool {
         let wants_new = self.settings.window.open_project_in == OpenProjectIn::NewWindow
             && self.shown.is_some()
             && !self.ending.is_leaving;
-        let index = match known {
+        self.shown == Some(project) || (!wants_new && self.parked_with(project).is_none())
+    }
+
+    /// [`Self::go_to`] by the user's choice, which this window and the one that shows it are part
+    /// of: what either asked for before does not take the focus from it.
+    pub(super) fn go_to_chosen(&mut self, project: ProjectId, show: impl FnOnce(&mut Self)) {
+        self.user_chose();
+        self.go_to(project, |app| {
+            app.user_chose();
+            show(app);
+        });
+    }
+
+    /// Runs `show`, which shows `project`, in the window that shows it already, else where
+    /// `window.open_project_in` says: in this one, or in a new one unless this one shows none.
+    pub(super) fn go_to(&mut self, project: ProjectId, show: impl FnOnce(&mut Self)) {
+        if self.opens_here(project) {
+            return show(self);
+        }
+        let index = match self.parked_with(project) {
             Some(index) => index,
-            None if wants_new => self.park_new(),
-            None => return show(self),
+            None => self.park_new(),
         };
         self.with_parked(index, |app| {
             show(app);

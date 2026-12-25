@@ -41,7 +41,7 @@ fn opening_in(place: OpenProjectIn) -> Settings {
 }
 
 /// The project and the focused session of each window, the one in hand first.
-fn windows(h: &Harness) -> Vec<(Option<u128>, Option<u64>)> {
+pub(super) fn windows(h: &Harness) -> Vec<(Option<u128>, Option<u64>)> {
     let own = (h.app.shown, h.app.focused);
     let parked = h.app.others.iter().map(|other| (other.shown, other.focused));
     let numbers = |(project, session): (Option<ProjectId>, Option<SessionId>)| {

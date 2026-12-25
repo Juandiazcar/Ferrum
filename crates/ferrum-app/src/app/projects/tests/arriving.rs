@@ -1,9 +1,11 @@
 //! What was asked for arrives after the user went elsewhere: their later choice keeps the
 //! keyboard, or what they type goes to a program they did not choose.
 
+use ferrum_config::OpenProjectIn;
 use ferrum_project::{Axis, SessionKey};
 use ferrum_ui::{Command, Placement};
 
+use super::windows::{id, new_window, three, windows};
 use super::*;
 
 const NEW: SessionId = SessionId(9);
@@ -129,4 +131,85 @@ fn a_later_choice_wins_over_an_older_daemons_project() {
     h.daemon(&[project(4, strings::SCRATCH)]);
     assert_eq!(h.app.focused, Some(SessionId(2)));
     assert_eq!(h.app.shown, Some(ProjectId(Uuid::from_u128(1))));
+}
+
+/// A drop within the project is a choice too, made at once.
+#[test]
+fn a_session_dropped_meanwhile_keeps_the_focus() {
+    let mut h = started(PROJECTS_MINOR);
+    run(&mut h, Action::Command(Command::NewSession));
+    let placement = Placement::Beside(ferrum_ui::Direction::Right);
+    let (session_id, target) = (SessionId(2), SessionId(1));
+    run(&mut h, Action::PlacePane { session: session_id, target, placement });
+    h.daemon(&[session(NEW.0, 1)]);
+    assert_eq!(h.app.focused, Some(session_id));
+}
+
+/// Window 1 with project 1 in hand, and window 2 with project 2, its sessions 2 and 5.
+fn two_windows(settings: Settings) -> Harness {
+    let mut h = three(settings);
+    new_window(&mut h);
+    h.daemon(&[session(5, 2)]);
+    assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(2))]);
+    h
+}
+
+/// The second window asked for a session, and one of its project is chosen in the first.
+#[test]
+fn a_choice_in_another_window_keeps_the_focus_where_it_is_shown() {
+    let show = Action::EditProject(id(2), ProjectEdit::Show);
+    let choices = [
+        (Action::FocusSession(SessionId(5)), 5),
+        (Action::OpenInSplit(SessionId(5)), 5),
+        (show, 2),
+    ];
+    let split = Action::SplitPane { session: SessionId(2), axis: Axis::Vertical };
+    for ask in [Action::Command(Command::NewSession), split] {
+        for (choice, chosen) in choices.clone() {
+            for (is_later, focused) in [(true, chosen), (false, NEW.0)] {
+                let mut h = two_windows(Settings::default());
+                if !is_later {
+                    run(&mut h, choice.clone());
+                }
+                let asked = h.app.with_parked(0, |app| app.dispatch(ask.clone()));
+                assert_eq!(asked, None);
+                if is_later {
+                    run(&mut h, choice.clone());
+                }
+                h.daemon(&[session(NEW.0, 2)]);
+                let expected = [(Some(1), Some(1)), (Some(2), Some(focused))];
+                assert_eq!(windows(&h), expected, "{ask:?}, {choice:?}, later: {is_later}");
+            }
+        }
+    }
+}
+
+/// The first window asked for a session that another one shows, or that a new window would. What
+/// the user chose since in any window stays in front.
+#[test]
+fn what_arrives_for_another_window_does_not_come_before_a_later_choice() {
+    let here = Action::EditProject(id(2), ProjectEdit::NewSessionIn(0));
+    let mut settings = Settings::default();
+    settings.window.open_project_in = OpenProjectIn::NewWindow;
+    let answer = DaemonMessage::Answered { request: 1, session: Some(NEW) };
+    let new = [project(4, "Scratch"), session(NEW.0, 4), answer];
+    for (ask, arrival, shown) in
+        [(here, vec![session(NEW.0, 2)], 1), (Action::QuickTerminal, new.to_vec(), 2)]
+    {
+        for has_chosen in [false, true] {
+            let mut h = two_windows(settings.clone());
+            run(&mut h, ask.clone());
+            h.app.trade(0); // the keyboard goes to the second window
+            if has_chosen {
+                run(&mut h, Action::FocusSession(SessionId(5)));
+            }
+            h.app.trade(0);
+            h.daemon(&arrival);
+            let last = windows(&h).get(shown).copied().and_then(|(_, session)| session);
+            assert_eq!(last == Some(NEW.0), !has_chosen, "{ask:?}: {:?}", windows(&h));
+            if has_chosen {
+                assert_eq!(windows(&h), [(Some(1), Some(1)), (Some(2), Some(5))]);
+            }
+        }
+    }
 }

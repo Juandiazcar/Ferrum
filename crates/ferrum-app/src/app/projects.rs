@@ -45,8 +45,9 @@ pub(super) enum Awaiting {
 pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
     pub(super) awaiting: Option<Awaiting>,
-    /// The user chose what to show after asking for it: it takes no focus when it arrives.
-    has_chosen: bool,
+    /// [`App::choices`] when it was asked for, and at the last choice this window was part of.
+    asked_at: u64,
+    chosen_at: u64,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
     pub(super) pick: Option<(u64, PickPurpose)>,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
@@ -139,19 +140,29 @@ impl App {
     /// something else before ([`Self::user_chose`]).
     pub(super) fn wait_for(&mut self, awaiting: Awaiting) {
         self.pending.awaiting = Some(awaiting);
-        self.pending.has_chosen = false;
+        self.pending.asked_at = self.choices;
     }
 
     /// The user chose a session or a project to show, the one that is shown included: what was
     /// asked for before must not take the keyboard from it.
     pub(super) fn user_chose(&mut self) {
-        self.pending.has_chosen = true;
+        self.choices += 1;
+        self.pending.chosen_at = self.choices;
+    }
+
+    /// Whether the user chose something after asking for what arrives now, in `project`: it takes
+    /// no focus then. For this window the choices it was part of count. Another window would come
+    /// to the front with it, so for that one every choice does.
+    fn is_outdated(&self, project: Option<ProjectId>) -> bool {
+        let is_here = project.is_none_or(|project| self.opens_here(project));
+        let chosen_at = if is_here { self.pending.chosen_at } else { self.choices };
+        chosen_at > self.pending.asked_at
     }
 
     /// The session a split or a drop waited for is in its pane: it gets the focus, unless the
     /// user chose another one, which then needs a pane too (that of `beside`, if it has none).
     pub(super) fn focus_arrived(&mut self, session: SessionId, beside: SessionId) {
-        if !self.pending.has_chosen {
+        if !self.is_outdated(None) {
             self.focus(session);
         } else if let Some(chosen) = self.focused {
             self.show_in_pane(chosen, Some(beside));
@@ -168,7 +179,7 @@ impl App {
                 if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
             {
                 self.pending.awaiting = None;
-                if !self.pending.has_chosen {
+                if !self.is_outdated(Some(info.project_id)) {
                     self.go_to_session(*session_id);
                 }
             }
@@ -196,7 +207,9 @@ impl App {
             return; // an older request, or another window's
         }
         self.pending.awaiting = None;
-        let is_shown = |s: &SessionId| !self.pending.has_chosen && self.state.has_session(*s);
+        let is_shown = |s: &SessionId| {
+            self.state.has_session(*s) && !self.is_outdated(self.state.project_of(*s))
+        };
         if let Some(session) = session.filter(is_shown) {
             self.go_to_session(session);
         }
@@ -218,7 +231,7 @@ impl App {
             self.send(&change(ProjectChange::SetIcon(Some(Text::new(icon)))));
         }
         // One the user went away from opens when it is chosen: opening it here would show it.
-        if !self.pending.has_chosen {
+        if !self.is_outdated(Some(project_id)) {
             self.go_to(project_id, |app| app.show_project(project_id));
         }
     }

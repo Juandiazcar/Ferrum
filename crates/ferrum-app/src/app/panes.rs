@@ -96,9 +96,8 @@ impl App {
                 self.place(session, target, placement);
             }
             Action::OpenInSplit(session) => {
-                self.user_chose();
                 if let Some(project) = self.state.project_of(session) {
-                    self.go_to(project, |app| app.open_in_split(session));
+                    self.go_to_chosen(project, |app| app.open_in_split(session));
                 }
             }
             other => return Some(other),

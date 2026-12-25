@@ -216,6 +216,8 @@ struct App {
     extras: Extras,
     /// The last id given out (`App::next_id`).
     last_id: u64,
+    /// How often the user chose what to show, in any window.
+    choices: u64,
     /// What the window waits for from the daemon (`projects.rs`).
     pending: projects::Pending,
     /// The checks for updates (`updates.rs`).
@@ -296,6 +298,7 @@ impl App {
             focused: None,
             extras: Extras::default(),
             last_id: 0,
+            choices: 0,
             pending: projects::Pending::default(),
             updates: updates::Updates::new(desk.next_check, options.update),
             transfer: transfer::Transfer::default(),

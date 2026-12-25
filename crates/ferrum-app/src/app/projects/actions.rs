@@ -144,8 +144,7 @@ impl App {
             }
             ProjectEdit::Remove if newer => self.send(&ClientMessage::RemoveProject { project_id }),
             ProjectEdit::Show => {
-                self.user_chose();
-                self.go_to(project_id, |app| app.show_project(project_id));
+                self.go_to_chosen(project_id, |app| app.show_project(project_id));
             }
             _ => tracing::warn!("the running daemon is too old for this action (protocol 1.3)"),
         }

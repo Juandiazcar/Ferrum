@@ -174,7 +174,7 @@ fn paints_without_allocating(ligature_fonts: &[String]) {
     let mut paint = |rows: &[Row<'_>], pass: u16, buffer_age: u8| {
         let (rows, overlay) = (&Matches { rows, pass }, overlay(pass));
         let mut target = Target::new(&mut pixels, width, height).unwrap();
-        let frame = Frame { grid, rows, overlay, buffer_age };
+        let frame = Frame { grid, rows, overlay, buffer_age, is_covered: false };
         painter.paint(&mut glyphs, &mut target, &frame).len()
     };
     // Warm-up: every glyph is rasterized and every buffer grows to its working size once.
@@ -187,6 +187,9 @@ fn paints_without_allocating(ligature_fonts: &[String]) {
     let mut damaged = 0;
     for pass in 0..PASSES {
         let rows = if pass.is_multiple_of(2) { &rows_a } else { &rows_b };
+        // Every third pair of frames is the same screen, scrolled.
+        let rows =
+            if pass % 6 < 2 { rows_a.get(usize::from(pass % 6)..).unwrap() } else { &rows[..] };
         damaged += paint(rows, pass, u8::try_from(pass % 3).unwrap());
     }
     assert!(damaged > 0, "frames were painted");

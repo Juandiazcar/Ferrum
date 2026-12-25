@@ -394,6 +394,7 @@ pub(crate) mod scrollbar;
 mod select;
 
 pub use hover::LinkModifier;
+pub use paint::Held;
 pub use select::Edge;
 #[cfg(test)]
 mod hover_tests;

@@ -2,10 +2,12 @@
 //!
 //! Every row carries a content hash (cells, cluster text, the highlights, images,
 //! cursor and selection on it). A row
-//! is repainted when its hash differs from the frame on screen or from the one whose pixels the
-//! buffer holds, which is the buffer's age (`softbuffer`'s `Buffer::age`, ADR 0025): age 0 (contents undefined, as macOS
-//! always reports), an age older than the history, or a new layout repaints everything,
-//! padding included, so the first frame touches every pixel. The dirty rows are returned as
+//! is painted when its hash differs from the one of the frame whose pixels the buffer holds,
+//! which is the buffer's age (`softbuffer`'s `Buffer::age`, ADR 0025): age 0 (contents undefined),
+//! an age older than the history, or a new layout repaints everything, padding included, so the
+//! first frame touches every pixel. When the text scrolled, the rows that stay are moved in the
+//! buffer and only the new ones painted: a glyph never leaves its row, so the pixels of a row are
+//! the same anywhere. The rows that differ from the frame on screen are returned as
 //! rectangles for `present_with_damage` (`docs/02` §6). Painting allocates nothing once the
 //! glyphs on screen are cached (`docs/03` §3 rule 8).
 
@@ -27,7 +29,7 @@ use crate::color::Rgb;
 use crate::font::CellMetrics;
 use crate::glyph::Glyphs;
 use crate::target::{Rect, Target};
-use history::History;
+use history::{History, Pixels};
 
 /// Where the grid of one pane goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -83,6 +85,8 @@ pub struct Frame<'a, R: Rows + ?Sized> {
     /// The target buffer's age: 0 when its contents are undefined, `n` when it holds the frame
     /// painted `n` frames ago.
     pub buffer_age: u8,
+    /// Something else is painted over the rows, so their pixels stay where they are.
+    pub is_covered: bool,
 }
 
 /// What a frame is painted with: when it changes, every pixel is repainted.
@@ -126,23 +130,39 @@ impl Painter {
             fill_padding(target, &grid);
             self.damage.push(grid.pane.intersect(&target.bounds()));
         }
+        self.hash_rows(frame);
         let age = (!full).then_some(frame.buffer_age);
+        let shift = if frame.is_covered { 0 } else { self.history.shift(age) };
         let (colors, highlights) = (&mut self.colors, &mut self.highlights);
         let mut cx = row::Context { glyphs, target, grid: &grid, clip, colors, highlights };
-        for y in 0..grid.rows {
-            cx.highlights.clear();
-            frame.rows.highlights(y, cx.highlights);
-            let hash = row_hash(frame, y, cx.highlights);
-            if !self.history.record(age, usize::from(y), hash) {
-                continue;
+        for index in 0..grid.rows {
+            // A row is read before the one that moves into its place is written.
+            let y = if shift < 0 { grid.rows - 1 - index } else { index };
+            match self.history.pixels(age, usize::from(y), shift) {
+                Pixels::Shown => continue,
+                Pixels::Held => {}
+                Pixels::At(from) if move_row(&mut cx, from, y) => {}
+                Pixels::At(_) | Pixels::Nowhere => {
+                    cx.highlights.clear();
+                    frame.rows.highlights(y, cx.highlights);
+                    row::paint_row(&mut cx, y, frame.rows, &frame.overlay);
+                }
             }
-            row::paint_row(&mut cx, y, frame.rows, &frame.overlay);
             if !full {
                 push_damage(&mut self.damage, grid.row_rect(y).intersect(&clip));
             }
         }
         self.history.finish();
         &self.damage
+    }
+
+    /// Gives the history the hash of every row of `frame`.
+    fn hash_rows<R: Rows + ?Sized>(&mut self, frame: &Frame<'_, R>) {
+        for y in 0..frame.grid.rows {
+            self.highlights.clear();
+            frame.rows.highlights(y, &mut self.highlights);
+            self.history.record(usize::from(y), row_hash(frame, y, &self.highlights));
+        }
     }
 
     /// The frame just painted had no damage and was not presented: buffer ages do not count it.
@@ -203,6 +223,18 @@ fn fill_padding(target: &mut Target<'_>, grid: &Grid) {
     }
 }
 
+/// Moves the pixels of row `from` to row `to`; `false`, and nothing done, when one is cut off.
+fn move_row(cx: &mut row::Context<'_, '_>, from: u16, to: u16) -> bool {
+    let (source, place) = (cx.grid.row_rect(from), cx.grid.row_rect(to));
+    if [source, place].iter().any(|rect| rect.intersect(&cx.clip) != *rect) {
+        return false;
+    }
+    for (from, to) in (source.y..source.bottom()).zip(place.y..) {
+        cx.target.copy_line(from, to..to.saturating_add(1), (source.x, source.width));
+    }
+    true
+}
+
 /// Adds a dirty row, merged with the previous one when they touch.
 fn push_damage(damage: &mut Vec<Rect>, rect: Rect) {
     if rect.is_empty() {
@@ -211,9 +243,9 @@ fn push_damage(damage: &mut Vec<Rect>, rect: Rect) {
     if let Some(last) = damage.last_mut()
         && last.x == rect.x
         && last.width == rect.width
-        && last.bottom() == rect.y
+        && (last.bottom() == rect.y || rect.bottom() == last.y)
     {
-        last.height = last.height.saturating_add(rect.height);
+        *last = last.union(&rect);
         return;
     }
     damage.push(rect);

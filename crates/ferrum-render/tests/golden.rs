@@ -84,7 +84,7 @@ fn paint_with(
     };
     let mut pixels = vec![0; usize::try_from(width * height).unwrap()];
     let mut target = Target::new(&mut pixels, width, height).unwrap();
-    let frame = Frame { grid, rows, overlay, buffer_age: 0 };
+    let frame = Frame { grid, rows, overlay, buffer_age: 0, is_covered: false };
     let _damage = Painter::new().paint(glyphs, &mut target, &frame);
     Image { width, height, pixels }
 }

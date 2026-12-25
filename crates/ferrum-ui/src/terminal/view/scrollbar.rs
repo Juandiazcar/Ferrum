@@ -7,7 +7,7 @@
 use std::hash::{Hash, Hasher};
 
 use ferrum_proto::Modes;
-use ferrum_render::Rect;
+use ferrum_render::{Grid, Rect};
 
 use super::TerminalView;
 use super::find::MATCH_COLOR;
@@ -246,8 +246,7 @@ impl TerminalView {
     fn is_on_bar(&self, point: Point, scale: Scale) -> bool {
         let Some(grid) = self.grid().filter(|_| self.may_have_history()) else { return false };
         let strip = self.strip(scale);
-        let text = u32::from(grid.cols).saturating_mul(grid.metrics.width).saturating_add(grid.x);
-        let x = strip.x.min(text);
+        let x = strip.x.min(text_end(&grid));
         point.is_in(Rect { x, width: strip.right().saturating_sub(x), ..strip })
     }
 
@@ -295,6 +294,14 @@ impl TerminalView {
         self.show_line(track.first.saturating_add(lines), 0, out);
     }
 
+    /// Whether the chip, or a bar wider than the padding, lies over the text.
+    pub(crate) fn is_text_covered(&self, scale: Scale) -> bool {
+        let is_over =
+            |track: &Track| self.grid().is_some_and(|grid| track.rect.x < text_end(&grid));
+        let track = self.track(scale).filter(|_| self.is_bar_wanted());
+        self.scrollbar.chip.rect.is_some() || track.as_ref().is_some_and(is_over)
+    }
+
     /// Adds where the bar and the chip are to `look`: where they were is repainted.
     pub(crate) fn hash_over(&self, scale: Scale, look: &mut impl Hasher) {
         let track = self.track(scale).filter(|_| self.is_bar_wanted());
@@ -339,6 +346,11 @@ impl TerminalView {
             canvas.fill(mark(line, track.rect.width), yellow);
         }
     }
+}
+
+/// The right edge of the columns of `grid`.
+fn text_end(grid: &Grid) -> u32 {
+    u32::from(grid.cols).saturating_mul(grid.metrics.width).saturating_add(grid.x)
 }
 
 /// What a press took.

@@ -156,6 +156,17 @@ impl WindowView {
         }
     }
 
+    /// Whether something that [`Self::over_panes`] tells of, the drop zone or a border that shakes
+    /// lies over the text of a pane now.
+    pub(super) fn covers_text(&self) -> bool {
+        self.panes.shown().any(|view| view.is_text_covered(self.spec.scale))
+            || self.search_area().is_some()
+            || self.ended_details().is_some()
+            || self.set_aside.card.is_some()
+            || self.pane_state.drop.is_some()
+            || self.pane_state.refusal.is_some()
+    }
+
     /// Where the bars, the chips, the search, the text of a card and the notification of files
     /// set aside are, as a hash: when one moves or goes, what it covered is painted again.
     pub(super) fn over_panes(&self) -> u64 {

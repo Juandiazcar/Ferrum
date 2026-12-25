@@ -12,6 +12,7 @@ use super::ended::Ended;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::layout::SidebarMode;
 use crate::strings;
+use crate::terminal::Held;
 use crate::tokens;
 use crate::widgets::RegionHistory;
 use crate::widgets::ended::Details;
@@ -99,7 +100,8 @@ impl WindowView {
         } else {
             // The shake moves the border over the padding, which is the pane's to paint.
             let has_borders = repaint.has(Region::PaneBorder) || self.pane_state.refusal.is_some();
-            self.panes.paint(glyphs, target, buffer_age, &mut self.damage);
+            let held = Held { age: buffer_age, is_covered: self.covers_text() };
+            self.panes.paint(glyphs, target, held, &mut self.damage);
             if has_borders {
                 self.paint_pane_borders(target);
             }

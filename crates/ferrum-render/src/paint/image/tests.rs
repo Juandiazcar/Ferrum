@@ -73,7 +73,7 @@ impl Screen {
     fn paint(&mut self, rows: &Shown, overlay: Overlay, age: u8) -> usize {
         let pane = self.grid.pane;
         let mut target = Target::new(&mut self.pixels, pane.width, pane.height).unwrap();
-        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age };
+        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age, is_covered: false };
         self.painter.paint(&mut self.glyphs, &mut target, &frame).len()
     }
 

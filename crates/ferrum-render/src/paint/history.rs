@@ -1,6 +1,6 @@
 //! The row hashes of the last frames, so that a buffer of age `n` (its pixels are those of the
 //! frame painted `n` frames ago, `softbuffer`'s `Buffer::age`) is brought up to date by
-//! repainting only the rows whose hash differs from that frame's (ADR 0025 consequences).
+//! repainting only the rows that frame has nowhere (ADR 0025 consequences).
 
 /// Frames remembered. `softbuffer` reported ages 0, 1 and 2 on the four backends measured in
 /// spike S3 (ADR 0025); one more keeps a triple-buffered backend incremental. An older buffer is
@@ -8,6 +8,19 @@
 pub(crate) const MAX_BUFFER_AGE: u8 = 3;
 
 const FRAMES: usize = MAX_BUFFER_AGE as usize;
+
+/// Where the pixels of a row of the current frame are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pixels {
+    /// In their place, in the buffer and on screen: there is nothing to do.
+    Shown,
+    /// In their place in the buffer; the screen shows another row there.
+    Held,
+    /// In the buffer, at that row.
+    At(u16),
+    /// Nowhere: the row has to be painted.
+    Nowhere,
+}
 
 /// Row hashes of the last [`MAX_BUFFER_AGE`] frames, in a ring.
 #[derive(Debug, Default)]
@@ -59,15 +72,52 @@ impl History {
         self.frames.get((self.next + FRAMES - age) % FRAMES).map(Vec::as_slice)
     }
 
-    /// Records `hash` for row `index` of the current frame; whether it differs from that row in
-    /// the frame `age` back (always, when `age` is `None` or not remembered), whose pixels the
-    /// buffer holds, or in the last frame, which is on screen: the row is damage then too.
-    pub(crate) fn record(&mut self, age: Option<u8>, index: usize, hash: u64) -> bool {
+    /// Records `hash` for row `index` of the current frame.
+    pub(crate) fn record(&mut self, index: usize, hash: u64) {
         if let Some(slot) = self.current.get_mut(index) {
             *slot = hash;
         }
-        let is_in = |age| self.frame(age).and_then(|frame| frame.get(index)) == Some(&hash);
-        !(age.is_some_and(is_in) && is_in(1))
+    }
+
+    /// How many rows the text moved up (negative: down) since the frame `age` back, when moving
+    /// its pixels saves painting rows; else 0.
+    pub(crate) fn shift(&self, age: Option<u8>) -> i32 {
+        let Some(before) = age.and_then(|age| self.frame(age)) else { return 0 };
+        let same =
+            |before: &[u64], now: &[u64]| before.iter().zip(now).filter(|(a, b)| a == b).count();
+        let in_place = same(before, &self.current);
+        let mut best = (0, in_place);
+        // One changed row is painted as fast as it is looked for.
+        if in_place.saturating_add(1) >= self.current.len() {
+            return 0;
+        }
+        for shift in 1..i32::try_from(self.current.len()).unwrap_or(0) {
+            let skipped = usize::try_from(shift).unwrap_or(0);
+            let up = same(before.get(skipped..).unwrap_or(&[]), &self.current);
+            let down = same(before, self.current.get(skipped..).unwrap_or(&[]));
+            for (shift, rows) in [(shift, up), (-shift, down)] {
+                if rows > best.1 {
+                    best = (shift, rows);
+                }
+            }
+        }
+        best.0
+    }
+
+    /// Where the pixels of row `index` are, in a buffer that holds the frame `age` back (`None`:
+    /// no frame) and whose rows moved up by `shift`.
+    pub(crate) fn pixels(&self, age: Option<u8>, index: usize, shift: i32) -> Pixels {
+        let hash = self.current.get(index);
+        let is_in = |age, index| self.frame(age).and_then(|frame| frame.get(index)) == hash;
+        let Some(age) = age else { return Pixels::Nowhere };
+        if is_in(age, index) {
+            return if is_in(1, index) { Pixels::Shown } else { Pixels::Held };
+        }
+        let from = i64::try_from(index).unwrap_or(i64::MAX).saturating_add(i64::from(shift));
+        match u16::try_from(from) {
+            Ok(from) if is_in(age, usize::from(from)) => Pixels::At(from),
+            _ => Pixels::Nowhere,
+        }
     }
 
     /// Records [`History::current`] as the newest frame; its buffer is reused for the next one.
@@ -90,7 +140,7 @@ mod tests {
         history.reset(1);
         for hash in 1..=4 {
             history.begin();
-            let _changed = history.record(None, 0, hash);
+            history.record(0, hash);
             history.finish();
             if hash == 3 {
                 history.drop_last();
@@ -109,12 +159,17 @@ mod tests {
         history.reset(1);
         assert_eq!(history.frame(1), None, "nothing painted yet");
         for hash in 1..=5 {
-            let _changed = history.record(None, 0, hash);
+            history.record(0, hash);
             history.commit();
         }
-        assert!(!history.record(Some(1), 0, 5), "same as one frame back");
-        assert!(history.record(Some(2), 0, 4), "the buffer has it, the screen shows another");
-        assert!(history.record(Some(2), 0, 5), "differs from two frames back");
+        let mut pixels = |age, hash| {
+            history.record(0, hash);
+            history.pixels(age, 0, 0)
+        };
+        assert_eq!(pixels(Some(1), 5), Pixels::Shown, "same as one frame back");
+        assert_eq!(pixels(Some(2), 4), Pixels::Held, "the buffer has it, the screen shows another");
+        assert_eq!(pixels(Some(2), 5), Pixels::Nowhere, "differs from two frames back");
+        assert_eq!(pixels(None, 5), Pixels::Nowhere, "nothing is known of the buffer");
         assert_eq!(history.frame(1), Some(&[5][..]));
         assert_eq!(history.frame(2), Some(&[4][..]));
         assert_eq!(history.frame(3), Some(&[3][..]));
@@ -122,5 +177,25 @@ mod tests {
         assert_eq!(history.frame(0), None, "age 0: contents undefined");
         history.reset(1);
         assert_eq!(history.frame(1), None);
+    }
+
+    #[test]
+    fn the_shift_is_the_one_that_keeps_the_most_rows() {
+        let shift = |before: &[u64], now: &[u64]| {
+            let mut history = History::default();
+            history.reset(before.len());
+            for frame in [before, now] {
+                history.begin();
+                frame.iter().enumerate().for_each(|(y, hash)| history.record(y, *hash));
+                history.finish();
+            }
+            history.shift(Some(1))
+        };
+        assert_eq!(shift(&[1, 2, 3, 4, 5], &[3, 4, 5, 6, 7]), 2, "up");
+        assert_eq!(shift(&[1, 2, 3, 4, 5], &[8, 9, 1, 2, 3]), -2, "down");
+        assert_eq!(shift(&[1, 2, 3, 4, 5], &[1, 2, 9, 4, 5]), 0, "one row changed");
+        assert_eq!(shift(&[0, 0, 1, 2], &[0, 0, 3, 4]), 0, "nothing saved");
+        assert_eq!(shift(&[1, 2, 3], &[4, 5, 6]), 0);
+        assert_eq!(shift(&[], &[]), 0);
     }
 }

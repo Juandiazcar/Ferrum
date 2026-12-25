@@ -57,9 +57,22 @@ impl Screen {
         self.paint_rows(rows, overlay, buffer_age)
     }
 
+    /// Paints lines `first..` of `lines`, the cursor in the third row.
+    fn scroll_to(&mut self, lines: &[Vec<Cell>], first: usize, held: (u8, bool)) -> Vec<Rect> {
+        let shown = lines.iter().skip(first).take(usize::from(self.grid.rows));
+        let rows: Vec<Row<'_>> = shown.map(|cells| Row { cells, clusters: "" }).collect();
+        let cursor = Cursor { col: 1, row: 2, shape: CursorShape::Bar, color: FG, text_color: BG };
+        let overlay = Overlay { cursor: Some(cursor), selection: None };
+        let mut target = Target::new(&mut self.pixels, self.width, self.height).unwrap();
+        let (buffer_age, is_covered) = held;
+        let frame =
+            Frame { grid: self.grid, rows: rows.as_slice(), overlay, buffer_age, is_covered };
+        self.painter.paint(&mut self.glyphs, &mut target, &frame).to_vec()
+    }
+
     fn paint_rows<R: Rows + ?Sized>(&mut self, rows: &R, overlay: Overlay, age: u8) -> Vec<Rect> {
         let mut target = Target::new(&mut self.pixels, self.width, self.height).unwrap();
-        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age };
+        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age, is_covered: false };
         self.painter.paint(&mut self.glyphs, &mut target, &frame).to_vec()
     }
 
@@ -135,6 +148,47 @@ fn an_older_buffer_also_repaints_what_changed_in_the_frames_it_missed() {
     let rows = [Row { cells: &b, clusters: "" }, Row { cells: &a, clusters: "" }];
     assert_eq!(screen.paint(&rows, Overlay::default(), 0), [screen.grid.pane]);
     assert_eq!(screen.paint(&rows, Overlay::default(), MAX_BUFFER_AGE + 1), [screen.grid.pane]);
+}
+
+/// Buffers in turn, as a presenter gives them, scrolled both ways by one row and by several:
+/// each frame shows what a whole repaint shows.
+#[test]
+fn a_scrolled_buffer_shows_what_a_whole_repaint_shows() {
+    let lines: Vec<_> = (0..40).map(|n| text(&format!("g\u{2588}j{n}"))).collect();
+    for buffers in 1..=MAX_BUFFER_AGE {
+        let (mut moved, mut whole) = (Screen::new(6, 8), Screen::new(6, 8));
+        let mut others = vec![moved.pixels.clone(); usize::from(buffers) - 1];
+        for (frame, first) in [9, 10, 11, 14, 14, 13, 12, 5, 4, 30, 29, 31].into_iter().enumerate()
+        {
+            let age = if frame < usize::from(buffers) { 0 } else { buffers };
+            let _damage = moved.scroll_to(&lines, first, (age, false));
+            let _whole = whole.scroll_to(&lines, first, (0, false));
+            assert_eq!(moved.pixels, whole.pixels, "{buffers} buffers, frame {frame}");
+            others.push(std::mem::take(&mut moved.pixels));
+            moved.pixels = others.remove(0);
+        }
+    }
+}
+
+/// The rows that stay are moved, not painted: a mark left in the buffer moves with its row. Under
+/// something painted over the rows they stay, or it would move too.
+#[test]
+fn a_scroll_paints_only_the_new_rows() {
+    let lines: Vec<_> = (0..20).map(|n| text(&format!("{n}"))).collect();
+    let mark = |screen: &Screen, row| {
+        let cell = screen.grid.cell_rect(5, row);
+        (cell.y * screen.width + cell.x) as usize
+    };
+    for (to, is_covered, moved_to) in [(6, false, Some(4)), (4, false, Some(6)), (6, true, None)] {
+        let mut screen = Screen::new(6, 8);
+        let _first = screen.scroll_to(&lines, 5, (0, false));
+        let at = mark(&screen, 5);
+        screen.pixels[at] = FG.pixel();
+        let damage = screen.scroll_to(&lines, to, (1, is_covered));
+        assert_eq!(damage, [screen.grid.area()], "every row looks different");
+        let found = (0..8).find(|&row| screen.pixels[mark(&screen, row)] == FG.pixel());
+        assert_eq!(found, moved_to, "to line {to}, covered: {is_covered}");
+    }
 }
 
 /// The window grew smaller: a frame of the old rows, then one of fewer rows into the other buffer;

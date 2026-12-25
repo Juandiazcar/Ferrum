@@ -13,6 +13,15 @@ use crate::terminal::images::ImageRows;
 use crate::terminal::link_rows::LinkRows;
 use crate::terminal::preedit::PreeditRows;
 
+/// What is known of the pixels in the window's buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    /// The buffer's age (0: unknown contents).
+    pub age: u8,
+    /// Something lies over the text of a pane, so the pixels there are not only the text's.
+    pub is_covered: bool,
+}
+
 impl TerminalView {
     pub(super) fn grid(&self) -> Option<Grid> {
         let metrics = self.metrics?;
@@ -47,13 +56,12 @@ impl TerminalView {
         Some((col, row))
     }
 
-    /// Paints the pane into `target` and returns the damaged rectangles. `buffer_age` is the
-    /// window buffer's age (0: unknown contents).
+    /// Paints the pane into `target`, which holds `held`, and returns the damaged rectangles.
     pub fn paint<'p>(
         &'p mut self,
         glyphs: &mut Glyphs,
         target: &mut Target<'_>,
-        buffer_age: u8,
+        held: Held,
     ) -> &'p [Rect] {
         let Some(grid) = self.grid() else { return &[] };
         let Some(cache) = self.cache.as_ref() else {
@@ -61,7 +69,7 @@ impl TerminalView {
             let look = (self.pane, self.resolver.background());
             if !self
                 .blank
-                .record(buffer_age, BuildHasherDefault::<DefaultHasher>::default().hash_one(look))
+                .record(held.age, BuildHasherDefault::<DefaultHasher>::default().hash_one(look))
             {
                 return &[];
             }
@@ -79,7 +87,8 @@ impl TerminalView {
         let rows = MatchRows { inner: &rows, marks };
         let (images, fade) = (&self.images, self.resolver.fade());
         let rows = ImageRows { inner: &rows, images, first, cell, cols: grid.cols, fade };
-        let frame = Frame { grid, rows: &rows, overlay, buffer_age };
+        let (buffer_age, is_covered) = (held.age, held.is_covered);
+        let frame = Frame { grid, rows: &rows, overlay, buffer_age, is_covered };
         self.painter.paint(glyphs, target, &frame)
     }
 

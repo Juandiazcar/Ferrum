@@ -16,7 +16,7 @@ use crate::input::KittyKeyboard;
 use crate::layout::panes::{Geometry, Sizes};
 use crate::terminal::images::Images;
 use crate::terminal::view::changes_rows;
-use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
+use crate::terminal::{Held, Resolver, TerminalView, Update, WindowFocus};
 
 mod footer;
 mod images;
@@ -398,11 +398,11 @@ impl Panes {
         &mut self,
         glyphs: &mut Glyphs,
         target: &mut Target<'_>,
-        buffer_age: u8,
+        held: Held,
         damage: &mut Vec<Rect>,
     ) {
         for pane in self.list.iter_mut().filter(|pane| pane.shown) {
-            damage.extend_from_slice(pane.view.paint(glyphs, target, buffer_age));
+            damage.extend_from_slice(pane.view.paint(glyphs, target, held));
         }
     }
 

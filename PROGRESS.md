@@ -2,6 +2,39 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## What the measurement jobs found (branch `ci-gates`)
+
+From the CI runs 51805518265 and 51810824200. No limit changed. Fixed; the three in Ferrum have a test that fails without it:
+
+| Found by | Cause | Now, on the runners |
+|---|---|---|
+| `AC-PERF-06` minimized, Linux: 3.3 wake-ups a second for 240 s | **Ferrum**: `winit` does not tell on X11 that a window was minimized, and it keeps the keyboard, so its cursor blinked unseen. The timers that repeat now ask first | 0 in 30 s; restored, it painted 10 of 10 times (`openbox`) |
+| `AC-PERF-05`, Windows: the launch test never ended | **Ferrum**: a daemon started by a window inherited its output, so whoever started the window waited as long as the daemon lived | cold with the session: medians 84 to 94 ms (250); warm first frame 63 to 67 ms (120) |
+| `AC-PERF-06` without the keyboard, Windows: "disconnected waiting for welcome" | The test: it started a second daemon, and a user has one there (`docs/10` §2). Both windows use one now | 0 in 31 s |
+| The case above once fixed, Linux: 200 wake-ups a second in both windows and the daemon | **Ferrum**: two windows of different sizes on one session (`ferrum` started twice) answered each other's size for ever. A size is told once, and again with the keyboard | 0 in 30 s |
+| `a_project_opens_in_a_new_window_and_moves_between_them`, Windows, now and then | The test: two titles within 13 ms, of which the daemon tells the last. No wake-up was lost, and it has nothing to do with the launch | old script 23 of 25, new 60 of 60 |
+
+- PROVISIONAL: a session shown by two Ferrums has the size of the window that got the keyboard last; the spec says nothing of it.
+- Wayland tells nobody that a window is minimized: the cursor of one that keeps the keyboard goes on blinking there.
+
+**Still red: `AC-PERF-06` in view on Windows.** The wake-ups are the system's. A kernel trace (context switches with stacks) from
+before the start to the end: from second 20 to 363 none of the seven threads of Ferrum (`main`, `ipc`, `softbuffer`'s; `main`,
+`pty-io`, `pty-exit`, `daemon-worker`) ran once. What ran, inside both processes, were threads that Windows makes:
+
+| Second | Thread | Why |
+|---|---|---|
+| 32, 62, 69 | `ntdll` thread pool, from the start of the process | the pool ends its idle threads |
+| 66, 125 | `combase` RPC worker | its own wait ends, then the thread |
+| 92 | `ntdll` thread pool | `rpcrt4!PerformGarbageCollection`, a timer of the RPC library |
+| 203 | the same threads | the pool ends them after 111 s |
+| 302 | `ntdll` thread pool | timers; whose was not found out |
+
+The 30 s of `AC-PERF-06` were met for both processes with these counted (125 to 203); the 120 s that the test asks for in view, to
+see slower timers of ours, were not. For the maintainer: (a) on Windows count the threads of Ferrum only, for the whole 120 s,
+which sees our timers better than today (recommended); (b) ask for the 30 s of the spec there; (c) leave it red.
+
+Not verified: a minimized window on KDE, GNOME or Wayland; two Ferrums on one session by hand.
+
 ## Exits of programs on Windows (branch `win-exits`)
 
 The first CI run of everything together found that no exit was told on Windows.

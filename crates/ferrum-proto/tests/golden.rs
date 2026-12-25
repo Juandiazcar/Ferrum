@@ -161,6 +161,7 @@ fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
         search_1_5::daemon(),
         transfer_1_5::daemon(),
         images_1_6::daemon(),
+        settings_1_7::daemon(),
     ]
     .concat()
 }

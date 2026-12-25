@@ -13,7 +13,7 @@ use crate::layout::{LayoutSpec, SidebarMode, WindowState};
 use crate::overlay::Overlay;
 use crate::panes::Panes;
 use crate::terminal::{BoldIsBright, Resolver};
-use crate::theme::Theme;
+use crate::theme::{Theme, blend};
 use crate::widgets::sidebar::RowDensity;
 
 /// The settings the window reads, taken from [`Settings`].
@@ -21,6 +21,8 @@ use crate::widgets::sidebar::RowDensity;
 pub(super) struct WindowSettings {
     pub(super) sidebar_width: u32,
     pub(super) chrome: Chrome,
+    /// Whether the panes' background takes the project's color (`appearance.project_tint`).
+    pub(super) is_tinted: bool,
     pub(super) density: RowDensity,
     pub(super) padding: (u32, u32),
     pub(super) ui_scale: u16,
@@ -90,11 +92,12 @@ pub(super) enum Motion {
 }
 
 impl WindowSettings {
-    pub(super) fn of(settings: &Settings) -> Self {
+    pub(super) fn of(settings: &Settings, theme: &Theme) -> Self {
         let appearance = &settings.appearance;
         Self {
             sidebar_width: u32::from(appearance.sidebar_width.get()),
             chrome: appearance.chrome,
+            is_tinted: appearance.project_tint,
             density: match appearance.sidebar_density {
                 ferrum_config::Density::Compact => RowDensity::Compact,
                 _ => RowDensity::Comfortable,
@@ -119,7 +122,7 @@ impl WindowSettings {
             terminal: settings.terminal.clone(),
             auto_scroll: Duration::from_millis(u64::from(settings.terminal.auto_scroll_ms.get())),
             font: FontSpec {
-                size_px: appearance.font_size.get(),
+                size_px: theme.fonts.size(appearance).get(),
                 scale_factor: 1.0,
                 line_height: appearance.line_height.get(),
                 letter_spacing_px: appearance.letter_spacing.get(),
@@ -147,11 +150,11 @@ impl WindowView {
     pub fn apply_settings(&mut self, change: SettingsChange<'_>, theme: Theme) {
         let SettingsChange { before, after, bindings } = change;
         let (old, new) = (&before.appearance, &after.appearance);
-        let mut settings = WindowSettings::of(after);
+        let mut settings = WindowSettings::of(after, &theme);
         if old.sidebar_width == new.sidebar_width {
             settings.sidebar_width = self.settings.sidebar_width;
         }
-        if old.font_size == new.font_size {
+        if self.theme.fonts.size(old) == theme.fonts.size(new) {
             settings.font.size_px = self.settings.font.size_px;
         }
         let is_rail = if before.window.sidebar == after.window.sidebar {
@@ -168,8 +171,10 @@ impl WindowView {
         self.keymap = Keymap::new(self.platform, bindings);
         (self.settings, self.theme) = (settings, theme);
         self.terminal_metrics = None;
+        self.tint_panes();
         self.layers.repaint_all = true;
         if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.set_theme_fonts(&self.theme.fonts);
             panel.refresh(after, bindings);
         }
         self.relayout();
@@ -177,6 +182,17 @@ impl WindowView {
 }
 
 impl WindowView {
+    /// Gives the panes the background of the theme, with a little of the color of the project
+    /// shown when `appearance.project_tint` is on (`docs/09` §5).
+    pub(super) fn tint_panes(&mut self) {
+        let background = self.theme.terminal.background;
+        let project = self.model.shown_project().filter(|_| self.settings.is_tinted);
+        let percent = self.settings.chrome.project_tint.get();
+        self.panes.set_background(
+            project.map_or(background, |project| blend(project.color, background, percent)),
+        );
+    }
+
     /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
     pub fn take_over(&mut self, old: &mut Self) {
         self.layers.overlay = old.layers.overlay.take();

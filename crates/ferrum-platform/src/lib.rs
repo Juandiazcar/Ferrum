@@ -8,7 +8,7 @@
 //! `IOSurface`s on macOS, `docs/11` §3); [`clipboard`] (`arboard`; on Linux
 //! X11 and Wayland connections served by events), [`clips`] (pasted images
 //! saved as PNG files), [`wake_timer`] (one wake-up at a wall-clock time, sleep included), [`launch`] (URLs and the editor opened as argv arrays) and the X11 pointer
-//! at a drop ([`pointer::pointer_in_window`]) (WP-11). The rest arrives with the
+//! at a drop ([`pointer::pointer_in_window`]) (WP-11); [`bell`], the system's alert sound (WP-13). The rest arrives with the
 //! work packages that need it (see `docs/spec/docs/12-build-order.md`).
 //!
 //! Allowed internal dependencies: none (leaf service).
@@ -17,6 +17,7 @@
 #![deny(unsafe_code)] // docs/05 §4: unsafe only in audited modules, each with `// SAFETY:`
 
 pub mod autostart;
+pub mod bell;
 pub mod child_output;
 pub mod clipboard;
 pub mod clips;

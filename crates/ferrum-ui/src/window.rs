@@ -7,6 +7,7 @@
 //! terminal pane repaints only changed rows; [`WindowView::paint`] returns the union of
 //! rectangles for `present_with_damage`.
 
+mod bell;
 mod clipboard;
 mod empty_state;
 mod events;
@@ -57,6 +58,7 @@ use crate::widgets::status_bar::StatusBar;
 use crate::widgets::titlebar::Titlebar;
 use crate::widgets::tooltip::Tooltip;
 
+pub use bell::BELL_PULSE;
 pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
@@ -169,7 +171,7 @@ pub struct WindowStyle {
 impl WindowView {
     /// A window drawn in `style`, sized by the first [`UiEvent::Resized`].
     pub fn new(style: WindowStyle, settings: &Settings, theme: Theme, keymap: Keymap) -> Self {
-        let window_settings = WindowSettings::of(settings);
+        let window_settings = WindowSettings::of(settings, &theme);
         let (chrome, spec) =
             (window_settings.chrome, first_layout(style, settings, &window_settings));
         Self {
@@ -276,6 +278,7 @@ impl WindowView {
         }
         self.model = model;
         if changed {
+            self.tint_panes();
             self.close_orphan_dialog();
             self.layout_overlay();
         }

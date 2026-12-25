@@ -213,6 +213,17 @@ bounded!(
     default = 35
 );
 
+bounded!(
+    /// How much of the project's color the terminal background takes with
+    /// `appearance.project_tint` on (`docs/09` §5: "may differ slightly"), percent. Default 8: two
+    /// projects are told apart side by side and the text stays readable. Bounds: 1 % is the least
+    /// there is; above 30 % a bright color takes the contrast of the text.
+    ProjectTint(u8),
+    min = 1,
+    max = 30,
+    default = 8
+);
+
 /// The chrome metrics (`appearance.chrome`).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -262,6 +273,8 @@ pub struct Chrome {
     pub search_width: SearchWidth,
     /// Tint of the search matches.
     pub match_tint: MatchTint,
+    /// Tint of the terminal background with the project's color.
+    pub project_tint: ProjectTint,
 }
 
 #[cfg(test)]
@@ -305,6 +318,8 @@ mod tests {
             "search_width = 961",
             "match_tint = 9",
             "match_tint = 81",
+            "project_tint = 0",
+            "project_tint = 31",
         ] {
             assert!(toml::from_str::<Chrome>(text).is_err(), "{text}");
         }

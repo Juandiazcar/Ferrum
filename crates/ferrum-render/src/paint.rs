@@ -12,6 +12,7 @@
 mod cell;
 mod history;
 mod image;
+mod ligature;
 mod overlay;
 mod row;
 

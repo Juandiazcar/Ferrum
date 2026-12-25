@@ -30,13 +30,13 @@ pub(super) const TEXT: Group = Group {
         set(
             "appearance.font_family",
             "Font",
-            "The monospaced font of the terminal and the window.",
+            "The monospaced font of the terminal and the window. While it is the default, a theme can bring its own.",
             Font,
         ),
         set(
             "appearance.font_size",
             "Font size",
-            "Size of the terminal text in points.",
+            "Size of the terminal text in points. While it is the default, a theme can bring its own.",
             decimal!(FontSize, 1.0),
         ),
         set(
@@ -66,7 +66,7 @@ pub(super) const TEXT: Group = Group {
         set(
             "appearance.ligature_fonts",
             "Ligatures",
-            "Joins characters such as -> into one sign in {a}. Kept, but not drawn in this version.",
+            "Joins characters such as -> into one sign in {a}. Not with letter spacing.",
             Ligatures,
         ),
         set(
@@ -283,6 +283,12 @@ pub(super) const CHROME: Group = Group {
             "Search match tint",
             "Percent of the theme's yellow on search matches.",
             whole!(MatchTint, 5),
+        ),
+        set(
+            "appearance.chrome.project_tint",
+            "Project tint strength",
+            "Percent of the project's color on the terminal background, with the project tint on.",
+            whole!(ProjectTint, 1),
         ),
         set(
             "appearance.chrome.shake_offset",

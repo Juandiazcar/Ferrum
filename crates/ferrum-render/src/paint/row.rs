@@ -36,8 +36,7 @@ pub(crate) fn paint_row<R: Rows + ?Sized>(
 ) {
     let row = rows.row(y);
     let blank = Cell::blank(cx.grid.background, cx.grid.background);
-    let cell =
-        |col: u16| row.and_then(|row| row.cells.get(usize::from(col)).copied()).unwrap_or(blank);
+    let cell = |col| cell_of(row, col).unwrap_or(blank);
     resolve_colors(cx, y, &cell, overlay);
     fill_backgrounds(cx, y);
     rows.images(y, &mut |strip, picture| {
@@ -45,8 +44,13 @@ pub(crate) fn paint_row<R: Rows + ?Sized>(
             image::draw(cx, y, &cell, (strip, picture));
         }
     });
-    for col in 0..cx.grid.cols {
-        draw_text(cx, y, col, (cell(col), row));
+    let cursor = overlay.cursor.filter(|cursor| cursor.row == y).map(|cursor| cursor.col);
+    if cx.glyphs.has_ligatures(&cx.grid.metrics) {
+        super::ligature::draw_text(cx, y, row, cursor);
+    } else {
+        for col in 0..cx.grid.cols {
+            draw_text(cx, y, col, (cell(col), row));
+        }
     }
     for col in 0..cx.grid.cols {
         draw_decorations(cx, y, col, &cell(col));
@@ -61,6 +65,10 @@ pub(crate) fn paint_row<R: Rows + ?Sized>(
     {
         draw_cursor(cx, &cursor, cell(cursor.col).width);
     }
+}
+
+pub(super) fn cell_of(row: Option<Row<'_>>, col: u16) -> Option<Cell> {
+    row?.cells.get(usize::from(col)).copied()
 }
 
 fn resolve_colors(
@@ -122,7 +130,7 @@ fn columns(width: CellWidth) -> u32 {
     }
 }
 
-fn placement(
+pub(super) fn placement(
     cx: &Context<'_, '_>,
     (col, y): (u16, u16),
     color: Rgb,
@@ -143,7 +151,12 @@ fn placement(
     }
 }
 
-fn draw_text(cx: &mut Context<'_, '_>, y: u16, col: u16, (cell, row): (Cell, Option<Row<'_>>)) {
+pub(super) fn draw_text(
+    cx: &mut Context<'_, '_>,
+    y: u16,
+    col: u16,
+    (cell, row): (Cell, Option<Row<'_>>),
+) {
     if cell.width == CellWidth::Spacer {
         return;
     }

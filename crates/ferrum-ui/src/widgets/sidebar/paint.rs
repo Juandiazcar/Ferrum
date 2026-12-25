@@ -5,7 +5,7 @@
 use ferrum_render::Rect;
 
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
-use crate::icons::{self, Disclosure};
+use crate::icons::{self, Disclosure, Pen};
 use crate::layout::SidebarMode;
 use crate::model::{Model, SessionChips, SessionState};
 use crate::strings;
@@ -105,6 +105,14 @@ impl Sidebar {
             SidebarRow::NewProject => {
                 let style = text(TextSize::Body, tokens::WEIGHT_LABEL, chrome.muted);
                 canvas.text(strings::NEW_PROJECT_BUTTON, rect.x.saturating_add(pad), rect, style);
+            }
+            SidebarRow::Settings => {
+                let side = canvas.scale.px(tokens::SPACING * 3);
+                let icon = Rect { x: rect.x.saturating_add(pad), width: side, ..rect };
+                paint_settings_icon(canvas, icon);
+                let x = icon.right().saturating_add(canvas.scale.px(tokens::SPACING));
+                let style = text(TextSize::Body, tokens::WEIGHT_LABEL, chrome.muted);
+                canvas.text(strings::SETTINGS, x, rect, style);
             }
         }
     }
@@ -262,8 +270,15 @@ fn paint_rail_row(canvas: &mut Canvas<'_, '_>, rect: Rect, model: &Model, row: S
             let x = rect.x.saturating_add(rect.width.saturating_sub(width) / 2);
             canvas.text(strings::NEW_PROJECT_RAIL, x, rect, style);
         }
+        SidebarRow::Settings => paint_settings_icon(canvas, rect),
         SidebarRow::Header => {}
     }
+}
+
+fn paint_settings_icon(canvas: &mut Canvas<'_, '_>, around: Rect) {
+    let side = canvas.scale.px(tokens::SPACING * 3);
+    let pen = Pen { side, line: canvas.scale.line(1) };
+    icons::settings(canvas.target, around, canvas.theme.chrome.muted, pen);
 }
 
 /// The chips after a session's name (from `x`, inside `area`): branch, command hint, exit code,

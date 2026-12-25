@@ -51,12 +51,15 @@ fn the_keyboard_walks_the_chrome_in_tab_order_with_a_focus_ring() {
         FocusStop::Row(SidebarRow::Session(0, 0)),
         FocusStop::Row(SidebarRow::Session(0, 1)),
         FocusStop::Row(SidebarRow::NewProject),
+        FocusStop::Row(SidebarRow::Settings),
         FocusStop::Title(TitleHit::Search),
     ];
     for stop in order {
         press(&mut view, tab);
         assert_eq!(view.chrome_focus(), Some(stop), "docs/09 §10: a logical Tab order");
     }
+    press(&mut view, back);
+    assert_eq!(view.chrome_focus(), Some(FocusStop::Row(SidebarRow::Settings)));
     press(&mut view, back);
     assert_eq!(view.chrome_focus(), Some(FocusStop::Row(SidebarRow::NewProject)));
     assert_eq!(press(&mut view, enter), [Action::Command(Command::NewProject), Action::Redraw]);
@@ -82,4 +85,19 @@ fn the_keyboard_walks_the_chrome_in_tab_order_with_a_focus_ring() {
     press(&mut view, chord);
     view.handle(&UiEvent::Button(click(700, 400, Instant::now()), ButtonState::Pressed), &mut out);
     assert_eq!(view.chrome_focus(), None, "a click hides the ring");
+}
+
+/// The ring is seen on a button filled with the accent too: a line of the background parts them.
+#[test]
+#[cfg(not(miri))] // tiny-skia, as the other paint tests
+fn the_focus_ring_shows_on_the_main_button_of_a_dialog() {
+    let (mut view, mut glyphs) = window(Platform::Other);
+    view.ask_to_close(Some(1));
+    let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
+    let mut target = Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
+    view.paint(&mut glyphs, &mut target, 0);
+    let chrome = Theme::ferrum_dark().unwrap().chrome;
+    let (ring, line) = (chrome.accent.pixel(), chrome.chrome_bg.pixel());
+    let is_ring = |seen: &[u32]| seen == [ring, ring, line, ring];
+    assert!(pixels.windows(4).any(is_ring), "ring, line, button");
 }

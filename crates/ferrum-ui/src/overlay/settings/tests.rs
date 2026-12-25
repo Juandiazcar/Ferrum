@@ -15,23 +15,27 @@ mod shortcuts;
 mod view;
 
 const TAB: Key = Key::Named(NamedKey::Tab);
-const ENTER: Key = Key::Named(NamedKey::Enter);
+pub(super) const ENTER: Key = Key::Named(NamedKey::Enter);
 const DOWN: Key = Key::Named(NamedKey::Down);
-const ESC: Key = Key::Named(NamedKey::Escape);
+pub(super) const ESC: Key = Key::Named(NamedKey::Escape);
 const HEIGHT: u32 = 700;
 
-struct User {
-    panel: SettingsPanel,
-    out: Vec<Action>,
+pub(super) struct User {
+    pub(super) panel: SettingsPanel,
+    pub(super) out: Vec<Action>,
     height: u32,
 }
 
 impl User {
-    fn new(settings: &Settings) -> Self {
+    pub(super) fn new(settings: &Settings) -> Self {
         let panel = SettingsPanel::new(Platform::Other, settings, &Keybindings::default()).unwrap();
         let mut user = Self { panel, out: Vec::new(), height: HEIGHT };
         user.panel.layout(&frame(user.height));
         user
+    }
+
+    pub(super) fn relayout(&mut self) {
+        self.panel.layout(&frame(self.height));
     }
 
     fn event(&mut self, event: &KeyEvent<'_>) -> Reply {
@@ -41,18 +45,18 @@ impl User {
         reply
     }
 
-    fn press(&mut self, key: Key) -> Reply {
+    pub(super) fn press(&mut self, key: Key) -> Reply {
         self.event(&KeyEvent::press(key, Modifiers::NONE))
     }
 
-    fn typed(&mut self, text: &str) {
+    pub(super) fn typed(&mut self, text: &str) {
         for ch in text.chars() {
             let _keep = self.event(&KeyEvent::typed(&ch.to_string(), Modifiers::NONE));
         }
     }
 
     /// Clicks `id`, wherever it is.
-    fn act(&mut self, id: Id) -> Reply {
+    pub(super) fn act(&mut self, id: Id) -> Reply {
         assert!(self.panel.order.contains(&id), "{id:?} is not on the page");
         self.panel.controls.ui.focused = Some(id);
         let mut ctx = Ctx { platform: Platform::Other, out: &mut self.out };
@@ -61,11 +65,11 @@ impl User {
         reply
     }
 
-    fn section(&mut self, section: Section) {
+    pub(super) fn section(&mut self, section: Section) {
         let _keep = self.act(Id::Section(section));
     }
 
-    fn requests(&mut self) -> Vec<SettingsRequest> {
+    pub(super) fn requests(&mut self) -> Vec<SettingsRequest> {
         let request = |action| match action {
             Action::Settings(request) => Some(request),
             _ => None,
@@ -74,7 +78,7 @@ impl User {
     }
 
     /// Everything the page says, whether in view or not.
-    fn says(&self, text: &str) -> bool {
+    pub(super) fn says(&self, text: &str) -> bool {
         self.panel.lines().iter().any(|line| format!("{line:?}").contains(text))
     }
 
@@ -125,6 +129,9 @@ fn the_keyboard_reaches_every_setting() {
         let theme = ferrum_config::Theme::clone(&crate::builtin_theme("Nord").unwrap());
         let themes = vec![ThemeChoice::of(&theme)];
         user.panel.news(SettingsNews::Themes(themes));
+        let model = recipes::tests::model();
+        user.panel.follow(&model);
+        user.panel.news(SettingsNews::Recent(model.projects.iter().map(|p| p.id).collect()));
         let _moved = user.press(TAB);
         for section in Section::ALL {
             assert_eq!(user.focused(), Some(Id::Section(section)));
@@ -147,6 +154,10 @@ fn the_keyboard_reaches_every_setting() {
                     let is_reached = match setting.kind {
                         Kind::Fixed(_) => true,
                         Kind::Profiles => reached.contains(&Id::AddProfile),
+                        Kind::Recent => reached.iter().any(|id| matches!(id, Id::Recent(_))),
+                        Kind::Recipes => {
+                            reached.iter().filter(|id| matches!(id, Id::EditRecipe(_))).count() == 2
+                        }
                         _ => reached.iter().any(|id| place_of(*id) == Some(place)),
                     };
                     assert!(is_reached, "{} at height {height}", setting.label);
@@ -224,6 +235,8 @@ fn the_search_looks_in_every_section() {
         user.typed(query);
         assert!(user.says(label), "{query}");
         assert!(!user.says("Sidebar grip"), "{query}");
+        let resets = user.panel.order.contains(&Id::ResetSection);
+        assert!(!resets, "{query}: the section it resets does not show");
         let _keep = user.press(ESC);
     }
     user.typed("qqqq");
@@ -342,6 +355,17 @@ fn the_scrollback_says_its_memory() {
     user.typed("1000000");
     let _keep = user.press(ENTER);
     assert!(user.says("About 2.1 MB per session"), "more lines go to disk");
+}
+
+#[test]
+fn the_icon_of_a_profile_shows_next_to_its_name() {
+    let mut settings = Settings::default();
+    let mut profile = Profile::new("fish", "/bin/fish");
+    profile.icon = Some("λ".into());
+    settings.shells.profiles = vec![profile];
+    let mut user = User::new(&settings);
+    user.section(Section::Shells);
+    assert!(user.says("λ fish"));
 }
 
 /// `FR-TERM-019` "toggle per font": a switch for the font in use, whose name may have spaces; the

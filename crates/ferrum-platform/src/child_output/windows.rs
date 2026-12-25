@@ -23,7 +23,7 @@ use windows_sys::Win32::System::Pipes::{
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
 
-use super::{Drained, with_stdout};
+use super::{Drained, append, with_stdout};
 use crate::ipc::Watch;
 
 /// Bytes per overlapped read, and the pipe's buffer.
@@ -164,7 +164,7 @@ impl Output {
             }
             self.in_flight = false;
             let count = usize::try_from(read).unwrap_or(0);
-            into.extend_from_slice(self.pending.buffer.get(..count).unwrap_or_default());
+            append(into, self.pending.buffer.get(..count).unwrap_or_default())?;
             self.start()?;
         }
         Ok(Drained::Ended)

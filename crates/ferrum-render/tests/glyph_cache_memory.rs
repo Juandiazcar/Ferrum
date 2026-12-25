@@ -5,7 +5,9 @@
 
 #![allow(clippy::unwrap_used, reason = "test code: a failed expectation is a failed test")]
 
-use ferrum_render::font::{BOLD_WEIGHT, Family, FontSpec, Fonts, Slant, TextStyle};
+use ferrum_render::font::{
+    BOLD_WEIGHT, EMBEDDED_FAMILY, Family, FontSpec, Fonts, Slant, TextStyle,
+};
 use ferrum_render::{Backdrop, Glyphs, Rgb, Target, TextRun};
 
 #[cfg(not(miri))] // dhat is not supported under Miri
@@ -24,12 +26,13 @@ fn heap() -> usize {
 }
 
 /// Heap growth of drawing every printable ASCII glyph in four styles at every size.
-fn growth(cache_bytes: usize) -> usize {
+fn growth(cache_bytes: usize, ligature_fonts: &[String]) -> usize {
     let fonts = Fonts::new(Family::Embedded, None).unwrap();
     let ascii: String = (0x21_u8..0x7F).map(char::from).collect();
     let mut pixels = vec![0; usize::try_from(TARGET.0 * TARGET.1).unwrap()];
     let mut glyphs = Glyphs::new(fonts, cache_bytes);
     let before = heap();
+    glyphs.set_ligatures(ligature_fonts);
     for size in SIZES_PX {
         let spec = FontSpec {
             size_px: f32::from(size),
@@ -57,13 +60,16 @@ fn growth(cache_bytes: usize) -> usize {
 
 fn the_glyph_cache_stays_within_its_cap() {
     let _profiler = dhat::Profiler::builder().testing().build();
-    let scratch = growth(0);
-    let cached = growth(CAP_BYTES);
+    let scratch = growth(0, &[]);
+    let cached = growth(CAP_BYTES, &[]);
     assert!(cached <= scratch + CAP_BYTES, "{cached} > {scratch} + {CAP_BYTES}");
     assert!(
         cached > scratch + CAP_BYTES / 2,
         "the workload fills the cache: {cached} vs {scratch}"
     );
+    // What runs with ligatures became is in the same cap (`FR-TERM-019`).
+    let ligated = growth(CAP_BYTES, &[EMBEDDED_FAMILY.to_owned()]);
+    assert!(ligated <= scratch + CAP_BYTES, "{ligated} > {scratch} + {CAP_BYTES}");
 }
 
 fn main() {

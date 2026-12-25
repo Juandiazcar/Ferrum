@@ -33,7 +33,7 @@ pub enum Direction {
 }
 
 pub use command::{Command, CommandInfo};
-pub use host::{CursorIcon, Wake};
+pub use host::{CursorIcon, Leaving, Wake};
 pub use table::COMMANDS;
 
 /// What a widget asks `ferrum-app` to do.
@@ -220,6 +220,8 @@ pub enum Action {
         /// What was clicked.
         link: crate::terminal::Link,
     },
+    /// Close the window: the user said what becomes of the sessions.
+    Leave(Leaving),
     /// Search the history and the screen of `session` (`FR-TERM-015`, `ClientMessage::Find`).
     Find {
         /// The session.

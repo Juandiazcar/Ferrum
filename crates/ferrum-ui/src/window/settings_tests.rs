@@ -79,3 +79,76 @@ fn an_open_settings_page_follows() {
     let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
     assert_eq!(panel.settings.appearance.font_size, after.appearance.font_size);
 }
+
+/// *Ligatures* is about the font in use, also when the theme brings it.
+#[test]
+fn an_open_settings_page_knows_the_font_of_the_theme() {
+    let mut pane = Pane::new(SIZE, None);
+    let start = Settings::default();
+    let mut theme = pane.view.theme.clone();
+    theme.fonts.family = Some("Fira Code".into());
+    let font = |pane: &Pane| match &pane.view.layers.overlay {
+        Some(Overlay::Settings(panel)) => panel.font().to_owned(),
+        _ => panic!("open"),
+    };
+    pane.view.open_settings(&start, &Keybindings::default(), &mut Vec::new());
+    assert_eq!(font(&pane), ferrum_config::DEFAULT_FONT_FAMILY);
+    let bindings = Keybindings::default();
+    let change = SettingsChange { before: &start, after: &start, bindings: &bindings };
+    pane.view.apply_settings(change, theme);
+    assert_eq!(font(&pane), "Fira Code");
+    pane.view.open_settings(&start, &bindings, &mut Vec::new());
+    assert_eq!(font(&pane), "Fira Code", "opened again");
+}
+
+/// `appearance.project_tint`: the panes take a little of the project's color, and follow both.
+#[test]
+fn the_background_follows_the_color_of_the_project() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let start = Settings::default();
+    let plain = pane.view.theme.terminal.background;
+    assert_eq!(pane.view.panes.background(), plain, "off by default");
+    let on = changed(&start, "appearance.project_tint", SettingValue::Bool(true));
+    assert_eq!(attached(&apply(&mut pane, &start, &on)).len(), 2);
+    let tinted = pane.view.panes.background();
+    assert_ne!(tinted, plain);
+    let mut model = pane.view.model().clone();
+    model.status.memory_bytes = Some(1);
+    pane.view.set_model(model.clone());
+    let mut out = Vec::new();
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    assert_eq!(attached(&out), [], "the same color");
+    let shown = model.shown;
+    let project = model.projects.iter_mut().find(|p| Some(p.id) == shown).unwrap();
+    project.color = ferrum_render::Rgb::new(0, 0xff, 0);
+    pane.view.set_model(model);
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    assert_eq!(attached(&out).len(), 2);
+    assert_ne!(pane.view.panes.background(), tinted);
+    apply(&mut pane, &on, &start);
+    assert_eq!(pane.view.panes.background(), plain);
+}
+
+/// `docs/09` §9: a theme can bring its font; what the user chose for himself is in force with
+/// every theme, and so is the size he zoomed to.
+#[test]
+fn a_theme_brings_its_font_size_while_the_setting_is_the_default() {
+    let mut pane = Pane::new(SIZE, None);
+    let start = Settings::default();
+    let mut own = crate::theme::builtin_theme("Nord").unwrap();
+    let text = "size = 18.0\nfamily = \"Other Mono\"";
+    own.fonts = Some(toml::from_str(text).unwrap());
+    let (theme, keys) = (Theme::from_config(&own, None), Keybindings::default());
+    let change = |before, after| SettingsChange { before, after, bindings: &keys };
+    pane.view.apply_settings(change(&start, &start), theme.clone());
+    assert!((pane.view.font_size() - 18.0).abs() < f32::EPSILON);
+    assert_eq!(theme.fonts.family(&start.appearance), "Other Mono");
+    pane.view.set_font_size(20.0);
+    pane.view.apply_settings(change(&start, &start), theme.clone());
+    assert!((pane.view.font_size() - 20.0).abs() < f32::EPSILON, "zoomed");
+    let chosen = changed(&start, "appearance.font_size", SettingValue::Float(11.0));
+    let chosen = changed(&chosen, "appearance.font_family", SettingValue::Text("My Mono".into()));
+    pane.view.apply_settings(change(&start, &chosen), theme.clone());
+    assert!((pane.view.font_size() - 11.0).abs() < f32::EPSILON);
+    assert_eq!(theme.fonts.family(&chosen.appearance), "My Mono");
+}

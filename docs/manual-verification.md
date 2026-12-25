@@ -213,6 +213,25 @@ The behavior is tested without a window (`ferrum-vt` `tests/images.rs`, `tests/k
 | MV-15-7 | Kitty keyboard: `kitten show-key -m kitty` reports Caps Lock, Num Lock, the media keys, and left and right modifiers with their own codes | pending | pending | pending |
 | MV-15-8 | Windows (ConPTY repaints after a resize): with more lines than the window and a sixel and a kitty image among them, one in the history and one on the screen, make the window lower, narrower, both at once, and larger again: each image stays beside the line it was printed with | n/a | n/a | pending |
 
+## Settings (WP-13)
+
+The behavior is tested without a window (`ferrum-config` `theme/import/tests.rs`; `ferrum-ui`
+`overlay/settings/tests.rs`, `strings/settings/tests.rs`; `ferrum-app` `ipc/settings/tests.rs`,
+`app/projects/tests/settings.rs`). What needs a person:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-13-1 | `docs/09` §8: every section of the settings at scale 1.0 and 2.0: no text cut or overlapping, the focus ring visible on every control with `Tab` alone; each change shows at once behind the panel | pending | pending | pending |
+| MV-13-2 | `FR-UI-008`: *Import theme*, *Browse...* opens the system's file dialog; a real theme of Alacritty, iTerm2, Windows Terminal, Kitty and base16 is imported, listed with its preview and, when chosen, colors the panes and the chrome at once | pending | pending | pending |
+| MV-13-3 | `FR-UI-014`: the shortcut editor captures real keys, `AltGr` and, on macOS, Option included; keys already taken name their command and ask; *Import* and *Export* open the system's dialogs | pending | pending | pending |
+| MV-13-4 | `FR-SESS-004`: the shells of this computer are offered as profiles; on Windows also Git Bash and each WSL distribution, and a session of each starts | pending | pending | pending |
+| MV-13-5 | `FR-TERM-018`: `printf '\a'` flashes, or flashes and sounds, as set, at most four times a second; with the window unfocused the taskbar or Dock asks for attention when the setting is on (no sound on Wayland) | pending | pending | pending |
+| MV-13-6 | Titlebar custom to native and back while the window is open: the window keeps its place, and its buttons work | pending | pending | pending |
+| MV-13-7 | Closing with sessions running, by the titlebar button and the system's shortcut: the question shows; *Keep running* finds them at the next start, *End sessions* leaves none; *Quit* in the macOS menu keeps them | pending | pending | pending |
+| MV-13-8 | *Open config folder*, *Open log*, *Check now* and the third-party notices open in the system's file manager, viewer or browser; *Copy diagnostics* copies no name or path | pending | pending | pending |
+| MV-13-9 | `FR-TERM-019`: with a font that has ligatures (Fira Code, Cascadia Code) and *Ligatures* turned on in Appearance, `->`, `!=` and `===` are drawn joined at scale 1.0 and 2.0; the cursor over them shows each character, selecting one cell copies one character, and turned off nothing is joined | pending | pending | pending |
+| MV-13-10 | *Settings* in the sidebar opens the settings with the native titlebar and the narrow sidebar; a startup recipe changed there is what the project opens with when it has no session | pending | pending | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, installers and signing are added with the later work packages

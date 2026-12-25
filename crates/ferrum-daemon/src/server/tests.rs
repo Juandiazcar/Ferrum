@@ -24,6 +24,7 @@ mod cwd;
 mod finding;
 mod images;
 mod osc52;
+mod recipes;
 mod selecting;
 mod settings;
 mod syncing;

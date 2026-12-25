@@ -23,7 +23,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::schema::Schema;
-use crate::settings::FontSize;
+use crate::settings::{Appearance, DEFAULT_FONT_FAMILY, FontSize};
 use crate::value::Rgb;
 
 mod derive;
@@ -122,7 +122,7 @@ pub struct UiColors {
     pub tertiary: Option<Rgb>,
 }
 
-/// `[fonts]`: optional font overrides of a theme.
+/// `[fonts]`: the font a theme brings, all of it optional.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 #[non_exhaustive]
@@ -131,6 +131,24 @@ pub struct ThemeFonts {
     pub family: Option<String>,
     /// Font size.
     pub size: Option<FontSize>,
+}
+
+/// A font setting the user left at its default is the theme's to choose; one the user changed
+/// is in force with every theme.
+impl ThemeFonts {
+    /// The font family in use with the settings `appearance`.
+    pub fn family<'a>(&'a self, appearance: &'a Appearance) -> &'a str {
+        match &self.family {
+            Some(family) if appearance.font_family == DEFAULT_FONT_FAMILY => family,
+            _ => &appearance.font_family,
+        }
+    }
+
+    /// The font size in use with the settings `appearance`.
+    pub fn size(&self, appearance: &Appearance) -> FontSize {
+        let own = appearance.font_size;
+        self.size.filter(|_| own == FontSize::default()).unwrap_or(own)
+    }
 }
 
 impl Theme {

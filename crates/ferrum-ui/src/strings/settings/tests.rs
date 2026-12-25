@@ -110,7 +110,19 @@ fn table() -> impl Iterator<Item = &'static Setting> {
 #[test]
 fn every_setting_of_the_model_is_in_the_table_once() {
     let known: BTreeSet<String> = table().map(|setting| setting.key.to_owned()).collect();
-    assert_eq!(known.len(), table().count(), "a setting is there twice");
+    for key in &known {
+        let sections: Vec<Section> = GROUPS
+            .iter()
+            .filter(|group| group.settings.iter().any(|setting| setting.key == key))
+            .map(|group| group.section)
+            .collect();
+        // `docs/09` §8 lists the image cache in both.
+        if key == "performance.image_cache_mib" {
+            assert_eq!(sections, [Section::Terminal, Section::Performance]);
+        } else {
+            assert_eq!(sections.len(), 1, "{key} is there twice");
+        }
+    }
     let model = fields_of(&Settings::default());
     assert!(model.contains("terminal.clips_dir"), "optional settings count: {model:?}");
     assert_eq!(known, model);
@@ -169,7 +181,7 @@ fn every_kind_is_the_one_of_the_model() {
 /// texts follow `docs/09` §11.
 #[test]
 fn the_texts_are_plain() {
-    for setting in GROUPS.iter().flat_map(|group| group.settings).chain(PROFILE) {
+    for setting in GROUPS.iter().flat_map(|group| group.settings).chain(PROFILE).chain(START) {
         assert!(setting.label.is_ascii() && setting.help.is_ascii(), "{}", setting.label);
         assert!(setting.help.ends_with('.'), "{}", setting.help);
         assert!(!setting.help.contains('\n') && setting.help.len() <= 120, "{}", setting.help);

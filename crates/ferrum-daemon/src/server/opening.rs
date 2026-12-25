@@ -230,9 +230,13 @@ fn recipe_of(spec: RecipeSpec) -> Recipe {
         session.command = entry.command.map(Text::into_string);
         session
     };
-    let arrangement = match spec.arrangement {
+    let sessions = spec.sessions.into_vec().into_iter().map(session).collect();
+    Recipe::new(sessions, arrangement_of(spec.arrangement))
+}
+
+pub(super) fn arrangement_of(arrangement: ferrum_proto::Arrangement) -> Arrangement {
+    match arrangement {
         ferrum_proto::Arrangement::SideBySide => Arrangement::SideBySide,
         _ => Arrangement::Single,
-    };
-    Recipe::new(spec.sessions.into_vec().into_iter().map(session).collect(), arrangement)
+    }
 }

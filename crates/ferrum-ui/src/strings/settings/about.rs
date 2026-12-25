@@ -68,7 +68,7 @@ pub(super) const UPDATES: Group = Group {
         set(
             "updates.channel",
             "Channel",
-            "Which versions are offered.",
+            "Which versions are offered. Kept; this version does not check yet.",
             Choice(&[("stable", "Stable"), ("beta", "Beta")]),
         ),
         act(

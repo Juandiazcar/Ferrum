@@ -151,6 +151,12 @@ fn grid(metrics: CellMetrics) -> Grid {
 }
 
 fn painting_allocates_nothing_in_steady_state() {
+    paints_without_allocating(&[]);
+    // `FR-TERM-019`: the runs on screen are remembered, or shaped again without allocating.
+    paints_without_allocating(&[ferrum_render::font::EMBEDDED_FAMILY.to_owned()]);
+}
+
+fn paints_without_allocating(ligature_fonts: &[String]) {
     let fonts = Fonts::new(Family::Embedded, None).unwrap();
     let spec =
         FontSpec { size_px: 13.0, scale_factor: 1.0, line_height: 1.0, letter_spacing_px: 0.0 };
@@ -160,6 +166,7 @@ fn painting_allocates_nothing_in_steady_state() {
     let (rows_a, rows_b) = (rows(&a), rows(&b));
     let mut pixels = vec![0; usize::try_from(width * height).unwrap()];
     let mut glyphs = Glyphs::new(fonts, 3 << 20);
+    glyphs.set_ligatures(ligature_fonts);
     let mut painter = Painter::new();
     let mut paint = |rows: &[Row<'_>], pass: u16, buffer_age: u8| {
         let (rows, overlay) = (&Matches { rows, pass }, overlay(pass));
@@ -180,7 +187,7 @@ fn painting_allocates_nothing_in_steady_state() {
         damaged += paint(rows, pass, u8::try_from(pass % 3).unwrap());
     }
     assert!(damaged > 0, "frames were painted");
-    assert_eq!(blocks() - before, 0, "steady-state painting allocates");
+    assert_eq!(blocks() - before, 0, "steady-state painting allocates: {ligature_fonts:?}");
 }
 
 fn main() {

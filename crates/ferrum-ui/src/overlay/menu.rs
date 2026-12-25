@@ -215,7 +215,7 @@ impl Menu {
                 Reply::Replace(Box::new(Overlay::Picker(Box::new(picker))))
             }
             Item::AddDirectory => {
-                let dialog = AddDirectory::new(id, self.project.roots.clone());
+                let dialog = AddDirectory::new(id);
                 Reply::Replace(Box::new(Overlay::AddDirectory(Box::new(dialog))))
             }
             Item::OpenDirectories if self.project.roots.len() > 1 => {

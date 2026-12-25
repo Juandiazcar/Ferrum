@@ -23,11 +23,14 @@ use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::{Action, Theme, WindowStyle};
 use winit::event_loop::{ControlFlow, EventLoop};
 
+mod bell;
 mod clipboard;
+mod closing;
 mod commands;
 mod handler;
 mod panes;
 mod projects;
+mod recent;
 mod scripted;
 mod search;
 mod settings;
@@ -122,7 +125,7 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
         .context("the IPC thread could not start")?;
     let mut app = App::new(startup, ipc)?;
     let result = event_loop.run_app(&mut app).context("the event loop failed");
-    startup::save_window_state(&dirs, &app.window_state);
+    startup::save_window_state(&dirs, &app.state_to_keep());
     drop(app); // stops and joins the IPC thread
     result
 }
@@ -138,6 +141,8 @@ struct App {
     settings: Settings,
     keybindings: Keybindings,
     window_state: WindowState,
+    /// The projects shown last (`recent.rs`).
+    recent: recent::Recent,
     glyphs: Glyphs,
     theme: Theme,
     /// What `theme` was made of.
@@ -169,6 +174,8 @@ struct App {
     held: Vec<DaemonMessage>,
     /// Copies and clipboard reads waiting for answers (WP-11).
     clip: clipboard::Clip,
+    /// The window closes once its sessions have (`closing.rs`).
+    is_leaving: bool,
     /// Where the settings' files are, and what a change waits for (`settings.rs`).
     places: settings::Places,
     settling: settings::Settling,
@@ -195,17 +202,19 @@ impl App {
         let fonts = Fonts::new(Family::Embedded, None).context("the embedded font is unusable")?;
         let mut glyphs = Glyphs::new(fonts, settings::glyph_cache(&settings));
         glyphs.set_antialias(settings::antialias(&settings));
+        glyphs.set_ligatures(&settings.appearance.ligature_fonts);
         let theme_file = theme_file.context("the built-in theme is invalid")?;
         let theme = settings::theme(&theme_file, &settings);
         let clips_dir = desk.places.clips_dir(&settings);
         let restore = panes::Restore::of(settings.projects.restore_last_layout);
-        if settings.appearance.font_family != ferrum_config::DEFAULT_FONT_FAMILY {
+        if theme.fonts.family(&settings.appearance) != ferrum_config::DEFAULT_FONT_FAMILY {
             ipc.scan_fonts();
         }
         Ok(Self {
             options,
             settings,
             keybindings,
+            recent: recent::Recent::of(&window_state),
             window_state,
             glyphs,
             theme,
@@ -229,6 +238,7 @@ impl App {
             held: Vec::new(),
             clip: clipboard::Clip::default(),
             clips_dir,
+            is_leaving: false,
             places: desk.places,
             settling: settings::Settling::default(),
             default_shell: desk.default_shell,
@@ -256,6 +266,7 @@ impl App {
 
     /// Hands the model to the window and asks for a frame when it changed.
     fn refresh_model(&mut self) {
+        self.note_shown();
         let mut model = self.state.model((self.shown, self.focused), self.extras.clone());
         model.layout = self.shown_layout();
         if let Some(window) = &mut self.window
@@ -266,7 +277,12 @@ impl App {
     }
 
     fn daemon_message(&mut self, message: &DaemonMessage) {
+        if self.is_muted(message) {
+            return;
+        }
         self.state.apply(message);
+        self.keep_leaving(message);
+        self.bell(message);
         self.project_message(message);
         self.pane_message(message);
         if let Some(version) = refused_version(message) {
@@ -278,10 +294,11 @@ impl App {
                 window.view.set_protocol_minor(protocol_version.minor);
             }
             self.settle_daemon();
+            self.find_installed(); // no helper runs without a connection
         }
         self.apply_to_view(message);
         self.clipboard_message(message);
-        if self.state.is_synced {
+        if self.state.is_synced && !self.is_leaving {
             self.ensure_session();
             if crate::state::changes_dirs(message) {
                 self.read_branches();

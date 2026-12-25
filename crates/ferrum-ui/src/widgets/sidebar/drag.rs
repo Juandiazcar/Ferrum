@@ -41,7 +41,7 @@ pub(super) fn can_drag(model: &Model, row: SidebarRow) -> bool {
         SidebarRow::Session(project, session) => {
             model.projects.get(project).is_some_and(|p| session < p.sessions.len())
         }
-        SidebarRow::Header | SidebarRow::NewProject => false,
+        SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => false,
     }
 }
 
@@ -50,7 +50,7 @@ pub(super) fn drop_at(sidebar: &Sidebar, model: &Model, place: Place, drag: Drag
     match drag.source {
         SidebarRow::Project(_) => Some(project_drop(sidebar, model, place, drag.point)),
         SidebarRow::Session(..) => session_drop(sidebar, model, place, drag.point),
-        SidebarRow::Header | SidebarRow::NewProject => None,
+        SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => None,
     }
 }
 
@@ -86,7 +86,7 @@ fn session_drop(sidebar: &Sidebar, model: &Model, place: Place, point: Point) ->
         SidebarRow::Project(project) => {
             Some(Drop::Session { project, slot: 0, line_y: rect.bottom() })
         }
-        SidebarRow::Header | SidebarRow::NewProject => None,
+        SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => None,
     }
 }
 

@@ -8,17 +8,17 @@ const BG: Rgb = Rgb::new(16, 18, 20);
 const FG: Rgb = Rgb::new(215, 218, 224);
 const PAD: u32 = 3;
 
-struct Screen {
-    glyphs: Glyphs,
+pub(super) struct Screen {
+    pub(super) glyphs: Glyphs,
     painter: Painter,
-    pixels: Vec<u32>,
+    pub(super) pixels: Vec<u32>,
     width: u32,
     height: u32,
-    grid: Grid,
+    pub(super) grid: Grid,
 }
 
 impl Screen {
-    fn new(cols: u16, rows: u16) -> Self {
+    pub(super) fn new(cols: u16, rows: u16) -> Self {
         Self::with_fonts(cols, rows, Fonts::new(Family::Embedded, None).unwrap())
     }
 
@@ -48,7 +48,12 @@ impl Screen {
         }
     }
 
-    fn paint(&mut self, rows: &[Row<'_>], overlay: Overlay, buffer_age: u8) -> Vec<Rect> {
+    pub(super) fn paint(
+        &mut self,
+        rows: &[Row<'_>],
+        overlay: Overlay,
+        buffer_age: u8,
+    ) -> Vec<Rect> {
         self.paint_rows(rows, overlay, buffer_age)
     }
 
@@ -62,7 +67,7 @@ impl Screen {
         Rgb::from_pixel(self.pixels[(y * self.width + x) as usize])
     }
 
-    fn cell_pixels(&self, col: u16, row: u16) -> Vec<Rgb> {
+    pub(super) fn cell_pixels(&self, col: u16, row: u16) -> Vec<Rgb> {
         let cell = self.grid.cell_rect(col, row);
         (cell.y..cell.bottom())
             .flat_map(|y| (cell.x..cell.right()).map(move |x| (x, y)))
@@ -71,7 +76,7 @@ impl Screen {
     }
 }
 
-fn text(line: &str) -> Vec<Cell> {
+pub(super) fn text(line: &str) -> Vec<Cell> {
     line.chars().map(|ch| Cell { text: CellText::Char(ch), ..Cell::blank(FG, BG) }).collect()
 }
 

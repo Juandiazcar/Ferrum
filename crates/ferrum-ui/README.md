@@ -4,7 +4,8 @@
 terminal pane, input mapping and theme application (`docs/02` §7).
 
 **Status:** WP-08 core, WP-09 projects and sidebar, WP-10 splits, WP-11 selection, clipboard,
-drops and links, WP-12 search, scrollbar and prompt navigation, WP-14 the export and import dialogs. Settings panels and the palette arrive with WP-13.
+drops and links, WP-12 search, scrollbar and prompt navigation, WP-14 the export and import
+dialogs, WP-13 the settings, the shortcut editor and the command palette.
 
 | | |
 |---|---|
@@ -163,6 +164,14 @@ pattern) and gives `WindowView::paint` the window buffer.
   lost. They emit `Action::Transfer`; `WindowView::transfer_finished` takes the outcome, a
   status-bar notice when the dialog was closed; both say what applies when. `Chords` tells an
   import which chords are taken here.
+- **Settings** (WP-13, `overlay::settings`, `strings::settings`, `docs/09` §8): one table (`GROUPS`)
+  gives each setting its key, label, help and kind; the pages, the search, the resets and the shortcut
+  editor come from it, and a test fails when the model has a setting the table lacks. A change is
+  checked by the model, applied and handed to the owner as a `SettingsRequest`; a list goes with the value
+  it was seen with, and `WindowView::refresh_settings` shows what is really in force. The command palette
+  is the quick switch over `COMMANDS`. Both are built on opening and dropped on closing.
+- **Closing and bell** (WP-13): `overlay::close` asks what becomes of running sessions;
+  `window::bell` flashes a pane for `BELL_PULSE`.
 - **Panes** (WP-10, `layout::panes`, `panes`, `window/pane_*.rs`, `docs/09` §4): the shown
   project's split tree (`Model::layout`; without one the focused session alone) as one
   `TerminalView` per pane, laid out by a pure geometry (`layout::panes`: ratio per mille of the

@@ -150,6 +150,11 @@ impl GlyphCache {
             + control
     }
 
+    #[cfg(test)]
+    pub(crate) fn capacity_bytes(&self) -> usize {
+        self.capacity_bytes
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.map.len()
     }

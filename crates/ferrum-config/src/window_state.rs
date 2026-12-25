@@ -40,7 +40,7 @@ bounded!(
 );
 
 /// The restored window state.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 #[non_exhaustive]
 pub struct WindowState {
@@ -53,6 +53,9 @@ pub struct WindowState {
     pub position: Option<(i32, i32)>,
     /// Sidebar width (`docs/09` §1: resizable 160–420 px); `None` uses the appearance setting.
     pub sidebar_width: Option<SidebarWidth>,
+    /// Ids of the projects shown last, the newest first; the settings list as many as
+    /// `projects.recent_projects` says (`docs/09` §8).
+    pub recent_projects: Vec<String>,
 }
 
 impl WindowState {
@@ -73,7 +76,14 @@ impl WindowState {
                 .unwrap_or_default(),
             position,
             sidebar_width: sidebar,
+            recent_projects: Vec::new(),
         }
+    }
+
+    /// The same with the ids of these projects.
+    #[must_use]
+    pub fn with_recent_projects(self, recent_projects: Vec<String>) -> Self {
+        Self { recent_projects, ..self }
     }
 
     /// Loads `path`, setting an unusable file aside ([`store::load_or_recover`]).
@@ -106,6 +116,7 @@ mod tests {
         let state = WindowState::new((1_000.4, 50.0), Some((-20, 30)), Some(9_000));
         assert_eq!((state.width.get(), state.height.get()), (1_000, WindowHeight::MIN));
         assert_eq!(state.sidebar_width.map(SidebarWidth::get), Some(SidebarWidth::MAX));
+        let state = state.with_recent_projects(vec!["id".to_owned()]);
         state.save(&path).unwrap();
         assert_eq!(WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value, state);
         std::fs::write(&path, "width = 5\n").unwrap();

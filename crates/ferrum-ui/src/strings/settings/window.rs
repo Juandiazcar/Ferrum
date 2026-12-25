@@ -25,7 +25,7 @@ pub(super) const PROJECTS: Group = Group {
         set(
             "projects.recent_projects",
             "Recent projects",
-            "How many projects are remembered. Kept, but no list shows them in this version.",
+            "How many of the projects opened last are listed below.",
             whole!(RecentProjects, 1),
         ),
     ],
@@ -38,7 +38,7 @@ pub(super) const LIMITS: Group = Group {
         set(
             "projects.limits.max_recipe_sessions",
             "Startup recipe sessions",
-            "Most sessions a startup recipe opens. Recipes are written in the New project dialog.",
+            "Most sessions a startup recipe opens.",
             whole!(MaxRecipeSessions, 1),
         ),
         set(
@@ -87,7 +87,7 @@ pub(super) const WINDOW: Group = Group {
         set(
             "window.keep_sessions_on_close",
             "Keep sessions on close",
-            "Whether sessions keep running after the window closes.",
+            "Whether sessions keep running after the window closes. Ask does so while any runs.",
             Choice(&[("ask", "Ask"), ("always", "Always"), ("never", "Never")]),
         ),
     ],

@@ -46,7 +46,7 @@ impl Sidebar {
                     None => return false,
                 }
             }
-            SidebarRow::Header | SidebarRow::NewProject => return false,
+            SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => return false,
         };
         let input = TextInput::new(name, max_chars);
         self.rename = Some(Rename { target, before: name.to_owned(), input });

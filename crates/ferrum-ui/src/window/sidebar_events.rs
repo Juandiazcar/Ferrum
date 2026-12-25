@@ -183,7 +183,7 @@ impl WindowView {
                 out.push(Action::MoveSession { session, project: project.id, index: index(to) });
                 self.set_focus(Some(FocusStop::Row(SidebarRow::Session(project_at, to))));
             }
-            SidebarRow::Header | SidebarRow::NewProject => {}
+            SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => {}
         }
     }
 

@@ -120,7 +120,7 @@ mod imp {
     /// The address of `name` among the loaded images. Core Graphics is looked up, not linked:
     /// linking it would load it into every process using this crate, `ferrumd` included
     /// (+0.5 MB `phys_footprint`); the UI has it loaded through `AppKit`.
-    fn symbol(name: &CStr) -> Option<*mut c_void> {
+    pub(crate) fn symbol(name: &CStr) -> Option<*mut c_void> {
         // SAFETY: `name` is a valid C string and RTLD_DEFAULT a documented handle.
         let address = unsafe { dlsym(RTLD_DEFAULT, name.as_ptr()) };
         (!address.is_null()).then_some(address)
@@ -153,6 +153,9 @@ mod imp {
         Some(PointerPosition { x: point.x, y: point.y, unit: PointerUnit::Points })
     }
 }
+
+#[cfg(target_os = "macos")]
+pub(crate) use imp::symbol;
 
 #[cfg(windows)]
 #[allow(unsafe_code, reason = "docs/05 §4: one Win32 call with SAFETY")]

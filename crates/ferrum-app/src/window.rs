@@ -18,7 +18,7 @@ use ferrum_ui::{Action, ButtonState, Keymap, Point, UiEvent, WheelDelta, WindowS
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Fullscreen, Window};
+use winit::window::{Fullscreen, UserAttentionType, Window};
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
@@ -323,6 +323,20 @@ impl AppWindow {
             other => return Some(other),
         }
         None
+    }
+
+    /// The sound and the call for attention of a bell, as `terminal` asks for them.
+    pub(crate) fn ring(&self, terminal: &ferrum_config::Terminal) {
+        use winit::raw_window_handle::HasDisplayHandle as _;
+        if terminal.bell == ferrum_config::Bell::Audible
+            && let Ok(display) = self.window.display_handle()
+            && !ferrum_platform::bell::ring(display.as_raw())
+        {
+            tracing::debug!("this system has no alert sound to ask for");
+        }
+        if terminal.bell_urgency_hint && !self.window.has_focus() {
+            self.window.request_user_attention(Some(UserAttentionType::Informational));
+        }
     }
 
     /// Where a drop that just arrived happened, in physical pixels of the window: `winit` reports

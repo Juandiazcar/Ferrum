@@ -294,11 +294,19 @@ impl SettingsPanel {
         (writer.elements, writer.faces)
     }
 
-    /// Whether the section shown has a setting to put back.
+    /// Whether a section is shown, not what a search found, and has a setting to put back.
     fn can_reset_section(&self) -> bool {
+        if !self.search.text().trim().is_empty() {
+            return false;
+        }
         let Page::Section(section) = self.page else { return false };
         let mut groups = text::GROUPS.iter().filter(|group| group.section == section);
-        let is_setting = |kind| !matches!(kind, Kind::Fixed(_) | Kind::Button(_) | Kind::File(..));
+        let is_setting = |kind| {
+            !matches!(
+                kind,
+                Kind::Fixed(_) | Kind::Button(_) | Kind::File(..) | Kind::Recent | Kind::Recipes
+            )
+        };
         section == Section::Keybindings
             || groups.any(|group| group.settings.iter().any(|s| is_setting(s.kind)))
     }

@@ -117,6 +117,37 @@ fn a_transfer_gets_its_job_and_answers_with_its_outcome() {
     assert_eq!(answer(&mut helper), (3, Picked::Transferred(TransferOutcome::Discarded)));
 }
 
+/// The list of what is installed never keeps the user from a dialog, and comes after it.
+#[cfg(unix)]
+#[test]
+fn a_list_gives_way_to_a_dialog_and_comes_after_it() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new("list").unwrap();
+    let (script, first) = (dir.join("helper.sh"), dir.join("first"));
+    let body = format!(
+        "#!/bin/sh\n[ \"$1\" = {INSTALLED_OPTION} ] || {{ printf '/w\\000'; exit 0; }}\n\
+         if [ ! -e {0} ]; then touch {0}; exec sleep 600; fi\n\
+         printf 'schema_version = 1\\nfonts = [[\"Mono\"]]\\n'\n",
+        first.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut picker = HelperPicker::new(script);
+    assert_eq!(picker.start(1, &Task::Installed), []);
+    while !first.exists() {
+        std::thread::yield_now(); // the first list runs, and will not end by itself
+    }
+    assert_eq!(picker.start(2, &Task::Folders), [], "not refused");
+    assert_eq!(answer(&mut picker), (2, Picked::Paths(vec!["/w".into()])));
+    let (token, listed) = answer(&mut picker);
+    let Picked::Installed(installed) = listed else { panic!("{listed:?}") };
+    assert_eq!((token, installed.fonts), (1, vec!["Mono".to_owned()]));
+    assert_eq!(picker.start(3, &Task::Folders), []);
+    assert_eq!(picker.start(4, &Task::Installed), [], "it waits its turn");
+    assert_eq!(answer(&mut picker).0, 3);
+    assert_eq!(answer(&mut picker).0, 4);
+}
+
 /// A native picker open over a dialog that is cancelled: the window hears that it ended, or
 /// it would refuse every later one.
 #[cfg(unix)]

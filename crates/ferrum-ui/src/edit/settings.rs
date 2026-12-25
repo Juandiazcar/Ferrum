@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use ferrum_config::{ActionName, Change, Rebind, ThemeImportError};
+use ferrum_proto::{ProjectId, StoredRecipe};
 use ferrum_render::Rgb;
 
 /// What a button of the settings does.
@@ -51,8 +52,23 @@ pub enum SettingsRequest {
     ImportKeys(PathBuf),
     /// Write the shortcuts into a folder.
     ExportKeys(PathBuf),
+    /// Read the startup recipe of a project ([`SettingsNews::Recipe`] answers).
+    ReadRecipe(ProjectId),
+    /// Store a startup recipe ([`SettingsNews::Recipe`] answers with the one there then).
+    SetRecipe(Box<RecipeEdit>),
     /// Open the log, the config folder, the releases or the notices, or copy the diagnostics.
     Open(Act),
+}
+
+/// A change to the startup recipe of a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecipeEdit {
+    /// The project.
+    pub project: ProjectId,
+    /// The recipe the change was made to.
+    pub was: Option<StoredRecipe>,
+    /// The recipe now.
+    pub recipe: Option<StoredRecipe>,
 }
 
 /// Colors that stand for a theme in the list: background, text, the accent and the six hues.
@@ -114,6 +130,12 @@ pub enum SettingsNews {
     Themes(Vec<ThemeChoice>),
     /// The fonts and shells found.
     Installed(Installed),
+    /// The projects opened last, the newest first.
+    Recent(Vec<ProjectId>),
+    /// The startup recipe a project has now.
+    Recipe(ProjectId, Option<StoredRecipe>),
+    /// The running daemon knows no recipes.
+    DaemonTooOld,
     /// A change could not be stored, so it is not in force either.
     NotSaved,
     /// A change was made to a value that is another one in the file by now: it was left out, and

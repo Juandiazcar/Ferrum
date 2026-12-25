@@ -101,13 +101,16 @@ jobs:
             args: >-
               -- --exact --skip text_styles_decorations_cursor_and_selection --skip text_styles_at_2x
               --skip lcd_text_on_an_opaque_background --skip cursor_shapes --skip box_drawing_blocks_and_powerline
-              --skip box_drawing_at_2x --skip a_box_drawn_frame_is_seamless
+              --skip box_drawing_at_2x --skip a_box_drawn_frame_is_seamless --skip text_with_ligatures
           - crate: ferrum-render
             part: ferrum-render golden text
             args: --test golden -- --exact text_styles_decorations_cursor_and_selection lcd_text_on_an_opaque_background
           - crate: ferrum-render
             part: ferrum-render golden text 2x
             args: --test golden -- --exact text_styles_at_2x
+          - crate: ferrum-render
+            part: ferrum-render golden ligatures
+            args: --test golden -- --exact text_with_ligatures
           - crate: ferrum-render
             part: ferrum-render golden box
             args: --test golden -- --exact box_drawing_blocks_and_powerline cursor_shapes a_box_drawn_frame_is_seamless

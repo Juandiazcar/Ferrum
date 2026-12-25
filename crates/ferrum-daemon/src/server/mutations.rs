@@ -58,6 +58,7 @@ impl Daemon {
                 self.save_layout(client, project_id, &layout);
             }
             ClientMessage::RemoveProject { project_id } => self.remove_project(project_id),
+            message @ ClientMessage::SetRecipe { .. } => self.set_recipe(client, message),
             message @ (ClientMessage::NewProject(_)
             | ClientMessage::OpenProject { .. }
             | ClientMessage::QuickTerminal { .. }

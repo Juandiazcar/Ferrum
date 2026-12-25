@@ -15,6 +15,7 @@ use ferrum_proto::{
 };
 use ferrum_ui::Wake;
 use ferrum_ui::edit::PickPurpose;
+use ferrum_ui::edit::settings::SettingsNews;
 
 use super::App;
 
@@ -67,6 +68,10 @@ pub(crate) struct Pending {
     pub(crate) scrollbar_at: Option<Instant>,
     /// When the scrollbars ask for their marks again.
     pub(crate) marks_at: Option<Instant>,
+    /// When the visual bell ends.
+    pub(crate) bell_at: Option<Instant>,
+    /// When a bell last rang.
+    pub(crate) rang_at: Option<Instant>,
 }
 
 impl Pending {
@@ -92,6 +97,7 @@ impl Pending {
             search_at: self.search_at,
             scrollbar_at: self.scrollbar_at,
             marks_at: self.marks_at,
+            bell_at: self.bell_at,
             ..Self::default()
         };
     }
@@ -102,6 +108,7 @@ impl Pending {
             Wake::Search => Some(&mut self.search_at),
             Wake::Scrollbar => Some(&mut self.scrollbar_at),
             Wake::Marks => Some(&mut self.marks_at),
+            Wake::Bell => Some(&mut self.bell_at),
             _ => None,
         }
     }
@@ -126,6 +133,9 @@ impl App {
         match message {
             DaemonMessage::Answered { request, session } => self.answered(*request, *session),
             DaemonMessage::Synced => self.pending.awaiting = None,
+            DaemonMessage::Recipe { project_id, recipe } => {
+                self.settings_news(SettingsNews::Recipe(*project_id, recipe.clone()));
+            }
             DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(info) }
                 if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
             {

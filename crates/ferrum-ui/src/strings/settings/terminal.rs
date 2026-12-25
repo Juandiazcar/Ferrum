@@ -174,12 +174,7 @@ pub(super) const IMAGES: Group = Group {
     title: "Images",
     settings: &[
         set("terminal.images", "Images", "Shows the images programs send.", Toggle),
-        set(
-            "performance.image_cache_mib",
-            "Image cache",
-            "MB of images kept.",
-            whole!(ImageCacheMib, 1),
-        ),
+        super::performance::IMAGE_CACHE,
         set(
             "terminal.paste_images",
             "Paste images",

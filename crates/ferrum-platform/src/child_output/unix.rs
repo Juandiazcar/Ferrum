@@ -4,7 +4,7 @@ use std::io::{self, Read as _};
 use std::os::fd::AsFd as _;
 use std::process::{Child, ChildStdout, Command, Stdio};
 
-use super::{Drained, with_stdout};
+use super::{Drained, append, with_stdout};
 use crate::ipc::Watch;
 
 /// Bytes read per call.
@@ -30,7 +30,7 @@ impl Output {
         loop {
             match self.0.read(&mut chunk) {
                 Ok(0) => return Ok(Drained::Ended),
-                Ok(read) => into.extend_from_slice(chunk.get(..read).unwrap_or_default()),
+                Ok(read) => append(into, chunk.get(..read).unwrap_or_default())?,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     return Ok(Drained::More);
                 }

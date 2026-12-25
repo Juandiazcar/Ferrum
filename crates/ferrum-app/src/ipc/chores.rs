@@ -2,10 +2,11 @@
 //! what dropped, picked or typed paths name and their git branches (`FR-PROJ-004`, read on
 //! demand), and the helper process: `ferrum --pick-folder` (ADR 0025 decision 3) opens the
 //! native dialog, prints the chosen folders and exits; `--pick-archive` and `--transfer`
-//! (WP-14) choose an archive and export or import. This thread starts it with its output
-//! piped, and its read of the daemon also watches the helper (`ipc::read_or_wake`'s watch: the
-//! output pipe on Unix, the process handle on Windows), so the answer is collected at once with
-//! no other thread and no timer (`docs/02` §5, `NFR-PERF-06`).
+//! (WP-14) choose an archive and export or import; `--pick-theme` and `--pick-shortcuts` (WP-13)
+//! choose the file the settings import, and `--list-installed` finds the fonts and shells they
+//! offer. This thread starts it with its output piped, and its read of the daemon also watches the
+//! helper (`ipc::read_or_wake`'s watch: the output pipe on Unix, the process handle on Windows), so
+//! the answer is collected at once with no other thread and no timer (`docs/02` §5, `NFR-PERF-06`).
 
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -23,8 +24,14 @@ use ferrum_project::transfer::{TransferFailure, TransferJob, TransferOutcome};
 pub(crate) const PICK_FOLDER_OPTION: &str = "--pick-folder";
 /// The option that makes `ferrum` the archive-picker helper.
 pub(crate) const PICK_ARCHIVE_OPTION: &str = "--pick-archive";
+/// The option that makes `ferrum` the picker of theme files.
+pub(crate) const PICK_THEME_OPTION: &str = "--pick-theme";
+/// The option that makes `ferrum` the picker of files of shortcuts.
+pub(crate) const PICK_KEYS_OPTION: &str = "--pick-shortcuts";
 /// The option that makes `ferrum` the transfer helper.
 pub(crate) const TRANSFER_OPTION: &str = "--transfer";
+/// The option that makes `ferrum` list the fonts and shells.
+pub(crate) const INSTALLED_OPTION: &str = "--list-installed";
 
 /// Starts the helper process and collects its answer.
 pub(crate) trait Picker: Send {
@@ -62,6 +69,7 @@ struct Running {
 enum Kind {
     Paths,
     Outcome,
+    Installed,
 }
 
 impl Kind {
@@ -72,6 +80,18 @@ impl Kind {
                 .ok()
                 .and_then(|text| decode_outcome(text).ok())
                 .map_or(Picked::Failed, Picked::Transferred),
+            Self::Installed => str::from_utf8(bytes)
+                .ok()
+                .and_then(|text| crate::installed::decode(text).ok())
+                .map_or(Picked::Failed, Picked::Installed),
+        }
+    }
+
+    fn of(task: &Task) -> Self {
+        match task {
+            Task::Transfer(_) => Self::Outcome,
+            Task::Installed => Self::Installed,
+            Task::Folders | Task::Archive | Task::Theme | Task::Keys => Self::Paths,
         }
     }
 }
@@ -83,6 +103,9 @@ pub(crate) struct HelperPicker {
     pub(crate) exe: PathBuf,
     /// The helper running.
     running: Option<Running>,
+    /// The list of what is installed that waits: it gives way to every other task, for which
+    /// the user waits.
+    waiting: Option<u64>,
 }
 
 /// Helpers that run at once. Reason: one native dialog at a time per window, as the dialog that
@@ -93,7 +116,7 @@ pub(crate) const MAX_PICKERS: usize = 1;
 impl HelperPicker {
     /// The helper is `exe`.
     pub(crate) fn new(exe: PathBuf) -> Self {
-        Self { exe, running: None }
+        Self { exe, running: None, waiting: None }
     }
 }
 
@@ -103,14 +126,23 @@ impl Picker for HelperPicker {
         if matches!(task, Task::Transfer(TransferJob::Discard { .. })) {
             answers.extend(self.abort());
         }
+        if *task == Task::Installed && self.running.is_some() {
+            self.waiting = Some(token);
+            return answers;
+        }
+        if let Some(Running { token, mut child, .. }) =
+            self.running.take_if(|running| running.kind == Kind::Installed)
+        {
+            end(&mut child);
+            self.waiting = Some(token);
+        }
         if usize::from(self.running.is_some()) >= MAX_PICKERS {
             answers.push((token, refused(task)));
             return answers;
         }
         match spawn(&self.exe, token, task) {
             Ok((child, output)) => {
-                let kind =
-                    if matches!(task, Task::Transfer(_)) { Kind::Outcome } else { Kind::Paths };
+                let kind = Kind::of(task);
                 let is_import = matches!(task, Task::Transfer(TransferJob::Import { .. }));
                 let read = Vec::new();
                 self.running = Some(Running { token, kind, is_import, child, output, read });
@@ -144,6 +176,10 @@ impl Picker for HelperPicker {
             (Ok(Drained::Ended), Ok(status)) if status.success() => kind.read(&read),
             _ => Picked::Failed,
         };
+        if let Some(waiting) = self.waiting.take() {
+            // It answers only when it cannot start: the page then lists nothing.
+            let _failed = self.start(waiting, &Task::Installed);
+        }
         Some((token, picked))
     }
 
@@ -152,19 +188,24 @@ impl Picker for HelperPicker {
     }
 
     fn abort(&mut self) -> Option<(u64, Picked)> {
+        self.waiting = None;
         let Running { token, mut child, .. } = self.running.take()?;
-        // Killing an exited child fails harmlessly; the wait reaps it either way.
-        let _killed = child.kill();
-        let _reaped = child.wait();
+        end(&mut child);
         Some((token, Picked::Failed))
     }
+}
+
+/// Ends `child` and reaps it; killing one that exited fails harmlessly.
+fn end(child: &mut Child) {
+    let _killed = child.kill();
+    let _reaped = child.wait();
 }
 
 /// The answer to a task refused because another helper runs.
 fn refused(task: &Task) -> Picked {
     match task {
         Task::Transfer(_) => Picked::Transferred(TransferOutcome::Failed(TransferFailure::Busy)),
-        Task::Folders | Task::Archive => Picked::Failed,
+        _ => Picked::Failed,
     }
 }
 
@@ -173,6 +214,9 @@ fn spawn(exe: &Path, token: u64, task: &Task) -> io::Result<(Child, ChildOutput)
     let (option, job) = match task {
         Task::Folders => (PICK_FOLDER_OPTION, None),
         Task::Archive => (PICK_ARCHIVE_OPTION, None),
+        Task::Theme => (PICK_THEME_OPTION, None),
+        Task::Keys => (PICK_KEYS_OPTION, None),
+        Task::Installed => (INSTALLED_OPTION, None),
         Task::Transfer(job) => (TRANSFER_OPTION, Some(encode_job(job).map_err(io::Error::other)?)),
     };
     let mut command = Command::new(exe);

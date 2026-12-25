@@ -45,6 +45,14 @@ fn default_is(shells: &Shells, name: Option<String>) -> Change {
     }
 }
 
+/// The name of `profile`, after its icon.
+fn label_of(profile: &Profile) -> String {
+    match &profile.icon {
+        Some(icon) => format!("{icon} {}", profile.name),
+        None => profile.name.clone(),
+    }
+}
+
 /// `wanted`, or with a number after it when a profile has that name.
 fn free_name(shells: &Shells, wanted: &str) -> String {
     let is_free = |name: &String| shells.profiles.iter().all(|profile| profile.name != *name);
@@ -67,7 +75,7 @@ impl SettingsPanel {
         let shells = &self.settings.shells;
         let default = shells.default_profile.as_deref();
         let login = (text::LOGIN_SHELL.to_owned(), default.is_none());
-        let own = shells.profiles.iter().map(|p| (p.name.clone(), default == Some(&*p.name)));
+        let own = shells.profiles.iter().map(|p| (label_of(p), default == Some(&*p.name)));
         let found = self.found().map(|s| (text::DETECTED.replace(text::A, &s.name), false));
         let items = std::iter::once(login).chain(own).chain(found).enumerate();
         items
@@ -155,7 +163,7 @@ impl SettingsPanel {
         for (at, profile) in self.settings.shells.profiles.iter().enumerate() {
             let remove = Id::RemoveProfile(at);
             lines.push(Line::Row {
-                label: profile.name.clone(),
+                label: label_of(profile),
                 help: profile.command.clone(),
                 error: None,
                 cells: vec![

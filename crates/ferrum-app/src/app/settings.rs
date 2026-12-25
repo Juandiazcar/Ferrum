@@ -8,12 +8,13 @@ use ferrum_config::{ActionName, Change, Keybindings, Rebind, Settings, Theme as 
 use ferrum_platform::Dirs;
 use ferrum_proto::{ClientMessage, SETTINGS_MINOR};
 use ferrum_render::Antialias;
-use ferrum_ui::edit::settings::{Act, SettingsNews, SettingsRequest};
+use ferrum_ui::edit::settings::{Act, RecipeEdit, SettingsNews, SettingsRequest};
 use ferrum_ui::{Notice, SettingsChange, Theme};
 use winit::event_loop::ActiveEventLoop;
 
 use super::{App, MIB, panes, startup};
 use crate::ipc::{DeskChore, Files, MeterSetting, SettingsAnswer, SettingsChore, Shown};
+use crate::pick::Task;
 use crate::state::Naming;
 
 /// The page of the released versions.
@@ -95,6 +96,8 @@ impl App {
         match request {
             SettingsRequest::Catalog => {
                 let _asked = self.settings_chore(SettingsChore::Themes);
+                self.find_installed();
+                self.tell_recent();
             }
             SettingsRequest::Change(changes) => self.change_settings(changes),
             SettingsRequest::Rebind(changes) => self.rebind(changes),
@@ -103,8 +106,35 @@ impl App {
                     self.put_in_force(self.settings.clone(), Keybindings::default());
                 }
             }
+            SettingsRequest::ImportTheme(file) => {
+                let _asked = self.settings_chore(SettingsChore::ImportTheme(file));
+            }
+            SettingsRequest::ImportKeys(file) => {
+                let chore = SettingsChore::ImportKeys(self.keybindings.clone(), file);
+                let _asked = self.settings_chore(chore);
+            }
+            SettingsRequest::ExportKeys(folder) => {
+                let chore = SettingsChore::ExportKeys(folder, self.keybindings.clone());
+                let _asked = self.settings_chore(chore);
+            }
+            SettingsRequest::ReadRecipe(project_id) => {
+                self.recipe_request(&ClientMessage::GetRecipe { project_id });
+            }
+            SettingsRequest::SetRecipe(edit) => {
+                let RecipeEdit { project: project_id, was, recipe } = *edit;
+                self.recipe_request(&ClientMessage::SetRecipe { project_id, was, recipe });
+            }
             SettingsRequest::Open(act) => self.open_act(act),
             _ => tracing::debug!("a settings request this version does not know"),
+        }
+    }
+
+    /// Asks the daemon, which has the recipes; without a connection the page is left.
+    fn recipe_request(&mut self, message: &ClientMessage) {
+        match self.protocol_minor {
+            Some(minor) if minor >= SETTINGS_MINOR => self.send(message),
+            Some(_) => self.settings_news(SettingsNews::DaemonTooOld),
+            None => {}
         }
     }
 
@@ -181,6 +211,15 @@ impl App {
         }
     }
 
+    /// Asks a helper process for the fonts and shells of this computer, for the page that shows
+    /// them.
+    pub(super) fn find_installed(&mut self) {
+        if self.window.as_ref().is_some_and(|window| window.view.is_in_settings()) {
+            let token = self.pending.next_token();
+            self.ipc.start_helper(token, Task::Installed);
+        }
+    }
+
     /// The files were replaced by an import: they are read again.
     pub(super) fn reload_settings(&mut self) {
         let _asked = self.settings_chore(SettingsChore::Reload);
@@ -236,12 +275,14 @@ impl App {
         self.keybindings = bindings;
         self.change_theme_file(&before.appearance.theme);
         let after = &self.settings;
+        let family = self.theme.fonts.family(&before.appearance).to_owned();
         self.theme = theme(&self.theme_file, after);
         self.glyphs.set_antialias(antialias(after));
+        self.glyphs.set_ligatures(&after.appearance.ligature_fonts);
         if glyph_cache(&before) != glyph_cache(after) {
             self.glyphs.set_cache_bytes(glyph_cache(after));
         }
-        if before.appearance.font_family != after.appearance.font_family {
+        if self.theme.fonts.family(&after.appearance) != family {
             self.ipc.scan_fonts();
         }
         self.clips_dir = self.places.clips_dir(after);
@@ -254,13 +295,16 @@ impl App {
             self.extras.memory = None;
         }
         if before.appearance.sidebar_width != after.appearance.sidebar_width {
-            let state = self.window_state;
+            let state = &self.window_state;
             let size = (f64::from(state.width.get()), f64::from(state.height.get()));
             let width = u32::from(after.appearance.sidebar_width.get());
             self.window_state = ferrum_config::WindowState::new(size, state.position, Some(width));
         }
         self.settling.needs_window |= before.window.titlebar != after.window.titlebar;
         self.apply_to_window(&before);
+        if before.projects.recent_projects != self.settings.projects.recent_projects {
+            self.tell_recent();
+        }
     }
 
     /// Takes the theme the settings name, `before` being the one they named until now.

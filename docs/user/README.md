@@ -10,7 +10,7 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
   then selects text in Ferrum instead of reaching the program.
 - **Programs and the clipboard** (OSC 52): by default a program can write the clipboard, and the
   status bar says so each time; it cannot read it, and a read gets no answer. Settings → Terminal
-  → OSC 52 (`terminal.osc52` in `settings.toml`) changes it: `deny` ignores writes too, `ask` opens
+  → *Clipboard access* (`terminal.osc52` in `settings.toml`) changes it: `deny` ignores writes too, `ask` opens
   a dialog for each read. In that dialog *Cancel* has the keyboard. While you
   type, keys do nothing in it (only `Esc` denies at once): after one second without a key, `Tab` and
   `Enter` answer, and typing text denies. A read that arrives while a
@@ -41,10 +41,38 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
 - **Large images**: with the default 3 MiB one image may send 1 MiB of data, about a PNG photo of
   900 x 900 pixels or 512 x 512 uncompressed ones; a larger one is not shown. Make the photo
   smaller, or raise the setting: the limit is a third of it.
-- **Off**: `terminal.images = false` in `settings.toml`; programs are then told that images are not
+- **Off**: Settings → Terminal → *Images*; programs are then told that images are not
   supported.
 - **Flicker**: a program that updates the screen in steps (synchronized output) is shown only
   between steps, at most `performance.sync_hold_ms` later.
+
+## Settings, themes and shortcuts
+
+- **Open the settings** with *Settings*, the last row of the sidebar, or `Ctrl+,` (`Cmd+,` on macOS). The box at the top looks in every section, by
+  name, description or keys. `Tab` goes through the controls, and `Esc` clears the search, then closes.
+- **A change applies at once** and is saved; if it cannot be, Ferrum says so and takes it back. Shells, profiles, scrollback and limits are for new
+  sessions. *Reset section* and *Reset all* ask for a second press.
+- **Command palette** (`Ctrl+Shift+P` / `Cmd+Shift+P`): type part of a command's name, `Enter` runs it.
+- **Themes**: choose one in Appearance. *Import theme* (Import / Export) reads a color file of
+  Alacritty (TOML or YAML), iTerm2 (`.itermcolors`), Windows Terminal (a scheme or its
+  `settings.json`), Kitty (`.conf`) or base16. The file may have at most 256 KiB. Ferrum has dark
+  themes only: a light one is refused.
+- **Text that is hard to read**: *Minimum contrast* moves its color toward white or black. 1, the
+  default, leaves the colors of programs alone; 4.5 suits most text.
+- **Shortcuts** (Keybindings): choose one and press the new keys; `Esc` cancels. If the keys already do
+  something else, Ferrum says what and asks before it takes them, also when they are a control key
+  that programs use, such as `Ctrl+C`. *Import* and *Export* read and
+  write the shortcuts as a file.
+- **Closing the window** with sessions running asks whether to keep them running or end them. *Window*
+  can answer that for good. *Quit* in the macOS menu keeps them without asking.
+- **Startup recipes** (Projects): choose a project to change the sessions it opens with when it has
+  none, their folder, profile and command. The projects shown last are above them, one click away.
+- **Ligatures** (Appearance): off until you turn them on for the font in use. Each font keeps its own
+  choice, and the character under the cursor shows as it is.
+- **Bell**: Terminal chooses a flash, a flash with a sound, or nothing. There is no sound on Wayland.
+- **Kept but without effect in this version**: where a project opens, and the automatic check for
+  updates with its channel. *Check now* opens the page of
+  releases in your browser.
 
 ## Search, prompts and shell integration
 
@@ -58,7 +86,7 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
   (`Cmd+End`) goes back to the bottom.
 - **Shell integration** reports the directory and marks prompts in bash, zsh, fish and PowerShell.
   Ferrum loads it when it starts the shell and never edits your startup files. To turn it off,
-  set `shell_integration = false` in the shell's profile in `settings.toml`. A profile with
+  edit the shell's profile in Settings → Shells & profiles. A profile with
   arguments of its own (other than login) starts without it, and so do shells inside `ssh` or
   `tmux`: there, prompt jumps have nothing to go to.
 
@@ -81,14 +109,8 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
   images go and the check for updates. `Page Up` and `Page Down` scroll the list. A long value is
   cut, and the line says how many characters are not shown: do not import what you cannot read
   whole, unless you trust who sent it.
-- **When the imported settings apply:**
-  - imported *with projects*: new sessions, the imported ones too, use them at once (shells and
-    profiles, scrollback, limits); the window (colors, font, shortcuts, clipboard) uses them when
-    Ferrum starts again;
-  - imported *without projects*: the window uses them when Ferrum starts again. Sessions keep
-    the old ones for as long as Ferrum keeps sessions alive: close every session and the window,
-    and wait ten seconds (`daemon_exit_grace_secs`) before starting Ferrum again;
-  - themes are stored, but this version of Ferrum shows only its own.
+- **Imported settings and shortcuts apply at once**; shells and profiles, scrollback and limits are for
+  new sessions, the imported ones too. Imported themes are in Settings → Appearance.
 - **Replacing closes the open sessions** with their programs. The dialog says how many first.
 - **Backups**: what an import replaced is kept in `backup-...` directories in Ferrum's own
   configuration and data directories; the dialog shows where. Ferrum never deletes them: remove

@@ -10,8 +10,12 @@
 //! - the window minimized, with the default settings;
 //! - the daemon beside each, and with its session after the window is gone.
 //!
+//! Windows runs threads of its own in every process, for minutes after it began. There the 120 s
+//! are asked of the threads of Ferrum, and the 30 s of all of them, those too.
+//!
 //! What it can see: a timer that comes back within 120 s in the first state, and within 30 s in the
-//! others. A slower one passes. The quiet time may begin later than the watch: what the work before
+//! others. A slower one passes; so would one of over 30 s in the thread pool of Windows, where
+//! Ferrum sets none, and its wake-ups would be printed as the system's. The quiet time may begin later than the watch: what the work before
 //! armed (one return of freed memory at most 30 s later) and what the system does to a window (the
 //! pointer over it, a change of the desktop) are events, not timers. A run whose window was not in
 //! the state it is about (covered, with the keyboard, not minimized) fails: nothing was measured.
@@ -36,7 +40,7 @@ mod ui_process;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use activity::{Activity, activity};
+use activity::{Activity, Maker, activity};
 use ferrum_config::{
     KeepSessions, Settings, WINDOW_STATE_FILE, WindowHeight, WindowState, WindowWidth,
 };
@@ -51,10 +55,11 @@ fn helper_child() {
     helper::run_if_child();
 }
 
-/// How long nothing may happen, within what time that has to begin, and how often it is looked.
+/// How long no thread, and no thread of Ferrum, may wake, within what time that has to begin, and how often it is looked.
 #[derive(Debug, Clone, Copy)]
 struct Quiet {
     lasts: Duration,
+    lasts_for_ours: Duration,
     begins_within: Duration,
     look_every: Duration,
 }
@@ -62,12 +67,14 @@ struct Quiet {
 /// `AC-PERF-06`.
 const QUIET: Quiet = Quiet {
     lasts: Duration::from_secs(30),
+    lasts_for_ours: Duration::from_secs(30),
     begins_within: Duration::from_secs(240),
     look_every: Duration::from_secs(5),
 };
 /// To see slower timers too.
 const LONG_QUIET: Quiet = Quiet {
-    lasts: Duration::from_secs(120),
+    lasts: if cfg!(windows) { QUIET.lasts } else { Duration::from_secs(120) },
+    lasts_for_ours: Duration::from_secs(120),
     begins_within: Duration::from_secs(360),
     look_every: QUIET.look_every,
 };
@@ -112,35 +119,72 @@ fn wait_for_rest(state: &str, mut pids: &[(&str, u32)], quiet: Quiet) {
     rest(state, &names, &mut pids, quiet);
 }
 
-/// Waits for a `quiet` time in which the processes `names` do nothing. One in the middle of
-/// something starts all of them again.
+/// Waits for the two `quiet` times in which the processes `names` do nothing, which need not be the
+/// same time. One in the middle of something starts all of them again.
 fn rest(state: &str, names: &[&str], watched: &mut impl Watched, quiet: Quiet) {
+    let first = watched.look();
     let start = watched.now();
-    let (mut since, mut first) = (start, watched.look());
-    loop {
+    let span = |makers, lasts| Span { makers, lasts, since: start, first: first.clone() };
+    let mut spans = [
+        span(&[Maker::Ferrum, Maker::System], quiet.lasts),
+        span(&[Maker::Ferrum], quiet.lasts_for_ours),
+    ];
+    let mut done = [false; 2];
+    while done != [true; 2] {
         watched.wait(quiet.look_every);
-        let now = watched.look();
-        let rested = watched.now().duration_since(since);
-        if now.iter().zip(&first).any(|(now, first)| now.switches != first.switches) {
-            for (name, (now, first)) in names.iter().zip(now.iter().zip(&first)) {
-                let times = now.switches.abs_diff(first.switches);
-                println!("IDLE {state}: {name} woke {times} times in {rested:.0?}");
-            }
-            let lasts = quiet.lasts;
-            let in_time = watched.now().duration_since(start) < quiet.begins_within;
-            assert!(in_time, "AC-PERF-06: {state}: no {lasts:?} without a wake-up");
-            (since, first) = (watched.now(), now);
-        } else if rested >= quiet.lasts {
-            for (name, (now, first)) in names.iter().zip(now.iter().zip(&first)) {
-                let share = now.cpu.saturating_sub(first.cpu).as_secs_f64() / rested.as_secs_f64();
-                println!(
-                    "IDLE {state}: {name} 0 wake-ups, {:.2} % CPU in {rested:.0?}",
-                    share * 100.0
-                );
-                assert!(share < MAX_CPU_SHARE, "AC-PERF-06: {state}: {name} used the CPU");
-            }
-            return;
+        let (now, at) = (watched.look(), watched.now());
+        for (span, done) in spans.iter_mut().zip(&mut done).filter(|(_, done)| !**done) {
+            *done = span.has_rested(state, names, (&now, at));
+            let in_time = *done || at.duration_since(start) < quiet.begins_within;
+            assert!(in_time, "AC-PERF-06: {state}: {span}: no {:?} without a wake-up", span.lasts);
         }
+    }
+}
+
+/// The time since a thread of `makers` woke, and what the processes had done by then.
+struct Span {
+    makers: &'static [Maker],
+    lasts: Duration,
+    since: Instant,
+    first: Vec<Activity>,
+}
+
+impl std::fmt::Display for Span {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.makers.len() == 1 { "threads of Ferrum" } else { "all threads" })
+    }
+}
+
+impl Span {
+    /// Whether nothing woke for long enough at `at`; begins again when something did.
+    fn has_rested(
+        &mut self,
+        state: &str,
+        names: &[&str],
+        (now, at): (&[Activity], Instant),
+    ) -> bool {
+        let rested = at.duration_since(self.since);
+        let wakes = |(now, first): (&Activity, &Activity)| -> u64 {
+            self.makers.iter().map(|&maker| now.wakes_since(first, maker)).sum()
+        };
+        let woke: Vec<u64> = now.iter().zip(&self.first).map(wakes).collect();
+        if woke.iter().any(|&times| times > 0) {
+            for (name, times) in names.iter().zip(woke) {
+                println!("IDLE {state}: {name}: {self} woke {times} times in {rested:.0?}");
+            }
+            (self.since, self.first) = (at, now.to_vec());
+            return false;
+        }
+        if rested < self.lasts {
+            return false;
+        }
+        for (name, (now, first)) in names.iter().zip(now.iter().zip(&self.first)) {
+            let share = now.cpu.saturating_sub(first.cpu).as_secs_f64() / rested.as_secs_f64();
+            let percent = share * 100.0;
+            println!("IDLE {state}: {name}: {self} 0 wake-ups, {percent:.2} % CPU in {rested:.0?}");
+            assert!(share < MAX_CPU_SHARE, "AC-PERF-06: {state}: {name} used the CPU");
+        }
+        true
     }
 }
 
@@ -260,9 +304,10 @@ fn a_minimized_window_and_its_daemon_rest() {
     assert!(is_minimized, "nothing was measured: no window manager minimized the window");
 }
 
-/// A process with a timer that wakes it `every` so often, on a clock of its own.
+/// A process with a timer that wakes a thread of `maker` `every` so often, on a clock of its own.
 struct Timer {
     every: Duration,
+    maker: Maker,
     start: Instant,
     now: Instant,
 }
@@ -270,7 +315,7 @@ struct Timer {
 impl Watched for Timer {
     fn look(&self) -> Vec<Activity> {
         let wakes = self.now.duration_since(self.start).as_secs() / self.every.as_secs();
-        vec![Activity { switches: wakes, cpu: Duration::ZERO }]
+        vec![Activity { threads: [(1, (self.maker, wakes))].into(), cpu: Duration::ZERO }]
     }
 
     fn now(&self) -> Instant {
@@ -285,12 +330,18 @@ impl Watched for Timer {
 /// A process whose timer comes back within the quiet time is not at rest.
 #[test]
 fn a_slow_timer_is_not_rest() {
-    let rests = |every: u64, quiet: Quiet| {
+    let rests = |maker: Maker, every: u64, quiet: Quiet| {
         let start = Instant::now();
-        let mut timer = Timer { every: Duration::from_secs(every), start, now: start };
+        let mut timer = Timer { every: Duration::from_secs(every), maker, start, now: start };
         std::panic::catch_unwind(move || rest("test", &["a timer"], &mut timer, quiet)).is_ok()
     };
-    assert!(!rests(25, QUIET));
-    assert!(!rests(115, LONG_QUIET), "slower ones are seen with the window in view");
-    assert!(rests(3_600, QUIET) && rests(3_600, LONG_QUIET), "nothing woke it");
+    let (ours, pool) = (Maker::Ferrum, Maker::System);
+    assert!(!rests(ours, 25, QUIET));
+    for every in [60, 115] {
+        assert!(!rests(ours, every, LONG_QUIET), "slower ones are seen with the window in view");
+    }
+    assert!(rests(ours, 3_600, QUIET) && rests(ours, 3_600, LONG_QUIET), "nothing woke it");
+    assert!(!rests(pool, 25, QUIET) && !rests(pool, 25, LONG_QUIET), "the pool is watched too");
+    // The limit of the gate, which its documentation names: one of the system looks the same.
+    assert_eq!(rests(pool, 60, LONG_QUIET), cfg!(windows));
 }

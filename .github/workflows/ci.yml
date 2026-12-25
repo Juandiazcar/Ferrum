@@ -165,12 +165,13 @@ jobs:
       - run: cargo hack check --workspace --each-feature --locked
 
   memcheck:
-    # One job per OS builds the release binaries once for the three measurements of docs/03 §6:
+    # One job per OS builds the release binaries once for the measurements of docs/03 §6:
     # memory (AC-MEM-01, ADR 0022: --daemon-only, then the reference scenario with the UI; PSS under
     # Xvfb on Linux, phys_footprint on macOS, Private Working Set on Windows; the UI-BASE line
     # reports the process base; then AC-MEM-02 and AC-MEM-03), latency (NFR-PERF-01: 6 interleaved runs per revision against the
-    # base, +10 % with 95 % confidence, 2x ceiling, Q-45) and the daemon flood (NFR-PERF-04, p50
-    # against the base, p99 at most 10 ms, Q-34). Skipped, and green, when the change cannot affect
+    # base, +10 % with 95 % confidence, 2x ceiling, Q-45), the flood (NFR-PERF-04, the daemon's p50
+    # against the base, p99 at most 10 ms, Q-34; the window at 30 fps, half its target), the launch
+    # (NFR-PERF-05, +10 % and 2x) and the rest (NFR-PERF-06). Skipped, and green, when the change cannot affect
     # them (docs only).
     name: memcheck (${{ matrix.name }})
     needs: changes
@@ -218,9 +219,15 @@ jobs:
       - name: Latency, compared with the base commit (AC-PERF-01)
         if: ${{ !cancelled() && env.HOT == 'true' }}
         run: ${{ matrix.run }} cargo xtask latency --against "$BASE"
-      - name: Flood isolation, compared with the base commit (AC-PERF-04)
+      - name: Flood isolation and the window's frame rate, compared with the base commit (AC-PERF-04)
         if: ${{ !cancelled() && env.HOT == 'true' }}
-        run: cargo xtask flood --against "$BASE"
+        run: ${{ matrix.run }} cargo xtask flood --against "$BASE"
+      - name: Launch to first frame, compared with the base commit (AC-PERF-05)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask startup --against "$BASE"
+      - name: No wake-ups at rest (AC-PERF-06)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask idle
 
   packaging-linux:
     # Packaging smoke (docs/11 §6): every package is built, installed or unpacked, its programs run,

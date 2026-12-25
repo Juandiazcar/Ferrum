@@ -62,6 +62,33 @@ fn a_closed_session_gives_its_memory_back_beside_output() {
     }
 }
 
+/// Nor for a session that always has more to read, beside which the loop never sleeps.
+#[test]
+fn a_closed_session_gives_its_memory_back_beside_output_without_a_pause() {
+    let mut rig = Rig::new();
+    let releases = Releases::default();
+    rig.daemon.ports.memory = Box::new(releases.clone());
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let (busy, closed) = (rig.session(&mut client), rig.session(&mut client));
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    rig.send(&client, &ClientMessage::CloseSession { session_id: closed });
+    rig.until("closed", |rig| rig.daemon.sessions.len() == 1);
+    let end = rig.clock.now() + Duration::from_secs(3);
+    let mut ready = 0;
+    while rig.clock.now() < end {
+        for _ in 0..4 {
+            let bytes = Bytes::new(vec![b'x'; 32 * 1_024]);
+            rig.send(&client, &ClientMessage::Input { session_id: busy, bytes });
+        }
+        rig.pass(Duration::from_millis(1));
+        rig.daemon.turn();
+        ready += u32::from(rig.daemon.sessions[&busy].is_ready());
+        let _wait = rig.daemon.next_wait();
+    }
+    assert!(ready > 2_900, "the output paused: {ready}");
+    assert_eq!(releases.0.load(Ordering::Relaxed), 1);
+}
+
 /// A reflow of a short history runs in the loop, and is a large operation too.
 #[test]
 fn an_inline_reflow_arms_the_release() {

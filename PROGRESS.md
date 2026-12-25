@@ -104,6 +104,27 @@ grew by 6 086 bytes on macOS).
 
 Not verified: two Ferrums on one session by hand, and the restored window on a real X11 desktop.
 
+## A terminal with no output on macOS (branch `pty-zero`)
+
+`large_output_integrity` (PT-18) read 0 bytes once in 42 runs. The likely cause is a race of macOS that Ferrum set off: a session
+leader that dies with unread output waits until its master is closed, and only then hangs up the terminal, by number.
+`close` let go of the number at that moment, so a terminal that opened right then, in Ferrum or in any other program, was hung up:
+reads end at once and the program cannot write. `ferrum-pty` now keeps the slave until the child is reaped.
+
+Measured on this Mac, 4 processes that close `yes` through `ferrum-pty` beside 4 that open terminals, 3 runs of 20 s each:
+
+| | Closings | Terminals hung up at birth | Spawns that failed |
+|---|---|---|---|
+| Before | 38 330 | 25 | 47 |
+| After | 39 556 | 0 | 0 |
+
+A C program without Ferrum shows the same. Not proved: that the one failure of PT-18 was this; the test itself never
+failed again. It now says how the reads ended and the state of the program.
+
+Open: another program that closes its terminals this way can still hang up one of Ferrum, and so can Ferrum if it exits before
+a program it ended is dead. In the C program `openpty` itself went wrong in this race: it failed several times with the
+kernel's error -6, and once it never returned.
+
 ## What the measurement jobs found (branch `ci-gates`)
 
 From the CI runs 51805518265 and 51810824200. **One gate asks less on Windows than

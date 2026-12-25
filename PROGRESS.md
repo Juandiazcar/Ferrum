@@ -275,7 +275,7 @@ sessions just after a release, so it **is expected to fail on Linux** until this
 2. Larger blocks for the rows of the screen (about 185 KB a session in small ones), beside 1, if its share is too small.
 3. A decision of the maintainer on `AC-MEM-03` or rule 7, if neither works.
 
-(Solved since: *The empty window below its limit*, above.) `AC-MEM-02` on macOS: **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
+(Since then the gate passes with ADR 0031: *The empty window below its limit*, above.)
 
 `AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
 it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it. The gate stays red until the maintainer decides.** The title of commit

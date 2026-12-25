@@ -7,8 +7,11 @@ use anyhow::Result;
 use crate::memcheck::{build, run_cases};
 use crate::out;
 
-const CASES: &[&str] =
-    &["a_window_in_view_and_its_daemon_rest", "a_minimized_window_and_its_daemon_rest"];
+const CASES: &[&str] = &[
+    "a_window_in_view_and_its_daemon_rest",
+    "a_window_without_the_keyboard_and_its_daemon_rest",
+    "a_minimized_window_and_its_daemon_rest",
+];
 
 /// Runs the gate; `Ok(true)` when it passes.
 pub(crate) fn run() -> Result<bool> {

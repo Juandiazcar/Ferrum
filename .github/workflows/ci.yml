@@ -179,7 +179,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux, run: 'xvfb-run -a -s "-screen 0 1920x1080x24"' }
+          - { os: ubuntu-latest, name: linux, run: 'xvfb-run -a -s "-screen 0 1920x1080x24"', manager: "sh -c 'openbox & exec \"$@\"' sh" }
           - { os: macos-latest, name: macos, run: '' }
           - { os: windows-latest, name: windows, run: '' }
     runs-on: ${{ matrix.os }}
@@ -202,7 +202,7 @@ jobs:
         if: env.HOT == 'true' && matrix.name == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 openbox
       # From here on a step that fails stays red and does not keep the next ones from measuring.
       - name: Daemon alone
         if: env.HOT == 'true'
@@ -227,6 +227,7 @@ jobs:
         run: ${{ matrix.run }} cargo xtask startup --against "$BASE"
       - name: No wake-ups at rest (AC-PERF-06)
         if: ${{ !cancelled() && env.HOT == 'true' }}
+      # A window can be minimized, and lose the keyboard to another, only with a window manager.
         run: ${{ matrix.run }} cargo xtask idle
 
   packaging-linux:

@@ -52,7 +52,7 @@ program, only the mode different, in balanced order, medians without and with it
 |---|---|---|
 | Flood, 8 runs each: instructions, billions (range) | 127 (106 to 149) | 124 (101 to 131) |
 | CPU time | 15.0 s | 14.7 s |
-| Frames a second | 57.3 | 57.3 |
+| Frames a second | 57.2 | 57.3 |
 | 300 keys, 4 runs each: instructions, billions | 3.02 | 3.07 |
 
 A profile of the flood has the allocator in 5 of some 5500 samples of the main thread, so nothing was changed there. Runs

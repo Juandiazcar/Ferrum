@@ -19,11 +19,12 @@ frees to the system. The allocator reads its settings only when a process starts
 
 - `ferrum` starts over once by `exec`, right after it read its options and before any other work: the same program, process id and
   environment, and the same arguments after a mark, `--heap-tried` (`ferrum_platform::memory::use_compact_system_heap`).
-- A start with the setting goes on and removes it, so that `ferrumd`, the shells and every other program never inherit it.
+- A start with the setting goes on and removes it, so that no program it starts inherits it.
 - A start with the mark goes on too, whatever became of the setting: nothing in the environment can make it start over again. The
   mark is left out of the arguments that a later `ferrum` gets.
 - A process that already had a second thread (a library loaded into it) is left as it is, as changing its environment would not be
-  safe. It has no mode then, or, opened from Finder, the mode, and its children inherit the setting.
+  safe. It has no mode then, or, opened from Finder, the mode. The setting is then removed where `ferrumd` starts, so that no shell
+  has it; the short-lived helpers of the window inherit it, which changes nothing but how their own heap gives memory back.
 - `LSEnvironment` in the `Info.plist` of `Ferrum.app` has the setting, so a start from Finder or the Dock needs no second start. The
   start that follows an update does: `ferrum` removed the setting before it handed over to `ferrum-update`.
 
@@ -39,8 +40,8 @@ The Rust code keeps `mimalloc` (ADR 0016). `ferrumd` and the helpers are not cha
   of `AC-MEM-02`.** They hold nothing of Ferrum or `AppKit`, and before this change they were free as well, but macOS did not know it and
   under pressure had to compress or swap them. That macOS takes them when memory is short is what the mark means; it was not tried here.
 - No cost was found while it runs. With one program and only the mode different, in balanced order: 300 keys 3.02 and 3.07 billion
-  instructions (medians of 4 runs without and with it), the flood 127 and 124 billion, 15.0 and 14.7 s of CPU and 57.3 frames a
-  second both ways (8 runs each). In a profile of the flood the allocator has 5 of some 5500 samples of the main thread.
+  instructions (medians of 4 runs without and with it), the flood 127 and 124 billion, 15.0 and 14.7 s of CPU and 57.2 and 57.3
+  frames a second (8 runs each). In a profile of the flood the allocator has 5 of some 5500 samples of the main thread.
 - A start by the path of the program costs one more load of the libraries, about 4 to 8 ms.
 - **The setting is not in Apple's manual page of `malloc`.** A macOS that does not know it ignores it: the window then takes what it
   took before, and `memcheck --idle` tells. Older versions than 27 were not measured.

@@ -18,6 +18,12 @@ use std::process::{Child, Command, Stdio};
 pub fn spawn_daemon(program: &Path, args: &[&str]) -> io::Result<Child> {
     let mut command = Command::new(program);
     let _same = command.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    // A window that could not remove the setting of its own heap still has it (ADR 0031). Only
+    // then: a changed environment is built anew, without the duplicates that shells would get.
+    #[cfg(target_os = "macos")]
+    if std::env::var_os(crate::memory::SYSTEM_HEAP_SETTING).is_some() {
+        let _same = command.env_remove(crate::memory::SYSTEM_HEAP_SETTING);
+    }
     detach(&mut command);
     command.spawn()
 }
@@ -86,5 +92,29 @@ mod tests {
     #[test]
     fn a_missing_program_is_an_error() {
         assert!(spawn_daemon(Path::new("/nonexistent/ferrumd-for-a-test"), &[]).is_err());
+    }
+
+    /// What the test below starts, with the setting in its environment.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "a window with the setting of its heap, started by the test below"]
+    fn a_window_that_kept_the_setting() {
+        let mut daemon =
+            spawn_daemon(Path::new("/bin/sh"), &["-c", "env > \"$FERRUM_TEST_OUT\""]).unwrap();
+        assert!(daemon.wait().unwrap().success());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_daemon_does_not_inherit_the_setting_of_the_windows_heap() {
+        let out = std::env::temp_dir().join(format!("ferrum-autostart-{}", std::process::id()));
+        let name = "autostart::tests::a_window_that_kept_the_setting";
+        let mut window = Command::new(std::env::current_exe().unwrap());
+        window.args(["--exact", name, "--ignored"]).env("FERRUM_TEST_OUT", &out);
+        let setting = crate::memory::SYSTEM_HEAP_SETTING;
+        assert!(window.env(setting, "1").output().unwrap().status.success());
+        let told = std::fs::read_to_string(&out).unwrap();
+        std::fs::remove_file(out).unwrap();
+        assert!(told.contains("FERRUM_TEST_OUT=") && !told.contains(setting), "{told}");
     }
 }

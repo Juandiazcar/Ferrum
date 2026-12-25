@@ -122,6 +122,7 @@ fn parse_options() -> anyhow::Result<Options> {
             lexopt::Arg::Long("half-updated") => options.update = Some(Update::Halfway),
             lexopt::Arg::Long("restarted") => options.is_restarted = true,
             lexopt::Arg::Long("update-waits") => options.update = Some(Update::Waits),
+            #[cfg(target_os = "macos")] // no other system starts over for its heap
             lexopt::Arg::Long("heap-tried") => options.is_heap_tried = true,
             lexopt::Arg::Long(name) if helper(name).is_some() => {
                 options.helper = helper(name);

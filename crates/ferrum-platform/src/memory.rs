@@ -128,6 +128,10 @@ fn release_free_memory() {
     unsafe { libmimalloc_sys::mi_collect(true) };
 }
 
+/// The environment variable that sets the mode of macOS's allocator (ADR 0031).
+#[cfg(target_os = "macos")]
+pub(crate) const SYSTEM_HEAP_SETTING: &str = "MallocSpaceEfficient";
+
 /// Has macOS's allocator, which `AppKit` uses (the Rust code has its own, ADR 0016), offer the
 /// pages it frees to the system: without it an active window counts 4 to 5 MB of free memory
 /// (ADR 0031).
@@ -142,7 +146,7 @@ fn release_free_memory() {
 #[cfg(target_os = "macos")]
 pub fn use_compact_system_heap(mark: &str, is_marked: bool) {
     use std::os::unix::process::CommandExt as _;
-    const SETTING: &str = "MallocSpaceEfficient";
+    const SETTING: &str = SYSTEM_HEAP_SETTING;
     unsafe extern "C" {
         /// `pthread.h`: not 0 once the process has made a thread, one of `libdispatch` included.
         safe fn pthread_is_threaded_np() -> std::ffi::c_int;

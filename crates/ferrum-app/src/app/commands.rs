@@ -65,7 +65,10 @@ impl App {
             Action::ResizeSession { session, viewport } => {
                 self.send(&ClientMessage::Resize { session_id: session, viewport });
             }
-            Action::FocusSession(session) => self.go_to_session(session),
+            Action::FocusSession(session) => {
+                self.user_chose();
+                self.go_to_session(session);
+            }
             Action::AttachSession { session, viewport } => self.attach(session, viewport),
             Action::Images(message) => self.image_request(&message),
             // It went to another window, which attached it already.
@@ -175,6 +178,7 @@ impl App {
     }
 
     fn cycle(&mut self, command: Command) {
+        self.user_chose();
         let Some(project) = self.shown else { return };
         let sessions = self.state.sessions_of(project);
         let current =

@@ -75,7 +75,9 @@ impl App {
                 Some(Awaiting::Place { session, target, placement }),
             ) if session == *session_id => {
                 self.pending.awaiting = None;
-                self.place_now(*project_id, session, (target, placement));
+                if self.place_now(*project_id, session, (target, placement)) {
+                    self.focus_arrived(session, target);
+                }
             }
             _ => {}
         }
@@ -94,6 +96,7 @@ impl App {
                 self.place(session, target, placement);
             }
             Action::OpenInSplit(session) => {
+                self.user_chose();
                 if let Some(project) = self.state.project_of(session) {
                     self.go_to(project, |app| app.open_in_split(session));
                 }
@@ -143,11 +146,11 @@ impl App {
     fn split(&mut self, beside: SessionId, axis: Axis) {
         let Some(project_id) = self.shown else { return };
         let root = self.new_session_root(project_id);
-        self.pending.awaiting = Some(Awaiting::Split { project: project_id, beside, axis });
+        self.wait_for(Awaiting::Split { project: project_id, beside, axis });
         self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });
     }
 
-    /// The session a split asked for was created: it goes beside its pane and is focused.
+    /// The session a split asked for was created: it goes beside its pane.
     pub(super) fn split_created(&mut self, session: SessionId, beside: SessionId, axis: Axis) {
         let Some(project) = self.state.project_of(session) else { return };
         let key = SessionKey(beside.0);
@@ -155,19 +158,22 @@ impl App {
         if layout.split(key, SessionKey(session.0), axis, Side::After) {
             self.store_layout(project, layout);
         }
-        self.focus(session);
+        self.focus_arrived(session, beside);
     }
 
     /// `session` dropped on the pane of `target` (`docs/09` §2: "left/right/top/bottom/center
     /// swap"); a session of another project moves to the shown one first.
     fn place(&mut self, session: SessionId, target: SessionId, placement: Placement) {
         let Some(project) = self.shown else { return };
+        self.user_chose();
         if self.state.project_of(session) == Some(project) {
-            self.place_now(project, session, (target, placement));
+            if self.place_now(project, session, (target, placement)) {
+                self.focus(session);
+            }
             return;
         }
         let index = u32::try_from(self.state.sessions_of(project).len()).unwrap_or(u32::MAX);
-        self.pending.awaiting = Some(Awaiting::Place { session, target, placement });
+        self.wait_for(Awaiting::Place { session, target, placement });
         let message =
             ClientMessage::MoveSession { session_id: session, project_id: project, index };
         self.send(&message);
@@ -175,24 +181,24 @@ impl App {
 
     /// Places `session` of `project` on the pane of `at.0`: beside it in a new split (out of
     /// its own pane first, if it had one), or in its place (the two trade places, or the pane
-    /// shows it instead).
-    pub(super) fn place_now(
+    /// shows it instead). `false` when it could not.
+    fn place_now(
         &mut self,
         project: ProjectId,
         session: SessionId,
         at: (SessionId, Placement),
-    ) {
+    ) -> bool {
         let (key, target) = (SessionKey(session.0), SessionKey(at.0.0));
         let alone = Layout::Pane { session: target };
         let mut layout = self.layout_of(project).cloned().unwrap_or(alone);
         if key == target || !layout.contains(target) {
-            return;
+            return false;
         }
         let placed = match at.1 {
             Placement::Swap if layout.contains(key) => layout.swap(key, target),
             Placement::Swap => layout.replace(target, key),
             Placement::Beside(direction) => {
-                let Some(mut rest) = layout.clone().without(key) else { return };
+                let Some(mut rest) = layout.clone().without(key) else { return false };
                 let (axis, side) = beside(direction);
                 let split = rest.split(target, key, axis, side);
                 layout = rest;
@@ -201,8 +207,8 @@ impl App {
         };
         if placed {
             self.store_layout(project, layout);
-            self.focus(session);
         }
+        placed
     }
 
     /// The quick switch's `Ctrl/Cmd+Enter` (`docs/09` §6: "opens in a split"): a session no
@@ -218,7 +224,10 @@ impl App {
         match focused.or_else(|| self.first_shown(project)) {
             Some(target) if target != session => {
                 self.shown = Some(project);
-                self.place_now(project, session, (target, Placement::Beside(Direction::Right)));
+                let at = (target, Placement::Beside(Direction::Right));
+                if self.place_now(project, session, at) {
+                    self.focus(session);
+                }
             }
             _ => self.focus(session),
         }

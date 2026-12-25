@@ -45,6 +45,8 @@ pub(super) enum Awaiting {
 pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
     pub(super) awaiting: Option<Awaiting>,
+    /// The user chose what to show after asking for it: it takes no focus when it arrives.
+    has_chosen: bool,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
     pub(super) pick: Option<(u64, PickPurpose)>,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
@@ -129,8 +131,31 @@ impl App {
     /// A new request id; its answer is the one awaited.
     fn request(&mut self) -> u64 {
         let request = self.next_id();
-        self.pending.awaiting = Some(Awaiting::Request(request));
+        self.wait_for(Awaiting::Request(request));
         request
+    }
+
+    /// The window asked for `awaiting` and shows it when it arrives, unless the user chooses
+    /// something else before ([`Self::user_chose`]).
+    pub(super) fn wait_for(&mut self, awaiting: Awaiting) {
+        self.pending.awaiting = Some(awaiting);
+        self.pending.has_chosen = false;
+    }
+
+    /// The user chose a session or a project to show, the one that is shown included: what was
+    /// asked for before must not take the keyboard from it.
+    pub(super) fn user_chose(&mut self) {
+        self.pending.has_chosen = true;
+    }
+
+    /// The session a split or a drop waited for is in its pane: it gets the focus, unless the
+    /// user chose another one, which then needs a pane too (that of `beside`, if it has none).
+    pub(super) fn focus_arrived(&mut self, session: SessionId, beside: SessionId) {
+        if !self.pending.has_chosen {
+            self.focus(session);
+        } else if let Some(chosen) = self.focused {
+            self.show_in_pane(chosen, Some(beside));
+        }
     }
 
     /// Follows the daemon's messages about projects: the awaited session or project, and what
@@ -143,7 +168,9 @@ impl App {
                 if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
             {
                 self.pending.awaiting = None;
-                self.go_to_session(*session_id);
+                if !self.pending.has_chosen {
+                    self.go_to_session(*session_id);
+                }
             }
             DaemonMessage::ProjectEvent(ProjectEvent::Created(info)) => {
                 let awaited = matches!(&self.pending.awaiting,
@@ -169,7 +196,8 @@ impl App {
             return; // an older request, or another window's
         }
         self.pending.awaiting = None;
-        if let Some(session) = session.filter(|s| self.state.has_session(*s)) {
+        let is_shown = |s: &SessionId| !self.pending.has_chosen && self.state.has_session(*s);
+        if let Some(session) = session.filter(is_shown) {
             self.go_to_session(session);
         }
     }
@@ -189,7 +217,10 @@ impl App {
         if let Some(icon) = icon {
             self.send(&change(ProjectChange::SetIcon(Some(Text::new(icon)))));
         }
-        self.go_to(project_id, |app| app.show_project(project_id));
+        // One the user went away from opens when it is chosen: opening it here would show it.
+        if !self.pending.has_chosen {
+            self.go_to(project_id, |app| app.show_project(project_id));
+        }
     }
 
     /// Keeps a shown project and a focused session that exist: a session that went away gives
@@ -260,7 +291,7 @@ impl App {
 
     /// A session in root `root` of `project_id` (1.0), shown when it is created.
     pub(super) fn create_session(&mut self, project_id: ProjectId, root: u16) {
-        self.pending.awaiting = Some(Awaiting::SessionIn(project_id));
+        self.wait_for(Awaiting::SessionIn(project_id));
         self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });
     }
 
@@ -276,6 +307,7 @@ impl App {
 
     /// Next or previous project (`docs/09` §7) that no other window shows, wrapping around.
     pub(super) fn cycle_project(&mut self, forward: Direction) {
+        self.user_chose();
         let is_free = |project: &ProjectId| self.parked_with(*project).is_none();
         let ids: Vec<ProjectId> = self.state.project_ids().filter(is_free).collect();
         let count = ids.len().max(1);

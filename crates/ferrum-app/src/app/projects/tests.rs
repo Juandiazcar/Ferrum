@@ -348,6 +348,7 @@ fn a_session_works_in_the_deepest_root_holding_its_cwd() {
 }
 
 mod animate;
+mod arriving;
 mod branches;
 mod clipboard;
 mod frames;

@@ -112,7 +112,7 @@ impl App {
         let Some(roots) = path_texts(&draft.roots) else {
             return tracing::warn!("a new project's directory is not UTF-8; refused");
         };
-        self.pending.awaiting = Some(Awaiting::Project {
+        self.wait_for(Awaiting::Project {
             name: draft.name.clone(),
             color: Some(rgb(draft.color)),
             icon: draft.icon.clone(),
@@ -143,7 +143,10 @@ impl App {
                 }
             }
             ProjectEdit::Remove if newer => self.send(&ClientMessage::RemoveProject { project_id }),
-            ProjectEdit::Show => self.go_to(project_id, |app| app.show_project(project_id)),
+            ProjectEdit::Show => {
+                self.user_chose();
+                self.go_to(project_id, |app| app.show_project(project_id));
+            }
             _ => tracing::warn!("the running daemon is too old for this action (protocol 1.3)"),
         }
     }
@@ -185,7 +188,7 @@ impl App {
         let roots = List::new(vec![root]).unwrap_or_default();
         let awaiting =
             Awaiting::Project { name: strings::SCRATCH.to_owned(), color: None, icon: None };
-        self.pending.awaiting = Some(awaiting);
+        self.wait_for(awaiting);
         self.send(&ClientMessage::CreateProject { name, roots });
     }
 

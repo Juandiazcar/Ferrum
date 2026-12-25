@@ -5,23 +5,27 @@
 //! Rows soft-wrapped into each other (`LineFlags::WRAPPED`) are joined into one logical line
 //! before matching, so a match that crosses a wrap is found; every match is mapped back to the
 //! cells it covers. Rows are read one at a time through one decode cursor. A logical line is
-//! matched in windows of at most 64 KiB (`docs/03` §3 rule 4: memory is bounded
-//! whatever the input): consecutive windows overlap by 4 KiB, so only a match longer
-//! than the overlap that crosses a window edge can be missed; each window also keeps a few bytes
-//! of text before it, so `^`, `\b` and `\B` see the real neighbors at its start. A regular
-//! expression is compiled on the worker with bounded program and DFA sizes. The search stops at
-//! [`MAX_LIST_ITEMS`] matches and checks its cancel flag between rows, so a newer search
-//! interrupts it (`docs/05` §5).
+//! matched in windows of at most 64 KiB (`docs/03` §3 rule 4: memory is bounded whatever the
+//! input): consecutive windows overlap by 4 KiB, so only a match longer than the overlap that
+//! crosses a window edge can be missed or cut; each window also keeps a few bytes of text before
+//! it, so `^`, `\b` and `\B` see the real neighbors at its start. A regular expression is compiled
+//! on the worker with bounded program and DFA sizes. The search keeps the newest
+//! [`MAX_LIST_ITEMS`] matches, the ones nearest to the live screen.
+//!
+//! Between its steps, a few milliseconds at most, a search asks its caller whether to stop
+//! (`docs/05` §5): the worker does the other work that waits meanwhile, and the search goes on
+//! where it was.
 
+mod stepped;
+
+use std::collections::VecDeque;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use ferrum_proto::{MAX_LIST_ITEMS, Point, SearchMatch, SearchOptions};
-use ferrum_scrollback::{
-    CaseMode, HistorySnapshot, LineCursor, LineFlags, LineMatcher, LiteralMatcher,
-};
-use ferrum_vt::{CellFlags, EventSink, Terminal};
+use ferrum_scrollback::{CaseMode, HistorySnapshot, LineCursor, LineFlags, LiteralMatcher};
+use ferrum_vt::{CellFlags, EventSink, Mode, Terminal};
 
+use self::stepped::Stepped;
 use crate::encode::clamp_u16;
 
 /// Bytes of the longest UTF-8 scalar.
@@ -30,10 +34,11 @@ const UTF8_MAX_BYTES: usize = 4;
 /// 4-byte scalars would be 256 KiB; a quarter of that keeps the search's memory far below one
 /// session's allowance (`docs/03` §2) while normal lines (a few rows) fit whole.
 const WINDOW_BYTES: usize = 64 * 1_024;
-/// Text kept from the end of a full window at the start of the next: longer than any query
-/// (`MAX_QUERY_BYTES` of the protocol's text cap is far larger, but a literal or regular
-/// expression match across 4 KiB of one line is not a search the UI offers).
+/// The part of a window kept from its end at the start of the next: longer than any literal the UI
+/// takes (1 KiB).
 const OVERLAP_BYTES: usize = 4 * 1_024;
+/// Comparisons of a literal's scalars in one step: a few milliseconds.
+const LITERAL_STEP: usize = 1_024 * 1_024;
 /// Text kept before a window's first byte for the assertions that look back (`\b`, `\B`,
 /// `^`): one scalar is enough, four cover any cluster's first scalar.
 const CONTEXT_BYTES: usize = 4 * UTF8_MAX_BYTES;
@@ -41,13 +46,22 @@ const CONTEXT_BYTES: usize = 4 * UTF8_MAX_BYTES;
 /// the daemon's 2 MB reserve (`docs/03` §2); an expression that needs more is refused.
 const REGEX_SIZE_LIMIT: usize = 1_024 * 1_024;
 const REGEX_DFA_SIZE_LIMIT: usize = 1_024 * 1_024;
+/// Largest product of an expression's size and the length of a text that `regex` looks through in
+/// one step: up to here one look took 11 ms at most. It covers a full window for plain words, and
+/// lines of 1 500 bytes for one with several `\w`; past it the text is matched byte by byte.
+const REGEX_LOOK: usize = 64 * 1_024 * 1_024;
 
 /// How a query matches text.
 pub enum Matcher {
     /// A literal, with the case toggle.
     Literal(LiteralMatcher),
     /// A regular expression (Unicode case folding when case-insensitive).
-    Regex(regex::Regex),
+    Regex {
+        /// Matches in one step what is short for its size, faster.
+        whole: regex::Regex,
+        /// Matches the rest.
+        stepped: Stepped,
+    },
 }
 
 impl Matcher {
@@ -58,41 +72,53 @@ impl Matcher {
                 if options.is_case_sensitive { CaseMode::Sensitive } else { CaseMode::Insensitive };
             return Some(Self::Literal(LiteralMatcher::new(query, case)));
         }
-        regex::RegexBuilder::new(query)
+        let whole = regex::RegexBuilder::new(query)
             .case_insensitive(!options.is_case_sensitive)
             .size_limit(REGEX_SIZE_LIMIT)
             .dfa_size_limit(REGEX_DFA_SIZE_LIMIT)
             .build()
-            .ok()
-            .map(Self::Regex)
+            .ok()?;
+        let stepped = Stepped::new(query, options, REGEX_SIZE_LIMIT)?;
+        Some(Self::Regex { whole, stepped })
     }
-}
 
-impl Matcher {
-    /// The non-empty matches in `text` that start at or after byte `from`; the text before
-    /// `from` is context for the assertions only.
-    fn find_from(&self, text: &str, from: usize, out: &mut Vec<Range<usize>>) {
-        match self {
-            Self::Literal(literal) => {
-                literal.find_matches(text, out);
-                out.retain(|range| range.start >= from);
-            }
-            Self::Regex(regex) => {
-                let mut at = from;
-                while let Some(found) = regex.find_at(text, at) {
-                    let end = found.end();
-                    if found.is_empty() {
-                        // An empty match moves on by one scalar.
-                        let next = text.get(end..).and_then(|rest| rest.chars().next());
-                        at = end + next.map_or(1, char::len_utf8);
-                    } else {
-                        out.push(found.range());
-                        at = end;
-                    }
-                    if at > text.len() {
-                        break;
-                    }
+    /// Adds the non-empty matches in `text` that start at or after byte `from` to `out`; the text
+    /// before `from` is context for the assertions only. Returns once `stop` says so, which is
+    /// asked at every step: one match or one byte for an expression ([`REGEX_LOOK`]),
+    /// [`LITERAL_STEP`] comparisons for a literal.
+    fn find_from(
+        &self,
+        text: &str,
+        from: usize,
+        out: &mut Vec<Range<usize>>,
+        stop: &mut dyn FnMut() -> bool,
+    ) {
+        let mut scratch = None;
+        let mut at = from;
+        while at < text.len() && !stop() {
+            let found = match self {
+                Self::Literal(literal) => {
+                    let starts = (LITERAL_STEP / literal.len().max(1)).max(1);
+                    let end = text.ceil_char_boundary(at.saturating_add(starts));
+                    at = literal.find_starting(text, at..end, out);
+                    continue;
                 }
+                Self::Regex { whole, stepped }
+                    if stepped.size().saturating_mul(text.len()) <= REGEX_LOOK =>
+                {
+                    whole.find_at(text, at).map(|found| found.range())
+                }
+                Self::Regex { stepped, .. } => {
+                    let scratch = scratch.get_or_insert_with(|| stepped.scratch());
+                    stepped.find_at(text, at, scratch, stop)
+                }
+            };
+            let Some(found) = found else { return };
+            at = found.end;
+            if found.is_empty() {
+                at = text.ceil_char_boundary(at.saturating_add(1)); // moves on by one scalar
+            } else {
+                out.push(found);
             }
         }
     }
@@ -101,9 +127,9 @@ impl Matcher {
 /// The result of a search.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Found {
-    /// The matches, oldest first, at most [`MAX_LIST_ITEMS`].
-    pub matches: Vec<SearchMatch>,
-    /// More matches exist than were returned.
+    /// The matches, oldest first: the newest [`MAX_LIST_ITEMS`] at most.
+    pub matches: VecDeque<SearchMatch>,
+    /// Older matches exist than the ones returned.
     pub is_truncated: bool,
 }
 
@@ -118,12 +144,15 @@ struct ScreenRow {
 /// What a search reads: the history at one moment and a copy of the screen.
 pub struct SearchInput {
     history: HistorySnapshot,
+    /// History rows searched.
+    history_lines: usize,
     screen: Vec<ScreenRow>,
     cols: usize,
 }
 
 impl SearchInput {
-    /// Takes the history handles and copies the screen of `term` (a few KiB).
+    /// Takes the history handles and copies the screen of `term` (a few KiB). On the alternate
+    /// screen only the screen is searched: the history does not scroll into view there.
     pub fn of<S: EventSink>(term: &Terminal<S>) -> Self {
         let grid = term.grid();
         let mut utf8 = [0; UTF8_MAX_BYTES];
@@ -141,7 +170,9 @@ impl SearchInput {
                 row
             })
             .collect();
-        Self { history: term.scrollback().snapshot(), screen, cols: grid.cols() }
+        let is_alternate = term.modes().contains(Mode::ALT_SCREEN);
+        let history_lines = if is_alternate { 0 } else { term.scrollback().len() };
+        Self { history: term.scrollback().snapshot(), history_lines, screen, cols: grid.cols() }
     }
 }
 
@@ -198,6 +229,7 @@ impl Logical {
 /// The search in progress.
 struct Search<'a> {
     matcher: &'a Matcher,
+    stop: &'a mut dyn FnMut() -> bool,
     logical: Logical,
     found: Found,
 }
@@ -221,36 +253,43 @@ impl Search<'_> {
         let edge = cells.get(overlap).map_or(usize::MAX, |(start, _)| *start);
         let context =
             cells.partition_point(|(start, _)| *start < edge.saturating_sub(CONTEXT_BYTES));
-        self.match_until(edge);
-        self.logical.keep_from(context, edge);
+        let end = self.match_until(edge);
+        self.logical.keep_from(context, edge.max(end));
     }
 
-    /// Reports the matches that start in this window and before byte `edge`.
-    fn match_until(&mut self, edge: usize) {
+    /// Reports the matches that start in this window and before byte `edge`; returns where the
+    /// last of them ends.
+    fn match_until(&mut self, edge: usize) -> usize {
         let mut ranges = std::mem::take(&mut self.logical.ranges);
         ranges.clear();
-        self.matcher.find_from(&self.logical.text, self.logical.from, &mut ranges);
+        let Logical { text, from, .. } = &self.logical;
+        self.matcher.find_from(text, *from, &mut ranges, self.stop);
+        let mut end = 0;
         for range in ranges.iter().filter(|range| range.start < edge) {
+            end = range.end;
+            let Some(found) = self.logical.span(range) else { continue };
             if self.found.matches.len() == MAX_LIST_ITEMS {
+                self.found.matches.pop_front();
                 self.found.is_truncated = true;
-                break;
             }
-            self.found.matches.extend(self.logical.span(range));
+            self.found.matches.push_back(found);
         }
         self.logical.ranges = ranges;
+        end
     }
 }
 
 /// Searches the history (oldest first) and then the screen.
 ///
-/// `cancel` is checked between rows; once set, the matches found so far are returned.
-pub fn search(input: &SearchInput, matcher: &Matcher, cancel: &AtomicBool) -> Found {
-    let mut search = Search { matcher, logical: Logical::default(), found: Found::default() };
-    let history = input.history.len();
+/// `stop` is asked between rows and between the steps in one; once it says so, the matches found so
+/// far are returned.
+pub fn search(input: &SearchInput, matcher: &Matcher, stop: &mut dyn FnMut() -> bool) -> Found {
+    let mut search = Search { matcher, stop, logical: Logical::default(), found: Found::default() };
+    let history = input.history_lines;
     let mut cursor = LineCursor::new();
     let top = -i64::try_from(history).unwrap_or(i64::MAX);
     for index in 0..history.saturating_add(input.screen.len()) {
-        if cancel.load(Ordering::Acquire) || search.found.is_truncated {
+        if (search.stop)() {
             break;
         }
         let line = top.saturating_add(i64::try_from(index).unwrap_or(i64::MAX));
@@ -312,96 +351,4 @@ fn pad(logical: &mut Logical, from: Point, cols: usize) {
 }
 
 #[cfg(test)]
-mod tests {
-    use ferrum_scrollback::{Scrollback, ScrollbackConfig};
-    use ferrum_vt::{Size, Terminal};
-
-    use super::*;
-    use crate::encode::Term;
-    use crate::session::sink::Sink;
-
-    fn term(text: &str, size: Size) -> Term {
-        let config = ScrollbackConfig::default();
-        let mut term = Terminal::new(size, Scrollback::new(config), Sink::default());
-        term.parse(text.as_bytes());
-        term
-    }
-
-    fn find(term: &Term, query: &str, options: SearchOptions) -> Found {
-        let matcher = Matcher::new(query, options)
-            .unwrap_or(Matcher::Literal(LiteralMatcher::new("\u{0}never", CaseMode::Sensitive)));
-        search(&SearchInput::of(term), &matcher, &AtomicBool::new(false))
-    }
-
-    #[test]
-    fn a_match_across_a_soft_wrap_is_found_in_history_and_screen() {
-        // "abcdefghijKLM" wraps after 10 columns; the next lines push it into the history.
-        let term = term("abcdefghijKLM\r\n1\r\n2\r\n3\r\n4", Size::new(10, 3));
-        assert_eq!(term.scrollback().len(), 3, "both rows of the wrapped line and `1` are history");
-        let found = find(&term, "ijkl", SearchOptions::default());
-        let start = Point { line: -3, col: 8 };
-        let end = Point { line: -2, col: 2 };
-        assert_eq!(found.matches, [SearchMatch { start, end }]);
-        let sensitive = SearchOptions { is_case_sensitive: true, ..SearchOptions::default() };
-        assert_eq!(find(&term, "ijkl", sensitive).matches, []);
-        let regex = SearchOptions { is_regex: true, ..SearchOptions::default() };
-        assert_eq!(find(&term, "^[0-9]$", regex).matches.len(), 4, "history 1, screen 2, 3, 4");
-        assert!(Matcher::new("(", regex).is_none(), "an invalid expression matches nothing");
-    }
-
-    #[test]
-    fn a_case_insensitive_regex_folds_unicode() {
-        let term = term("ÉCOLE straße\r\n", Size::new(20, 3));
-        let regex = SearchOptions { is_regex: true, ..SearchOptions::default() };
-        assert_eq!(find(&term, "école", regex).matches.len(), 1);
-        assert_eq!(find(&term, "STRASSE|STRAẞE", regex).matches.len(), 1);
-    }
-
-    #[test]
-    fn a_line_longer_than_a_window_is_searched_in_bounded_windows() {
-        use std::fmt::Write as _;
-        // Fewer marks than the result cap, spread over every window edge.
-        const MARK_EVERY: usize = 32;
-        // One logical line of 3 windows' worth of text wrapped over many rows of 100 columns,
-        // with a marker straddling every window edge region and one at the very end.
-        let size = Size::new(100, 5);
-        let mut text = String::new();
-        let mut index = 0;
-        while text.len() < 3 * WINDOW_BYTES {
-            write!(text, "{index:07}-").unwrap_or_default();
-            if index % MARK_EVERY == 0 {
-                text.push('|');
-            }
-            index += 1;
-        }
-        text.push_str("NEEDLE\r\n");
-        let term = term(&text, size);
-        let found = find(&term, "0000042-", SearchOptions::default());
-        assert_eq!(found.matches.len(), 1);
-        let last = format!("{:07}-", index - 1);
-        assert_eq!(find(&term, &last, SearchOptions::default()).matches.len(), 1);
-        assert_eq!(find(&term, "needle", SearchOptions::default()).matches.len(), 1);
-        let marks = find(&term, "|", SearchOptions::default());
-        let expected = index.div_ceil(MARK_EVERY);
-        assert_eq!(marks.matches.len(), expected, "no match lost or doubled at a window edge");
-    }
-
-    #[test]
-    fn assertions_see_the_text_before_a_window() {
-        // Lines of `Zfoo` repeated over several windows: `foo` never starts a word and `Z` only
-        // starts the line. Each padding moves the window edges by one byte, so some edge falls
-        // right before an `f` or a `Z`.
-        let regex = SearchOptions { is_regex: true, ..SearchOptions::default() };
-        for padding in 0..4 {
-            let mut text = "-".repeat(padding);
-            while text.len() < 3 * WINDOW_BYTES {
-                text.push_str("Zfoo");
-            }
-            text.push_str("\r\n");
-            let term = term(&text, Size::new(100, 5));
-            assert_eq!(find(&term, r"\bfoo", regex).matches, [], "padding {padding}");
-            let starts = find(&term, "^Z", regex).matches.len();
-            assert_eq!(starts, usize::from(padding == 0), "padding {padding}");
-        }
-    }
-}
+mod tests;

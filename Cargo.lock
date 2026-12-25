@@ -774,6 +774,7 @@ dependencies = [
  "mimalloc",
  "mio",
  "regex",
+ "regex-automata",
  "serde",
  "thiserror 2.0.21",
  "tracing",

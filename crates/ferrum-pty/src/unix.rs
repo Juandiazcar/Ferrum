@@ -217,6 +217,11 @@ impl PtyChild for UnixChild {
         Some(self.pid)
     }
 
+    #[cfg(target_os = "linux")]
+    fn foreground_cwd(&self) -> Option<PathBuf> {
+        processes::foreground_cwd(self.terminal.master_fd())
+    }
+
     fn try_wait(&mut self) -> Result<Option<ExitStatus>, PtyError> {
         let mut process = lock(&self.process);
         let status = process.child.try_wait().map_err(io_error("wait"))?;

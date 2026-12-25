@@ -23,6 +23,7 @@ fn client_messages_hide_user_content() {
     assert_hidden(&ClientMessage::Input { session_id, bytes: Bytes::new(SECRET.as_bytes()) });
     let options = SearchOptions::default();
     assert_hidden(&ClientMessage::Search { session_id, query: secret(), options });
+    assert_hidden(&ClientMessage::Find { session_id, request: 1, query: secret(), options });
     let roots = List::new(vec![secret()]).unwrap();
     assert_hidden(&ClientMessage::CreateProject { name: secret(), roots });
     let change = ProjectChange::Rename(secret());

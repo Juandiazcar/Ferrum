@@ -128,6 +128,7 @@ impl Daemon {
         self.drop_pty(&mut session);
         for client in self.clients.values_mut() {
             client.views.remove(&id);
+            client.listings.forget(id);
         }
         let project = session.project;
         drop(session); // the terminal and its spill file go now
@@ -176,6 +177,8 @@ impl Daemon {
         self.drop_pty(&mut old);
         let mut fresh = self.start_session(&start);
         fresh.numbering = old.numbering;
+        // A client waits for the answer.
+        (fresh.searching, fresh.pending_search) = (old.searching.take(), old.pending_search.take());
         // The screen and history stay: the new shell continues below the old output.
         let kept = old.term.take().filter(|_| !old.has_failed());
         let is_new = kept.is_none();
@@ -184,6 +187,7 @@ impl Daemon {
         if is_new {
             self.renumbered(id);
         }
+        self.start_search(id);
         if let Some(info) = self.session_info(id) {
             self.announce(DaemonMessage::SessionEvent {
                 session_id: id,

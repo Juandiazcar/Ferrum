@@ -273,5 +273,6 @@ impl Daemon {
         self.sessions.insert(id, session);
         self.renumbered(id);
         self.publish(id, SessionEvent::Failed { error: Text::new(error) });
+        self.start_search(id); // it waited for the terminal that failed
     }
 }

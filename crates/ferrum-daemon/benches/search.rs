@@ -10,7 +10,6 @@
 mod fixture;
 
 use std::hint::black_box;
-use std::sync::atomic::AtomicBool;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use ferrum_daemon::search::{Matcher, SearchInput, search};
@@ -41,7 +40,6 @@ fn terminal() -> Terminal<NullSink> {
 
 fn bench_search(c: &mut Criterion) {
     let term = terminal();
-    let cancel = AtomicBool::new(false);
     let mut group = c.benchmark_group("daemon_search");
     group.throughput(Throughput::Elements(u64::try_from(RETAINED_LINES).expect("fits")));
     let regex = SearchOptions { is_regex: true, ..SearchOptions::default() };
@@ -51,7 +49,9 @@ fn bench_search(c: &mut Criterion) {
     ] {
         let matcher = Matcher::new(query, options).expect("a valid query");
         group.bench_function(name, |b| {
-            b.iter(|| black_box(search(&SearchInput::of(&term), &matcher, &cancel).matches.len()));
+            b.iter(|| {
+                black_box(search(&SearchInput::of(&term), &matcher, &mut || false).matches.len())
+            });
         });
     }
     group.finish();

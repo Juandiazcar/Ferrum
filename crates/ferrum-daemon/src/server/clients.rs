@@ -162,6 +162,10 @@ impl Daemon {
             if let Some(mut client) = self.clients.remove(&id) {
                 // Deregistering a closing connection can only fail if it is already gone.
                 let _deregistered = self.poll.registry().deregister(&mut client.conn);
+                let sessions: Vec<_> = self.sessions.keys().copied().collect();
+                for session in sessions {
+                    self.end_search(id, session);
+                }
             }
         }
         self.scratch_clients = gone;

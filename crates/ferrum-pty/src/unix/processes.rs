@@ -63,6 +63,23 @@ pub(super) fn kill_all(pids: &[u32]) {
     }
 }
 
+/// What Linux adds to the link of a deleted directory.
+#[cfg(target_os = "linux")]
+const DELETED: &[u8] = b" (deleted)";
+
+/// The working directory of the leader of the foreground process group of the terminal whose
+/// master is `master` (`docs/11` §2). `None` when it exited or belongs to another user. The link
+/// of a deleted directory says so at its end, and is left out; only then is the file system asked
+/// (a directory may really have that name): on a dead network mount the question never ends.
+#[cfg(target_os = "linux")]
+pub(super) fn foreground_cwd(master: std::os::fd::BorrowedFd<'_>) -> Option<std::path::PathBuf> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let group = rustix::termios::tcgetpgrp(master).ok()?;
+    let cwd = std::fs::read_link(format!("/proc/{}/cwd", group.as_raw_nonzero())).ok()?;
+    let is_deleted = cwd.as_os_str().as_bytes().ends_with(DELETED) && !cwd.is_dir();
+    (!is_deleted).then_some(cwd)
+}
+
 /// The `tty_nr` field of `/proc/<pid>/stat` (the 7th; the 2nd, the command, may hold spaces).
 #[cfg(target_os = "linux")]
 fn stat_tty(pid: u32) -> Option<u64> {

@@ -17,9 +17,8 @@ use ferrum_vt::{Reflowed, Size};
 
 use super::Daemon;
 use crate::encode::Term;
-use crate::search::Found;
 use crate::session::guarded;
-use crate::worker::{Done, Job, ReflowJob, ReflowTarget};
+use crate::worker::{Done, Job, REFLOW_BUDGET, ReflowJob, ReflowTarget};
 
 /// History lines above which a reflow goes to the worker: below this a reflow takes well under a
 /// frame interval (10 000 lines take at most 40 ms, `docs/03` §4, so 1 000 lines take ~4 ms).
@@ -28,9 +27,6 @@ const INLINE_REFLOW_LINES: usize = 1_000;
 const FAILED_IN_REFLOW: &str = "internal error while reflowing the terminal";
 /// What a failed install of a compressed history chunk reports.
 const FAILED_IN_INSTALL: &str = "internal error while storing history";
-/// Time a reflow runs on the worker before it gives the terminal back: one frame at 60 Hz, so a
-/// session's output waits at most about a frame (`docs/02` §3.2).
-const REFLOW_BUDGET: Duration = Duration::from_millis(16);
 
 impl Daemon {
     /// Applies the pending size of every session whose terminal is here.
@@ -118,8 +114,11 @@ impl Daemon {
                 Done::Returned { session, term, reflowed } => {
                     self.returned(session, term, reflowed);
                 }
-                Done::Searched { session, client, found, cancel } => {
-                    self.searched(session, client, found, &cancel);
+                Done::Searched { session, asker, found, cancel } => {
+                    self.searched(session, asker, found, &cancel);
+                }
+                Done::Prompts { client, session, ask, stamp, list } => {
+                    self.prompts_listed((client, session), ask, (stamp, list));
                 }
                 Done::Copied { client, request, copied } => {
                     self.copied(client, request, copied);
@@ -186,14 +185,6 @@ impl Daemon {
         }
         self.resized(id);
         self.start_search(id);
-    }
-
-    fn searched(&mut self, id: SessionId, client: u64, found: Option<Found>, cancel: &AtomicBool) {
-        if cancel.load(Ordering::Acquire) || !self.sessions.contains_key(&id) {
-            return; // a newer search replaced it, or the session is gone
-        }
-        // A search that panicked found nothing; the session itself is untouched.
-        self.send_search_results(client, id, found.unwrap_or_default());
     }
 }
 

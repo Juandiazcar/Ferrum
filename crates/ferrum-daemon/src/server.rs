@@ -11,9 +11,12 @@ mod clients;
 mod clipboard;
 mod clips;
 pub(crate) mod copy;
+mod cwd;
+mod find;
 mod frames;
 mod lend;
 mod lifecycle;
+pub(crate) mod listing;
 mod mutations;
 mod opening;
 mod output;
@@ -272,6 +275,7 @@ impl Daemon {
         self.deliver_replies();
         self.flush_clients();
         self.start_copies(); // the one before may just have been written out
+        self.start_listings();
         self.sweep_clips();
         self.send_backlog();
         self.update_idle();

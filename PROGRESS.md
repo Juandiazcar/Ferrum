@@ -2,6 +2,47 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## The empty window below its limit (branch `window-floor`, on tag `int-22`)
+
+`AC-MEM-02` on macOS **passes**: the system's allocator now gives back what `AppKit` frees (ADR 0031, PROVISIONAL). Maintainer's Mac
+(Apple M2, macOS 27.0.1), release, `phys_footprint` in decimal MB, old and new in turn, on battery, load 3 to 10:
+
+| | `int-22` | Now |
+|---|---|---|
+| One empty session, scale 1, behind another app (limit 22) | 22.89, 22.87 | **18.56, 18.61** |
+| The same in front, opened as an app (`open`), median of 12 samples | 24.81, 25.05, 24.89 | **20.24, 20.32, 20.25** |
+| The same in front, the most of the samples (a second surface while the cursor blinks) | 30.02 to 30.25 | 20.28, 25.56, 25.46 |
+| One empty session, scale 2, in front (no limit) | 40.57, 40.91 | 36.19, 36.19 |
+| Reference scenario, scale 1, both processes (limit 50) | 38.19 | 33.31, 33.65, 33.92 |
+| Reference scenario, scale 2, both processes | 53.72, 55.84, 56.38 | 50.30, 51.48, 50.27 |
+| The same without the surface (limit 42) | 32.99, 35.10, 35.64 | 29.56, 30.74, 29.53 |
+| Returned after nine of ten sessions close (at least 70 %) | 131 % | 91 % |
+
+Three more runs were void, since another window covered theirs: two of `int-22` in the reference scenario, one of the new empty session.
+
+What it costs, the same way:
+
+| | `int-22` | Now |
+|---|---|---|
+| Warm start, first frame, 3 × 10 launches: medians, slowest (limit 120 ms) | 92, 95, 94; 99 | 92, 94, 94; 98 |
+| Cold start with the session: medians, slowest (limit 250 ms) | 160, 160, 160; 167 | 161, 161, 163; 171 |
+| Warm start with a load of 6 to 10, 4 × 10 launches: medians, slowest | 131, 106, 107, 101; 186 | 124, 108, 111, 110; 159 |
+| Keystroke to frame, 4 runs: p99 (limit 10 ms) | 7.4, 1.8, 7.3, 1.8 | 1.9, 7.2, 1.8, 6.9 |
+| Window that shows the flood, 8 runs: median (limit 60 fps) | 57.8 (51.7 to 60.0) | 57.9 (51.6 to 60.1) |
+| CPU time of the window in 6 of them, median | 14.4 s | 15.5 s |
+| Wake-ups and CPU at rest, in view and minimized | not run | 0 and 0.00 % |
+
+**The flood is below 60 fps in most runs of both versions on battery**; it was not repeated on mains power. The 8 % of CPU come from the
+allocator's mode, as far as these runs can tell.
+
+What was tried in the bare window (`window_floor`) and not kept is in ADR 0031. The one large saving left is the surface: strips
+would save about 3.7 MB at scale 1 and 15.6 MB at scale 2 in an empty session, against `docs/11` §3 and ADR 0029.
+
+Open items / not verified:
+- macOS 12 to 26 and Intel Macs: the setting is not in Apple's manual; one that ignores it is over the limit as before.
+- The repaint bench was not run: neither `ferrum-render` nor `ferrum-ui` changed. Nothing changes on Linux or Windows (`cfg`), not built there.
+- The start with the `Info.plist` of the package was tried with a small program, not with a built `Ferrum.app`.
+
 ## Clashes between the joined packages (branch `joins-fix`, on tag `int-16`)
 
 A review of the joined tree found ten clashes, J1 to J10. Each fix has a test that fails without it.
@@ -172,7 +213,7 @@ sessions just after a release, so it **is expected to fail on Linux** until this
 2. Larger blocks for the rows of the screen (about 185 KB a session in small ones), beside 1, if its share is too small.
 3. A decision of the maintainer on `AC-MEM-03` or rule 7, if neither works.
 
-`AC-MEM-02` on macOS: **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
+(Solved since: *The empty window below its limit*, above.) `AC-MEM-02` on macOS: **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
 it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it. The gate stays red until the maintainer decides.** The title of commit
 a93a2f9f leaves the word *active* out.
 `crates/ferrum-app/examples/window_floor.rs` opens the same `winit` window with a `muda` menu and nothing of Ferrum, and paints

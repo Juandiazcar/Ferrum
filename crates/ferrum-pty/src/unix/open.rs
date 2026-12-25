@@ -4,21 +4,36 @@
 //! `/dev/ptmx` fails with an error of its own (-6), or the grant (`TIOCPTYGRANT`) asks to be
 //! restarted each time, so that the call never returns and no signal ends it. The next terminal is
 //! fine in both cases. The caller serves every session, so the grant runs on a thread of its own;
-//! past [`LIMIT`] its descriptor becomes `/dev/null`, for which the call fails and the thread
-//! ends, and another terminal is opened.
+//! past a limit its descriptor becomes `/dev/null`, for which the call fails and the thread ends.
+//! The caller then tries another terminal ([`on_new_terminal`](super::start::on_new_terminal)).
 
 use std::os::fd::OwnedFd;
 
 use super::processes::Tty;
+use super::start::Fault;
 use super::{io_error, winsize};
-use crate::{PtyError, PtySize};
+use crate::PtySize;
+
+#[cfg(test)]
+thread_local! {
+    /// Test hook: how many of the next terminals of this thread cannot be taken by a program.
+    pub(super) static DEAD: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// Opens a terminal: an owned master, the parent's slave descriptor and the terminal's identity.
 /// All are close-on-exec.
-pub(super) fn open_terminal(size: PtySize) -> Result<(OwnedFd, OwnedFd, Tty), PtyError> {
-    let open = io_error("open the pseudo terminal");
-    let (master, slave) = pair(size).map_err(&open)?;
-    let tty = Tty::new(&slave).map_err(&open)?;
+pub(super) fn open_terminal(size: PtySize) -> Result<(OwnedFd, OwnedFd, Tty), Fault> {
+    let open = |error| Fault::Terminal(io_error("open the pseudo terminal")(error));
+    let (master, slave) = pair(size).map_err(open)?;
+    #[cfg(test)]
+    let slave = match DEAD.get().checked_sub(1) {
+        Some(left) => {
+            DEAD.set(left);
+            open_device("/dev/null").map_err(open)? // no child can take it as its terminal
+        }
+        None => slave,
+    };
+    let tty = Tty::new(&slave).map_err(open)?;
     Ok((master, slave, tty))
 }
 
@@ -62,8 +77,6 @@ mod guarded {
 
     /// How long a grant may take, which is microseconds when it works.
     const LIMIT: Duration = Duration::from_millis(250);
-    /// Terminals tried before the session is reported as not started.
-    const ATTEMPTS: usize = 3;
     /// The smallest stack of `docs/03` §3 rule 9: the thread makes one system call.
     const STACK_BYTES: usize = 256 * 1_024;
 
@@ -73,19 +86,8 @@ mod guarded {
         pair_with(size, |master| rustix::pty::grantpt(master))
     }
 
-    fn pair_with(size: PtySize, grant: Grant) -> io::Result<(OwnedFd, OwnedFd)> {
-        let mut opened = attempt(size, grant);
-        for _ in 1..ATTEMPTS {
-            if opened.is_ok() {
-                break;
-            }
-            opened = attempt(size, grant);
-        }
-        opened
-    }
-
     /// What `openpty` does, with the limit on the grant.
-    fn attempt(size: PtySize, grant: Grant) -> io::Result<(OwnedFd, OwnedFd)> {
+    fn pair_with(size: PtySize, grant: Grant) -> io::Result<(OwnedFd, OwnedFd)> {
         let master = granted(open_device("/dev/ptmx")?, grant)?;
         rustix::pty::unlockpt(&master)?;
         let slave = open_device(rustix::pty::ptsname(&master, Vec::new())?)?;
@@ -119,6 +121,8 @@ mod guarded {
         use std::sync::{Mutex, PoisonError};
         use std::time::Instant;
 
+        use super::super::super::io_error;
+        use super::super::super::start::{Fault, on_new_terminal};
         use super::*;
 
         const SIZE: PtySize =
@@ -149,8 +153,8 @@ mod guarded {
             CALLS.store(0, Ordering::SeqCst);
             ENDED.store(0, Ordering::SeqCst);
             assert_eq!(pair_with(SIZE, never).unwrap_err().kind(), io::ErrorKind::TimedOut);
-            assert_eq!(CALLS.load(Ordering::SeqCst), ATTEMPTS);
-            while ENDED.load(Ordering::SeqCst) < ATTEMPTS || descriptors() > before {
+            assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+            while ENDED.load(Ordering::SeqCst) < 1 || descriptors() > before {
                 assert!(
                     start.elapsed() < Duration::from_secs(30),
                     "a thread or a descriptor is left"
@@ -167,7 +171,9 @@ mod guarded {
                 0 => never(master),
                 _ => rustix::pty::grantpt(master),
             };
-            let (master, slave) = pair_with(SIZE, once).unwrap();
+            let open =
+                || pair_with(SIZE, once).map_err(|error| Fault::Terminal(io_error("")(error)));
+            let (master, slave) = on_new_terminal(open).unwrap();
             assert_eq!(rustix::io::write(&slave, b"x").unwrap(), 1);
             assert_eq!(rustix::io::read(&master, &mut [0; 8]).unwrap(), 1);
         }

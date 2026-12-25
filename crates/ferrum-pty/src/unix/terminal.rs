@@ -48,7 +48,7 @@ const NO_WAIT: rustix::event::Timespec = rustix::event::Timespec { tv_sec: 0, tv
 
 #[cfg(test)]
 thread_local! {
-    /// Test hook: the next terminal of this thread fails as it does without descriptors left.
+    /// Test hook: the terminals of this thread fail as they do without descriptors left.
     pub(super) static FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -57,7 +57,7 @@ impl Terminal {
     pub(super) fn new(master: OwnedFd, slave: OwnedFd) -> Result<Self, PtyError> {
         let error = |source: rustix::io::Errno| PtyError::io("prepare the terminal", source.into());
         #[cfg(test)]
-        if FAILS.take() {
+        if FAILS.get() {
             return Err(error(rustix::io::Errno::MFILE));
         }
         rustix::fs::fcntl_setfl(&master, rustix::fs::OFlags::NONBLOCK).map_err(error)?;

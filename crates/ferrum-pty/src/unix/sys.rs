@@ -2,10 +2,13 @@
 
 #![allow(unsafe_code, reason = "docs/05 §4: the Unix PTY calls, each with SAFETY")]
 
+use std::ffi::CString;
 #[cfg(target_os = "linux")]
 use std::os::fd::BorrowedFd;
 use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
+
+use super::start::{directory_failed, terminal_failed};
 
 /// Makes the number of `fd` one of `/dev/null`, in one step, whoever else uses it.
 #[cfg(target_os = "macos")]
@@ -31,17 +34,19 @@ pub(super) fn duplicate_master(master: &dyn portable_pty::MasterPty) -> std::io:
     Ok(rustix::io::fcntl_dupfd_cloexec(borrowed, 0)?)
 }
 
-/// Makes the child a session leader whose controlling terminal is its standard input (the
-/// slave), as a terminal emulator must (`docs/11` §2).
-pub(super) fn controlling_terminal(command: &mut std::process::Command) {
-    // SAFETY: the closure runs in the forked child before `exec` and calls only `setsid` and
-    // `ioctl(TIOCSCTTY)`, both async-signal-safe system calls; it allocates nothing and touches
-    // no lock. Descriptor 0 is the slave, installed by `Command` before the closure runs.
+/// Makes the child enter `cwd` and become a session leader whose controlling terminal is its
+/// standard input (the slave), as a terminal emulator must (`docs/11` §2). `Command` could enter
+/// the directory itself, but its error would look like one of the program.
+pub(super) fn before_exec(command: &mut std::process::Command, cwd: CString) {
+    // SAFETY: the closure runs in the forked child before `exec` and calls only `chdir`, `setsid`
+    // and `ioctl(TIOCSCTTY)`, all async-signal-safe system calls; it allocates nothing (the path
+    // is a C string already and the errors are numbers) and touches no lock. Descriptor 0 is the
+    // slave, installed by `Command` before the closure runs.
     unsafe {
-        command.pre_exec(|| {
-            rustix::process::setsid()?;
-            rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?;
-            Ok(())
+        command.pre_exec(move || {
+            rustix::process::chdir(cwd.as_c_str()).map_err(directory_failed)?;
+            rustix::process::setsid().map_err(terminal_failed)?;
+            rustix::process::ioctl_tiocsctty(rustix::stdio::stdin()).map_err(terminal_failed)
         });
     }
 }

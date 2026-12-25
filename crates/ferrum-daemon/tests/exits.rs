@@ -41,20 +41,33 @@ fn helper_child() {
     helper::run_if_child_with(exit);
 }
 
-/// Waits for the exits of `sessions`, which must all come with `code`, once.
-fn wait_exits(client: &mut Client, sessions: &[SessionId], code: i32) {
+/// What ends the programs of a round, and the code they end with.
+#[derive(Clone, Copy)]
+struct End<'a> {
+    program: &'a str,
+    line: &'a str,
+    code: i32,
+    round: usize,
+}
+
+/// Waits for the exits of `sessions`, which must all come with the code of `end`, once.
+fn wait_exits(client: &mut Client, sessions: &[SessionId], end: End<'_>) {
+    let End { program, line, code, round } = end;
+    let place = format!("{program}, {line:?}, round {round}");
     let mut left = sessions.to_vec();
     while !left.is_empty() {
-        let what = format!("the exit of {} of {} sessions", left.len(), sessions.len());
+        let what = format!("the exit of {} of {} sessions ({place})", left.len(), sessions.len());
         client.wait_for(&what, |message| {
             let DaemonMessage::SessionEvent { session_id, event } = message else { return false };
             match event {
-                SessionEvent::Exited { code: told } => assert_eq!(*told, Some(code)),
-                SessionEvent::Killed => panic!("a program that ended by itself was not killed"),
+                SessionEvent::Exited { code: seen } => assert_eq!(*seen, Some(code), "{place}"),
+                SessionEvent::Killed => {
+                    panic!("a program that ended by itself was not killed ({place})")
+                }
                 _ => return false,
             }
-            let place = left.iter().position(|id| id == session_id);
-            left.swap_remove(place.expect("an exit was told twice"));
+            let told = left.iter().position(|id| id == session_id);
+            left.swap_remove(told.expect("an exit was told twice"));
             true
         });
     }
@@ -65,14 +78,14 @@ fn at_once(round: usize) -> usize {
     if round.is_multiple_of(2) { SESSIONS } else { 1 }
 }
 
-/// Has every program run `line` and waits for its exit with `code`: `at_once` of them together.
-fn end(client: &mut Client, sessions: &[SessionId], line: (&str, i32), at_once: usize) {
-    let bytes = ferrum_proto::Bytes::new(format!("{}\r", line.0).into_bytes());
+/// Has every program run the line of `end` and waits for its exit.
+fn end_all(client: &mut Client, sessions: &[SessionId], end: End<'_>) {
+    let bytes = ferrum_proto::Bytes::new(format!("{}\r", end.line).into_bytes());
     let input = |&session_id: &SessionId| ClientMessage::Input { session_id, bytes: bytes.clone() };
-    for group in sessions.chunks(at_once) {
+    for group in sessions.chunks(at_once(end.round)) {
         let inputs: Vec<_> = group.iter().map(input).collect();
         client.send_together(&inputs.iter().collect::<Vec<_>>());
-        wait_exits(client, group, line.1);
+        wait_exits(client, group, end);
     }
 }
 
@@ -86,7 +99,7 @@ fn every_exit_is_told_and_the_session_starts_again() {
     for round in 0..ROUNDS {
         client = home.connect(); // the restarts of one client are limited in rate
         // The terminal keeps the line until the program reads it.
-        end(&mut client, &sessions, ("exit 3", 3), at_once(round));
+        end_all(&mut client, &sessions, End { program: "helper", line: "exit 3", code: 3, round });
         for &session_id in &sessions {
             client.send(&ClientMessage::Restart { session_id });
         }
@@ -98,19 +111,22 @@ fn every_exit_is_told_and_the_session_starts_again() {
 #[test]
 fn every_exit_of_a_shell_is_told() {
     let cases = [
-        ("/bin/zsh", true, ("exit 3", 3)),
-        ("/bin/zsh", true, ("exec true", 0)),
-        ("/bin/bash", true, ("exec true", 0)),
-        ("/bin/sh", false, ("exit 3", 3)),
+        ("/bin/zsh", true, "exit 3", 3),
+        ("/bin/zsh", true, "exec true", 0),
+        ("/bin/bash", true, "exec true", 0),
+        ("/bin/sh", false, "exit 3", 3),
     ];
-    for (shell, integration, line) in cases {
-        if !std::path::Path::new(shell).exists() {
+    for (program, integration, line, code) in cases {
+        if !std::path::Path::new(program).exists() {
             continue; // Linux without zsh
         }
         let home = Home::new("ex2");
         std::fs::write(home.dir("data").join(".zshrc"), "").unwrap(); // else it asks questions
+        // Else Ubuntu's /etc/zsh/zshrc may ask one too, about the owners of its directories, and
+        // takes the first letter of the line for the answer.
+        std::fs::write(home.dir("data").join(".zshenv"), "skip_global_compinit=1\n").unwrap();
         home.write_settings(|settings| {
-            let mut profile = ferrum_config::Profile::new("shell", shell);
+            let mut profile = ferrum_config::Profile::new("shell", program);
             profile.shell_integration = integration;
             profile.env.insert("HOME".into(), home.dir("data").to_string_lossy().into_owned());
             settings.shells.profiles = vec![profile];
@@ -124,9 +140,11 @@ fn every_exit_of_a_shell_is_told() {
             let sessions: Vec<_> = (0..SESSIONS).map(|_| client.create_session(project)).collect();
             for &session in &sessions {
                 client.attach(session, 0);
-                client.wait_text(session, "a prompt", |text| !text.trim().is_empty());
+                client.wait_text(session, &format!("a prompt of {program}"), |text| {
+                    !text.trim().is_empty()
+                });
             }
-            end(&mut client, &sessions, line, at_once(round));
+            end_all(&mut client, &sessions, End { program, line, code, round });
             for session_id in sessions {
                 client.send(&ClientMessage::CloseSession { session_id });
             }

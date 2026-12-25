@@ -2,7 +2,8 @@
 //!
 //! The master is non-blocking; reads and writes wait in `poll` on the master and on a wake pipe
 //! that `close` signals, so a blocked `read` or `write_all` always returns after `close`. The
-//! parent keeps its own slave descriptor until the reader has drained the output after `close`:
+//! parent keeps its own slave descriptor until the reader has drained the output after `close`,
+//! and on macOS also until the child is reaped ([`ended`](super::ended)):
 //! the terminal is never "last closed" by a child's exit, so output a child wrote just before
 //! exiting is never discarded (macOS drops unread output on the last slave close), and the
 //! output ends at `close` on every OS, as with `ConPTY`.
@@ -138,7 +139,7 @@ impl Terminal {
         }
     }
 
-    /// The output is over: release the parent's slave descriptor.
+    /// The output is over: this terminal needs the parent's slave descriptor no more.
     fn end(&self) -> usize {
         drop(self.slave.lock().unwrap_or_else(PoisonError::into_inner).take());
         0

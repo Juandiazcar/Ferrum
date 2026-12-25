@@ -2,10 +2,27 @@
 
 #![allow(unsafe_code, reason = "docs/05 §4: the Unix PTY calls, each with SAFETY")]
 
-use std::os::fd::{BorrowedFd, OwnedFd};
+#[cfg(target_os = "linux")]
+use std::os::fd::BorrowedFd;
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 
+/// Makes the number of `fd` one of `/dev/null`, in one step, whoever else uses it.
+#[cfg(target_os = "macos")]
+pub(super) fn make_null(fd: &OwnedFd) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    let null = std::fs::File::open("/dev/null")?;
+    // SAFETY: both numbers are open for the whole call, borrowed from their owners. The number of
+    // `fd` stays open and owned by `fd`; only what it refers to changes, which no code relies on
+    // for memory safety.
+    if unsafe { libc::dup2(null.as_raw_fd(), fd.as_raw_fd()) } < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(rustix::io::fcntl_setfd(fd, rustix::io::FdFlags::CLOEXEC)?)
+}
+
 /// Duplicates the master descriptor of `master` (close-on-exec) into one this crate owns.
+#[cfg(target_os = "linux")]
 pub(super) fn duplicate_master(master: &dyn portable_pty::MasterPty) -> std::io::Result<OwnedFd> {
     let fd = master.as_raw_fd().ok_or(std::io::ErrorKind::NotFound)?;
     // SAFETY: `fd` is owned by `master`, which is borrowed for this whole call, so it stays open

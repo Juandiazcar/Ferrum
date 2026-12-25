@@ -1,4 +1,4 @@
-//! Unix and macOS backend (ADR 0026, decision 2): `portable-pty` opens the pseudo terminal; the
+//! Unix and macOS backend (ADR 0026, decision 2): [`open`] opens the pseudo terminal; the
 //! child is started by `std::process::Command` with the environment given by the spawn and
 //! nothing else (`docs/10` §3 item 10), found by the one lookup rule of every backend
 //! ([`program`](crate::program)), as a session leader with the terminal as its controlling TTY.
@@ -9,6 +9,7 @@
 //! the terminal ([`processes`]); a killed child reports [`ExitStatus::Killed`].
 
 pub(crate) mod ended;
+mod open;
 mod processes;
 mod sys;
 mod terminal;
@@ -16,7 +17,6 @@ mod terminal;
 use std::ffi::OsString;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::program::{self, Search};
@@ -24,6 +24,7 @@ use crate::{
     EnvOp, ExitSource, ExitStatus, PtyBackend, PtyChild, PtyError, PtyKiller, PtyReader, PtyResize,
     PtySession, PtySize, PtyWriter, Readiness, SpawnSpec,
 };
+use open::open_terminal;
 use processes::Tty;
 use terminal::{Terminal, Wait};
 
@@ -77,39 +78,15 @@ fn io_error(op: &'static str) -> impl Fn(std::io::Error) -> PtyError {
     move |source| PtyError::io(op, source)
 }
 
-/// Width and height of a terminal in pixels, 0 when they are not known.
-fn pixels(size: PtySize) -> (u16, u16) {
+/// The size of a terminal as the system takes it; the pixels are 0 when they are not known.
+fn winsize(size: PtySize) -> rustix::termios::Winsize {
     let (width, height) = size.cell;
-    (size.cols.get().saturating_mul(width), size.rows.get().saturating_mul(height))
-}
-
-/// Opens a terminal: an owned master, the parent's slave descriptor and the terminal's identity.
-fn open_terminal(
-    size: PtySize,
-) -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd, Tty), PtyError> {
-    let open = io_error("open the pseudo terminal");
-    let (pixel_width, pixel_height) = pixels(size);
-    let pty_size = portable_pty::PtySize {
-        rows: size.rows.get(),
-        cols: size.cols.get(),
-        pixel_width,
-        pixel_height,
-    };
-    let pair = portable_pty::native_pty_system()
-        .openpty(pty_size)
-        .map_err(|error| open(std::io::Error::other(error.to_string())))?;
-    let master = sys::duplicate_master(pair.master.as_ref()).map_err(&open)?;
-    let path: PathBuf = pair
-        .master
-        .tty_name()
-        .ok_or_else(|| open(std::io::Error::other("the terminal has no name")))?;
-    let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOCTTY | rustix::fs::OFlags::CLOEXEC;
-    let slave = rustix::fs::open(&path, flags, rustix::fs::Mode::empty())
-        .map_err(|errno| open(errno.into()))?;
-    let tty = Tty::new(&slave).map_err(&open)?;
-    // `portable-pty`'s own descriptors close here; this process keeps its duplicates.
-    drop(pair);
-    Ok((master, slave, tty))
+    rustix::termios::Winsize {
+        ws_row: size.rows.get(),
+        ws_col: size.cols.get(),
+        ws_xpixel: size.cols.get().saturating_mul(width),
+        ws_ypixel: size.rows.get().saturating_mul(height),
+    }
 }
 
 fn spawn_child(
@@ -192,14 +169,7 @@ impl PtyResize for UnixResize {
         if self.terminal.is_closed() {
             return Err(PtyError::Closed);
         }
-        let (width, height) = pixels(size);
-        let winsize = rustix::termios::Winsize {
-            ws_row: size.rows.get(),
-            ws_col: size.cols.get(),
-            ws_xpixel: width,
-            ws_ypixel: height,
-        };
-        rustix::termios::tcsetwinsize(self.terminal.master_fd(), winsize)
+        rustix::termios::tcsetwinsize(self.terminal.master_fd(), winsize(size))
             .map_err(|errno| PtyError::io("resize", errno.into()))?;
         *lock(&self.size) = size;
         Ok(())
@@ -262,7 +232,7 @@ impl PtyChild for UnixChild {
     }
 
     #[cfg(target_os = "linux")]
-    fn foreground_cwd(&self) -> Option<PathBuf> {
+    fn foreground_cwd(&self) -> Option<std::path::PathBuf> {
         processes::foreground_cwd(self.terminal.master_fd())
     }
 
@@ -378,8 +348,9 @@ mod tests {
         }
     }
 
-    /// A terminal whose program is still dying keeps its number: on macOS its end would hang up the
-    /// next terminal with that number (see [`ended`]).
+    /// A terminal whose program is still dying keeps its number: its end would hang up the next
+    /// terminal with that number (see [`ended`]).
+    #[cfg(target_os = "macos")]
     #[test]
     fn a_closed_terminal_is_kept_until_its_program_is_reaped() {
         use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
@@ -393,15 +364,20 @@ mod tests {
             .unwrap()
             .unwrap();
         let slave = terminal.with_slave(Arc::downgrade).unwrap();
-        // Unread output holds the end of the program back on macOS until the terminal is dropped.
+        // Unread output holds the end of the program back until the terminal is dropped.
         assert!(terminal.read(&mut [0; 1], Wait::Forever).unwrap() > Some(0));
         let pid = child.id();
         let process = Arc::new(Mutex::new(Process { child, killed: false }));
         Box::new(UnixChild { process, terminal, tty, pid, has_ended: false }).close().unwrap();
         let is_kept = slave.strong_count() > 0;
         let leader = WaitId::Pid(Pid::from_raw(i32::try_from(pid).unwrap()).unwrap());
-        let dead = waitid(leader, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT);
-        assert!(is_kept || dead.is_err(), "released before the program was reaped");
+        let (told, dead) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            told.send(waitid(leader, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).is_err())
+        });
+        let was_reaped =
+            dead.recv_timeout(Duration::from_secs(30)).expect("the program never died");
+        assert!(is_kept || was_reaped, "released before the program was reaped");
         ended::reap();
         assert_eq!(slave.strong_count(), 0, "kept after the program was reaped");
     }
@@ -433,7 +409,8 @@ mod tests {
         let (master, _slave, _tty) = open_terminal(size((10, 20))).unwrap();
         let winsize = rustix::termios::tcgetwinsize(&master).unwrap();
         assert_eq!((winsize.ws_xpixel, winsize.ws_ypixel), (800, 480));
-        assert_eq!(pixels(size((0, 0))), (0, 0), "not known");
-        assert_eq!(pixels(size((u16::MAX, 1))).0, u16::MAX);
+        let unknown = super::winsize(size((0, 0)));
+        assert_eq!((unknown.ws_xpixel, unknown.ws_ypixel), (0, 0));
+        assert_eq!(super::winsize(size((u16::MAX, 1))).ws_xpixel, u16::MAX);
     }
 }

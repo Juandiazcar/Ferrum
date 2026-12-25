@@ -6,8 +6,8 @@
 //! not, and reaps them: on Linux it watches the set of [`deaths`], on macOS the signal every
 //! death sends the parent.
 //!
-//! Until then the terminal's slave stays open here, which keeps its number taken. A session leader
-//! that dies on macOS waits until its output is read or the master is closed, and only then hangs
+//! On macOS the terminal's slave stays open here until then, which keeps its number taken. A session
+//! leader that dies there waits until its output is read or the master is closed, and only then hangs
 //! up the terminal, by its number: if that were free by now, it would hang up the terminal another
 //! program just opened, whose output would end before its first byte.
 
@@ -22,6 +22,7 @@ use super::{SharedProcess, lock};
 struct Ended {
     process: SharedProcess,
     /// Keeps the number of its terminal taken.
+    #[cfg(target_os = "macos")]
     _slave: Option<Arc<OwnedFd>>,
     /// In the set of [`deaths`] while this is open.
     #[cfg(target_os = "linux")]
@@ -30,12 +31,15 @@ struct Ended {
 
 static ENDED: Mutex<Vec<Ended>> = Mutex::new(Vec::new());
 
-/// Has `process` reaped once it is dead, and its terminal kept until then. Called before it is
+/// Has `process` reaped once it is dead, and on macOS its terminal kept until then. Called before it is
 /// ended, so no death is missed.
 pub(super) fn expect(process: &SharedProcess, slave: Option<Arc<OwnedFd>>) {
+    #[cfg(target_os = "linux")]
+    drop(slave); // the terminal is hung up itself there, not whatever has its number
     let mut ended = lock(&ENDED);
     ended.push(Ended {
         process: Arc::clone(process),
+        #[cfg(target_os = "macos")]
         _slave: slave,
         #[cfg(target_os = "linux")]
         _death: watch_death(process),

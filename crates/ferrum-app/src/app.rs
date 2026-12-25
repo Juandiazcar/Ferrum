@@ -9,7 +9,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
 use ferrum_app::update::{Installation, Package, own_program};
@@ -56,6 +56,8 @@ use startup::Startup;
 const MIB: usize = 1 << 20;
 /// Font size steps of *Font bigger/smaller* in points (= logical px, Q-36).
 const FONT_STEP: f32 = 1.0;
+/// How long a new memory figure waits for another frame to show it.
+const METER_WAIT: Duration = Duration::from_millis(100);
 
 /// Events from the IPC thread, and from the menu bar of macOS.
 #[derive(Debug)]
@@ -347,13 +349,33 @@ impl App {
 
     /// Hands the model to the window and asks for a frame when it changed.
     fn refresh_model(&mut self) {
-        let model = if self.state.is_synced { self.synced_model() } else { self.frozen_model() };
-        if let Some(window) = &mut self.window {
-            window.name_after(model.shown_project().map(|project| project.name.as_str()));
-            if window.view.set_model(model) {
-                window.window.request_redraw();
+        if self.update_model()
+            && let Some(window) = &self.window
+        {
+            window.window.request_redraw();
+        }
+    }
+
+    /// Shows the memory figure with the next frame, or soon in one of its own: between the frames
+    /// of a scroll or of output, one more leaves them without a free buffer, and the user waits
+    /// a display interval for what the figure does not hurry.
+    fn refresh_meter(&mut self) {
+        if self.update_model()
+            && let Some(window) = &mut self.window
+        {
+            match window.visibility {
+                crate::ipc::Visibility::Visible => window.retry.later(Instant::now() + METER_WAIT),
+                crate::ipc::Visibility::Hidden => window.window.request_redraw(), // the system holds it back
             }
         }
+    }
+
+    /// Gives the window its new model; `true` when that changed something.
+    fn update_model(&mut self) -> bool {
+        let model = if self.state.is_synced { self.synced_model() } else { self.frozen_model() };
+        let Some(window) = &mut self.window else { return false };
+        window.name_after(model.shown_project().map(|project| project.name.as_str()));
+        window.view.set_model(model)
     }
 
     /// Focuses `session`: the window shows its project (`FR-UI-018`) and its pane, which takes

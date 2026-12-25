@@ -44,6 +44,11 @@ impl FrameRetry {
         self.deadline = now.checked_add(interval.unwrap_or(FALLBACK_INTERVAL));
     }
 
+    /// A frame that is in no hurry: any frame before `at` takes its place.
+    pub(crate) fn later(&mut self, at: Instant) {
+        self.deadline.get_or_insert(at);
+    }
+
     /// The frame was painted, there was nothing to paint, or the window is hidden: no deadline.
     pub(crate) fn clear(&mut self) {
         (self.deadline, self.retries, self.waiting_for_event) = (None, 0, false);
@@ -134,6 +139,16 @@ mod tests {
         assert_eq!(retries, MAX_RETRIES, "bounded per waiting frame");
         assert!(retry.woken(), "the frame is kept for the next event");
         assert!(!retry.woken(), "once");
+    }
+
+    #[test]
+    fn any_frame_takes_the_place_of_one_in_no_hurry() {
+        let (mut retry, now) = (FrameRetry::default(), Instant::now());
+        retry.later(now + INTERVAL);
+        retry.later(now + INTERVAL * 2);
+        assert_eq!(retry.deadline(), Some(now + INTERVAL), "news does not put it off");
+        retry.clear();
+        assert_eq!(retry.deadline(), None, "another frame was painted");
     }
 
     #[test]

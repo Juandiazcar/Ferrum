@@ -61,7 +61,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Disconnected => self.disconnected(),
             UserEvent::Memory(bytes) => {
                 self.extras.memory = Some(bytes);
-                self.each_window(&mut Self::refresh_model);
+                self.each_window(&mut Self::refresh_meter);
             }
             UserEvent::Branch { dir, branch } => self.branch_read(&dir, branch.as_ref()),
             UserEvent::Fonts(system) => self.system_fonts(*system),

@@ -82,27 +82,54 @@ const REPORT_TITLE: &str = "ui-reported";
 /// What the test types after the watch.
 const DONE_MARK: &str = "watched";
 
-/// Waits for a `quiet` time in which the processes `pids` do nothing, each with a name. One in the
-/// middle of something starts all of them again.
-fn wait_for_rest(state: &str, pids: &[(&str, u32)], quiet: Quiet) {
-    let look = || pids.iter().map(|&(_, pid)| activity(pid)).collect::<Vec<Activity>>();
-    let start = Instant::now();
-    let (mut since, mut first) = (Instant::now(), look());
+/// The processes watched and the time that passes: the system's, or a test's.
+trait Watched {
+    /// What each process did until now.
+    fn look(&self) -> Vec<Activity>;
+    fn now(&self) -> Instant;
+    fn wait(&mut self, time: Duration);
+}
+
+/// Processes of the system, each with a name.
+impl Watched for &[(&str, u32)] {
+    fn look(&self) -> Vec<Activity> {
+        self.iter().map(|&(_, pid)| activity(pid)).collect()
+    }
+
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn wait(&mut self, time: Duration) {
+        std::thread::sleep(time);
+    }
+}
+
+fn wait_for_rest(state: &str, mut pids: &[(&str, u32)], quiet: Quiet) {
+    let names: Vec<&str> = pids.iter().map(|&(name, _)| name).collect();
+    rest(state, &names, &mut pids, quiet);
+}
+
+/// Waits for a `quiet` time in which the processes `names` do nothing. One in the middle of
+/// something starts all of them again.
+fn rest(state: &str, names: &[&str], watched: &mut impl Watched, quiet: Quiet) {
+    let start = watched.now();
+    let (mut since, mut first) = (start, watched.look());
     loop {
-        std::thread::sleep(quiet.look_every);
-        let now = look();
-        let rested = since.elapsed();
+        watched.wait(quiet.look_every);
+        let now = watched.look();
+        let rested = watched.now().duration_since(since);
         if now.iter().zip(&first).any(|(now, first)| now.switches != first.switches) {
-            for ((name, _), (now, first)) in pids.iter().zip(now.iter().zip(&first)) {
+            for (name, (now, first)) in names.iter().zip(now.iter().zip(&first)) {
                 let times = now.switches.abs_diff(first.switches);
                 println!("IDLE {state}: {name} woke {times} times in {rested:.0?}");
             }
             let lasts = quiet.lasts;
-            let in_time = start.elapsed() < quiet.begins_within;
+            let in_time = watched.now().duration_since(start) < quiet.begins_within;
             assert!(in_time, "AC-PERF-06: {state}: no {lasts:?} without a wake-up");
-            (since, first) = (Instant::now(), now);
+            (since, first) = (watched.now(), now);
         } else if rested >= quiet.lasts {
-            for ((name, _), (now, first)) in pids.iter().zip(now.iter().zip(&first)) {
+            for (name, (now, first)) in names.iter().zip(now.iter().zip(&first)) {
                 let share = now.cpu.saturating_sub(first.cpu).as_secs_f64() / rested.as_secs_f64();
                 println!(
                     "IDLE {state}: {name} 0 wake-ups, {:.2} % CPU in {rested:.0?}",
@@ -232,19 +259,37 @@ fn a_minimized_window_and_its_daemon_rest() {
     assert!(is_minimized, "nothing was measured: no window manager minimized the window");
 }
 
+/// A process with a timer that wakes it `every` so often, on a clock of its own.
+struct Timer {
+    every: Duration,
+    start: Instant,
+    now: Instant,
+}
+
+impl Watched for Timer {
+    fn look(&self) -> Vec<Activity> {
+        let wakes = self.now.duration_since(self.start).as_secs() / self.every.as_secs();
+        vec![Activity { switches: wakes, cpu: Duration::ZERO }]
+    }
+
+    fn now(&self) -> Instant {
+        self.now
+    }
+
+    fn wait(&mut self, time: Duration) {
+        self.now += time;
+    }
+}
+
 /// A process whose timer comes back within the quiet time is not at rest.
 #[test]
-#[cfg(unix)]
 fn a_slow_timer_is_not_rest() {
-    let sleeper = std::process::Command::new("sh")
-        .args(["-c", "while :; do sleep 2; done"])
-        .stdout(std::process::Stdio::null())
-        .spawn()
-        .unwrap();
-    let sleeper = Guard(sleeper);
-    let second = Duration::from_secs(1);
-    let quiet = Quiet { lasts: second * 6, begins_within: second * 5, look_every: second };
-    let pids = [("a timer of 2 s", sleeper.id())];
-    let seen = std::panic::catch_unwind(|| wait_for_rest("test", &pids, quiet));
-    assert!(seen.is_err(), "a process with a timer was at rest");
+    let rests = |every: u64, quiet: Quiet| {
+        let start = Instant::now();
+        let mut timer = Timer { every: Duration::from_secs(every), start, now: start };
+        std::panic::catch_unwind(move || rest("test", &["a timer"], &mut timer, quiet)).is_ok()
+    };
+    assert!(!rests(25, QUIET));
+    assert!(!rests(115, LONG_QUIET), "slower ones are seen with the window in view");
+    assert!(rests(3_600, QUIET) && rests(3_600, LONG_QUIET), "nothing woke it");
 }

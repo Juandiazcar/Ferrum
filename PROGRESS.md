@@ -201,7 +201,8 @@ Choices where the spec is open (PROVISIONAL):
   the local gate holds the slowest. The window has to show 60 where the base does, else at most 10 % fewer than it and at least 30.
 - Scrolling: a frame is timed from the notch to the frame with all its rows, so the daemon's answer is in it. The notches come 17 ms
   after the frame before, since the daemon joins faster ones, and the first 500 ms after the last output, whose frame the daemon would
-  make it wait for. The window has 1440×900 real pixels. In CI (`--ceiling`) it is held to 8 ms.
+  make it wait for. The window has 1440×900 real pixels. In CI (`--against`) its p50 and p99 are
+  compared with the base in 3 pairs of runs, as the latency's are, and every frame is held to 8 ms. That comparison has not run yet.
 - Sizes: `xtask dist sizes --against` builds both and compares the three programs as a whole, without a share for each crate, in the
   packaging job of pull requests. The label is read from the event, so after adding `size-ok` the job has to start from a new push or
   from closing and opening the pull request. **The label does not exist on GitHub yet.**

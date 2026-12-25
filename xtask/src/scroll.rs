@@ -1,34 +1,114 @@
-//! `cargo xtask scroll [--ceiling]` (`docs/03` §4): every frame of a wheel that scrolls through
-//! 10 000 lines within 4 ms, on release `ferrum` and `ferrumd` (`ferrum-daemon/tests/scroll.rs`,
-//! which holds the limit). With `--ceiling` within twice that: on hosted runners only the loose
-//! ceiling of `docs/08` §8 holds, and a maximum has no ratio to an earlier revision worth gating.
+//! `cargo xtask scroll [--against <rev>]` (`docs/03` §4): every frame of a wheel that scrolls
+//! through 10 000 lines within 4 ms, on release `ferrum` and `ferrumd`
+//! (`ferrum-daemon/tests/scroll.rs`, which says what a frame's time is).
+//!
+//! With `--against` (CI, `docs/08` §8: hosted runners are too noisy for the target), the programs
+//! of `rev` and of this commit scroll in [`PAIRS`] pairs of runs in alternating order; the p50 and
+//! the p99 of all their frames are compared as those of `cargo xtask latency` are, at most 10 %
+//! slower, and no frame of this commit may take more than twice the target. A revision whose
+//! `ferrum` cannot time its scrolling is not compared; that is said, and the ceiling still applies.
 
-use anyhow::Result;
+use std::path::PathBuf;
 
-use crate::memcheck::{at_scale_one, build, run_cases};
+use anyhow::{Context, Result};
+use cargo_metadata::MetadataCommand;
+
+use crate::latency::{Tree, build, not_slower};
+use crate::memcheck::{at_scale_one, run_cases};
 use crate::out;
+use crate::worktree::Worktree;
 
-/// What a frame may take.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Limit {
-    Target,
-    /// Twice the target.
-    Ceiling,
+/// `docs/03` §4, in microseconds.
+const TARGET_US: f64 = 4_000.0;
+/// `docs/08` §8: the absolute ceiling is twice the target.
+const CEILING_FACTOR: f64 = 2.0;
+/// Pairs of runs, each of about 70 s.
+const PAIRS: usize = 3;
+/// Where a `ferrum` that can be timed has the step of the test script.
+const STEPS: &str = "crates/ferrum-app/src/script/steps.rs";
+const REPORT_VAR: &str = "FERRUM_SCROLL_REPORT";
+
+/// Runs the measurement; `Ok(true)` when it passes.
+pub(crate) fn run(against: Option<&str>) -> Result<bool> {
+    let metadata = MetadataCommand::new().no_deps().exec().context("cargo metadata failed")?;
+    let root = PathBuf::from(metadata.workspace_root.as_std_path());
+    let target = PathBuf::from(metadata.target_directory.as_std_path());
+    let current = Tree { manifest: root.join("Cargo.toml"), target: target.clone() };
+    build(&current)?;
+    let Some(rev) = against else {
+        return Ok(within(&measure(&current)?, 1.0));
+    };
+    let scratch = target.join("scroll-previous");
+    let tree = Worktree::add(&root, scratch.join("src"), rev)?;
+    let steps = std::fs::read_to_string(tree.path.join(STEPS)).unwrap_or_default();
+    if !steps.contains("\"scroll\"") {
+        out::info(&format!("scroll: the ferrum of {rev} cannot be timed; only the 2x ceiling"));
+        return Ok(within(&measure(&current)?, CEILING_FACTOR));
+    }
+    let previous = Tree { manifest: tree.path.join("Cargo.toml"), target: scratch.join("target") };
+    build(&previous)?;
+    compare(rev, &previous, &current)
 }
 
-/// Runs the gate in the reference window, 1440×900 at 1x (`docs/03` §1), as `NFR-PERF-03` is;
-/// `Ok(true)` when it passes.
-pub(crate) fn run(limit: Limit) -> Result<bool> {
-    let factor = match limit {
-        Limit::Target => "1",
-        Limit::Ceiling => "2",
-    };
-    let cases = &["every_frame_of_scrolling_the_history_is_fast"];
-    let extra = [("FERRUM_SCROLL_FACTOR", factor)];
-    let binaries = at_scale_one(&build(crate::Ui::With)?)?;
-    let passed = run_cases("scroll", cases, &binaries, &extra)?;
-    if !passed {
-        out::error("xtask scroll: FAILED (see the output above)");
+/// `PAIRS` pairs in ABBA order.
+fn compare(rev: &str, previous: &Tree, current: &Tree) -> Result<bool> {
+    let (mut bases, mut heads) = (Vec::with_capacity(PAIRS), Vec::with_capacity(PAIRS));
+    for pair in 0..PAIRS {
+        out::info(&format!("scroll: pair {}/{PAIRS}", pair + 1));
+        if pair.is_multiple_of(2) {
+            bases.push(measure(previous)?);
+            heads.push(measure(current)?);
+        } else {
+            heads.push(measure(current)?);
+            bases.push(measure(previous)?);
+        }
     }
-    Ok(passed)
+    let is_below_ceiling = heads.iter().all(|frames| within(frames, CEILING_FACTOR));
+    Ok(not_slower("scroll", rev, (&bases, &heads)) && is_below_ceiling)
+}
+
+/// Whether the slowest of `frames` is within `factor` times the target; nothing measured is not.
+fn within(frames: &[f64], factor: f64) -> bool {
+    let limit = TARGET_US * factor;
+    let slowest = frames.iter().copied().fold(0.0, f64::max);
+    let over = frames.iter().filter(|&&micros| micros > limit).count();
+    let message = format!(
+        "scroll: slowest of {} frames {slowest:.0} us, {over} over {limit:.0} us",
+        frames.len()
+    );
+    let passed = over == 0 && !frames.is_empty();
+    if passed {
+        out::info(&message);
+    } else {
+        out::error(&format!("{message}: OVER"));
+    }
+    passed
+}
+
+/// Runs the test against the programs of `tree` in the reference window, 1440×900 at 1x
+/// (`docs/03` §1), as `NFR-PERF-03` is: the time of each frame in microseconds.
+fn measure(tree: &Tree) -> Result<Vec<f64>> {
+    let binaries = at_scale_one(&tree.binaries()?)?;
+    let report = tree.target.join("scroll-report.txt");
+    let report = report.to_str().context("the target directory is not valid UTF-8")?;
+    // A report left by an earlier run must not be read as this one's.
+    let _stale = std::fs::remove_file(report);
+    let cases = &["every_frame_of_scrolling_the_history_is_timed"];
+    let passed = run_cases("scroll", cases, &binaries, &[(REPORT_VAR, report)])?;
+    anyhow::ensure!(passed, "the scroll test failed (see its output above)");
+    let text = std::fs::read_to_string(report).context("the scroll test reported nothing")?;
+    text.lines().map(|line| line.parse().context("not a time")).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_slow_frame_decides() {
+        assert!(within(&[900.0, 4_000.0], 1.0));
+        assert!(!within(&[900.0, 4_001.0], 1.0));
+        assert!(within(&[900.0, 4_001.0], CEILING_FACTOR));
+        assert!(!within(&[], 1.0), "nothing was measured");
+    }
 }

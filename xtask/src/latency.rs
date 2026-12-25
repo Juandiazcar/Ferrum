@@ -188,36 +188,42 @@ fn compare(rev: &str, previous: &Tree, current: &Tree) -> Result<bool> {
 
 /// The pooled comparison when every run reported its samples, else the per-pair medians.
 fn compare_runs(rev: &str, bases: &[Latency], heads: &[Latency]) -> bool {
-    let pooled = |runs: &[Latency]| -> Vec<f64> {
-        runs.iter().flat_map(|run| run.samples.iter().copied()).collect()
-    };
     if bases.iter().chain(heads).all(|run| !run.samples.is_empty()) {
-        let (mut base, mut head) = (pooled(bases), pooled(heads));
-        let mut ok = true;
-        for (what, fraction) in [("p50", P50), ("p99", P99)] {
-            let ratio = percentile(&mut head, fraction) / percentile(&mut base, fraction);
-            out::info(&format!("latency: pooled {what} ratio this commit / {rev}: {ratio:.3}"));
-            let low = bootstrap_low(bases, heads, fraction);
-            ok &= slower_than(rev, &format!("pooled {what} (95 % lower bound)"), low);
-        }
-        return ok;
+        let samples = |runs: &[Latency]| runs.iter().map(|run| run.samples.clone()).collect();
+        let (bases, heads): (Vec<_>, Vec<_>) = (samples(bases), samples(heads));
+        return not_slower("latency", rev, (&bases, &heads));
     }
     let mut p50s: Vec<f64> = bases.iter().zip(heads).map(|(b, h)| h.p50 / b.p50).collect();
     let mut p99s: Vec<f64> = bases.iter().zip(heads).map(|(b, h)| h.p99 / b.p99).collect();
     let (p50, p99) = (crate::flood::median(&mut p50s), crate::flood::median(&mut p99s));
-    slower_than(rev, "median p50", p50) & slower_than(rev, "median p99", p99)
+    let is_slower = |what, ratio| is_slower(("latency", what), rev, ratio);
+    !(is_slower("median p50", p50) | is_slower("median p99", p99))
+}
+
+/// Whether the p50 and the p99 of all the samples of this commit's runs are, with 95 %
+/// confidence, at most 10 % above those of the runs of `rev`: (theirs, this commit's).
+pub(crate) fn not_slower(gate: &str, rev: &str, runs: (&[Vec<f64>], &[Vec<f64>])) -> bool {
+    let (mut base, mut head) = (runs.0.concat(), runs.1.concat());
+    let mut ok = true;
+    for (what, fraction) in [("p50", P50), ("p99", P99)] {
+        let ratio = percentile(&mut head, fraction) / percentile(&mut base, fraction);
+        out::info(&format!("{gate}: pooled {what} ratio this commit / {rev}: {ratio:.3}"));
+        let low = bootstrap_low(runs.0, runs.1, fraction);
+        ok &= !is_slower((gate, &format!("pooled {what} (95 % lower bound)")), rev, low);
+    }
+    ok
 }
 
 /// The [`CONFIDENCE_LOW`] percentile of the head/base ratio of the pooled `fraction`
 /// percentile, over [`RESAMPLES`] resamples (with replacement) of each revision's runs.
-fn bootstrap_low(bases: &[Latency], heads: &[Latency], fraction: f64) -> f64 {
+fn bootstrap_low(bases: &[Vec<f64>], heads: &[Vec<f64>], fraction: f64) -> f64 {
     let mut state = BOOTSTRAP_SEED;
-    let mut draw = |runs: &[Latency]| -> Vec<f64> {
+    let mut draw = |runs: &[Vec<f64>]| -> Vec<f64> {
         let mut pooled = Vec::new();
         for _ in runs {
             state = state.wrapping_mul(LCG_MULTIPLIER).wrapping_add(LCG_INCREMENT);
             let pick = usize::try_from(state >> LCG_SHIFT).unwrap_or(0) % runs.len().max(1);
-            pooled.extend(runs.get(pick).map_or(&[][..], |run| run.samples.as_slice()));
+            pooled.extend(runs.get(pick).into_iter().flatten());
         }
         pooled
     };
@@ -230,14 +236,14 @@ fn bootstrap_low(bases: &[Latency], heads: &[Latency], fraction: f64) -> f64 {
     percentile(&mut ratios, CONFIDENCE_LOW)
 }
 
-/// `false` when the head/base `ratio` is above `MAX_SLOWDOWN`.
-fn slower_than(rev: &str, what: &str, ratio: f64) -> bool {
-    out::info(&format!("latency: {what} ratio this commit / {rev}: {ratio:.3}"));
+/// Whether the head/base `ratio` of what the gate measures is above `MAX_SLOWDOWN`.
+fn is_slower((gate, what): (&str, &str), rev: &str, ratio: f64) -> bool {
+    out::info(&format!("{gate}: {what} ratio this commit / {rev}: {ratio:.3}"));
     if ratio > MAX_SLOWDOWN {
-        out::error(&format!("xtask latency: the {what} is more than 10 % above {rev}"));
-        return false;
+        out::error(&format!("xtask {gate}: the {what} is more than 10 % above {rev}"));
+        return true;
     }
-    true
+    false
 }
 
 /// Builds the release `ferrum` and `ferrumd` of `tree`.

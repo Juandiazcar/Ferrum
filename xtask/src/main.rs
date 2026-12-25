@@ -113,9 +113,10 @@ enum Command {
     Idle,
     /// Scrolls through 10 000 lines of history: every frame within 4 ms (`docs/03` §4).
     Scroll {
-        /// Allow twice the time (`docs/08` §8: hosted runners).
-        #[arg(long)]
-        ceiling: bool,
+        /// Also compare with this git revision (`docs/08` §8: hosted runners), with twice the time
+        /// as the limit.
+        #[arg(long, value_name = "REV")]
+        against: Option<String>,
     },
     /// The time of `cat` of 100 MB beside Alacritty's, built from source (`docs/03` §4);
     /// informational.
@@ -213,9 +214,7 @@ fn main() -> ExitCode {
         Command::Latency { against } => latency::run(against.as_deref()),
         Command::Startup { against } => startup::run(against.as_deref()),
         Command::Idle => idle::run(),
-        Command::Scroll { ceiling } => {
-            scroll::run(if ceiling { scroll::Limit::Ceiling } else { scroll::Limit::Target })
-        }
+        Command::Scroll { against } => scroll::run(against.as_deref()),
         Command::Alacritty => alacritty::run(),
         Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),
         Command::Dist { step: Some(DistStep::Sizes { against, size_ok }), .. } => {

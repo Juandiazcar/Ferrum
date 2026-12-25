@@ -35,15 +35,14 @@ use ui_process::{
 
 /// `docs/03` §4.
 const LINES: usize = 10_000;
-const LIMIT: Duration = Duration::from_millis(4);
 /// More than the history keeps (`docs/03` §1).
 const FED_LINES: usize = 12_000;
 /// The default of `terminal.scroll_speed`.
 const LINES_PER_NOTCH: usize = 3;
 /// The notches take about a minute.
 const RUN_DEADLINE: Duration = Duration::from_secs(300);
-/// Times the limit that is allowed: `xtask scroll --ceiling` sets 2 (`docs/08` §8).
-const FACTOR_VAR: &str = "FERRUM_SCROLL_FACTOR";
+/// Where the times go for `cargo xtask scroll`, which holds the limit: microseconds, one a line.
+const REPORT_VAR: &str = "FERRUM_SCROLL_REPORT";
 const DONE_TITLE: &str = "fixture-done";
 
 /// The session child, with the `fixture` command; ignored when run directly.
@@ -64,7 +63,7 @@ fn print_fixture(out: &mut dyn Write) -> std::io::Result<()> {
 
 #[test]
 #[ignore = "the scrolling measurement run by cargo xtask scroll"]
-fn every_frame_of_scrolling_the_history_is_fast() {
+fn every_frame_of_scrolling_the_history_is_timed() {
     let home = Home::new("scroll");
     let mut daemon = home.start_daemon();
     let mut client = home.connect();
@@ -100,7 +99,7 @@ fn every_frame_of_scrolling_the_history_is_fast() {
         ms(frames[notches - 1].0),
         &frames[notches - 8..]
     );
-    let factor = std::env::var(FACTOR_VAR).map_or(1, |factor| factor.parse().unwrap());
-    let slowest = Duration::from_micros(frames[notches - 1].0);
-    assert!(slowest <= LIMIT * factor, "a frame took {slowest:?}, over {:?}", LIMIT * factor);
+    if let Some(report) = std::env::var_os(REPORT_VAR) {
+        std::fs::write(report, text).unwrap();
+    }
 }

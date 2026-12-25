@@ -7,7 +7,7 @@ use ferrum_proto::{END_SESSIONS_MINOR, PROTOCOL_VERSION, SESSION_STATE_MINOR};
 use ferrum_ui::Command;
 use winit::event::WindowEvent;
 
-use super::seen::{open, settle};
+use super::seen::{open, screen, settle};
 use super::windows::id;
 use super::*;
 use crate::app::closing::ASK_AGAIN;
@@ -39,6 +39,44 @@ fn a_hidden_window_arms_no_timer_for_the_running_dot() {
         assert!(h.app.deliver(system, &WindowEvent::Occluded(is_hidden)));
         settle(&mut h);
         assert_eq!(h.app.pending.spinner_at.is_none(), is_hidden, "{what}");
+    }
+}
+
+/// On X11 nothing tells that a window was minimized, and it can keep the keyboard: the first beat of
+/// a timer that repeats finds it, and is the last one.
+#[test]
+fn a_window_minimized_without_a_word_rests_until_it_is_seen() {
+    for back in [WindowEvent::Occluded(false), WindowEvent::Focused(true)] {
+        let mut h = harness(SESSION_STATE_MINOR);
+        let asked = open(&mut h.app);
+        let system = h.app.window.as_ref().unwrap().window.id();
+        let busy = SessionEvent::Command { is_running: true };
+        h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+        let DaemonMessage::Snapshot(mut first) = screen(1) else { unreachable!() };
+        first.cursor.is_blinking = true;
+        h.daemon(&[DaemonMessage::Snapshot(first)]);
+        assert!(h.app.deliver(system, &WindowEvent::Focused(true)));
+        h.daemon(&[DaemonMessage::SessionEvent { session_id: SessionId(1), event: busy }]);
+        settle(&mut h);
+        h.app.arm_blink();
+        let blink = h.app.next_blink.expect("it blinks in view");
+        assert!(h.app.pending.spinner_at.is_some());
+        h.app.wake_up(blink);
+        assert!(h.app.next_blink.is_none_or(|next| next > blink), "one beat a time");
+
+        asked.is_minimized.set(true);
+        h.app.arm_blink();
+        h.app.wake_up(h.app.next_blink.unwrap());
+        settle(&mut h);
+        h.app.arm_blink();
+        assert_eq!((h.app.next_blink, h.app.pending.spinner_at), (None, None), "at rest");
+
+        // The window manager says a moment later that it is minimized no more.
+        assert!(h.app.deliver(system, &back));
+        asked.is_minimized.set(false);
+        settle(&mut h);
+        h.app.arm_blink();
+        assert!(h.app.next_blink.is_some() && h.app.pending.spinner_at.is_some(), "{back:?}");
     }
 }
 

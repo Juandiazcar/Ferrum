@@ -25,6 +25,7 @@ pub(crate) struct Asked {
     /// How the system shows it: what the test sets too.
     pub(crate) is_fullscreen: Cell<bool>,
     pub(crate) is_maximized: Cell<bool>,
+    pub(crate) is_minimized: Cell<bool>,
 }
 
 pub(super) struct Fake {
@@ -85,7 +86,7 @@ impl Placed for Fake {
 
 impl Raised for Fake {
     fn is_minimized(&self) -> Option<bool> {
-        Some(false)
+        Some(self.asked.is_minimized.get())
     }
     fn set_minimized(&self, _minimized: bool) {
         self.asked.minimized.set(self.asked.minimized.get() + 1);

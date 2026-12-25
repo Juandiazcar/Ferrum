@@ -174,7 +174,7 @@ fn system_id(number: u64) -> WindowId {
 }
 
 /// The first frame of `session`, empty.
-fn screen(session: u64) -> DaemonMessage {
+pub(super) fn screen(session: u64) -> DaemonMessage {
     let shape = CursorShape::Block;
     DaemonMessage::Snapshot(Snapshot {
         session_id: SessionId(session),

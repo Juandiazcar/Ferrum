@@ -123,12 +123,7 @@ impl ApplicationHandler<UserEvent> for App {
         while self.has_actions() {
             self.run_actions(event_loop);
         }
-        self.each_window(&mut |app| {
-            let window = app.window.as_ref();
-            app.next_blink = window.and_then(|window| {
-                next_blink(window.visibility, window.view.cursor_blink(), app.next_blink)
-            });
-        });
+        self.each_window(&mut Self::arm_blink);
         event_loop.set_control_flow(control_flow(self.timers()));
     }
 }
@@ -165,8 +160,22 @@ fn next_blink(
 }
 
 impl App {
+    pub(super) fn arm_blink(&mut self) {
+        self.next_blink = self.window.as_ref().and_then(|window| {
+            next_blink(window.visibility, window.view.cursor_blink(), self.next_blink)
+        });
+    }
+
     /// Does what is due at `now` in the window in hand.
-    fn wake_up(&mut self, now: Instant) {
+    pub(super) fn wake_up(&mut self, now: Instant) {
+        let repeats = [self.next_blink, self.pending.spinner_at];
+        if repeats.into_iter().flatten().any(|at| at <= now)
+            && let Some(window) = &mut self.window
+        {
+            let change = window.find_minimized();
+            self.window_changed(change);
+            self.arm_blink(); // not at all when it is
+        }
         self.show_due_tooltip(now);
         let view = self.window.as_mut().map(|window| &mut window.view);
         super::commands::step_animation(&mut self.pending, view, now, &mut self.actions);
@@ -211,7 +220,9 @@ impl App {
             return self.paint();
         }
         let Some(window) = &mut self.window else { return };
+        let restored = window.find_restored(event, &self.glyphs, &mut self.actions);
         let change = window.event(event, &self.glyphs, &mut self.actions);
+        self.window_changed(restored);
         self.window_changed(change);
     }
 

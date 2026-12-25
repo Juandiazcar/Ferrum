@@ -74,6 +74,8 @@ pub(crate) struct AppWindow {
     shortcuts: Keymap,
     text: KeyText,
     pub(crate) visibility: Visibility,
+    /// The system did not tell that it was minimized ([`Self::find_minimized`]).
+    is_quietly_minimized: bool,
 }
 
 impl AppWindow {
@@ -114,6 +116,7 @@ impl AppWindow {
             shortcuts,
             text: KeyText::default(),
             visibility: Visibility::Visible,
+            is_quietly_minimized: false,
         };
         this.follow_option();
         this.resized(this.window.inner_size(), glyphs, &mut Vec::new());
@@ -122,18 +125,28 @@ impl AppWindow {
 
     fn resized(&mut self, size: PhysicalSize<u32>, glyphs: &Glyphs, out: &mut Vec<Action>) {
         // Windows reports a minimized window with a small size, other platforms with 0×0.
-        let minimized = self.window.is_minimized() == Some(true);
-        let shown = size.width > 0 && size.height > 0 && !minimized;
-        self.visibility = if shown { Visibility::Visible } else { Visibility::Hidden };
-        if !shown {
-            // Minimized: the surface is released, and the layout and the sessions keep their
-            // size; a minimized layout would resize every attached session to a few cells and
-            // reflow its history.
-            self.presenter.release();
-            self.retry.clear();
-            self.release.clear();
-            return;
+        if self.window.is_minimized() == Some(true) {
+            self.hide();
+        } else {
+            self.show(size, glyphs, out);
         }
+    }
+
+    /// The surface is released, and the layout and the sessions keep their size; a minimized layout
+    /// would resize every attached session to a few cells and reflow its history.
+    fn hide(&mut self) {
+        self.visibility = Visibility::Hidden;
+        self.presenter.release();
+        self.retry.clear();
+        self.release.clear();
+    }
+
+    fn show(&mut self, size: PhysicalSize<u32>, glyphs: &Glyphs, out: &mut Vec<Action>) {
+        if size.width == 0 || size.height == 0 {
+            return self.hide();
+        }
+        self.visibility = Visibility::Visible;
+        self.is_quietly_minimized = false;
         self.presenter.resize((size.width, size.height));
         let scale_factor = self.window.scale_factor();
         self.view.handle(&UiEvent::Resized { size: (size.width, size.height), scale_factor }, out);
@@ -235,18 +248,39 @@ impl AppWindow {
         out: &mut Vec<Action>,
     ) -> WindowChange {
         match seen {
-            Visibility::Hidden => {
-                self.presenter.release();
-                self.retry.clear();
-                self.release.clear();
-                self.visibility = Visibility::Hidden;
-            }
+            Visibility::Hidden => self.hide(),
             Visibility::Visible => {
-                self.resized(self.window.inner_size(), glyphs, out);
+                // On X11 this comes before the window manager says that it is minimized no more.
+                self.show(self.window.inner_size(), glyphs, out);
                 out.push(Action::Redraw);
             }
         }
         WindowChange::Visibility(self.visibility)
+    }
+
+    /// Hides the window if it was minimized without a word: on X11 `winit` tells of a covered
+    /// window only. Asked when a timer that repeats is due, which is what must not go on.
+    pub(crate) fn find_minimized(&mut self) -> WindowChange {
+        if self.visibility == Visibility::Hidden || self.window.is_minimized() != Some(true) {
+            return WindowChange::None;
+        }
+        self.hide();
+        self.is_quietly_minimized = true;
+        WindowChange::Visibility(self.visibility)
+    }
+
+    /// Shows a window that [`Self::find_minimized`] hid when it gets the keyboard: a window
+    /// manager that keeps minimized windows mapped tells nothing else.
+    pub(crate) fn find_restored(
+        &mut self,
+        event: &WindowEvent,
+        glyphs: &Glyphs,
+        out: &mut Vec<Action>,
+    ) -> WindowChange {
+        if self.is_quietly_minimized && *event == WindowEvent::Focused(true) {
+            return self.occlusion(Visibility::Visible, glyphs, out);
+        }
+        WindowChange::None
     }
 
     /// The size and place of a normal window, for `window.toml`.

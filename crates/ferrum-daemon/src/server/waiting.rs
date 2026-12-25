@@ -1,10 +1,11 @@
 //! The limit on mutations (sessions and projects created, changed, closed; `docs/10` §2:
 //! per-connection rate and memory limits), and those that wait for it. None is dropped in silence:
 //! one that came too fast, while the backlog is full or while an import replaces the projects, runs
-//! later, in the order its client sent them, also when that client is gone by then. What waits is
-//! bounded in bytes; a client that sends more is disconnected, connects again and is told what is
-//! true. Closing a session never waits: each ends once, so what that costs is bounded by the
-//! sessions there are.
+//! later, in the order its client sent them, also when that client is gone by then. What waits of a
+//! client is bounded; one that sends more is disconnected, connects again and is told what is
+//! true. What those that are gone left is bounded in all, apart from the others, so that a process
+//! that connects again and again costs no other client its room. Closing a session never waits:
+//! each ends once, so what that costs is bounded by the sessions there are.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
@@ -19,10 +20,11 @@ use crate::session::guarded;
 /// clicking never comes near; a process creating projects in a loop is held to 20 per second.
 const BURST: u32 = 32;
 const INTERVAL: Duration = Duration::from_millis(50);
-/// Most bytes of mutations that wait of one client, and of all, those that are gone included:
-/// thousands of a person's changes.
-const MAX_CLIENT_BYTES: usize = 64 * 1_024;
-const MAX_BYTES: usize = 256 * 1_024;
+/// With this much waiting of a client, or of all that are gone, no more is kept: far more than a
+/// person changes while an import runs, and done within minutes. What comes before that is kept
+/// whatever its size, one frame at most, so a large recipe is not refused for being one.
+const MAX_CHANGES: usize = 4_000;
+const MAX_BYTES: usize = 512 * 1_024;
 
 /// The mutations of one client.
 struct Queue {
@@ -31,6 +33,13 @@ struct Queue {
     since: Instant,
     /// The frames of those that wait: bytes, so that what they take is known.
     frames: Vec<u8>,
+    /// How many they are.
+    changes: usize,
+}
+
+/// Whether so much waits that no more is kept.
+fn is_full(changes: usize, bytes: usize) -> bool {
+    changes >= MAX_CHANGES || bytes >= MAX_BYTES
 }
 
 /// The mutations of every client.
@@ -39,7 +48,7 @@ pub(super) struct Waiting(BTreeMap<u64, Queue>);
 
 impl Waiting {
     fn queue(&mut self, client: u64, now: Instant) -> &mut Queue {
-        let new = || Queue { tokens: BURST, since: now, frames: Vec::new() };
+        let new = || Queue { tokens: BURST, since: now, frames: Vec::new(), changes: 0 };
         self.0.entry(client).or_insert_with(new)
     }
 
@@ -80,26 +89,47 @@ impl Waiting {
     /// Keeps `message` for later; false when there is no room for it.
     #[must_use]
     fn push(&mut self, client: u64, message: &ClientMessage, now: Instant) -> bool {
-        let mut frame = Vec::new();
-        if encode_frame(message, &mut frame).is_err() {
+        let queue = self.queue(client, now);
+        if is_full(queue.changes, queue.frames.len()) {
+            return false;
+        }
+        let start = queue.frames.len();
+        if encode_frame(message, &mut queue.frames).is_err() {
+            queue.frames.truncate(start);
             return false; // it came in a frame, so it fits in one
         }
-        let taken = self.bytes();
-        let queue = self.queue(client, now);
-        let has_room = queue.frames.len().saturating_add(frame.len()) <= MAX_CLIENT_BYTES
-            && taken.saturating_add(frame.len()) <= MAX_BYTES;
-        if has_room {
-            queue.frames.extend_from_slice(&frame);
+        queue.changes += 1;
+        true
+    }
+
+    /// Forgets the clients that are gone, once nothing of them waits. Of what they left the
+    /// smaller queues stay: a window that closed left a few changes, not one that floods.
+    fn forget_gone(&mut self, is_here: impl Fn(u64) -> bool) {
+        self.0.retain(|&id, queue| !queue.frames.is_empty() || is_here(id));
+        let mut gone: Vec<(usize, u64)> = Vec::new(); // allocates only while some wait
+        gone.extend(
+            self.0.iter().filter(|(id, _)| !is_here(**id)).map(|(&id, q)| (q.frames.len(), id)),
+        );
+        gone.sort_unstable();
+        let (mut changes, mut bytes) = (0, 0);
+        for (_, id) in gone {
+            if is_full(changes, bytes) {
+                tracing::warn!("clients that are gone left more changes than can wait; dropped");
+                self.0.remove(&id);
+            } else if let Some(queue) = self.0.get(&id) {
+                changes += queue.changes;
+                bytes += queue.frames.len();
+            }
         }
-        has_room
     }
 
     /// The next one of `client`.
     fn pop(&mut self, client: u64) -> Option<ClientMessage> {
-        let frames = &mut self.0.get_mut(&client)?.frames;
-        let message = take_message(frames).ok().flatten();
-        if frames.is_empty() || message.is_none() {
-            *frames = Vec::new();
+        let queue = self.0.get_mut(&client)?;
+        let message = take_message(&mut queue.frames).ok().flatten();
+        queue.changes = queue.changes.saturating_sub(1);
+        if queue.frames.is_empty() || message.is_none() {
+            (queue.frames, queue.changes) = (Vec::new(), 0);
         }
         message
     }
@@ -139,7 +169,7 @@ impl Daemon {
     /// Does the mutations whose turn has come.
     pub(super) fn run_waiting(&mut self) {
         let clients = &self.clients;
-        self.waiting.0.retain(|id, queue| !queue.frames.is_empty() || clients.contains_key(id));
+        self.waiting.forget_gone(|id| clients.contains_key(&id));
         let mut ids = std::mem::take(&mut self.scratch_clients);
         ids.clear();
         ids.extend(self.waiting.0.keys());

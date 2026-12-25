@@ -1,6 +1,7 @@
 //! Mutations that cannot run at once, for their number or for an import under way: none is dropped.
 
 use super::*;
+use crate::client::Phase;
 
 fn many(rig: &mut Rig, client: &mut TestClient, count: usize) -> Vec<SessionId> {
     (0..count).for_each(|_| {
@@ -106,24 +107,102 @@ fn a_project_removed_during_an_import_goes_after_it() {
     assert_eq!(kept, 1, "the imported one");
 }
 
-/// `docs/10` §2: what waits is bounded. Who sends more is disconnected, not left waiting.
+/// Spends the changes `client` may do at once: its next ones wait.
+fn spend(rig: &mut Rig, client: &TestClient) {
+    let now = rig.clock.now();
+    while rig.daemon.waiting.allow(client.id, now) {}
+}
+
+/// `client` starts the import of staged transfer 7.
+fn begin_import(rig: &mut Rig, client: &TestClient, mode: ferrum_proto::ImportMode) {
+    rig.pass(Duration::from_secs(60)); // a full burst again
+    rig.send(client, &ClientMessage::ImportProjects { request: 1, transfer: 7, mode });
+    rig.daemon.serve_clients();
+    assert!(rig.daemon.transfer.is_importing());
+}
+
+fn rename(session_id: SessionId, name: &str) -> ClientMessage {
+    ClientMessage::RenameSession { session_id, name: Text::new(name) }
+}
+
+/// `docs/10` §2: what waits is bounded, in changes and in bytes. Who sends more is disconnected.
 #[test]
 fn a_client_cannot_make_the_daemon_keep_without_end() {
-    for (clients, changes, bound) in [(1, 200, 64 * 1_024), (6, 90, 256 * 1_024)] {
+    for length in [1, 4_000] {
         let mut rig = Rig::new();
-        let flooders: Vec<_> = (0..clients).map(|_| rig.connect(PROTOCOL_VERSION)).collect();
-        let calm = rig.connect(PROTOCOL_VERSION);
-        let name = Text::new("n".repeat(1_000));
-        let change = ClientMessage::RenameSession { session_id: SessionId(1), name };
-        for flooder in &flooders {
-            (0..changes).for_each(|_| rig.send(flooder, &change));
-        }
-        rig.until("the end of a connection", |rig| {
-            assert!(rig.daemon.waiting.bytes() <= bound);
-            flooders.iter().any(|flooder| !rig.daemon.clients.contains_key(&flooder.id))
+        let flooder = rig.connect(PROTOCOL_VERSION);
+        spend(&mut rig, &flooder);
+        let change = rename(SessionId(1), &"n".repeat(length));
+        (0..4_100).for_each(|_| rig.send(&flooder, &change));
+        rig.until("the end of its connection", |rig| {
+            assert!(rig.daemon.waiting.bytes() <= 520 * 1_024);
+            !rig.daemon.clients.contains_key(&flooder.id)
         });
-        rig.send(&calm, &change);
-        rig.until("what waited", |rig| rig.daemon.waiting.is_empty());
-        assert!(rig.daemon.clients.contains_key(&calm.id));
+        assert!(!rig.daemon.waiting.is_empty(), "what came before is still done");
     }
+}
+
+/// A process that connects again and again fills only the room of those that are gone, and not
+/// all of that: the change of another client waits, and is done also when that one leaves.
+#[test]
+fn a_client_that_reconnects_costs_no_other_its_changes() {
+    let mut rig = Rig::new();
+    let mut calm = rig.connect(PROTOCOL_VERSION);
+    let session_id = rig.session(&mut calm);
+    for _ in 0..12 {
+        let flooder = rig.connect(PROTOCOL_VERSION);
+        spend(&mut rig, &flooder);
+        let change = rename(SessionId(9), &"n".repeat(1_000));
+        (0..200).for_each(|_| rig.send(&flooder, &change));
+        while rig.daemon.clients[&flooder.id].readable {
+            rig.daemon.serve_clients();
+        }
+        rig.daemon.clients.remove(&flooder.id);
+        rig.daemon.run_waiting();
+        assert!(rig.daemon.waiting.bytes() < 1_024 * 1_024);
+    }
+    assert!(rig.daemon.waiting.bytes() > 512 * 1_024, "their room is full");
+    let calm = rig.connect(PROTOCOL_VERSION); // after them, and still first with its few
+    spend(&mut rig, &calm);
+    rig.send(&calm, &rename(session_id, "mine"));
+    rig.daemon.serve_clients();
+    assert_eq!(rig.daemon.clients[&calm.id].phase, Phase::Ready(PROTOCOL_VERSION));
+    rig.daemon.clients.remove(&calm.id);
+    rig.until("what waited", |rig| rig.daemon.waiting.is_empty());
+    let project = rig.daemon.projects.ordered().next().unwrap();
+    assert_eq!(project.sessions()[0].name.as_deref(), Some("mine"));
+}
+
+/// A recipe of any size waits like every other change, also behind one, and one may follow it.
+#[test]
+fn a_large_recipe_waits_for_an_import() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let other = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    let project_id = rig.daemon.sessions[&session].project;
+    rig.stage_project(7, "none");
+    begin_import(&mut rig, &other, ferrum_proto::ImportMode::Merge);
+    let start = ferrum_proto::StoredStart {
+        name: Text::new("n"),
+        profile: None,
+        root: 0,
+        subdir: None,
+        command: Some(Text::new("c".repeat(4_000))),
+    };
+    let recipe = Some(ferrum_proto::StoredRecipe {
+        sessions: List::new(vec![start; 30]).unwrap(),
+        arrangement: ferrum_proto::Arrangement::Single,
+    });
+    rig.send(&client, &rename(session, "before"));
+    let was = None;
+    rig.send(&client, &ClientMessage::SetRecipe { project_id, was, recipe: recipe.clone() });
+    rig.send(&client, &rename(session, "after"));
+    rig.daemon.serve_clients();
+    assert!(rig.daemon.transfer.is_importing());
+    let answer = rig.wait(&mut client, "the recipe", |m| matches!(m, DaemonMessage::Recipe { .. }));
+    assert_eq!(answer, DaemonMessage::Recipe { project_id, recipe });
+    rig.until("the rest", |rig| rig.daemon.waiting.is_empty());
+    let project = rig.daemon.projects.ordered().next().unwrap();
+    assert_eq!(project.sessions()[0].name.as_deref(), Some("after"));
 }

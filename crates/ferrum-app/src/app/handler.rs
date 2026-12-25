@@ -42,7 +42,6 @@ impl ApplicationHandler<UserEvent> for App {
             use winit::platform::macos::ActiveEventLoopExtMacOS as _;
             // Two projects are two windows (`FR-UI-018`), also in fullscreen, never tabs.
             event_loop.set_allows_automatic_window_tabbing(false);
-            self.desktop.menu.show(); // in place of the one `winit` made
         }
         if !self.waits_for_frames(event_loop) {
             self.open_first_window(event_loop);
@@ -115,6 +114,8 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        self.desktop.menu.show(); // now, since making it takes longer than a frame (`NFR-PERF-05`)
         self.take_all_drops();
         // Settling the windows can ask for images: nothing is left undone while the loop sleeps.
         while self.has_actions() {

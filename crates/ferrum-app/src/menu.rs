@@ -208,7 +208,11 @@ fn named_key(key: NamedKey) -> Option<accelerator::NamedKey> {
 
 /// The menu bar in place, while the system shows it.
 #[derive(Default)]
-pub(crate) struct MenuBar(Option<Shown>);
+pub(crate) struct MenuBar {
+    /// It was tried, whatever came of it.
+    was_made: bool,
+    shown: Option<Shown>,
+}
 
 struct Shown {
     /// `None` in tests: only the main thread can make one.
@@ -220,18 +224,21 @@ struct Shown {
 }
 
 impl MenuBar {
-    /// Puts the menu bar in place. Without one the app still works, by its own keys and the
-    /// palette.
+    /// Puts the menu bar in place, the first time. Without one the app still works, by its own
+    /// keys and the palette.
     pub(crate) fn show(&mut self) {
+        if std::mem::replace(&mut self.was_made, true) {
+            return;
+        }
         match Shown::new() {
-            Ok(shown) => self.0 = Some(shown),
+            Ok(shown) => self.shown = Some(shown),
             Err(error) => tracing::warn!(%error, "the menu bar could not be made"),
         }
     }
 
     /// Makes it look like `look`.
     pub(crate) fn update(&mut self, look: Look) {
-        let Some(shown) = &mut self.0 else { return };
+        let Some(shown) = &mut self.shown else { return };
         // `muda` ticks the item at a click, also when the system then refuses: `look` cannot tell.
         let is_secure = look.entry == Entry::Secure;
         if shown.secure_entry.is_checked() != is_secure {
@@ -251,7 +258,7 @@ impl MenuBar {
 
     /// How it looks; `None` without one.
     pub(crate) fn look(&self) -> Option<&Look> {
-        self.0.as_ref()?.look.as_ref()
+        self.shown.as_ref()?.look.as_ref()
     }
 }
 

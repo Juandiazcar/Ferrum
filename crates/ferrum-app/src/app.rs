@@ -127,7 +127,10 @@ pub(crate) fn run(mut options: Options) -> anyhow::Result<()> {
     // Kept until the end: another window must not take this one's staged files for leftovers.
     let _present: Option<crate::transfer::Presence> = crate::transfer::recover(&dirs);
     let startup = Startup::load(&dirs, options);
-    let event_loop = EventLoop::<UserEvent>::with_user_event().build().context("no event loop")?;
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
+    #[cfg(target_os = "macos")]
+    winit::platform::macos::EventLoopBuilderExtMacOS::with_default_menu(&mut builder, false);
+    let event_loop = builder.build().context("no event loop")?;
     #[cfg(target_os = "macos")]
     crate::menu::listen(event_loop.create_proxy());
     event_loop.set_control_flow(ControlFlow::Wait);

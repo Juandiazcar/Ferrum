@@ -62,8 +62,9 @@ the machine they were taken on.
   `perf(render)` commit of the same run: 3.196 ms, 1.324 ms, 6.074 ms, 215.4 µs).
 
 - `render_repaint/dense_ligatures_200x60` (WP-13, `ferrum-render`: the dense screen with ligatures
-  on, `FR-TERM-019`; off is `dense_200x60`) has **no baseline yet**, like the `proto_encode`
-  benches; the ceiling of NFR-PERF-03, 5 ms, gates it.
+  on, `FR-TERM-019`; off is `dense_200x60`) and `render_repaint/dense_ligatures_scrolled_200x60`
+  (after 50 other screens) have **no baseline yet**, like the `proto_encode` benches; the ceiling
+  of NFR-PERF-03, 5 ms, gates them.
 
 **Filled by:** WP-01 (`ferrum-scrollback`: push, read, spilled read, search, in `windows.json`),
 WP-02 (`ferrum-vt`: parse and reflow, no baseline until the reference-machine run, Q-27 as

@@ -94,7 +94,8 @@ check every kernel against the scalar one bit for bit.
   cache cap.
 - `benches/repaint.rs`: `render_repaint/dense_200x60`, `typical_200x60` (NFR-PERF-03, 13 px at
   scale 1, gated at 5 ms by `cargo xtask bench`), `dense_ligatures_200x60` (the same with
-  ligatures on), `dense_200x60_2x` (scale 2) and `damage_4_rows` (four changed rows).
+  ligatures on), `dense_ligatures_scrolled_200x60` (after 50 other screens), `dense_200x60_2x`
+  (scale 2) and `damage_4_rows` (four changed rows).
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

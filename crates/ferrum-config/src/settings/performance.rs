@@ -5,6 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fields::read_fields;
 use crate::value::bounded;
 
 bounded!(
@@ -84,8 +85,7 @@ pub enum MaxFps {
 }
 
 /// Performance & memory section.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct Performance {
     /// Frame rate cap.
@@ -104,6 +104,16 @@ pub struct Performance {
     pub daemon_exit_grace_secs: DaemonExitGraceSecs,
 }
 
+read_fields!(Performance {
+    max_fps,
+    spill_threshold_lines,
+    spill_disk_cap_mib,
+    glyph_cache_mib,
+    image_cache_mib,
+    sync_hold_ms,
+    daemon_exit_grace_secs
+});
+
 /// Update channel (`FR-DIST-002`). Default stable: pre-releases are opt-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -117,8 +127,7 @@ pub enum Channel {
 }
 
 /// Updates section (`FR-DIST-002`: user-disableable).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Updates {
     /// Check for updates at most once per 24 h. Default on: `FR-DIST-002` describes the check as
@@ -127,6 +136,8 @@ pub struct Updates {
     /// Release channel.
     pub channel: Channel,
 }
+
+read_fields!(Updates { check_automatically, channel });
 
 impl Default for Updates {
     fn default() -> Self {

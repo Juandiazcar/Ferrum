@@ -33,6 +33,7 @@ mod decode;
 mod edit;
 mod encode;
 mod error;
+mod fields;
 mod incoming;
 mod keybindings;
 mod schema;

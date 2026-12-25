@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::chrome::Chrome;
+use crate::fields::read_fields;
 use crate::value::{Rgb, bounded};
 
 /// Name of the default theme (`docs/09` §9).
@@ -134,8 +135,7 @@ pub enum Density {
     clippy::struct_excessive_bools,
     reason = "each bool is an independent on/off setting shown as a toggle in the UI (docs/09 §8)"
 )]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Appearance {
     /// Theme name (built-in or user theme file).
@@ -190,6 +190,32 @@ pub struct Appearance {
     /// default; grayscale antialiasing is the default).
     pub lcd_text: bool,
 }
+
+read_fields!(Appearance {
+    theme,
+    font_family,
+    font_size,
+    line_height,
+    letter_spacing,
+    bold_is_bright,
+    ligature_fonts,
+    cursor_style,
+    cursor_blink,
+    cursor_blink_ms,
+    dim_text,
+    minimum_contrast,
+    chrome,
+    cursor_color,
+    padding_x,
+    padding_y,
+    sidebar_width,
+    sidebar_density,
+    ui_scale,
+    project_tint,
+    animations,
+    reduced_motion,
+    lcd_text
+});
 
 impl Default for Appearance {
     fn default() -> Self {

@@ -8,10 +8,11 @@ use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::edit::CONFIG_WAIT;
 use crate::error::ConfigError;
+use crate::fields::read_fields;
 use crate::schema::Schema;
 use crate::settings::SidebarWidth;
 use crate::store::{self, Loaded};
@@ -43,8 +44,7 @@ bounded!(
 );
 
 /// The restored window state.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct WindowState {
     /// Inner width.
@@ -63,6 +63,15 @@ pub struct WindowState {
     /// (`window.keep_sessions_on_close`); the next launch says so.
     pub has_kept_sessions: bool,
 }
+
+read_fields!(WindowState {
+    width,
+    height,
+    position,
+    sidebar_width,
+    recent_projects,
+    has_kept_sessions
+});
 
 impl WindowState {
     /// A state of `width`×`height` logical pixels at `position` with `sidebar_width`; values out

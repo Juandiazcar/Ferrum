@@ -16,6 +16,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::fields::read_fields;
 use crate::schema::Schema;
 
 /// File name of the keybindings file inside the per-user config directory (`docs/02` §8).
@@ -187,13 +188,14 @@ impl Binding {
 }
 
 /// All user changes to the default shortcuts.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[non_exhaustive]
 pub struct Keybindings {
     /// Changes, applied in order (a later entry for the same action wins).
     pub bindings: Vec<Binding>,
 }
+
+read_fields!(Keybindings { bindings });
 
 #[cfg(test)]
 mod tests {

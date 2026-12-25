@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use super::links::{LinkCharacters, UrlSchemes};
+use crate::fields::read_fields;
 use crate::value::bounded;
 
 /// Characters that count as part of a word for double-click selection, besides letters and
@@ -193,8 +194,7 @@ bounded!(
     clippy::struct_excessive_bools,
     reason = "each bool is an independent on/off setting shown as a toggle in the UI (docs/09 §8)"
 )]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Terminal {
     /// Scrollback length.
@@ -255,6 +255,33 @@ pub struct Terminal {
     /// Right-click on Windows.
     pub right_click: RightClick,
 }
+
+read_fields!(Terminal {
+    scrollback_lines,
+    scroll_speed,
+    copy_on_select,
+    smart_copy,
+    paste_confirmation,
+    paste_limit_mb,
+    bracketed_paste,
+    use_program_title,
+    word_characters,
+    url_schemes,
+    link_characters,
+    editor_command,
+    bell,
+    bell_urgency_hint,
+    option_as_alt,
+    kitty_keyboard,
+    osc52,
+    title_reporting,
+    images,
+    paste_images,
+    clips_dir,
+    auto_scroll_ms,
+    search_refresh_ms,
+    right_click
+});
 
 impl Default for Terminal {
     fn default() -> Self {

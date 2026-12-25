@@ -4,8 +4,9 @@
 //! user-visible, so it is a setting (maintainer decision Q-30) with the chosen default explained
 //! and hard bounds.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+use crate::fields::read_fields;
 use crate::value::bounded;
 
 bounded!(
@@ -225,8 +226,7 @@ bounded!(
 );
 
 /// The chrome metrics (`appearance.chrome`).
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct Chrome {
     /// Status bar height.
@@ -276,6 +276,32 @@ pub struct Chrome {
     /// Tint of the terminal background with the project's color.
     pub project_tint: ProjectTint,
 }
+
+read_fields!(Chrome {
+    status_bar_height,
+    button_height,
+    row_height,
+    row_height_compact,
+    item_indent,
+    dot_size,
+    focus_border,
+    control_glyph,
+    disclosure_arrow,
+    ruler_tick,
+    sidebar_grip,
+    focus_ring,
+    hover_tint,
+    row_hover_tint,
+    selected_tint,
+    dialog_width,
+    shake_offset,
+    shake_ms,
+    scrollbar_width,
+    scrollbar_linger_ms,
+    search_width,
+    match_tint,
+    project_tint
+});
 
 #[cfg(test)]
 mod tests {

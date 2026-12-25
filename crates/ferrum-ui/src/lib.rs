@@ -48,7 +48,7 @@ pub use geometry::{Point, Scale};
 pub use keymap::{Chords, Keymap, press_of};
 pub use panes::Placement;
 pub use text_input::{Cap, InputId, Preedit, TextInput, TextOutcome};
-pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme};
+pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme, builtin_theme, builtin_themes};
 pub use window::{
     ButtonState, ClipboardExtras, FocusStop, Notice, UiEvent, WheelDelta, WindowStyle, WindowView,
 };

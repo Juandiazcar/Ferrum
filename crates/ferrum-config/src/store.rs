@@ -152,13 +152,25 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), ConfigError> {
     })
 }
 
-/// Reads `path` as UTF-8, `None` when it does not exist.
+/// Opens the regular file `path` for reading. A pipe, a socket or a device is refused without
+/// being opened: opening a pipe waits for somebody who writes into it.
+///
+/// # Errors
+/// The I/O error; `InvalidInput` for what is no regular file.
+pub fn open_regular(path: &Path) -> io::Result<File> {
+    if !fs::metadata(path)?.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    File::open(path)
+}
+
+/// Reads the regular file `path` as UTF-8, `None` when it does not exist.
 ///
 /// # Errors
 /// [`ConfigError::Io`], [`ConfigError::TooLarge`] beyond [`MAX_FILE_BYTES`], or
 /// [`ConfigError::Invalid`] when it is not UTF-8.
 pub fn read_capped(path: &Path) -> Result<Option<String>, ConfigError> {
-    let file = match File::open(path) {
+    let file = match open_regular(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(ConfigError::io(path, e)),

@@ -17,13 +17,23 @@
 //! ```
 //!
 //! v1.0 has dark themes only (`docs/00` §5), so `variant` accepts only `dark`. The built-in
-//! themes and the importers arrive with WP-13.
+//! themes are in `ferrum-ui`; [`import_themes`] reads the ones of other terminals and
+//! [`add_user_theme`] stores them next to the user's own.
 
 use serde::{Deserialize, Serialize};
 
 use crate::schema::Schema;
 use crate::settings::FontSize;
 use crate::value::Rgb;
+
+mod derive;
+mod files;
+mod import;
+
+pub use files::{MAX_USER_THEMES, add_user_theme, user_themes};
+pub use import::{
+    MAX_THEME_BYTES, MAX_THEMES_PER_FILE, THEME_EXTENSIONS, ThemeImportError, import_themes,
+};
 
 /// Directory of user themes inside the per-user config directory (`docs/02` §8).
 pub const THEMES_DIR: &str = "themes";
@@ -121,6 +131,14 @@ pub struct ThemeFonts {
     pub family: Option<String>,
     /// Font size.
     pub size: Option<FontSize>,
+}
+
+impl Theme {
+    /// Whether its background is lighter than its text, whatever its `variant` says (`docs/00`
+    /// §5: dark themes only).
+    pub fn is_light(&self) -> bool {
+        derive::is_light(self.colors.foreground, self.colors.background)
+    }
 }
 
 /// A theme.

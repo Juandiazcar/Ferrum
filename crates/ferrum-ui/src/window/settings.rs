@@ -71,15 +71,10 @@ pub(super) fn first_layout(
 
 /// The panes, empty, as `settings` want their terminals.
 pub(super) fn panes_of(theme: &Theme, settings: &Settings, chrome: Chrome) -> Panes {
-    let (appearance, terminal) = (&settings.appearance, &settings.terminal);
-    let bold = if appearance.bold_is_bright { BoldIsBright::On } else { BoldIsBright::Off };
-    let resolver = Resolver::new(theme.terminal.clone(), bold).with_dim(appearance.dim_text.get());
-    let kitty =
-        if terminal.kitty_keyboard { KittyKeyboard::Enabled } else { KittyKeyboard::Disabled };
-    Panes::new(resolver, kitty)
+    Panes::new(resolver_of(settings, theme), kitty_of(settings))
         .with_chrome(chrome)
         .with_images(settings)
-        .with_links(terminal.link_characters.clone())
+        .with_links(settings.terminal.link_characters.clone())
 }
 
 /// Whether transitions run (`docs/09` §10: "optional"; §11 reduced motion).
@@ -129,4 +124,17 @@ impl WindowSettings {
             },
         }
     }
+}
+
+/// How the panes resolve the colors of `theme`.
+pub(super) fn resolver_of(settings: &Settings, theme: &Theme) -> Resolver {
+    let appearance = &settings.appearance;
+    let bold = if appearance.bold_is_bright { BoldIsBright::On } else { BoldIsBright::Off };
+    Resolver::new(theme.terminal.clone(), bold)
+        .with_dim(appearance.dim_text.get())
+        .with_min_contrast(appearance.minimum_contrast.get())
+}
+
+pub(super) fn kitty_of(settings: &Settings) -> KittyKeyboard {
+    if settings.terminal.kitty_keyboard { KittyKeyboard::Enabled } else { KittyKeyboard::Disabled }
 }

@@ -1,6 +1,7 @@
 //! The test script (`FERRUM_TEST_SCRIPT`): drives the real app for the system tests and the
 //! measurements (`docs/08` §2 System: "full `ferrum` + `ferrumd`"), with no display tooling.
-//! Each line is one step, run in order as the app's events arrive; a step that waits for
+//! The times of a step are void when the window was covered or minimized during it: they then end
+//! with the line `covered`. Each line is one step, run in order as the app's events arrive; a step that waits for
 //! something stays until it happens (keys also wait for a session in the pane):
 //!
 //! | Step | Effect |
@@ -92,6 +93,9 @@ pub(crate) struct Script {
     pub(crate) keystroke: Option<(Instant, bool)>,
     /// Their times in microseconds.
     pub(crate) latencies: Vec<u64>,
+    /// The window was not in view at some moment of the timed step: nothing is painted then, so
+    /// its times are not those of a window in view. They then end with the line `covered`.
+    is_covered: bool,
     /// When the app's first frame was presented.
     first_frame: Option<SystemTime>,
     /// When the first frame with the text of the `shown` step was.
@@ -118,21 +122,27 @@ impl Script {
                 return None;
             }
         };
+        Some(Self::new(&text))
+    }
+
+    /// The script with the steps of `text`.
+    fn new(text: &str) -> Self {
         let steps: VecDeque<Step> = text.lines().filter_map(Step::parse).collect();
-        Some(Self {
+        Self {
             has_report: steps.iter().any(|step| matches!(step, Step::Report(_))),
             steps,
             sampled: Vec::new(),
             awaiting: None,
             keystroke: None,
             latencies: Vec::new(),
+            is_covered: false,
             first_frame: None,
             text_frame: None,
             frames: None,
             shown_text: String::new(),
             resume_at: None,
             window: None,
-        })
+        }
     }
 
     /// The step to run now.
@@ -151,6 +161,31 @@ impl Script {
     /// The app presented a frame at `now`.
     pub(crate) fn frame_shown(&mut self, now: SystemTime) {
         self.first_frame.get_or_insert(now);
+    }
+
+    /// The window cannot be seen now: what is being timed, if anything, is void.
+    pub(crate) fn covered(&mut self) {
+        self.is_covered |= matches!(
+            self.current(),
+            Some(Step::Latency { .. } | Step::Scroll { .. } | Step::Frames { .. })
+        );
+    }
+
+    /// The times of the `latency` or `scroll` step, one line each.
+    pub(crate) fn take_latencies(&mut self) -> String {
+        let mut out = String::new();
+        for micros in self.latencies.drain(..) {
+            let _ = writeln!(out, "{micros}"); // writing to a String never fails
+        }
+        self.end_times(out)
+    }
+
+    /// `times` with what is known of the window while they were taken; the next step starts anew.
+    fn end_times(&mut self, mut times: String) -> String {
+        if std::mem::take(&mut self.is_covered) {
+            times.push_str("covered\n");
+        }
+        times
     }
 
     /// Whether the `frames` step is under way.
@@ -175,7 +210,8 @@ impl Script {
         if frames.len() < count {
             return None;
         }
-        self.frames.take().map(epoch_lines)
+        let times = self.frames.take().map(epoch_lines)?;
+        Some(self.end_times(times))
     }
 
     /// The times of the app's first frame and of the first one with the text.
@@ -257,3 +293,28 @@ fn write(path: &std::path::Path, contents: &[u8]) {
 }
 
 pub(crate) use bmp::encode as bmp;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_times_of_a_covered_window_say_so() {
+        let mut script = Script::new("wait-text a\nlatency 1 a\nscroll 1 b\nframes 1 c");
+        script.covered();
+        script.advance();
+        script.latencies.push(7);
+        assert_eq!(script.take_latencies(), "7\n", "nothing was timed while it was covered");
+        script.covered();
+        script.latencies.push(8_878_067);
+        assert_eq!(script.take_latencies(), "8878067\ncovered\n");
+        script.advance();
+        script.latencies.push(9);
+        assert_eq!(script.take_latencies(), "9\n", "the next step starts anew");
+        script.advance();
+        assert_eq!(script.frames(1), None);
+        script.covered();
+        script.pane_shown(UNIX_EPOCH, "text".to_owned());
+        assert_eq!(script.frames(1).as_deref(), Some("0\ncovered\n"));
+    }
+}

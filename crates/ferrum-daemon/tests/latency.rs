@@ -37,7 +37,7 @@ use std::time::Duration;
 
 use ferrum_daemon::echo_pty::ECHO_PTY_VAR;
 use harness::{Guard, Home};
-use ui_process::{start_ui, ui_executable, wait_ui_exit, write_script};
+use ui_process::{start_ui, times_in_view, ui_executable, wait_ui_exit, write_script};
 
 /// Keystrokes timed, and keystrokes typed before them (glyphs cached, buffers grown).
 const KEYS: usize = 300;
@@ -82,7 +82,7 @@ fn keystroke_to_frame_ready() {
     let mut ui = start_ui(&ui_executable(), &home, &home.run_dir(), &script);
     wait_ui_exit(&mut ui, &home, RUN_DEADLINE);
     let text = std::fs::read_to_string(&timed).unwrap();
-    let mut micros: Vec<u64> = text.lines().map(|line| line.trim().parse().unwrap()).collect();
+    let mut micros = times_in_view(&text);
     assert_eq!(micros.len(), KEYS, "every timed key was reported");
     micros.sort_unstable();
     // A keystroke timed at 0 us was closed by a frame that painted nothing (its paint time is

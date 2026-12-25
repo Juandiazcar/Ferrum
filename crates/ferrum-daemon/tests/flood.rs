@@ -29,7 +29,9 @@ use std::time::{Duration, Instant};
 
 use ferrum_proto::{ClientMessage, DaemonMessage, SessionEvent, SessionId, Text};
 use harness::{Client, Home, kill};
-use ui_process::{start_ui, ui_executable, wait_for_ui_session, wait_ui_exit, write_script};
+use ui_process::{
+    start_ui, times_in_view, ui_executable, wait_for_ui_session, wait_ui_exit, write_script,
+};
 
 /// The session child (see `support/helper.rs`); ignored when run directly.
 #[test]
@@ -228,7 +230,7 @@ fn twenty_sessions_run_without_a_ui() {
 /// the window wrote. The median, so another program on the machine cannot decide it in one
 /// moment, and one good moment cannot either.
 fn frame_rate(times: &str) -> (f64, Duration) {
-    let times: Vec<u64> = times.lines().map(|line| line.parse().unwrap()).collect();
+    let times = times_in_view(times);
     let flooded = &times[FIRST_FRAMES..];
     assert_eq!(flooded.len(), PARTS * FRAMES + 1, "the window timed too few frames");
     let longest = flooded.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
@@ -268,6 +270,12 @@ fn a_rate_below_60_is_below_60() {
     assert!((59.91..59.93).contains(&every(16_690, |_| 0)));
     let lost = |n: u64| if n % 600 > 300 { 16_666 * (n / 600 + 1) } else { 16_666 * (n / 600) };
     assert!(every(16_666, lost) < 60.0, "one frame of each part was lost");
+}
+
+#[test]
+#[should_panic(expected = "the window was covered")]
+fn times_of_a_covered_window_are_no_measurement() {
+    let _times = times_in_view("638\n8878067\n3040\ncovered\n");
 }
 
 #[test]

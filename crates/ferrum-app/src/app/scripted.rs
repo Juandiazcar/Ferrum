@@ -36,6 +36,7 @@ impl App {
 
     /// Runs `step`; `false` while it waits.
     fn script_step(&mut self, step: &Step, event_loop: &ActiveEventLoop) -> bool {
+        self.note_covered();
         let Some(window) = &mut self.window else { return false };
         let input = matches!(
             step,
@@ -98,6 +99,15 @@ impl App {
         true
     }
 
+    /// Tells the script when the window cannot be seen.
+    pub(super) fn note_covered(&mut self) {
+        if self.window.as_ref().is_some_and(|window| window.visibility == Visibility::Hidden)
+            && let Some(script) = &mut self.script
+        {
+            script.covered();
+        }
+    }
+
     /// Writes the times that `step` asks for, once there are; whether it is done.
     fn write_times(&mut self, path: &std::path::Path, step: &Step) -> bool {
         let times = self.script.as_mut().and_then(|script| match step {
@@ -154,11 +164,7 @@ impl App {
             return false;
         }
         if script.latencies.len() >= *count {
-            let mut out = String::new();
-            for micros in &script.latencies {
-                let _ = writeln!(out, "{micros}"); // writing to a String never fails
-            }
-            script.latencies.clear();
+            let out = script.take_latencies();
             self.ipc.script(Chore::Write(path.to_owned(), out.into_bytes()));
             return true;
         }

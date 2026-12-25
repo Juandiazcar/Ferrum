@@ -30,7 +30,8 @@ use std::time::Duration;
 
 use harness::{Home, kill};
 use ui_process::{
-    start_ui, ui_executable, wait_for_title_in, wait_for_ui_session, wait_ui_exit, write_script,
+    start_ui, times_in_view, ui_executable, wait_for_title_in, wait_for_ui_session, wait_ui_exit,
+    write_script,
 };
 
 /// `docs/03` §4.
@@ -86,7 +87,7 @@ fn every_frame_of_scrolling_the_history_is_timed() {
 
     let text = std::fs::read_to_string(&times).unwrap();
     let mut frames: Vec<(u64, usize)> =
-        text.lines().enumerate().map(|(notch, line)| (line.parse().unwrap(), notch)).collect();
+        times_in_view(&text).into_iter().enumerate().map(|(notch, at)| (at, notch)).collect();
     assert_eq!(frames.len(), notches, "every notch was timed");
     frames.sort_unstable();
     assert!(frames[0].0 > 0, "a frame that painted nothing ended a notch");

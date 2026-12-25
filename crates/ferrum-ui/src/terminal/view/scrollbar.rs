@@ -305,7 +305,9 @@ impl TerminalView {
     /// Adds where the bar and the chip are to `look`: where they were is repainted.
     pub(crate) fn hash_over(&self, scale: Scale, look: &mut impl Hasher) {
         let track = self.track(scale).filter(|_| self.is_bar_wanted());
-        (track.map(|track| track.rect), self.scrollbar.chip.rect).hash(look);
+        for rect in track.map(|track| track.rect).into_iter().chain(self.scrollbar.chip.rect) {
+            rect.hash(look);
+        }
     }
 
     /// Paints the bar and the chip over the pane, adding them to `damage`.

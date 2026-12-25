@@ -2,7 +2,7 @@
 //! buffer of that age holds ([`RegionHistory`](crate::widgets::RegionHistory)), and the terminal
 //! pane repaints only changed rows (`docs/02` §6).
 
-use std::hash::{Hash, Hasher as _};
+use std::hash::{DefaultHasher, Hash, Hasher as _};
 
 use ferrum_proto::SessionId;
 use ferrum_render::{Glyphs, Rect, Target};
@@ -86,8 +86,8 @@ impl WindowView {
         }
         let is_unknown = buffer_age > self.layers.since_repaint || self.has_panel();
         let buffer_age = if is_unknown { 0 } else { buffer_age };
-        let over_panes = self.over_panes();
-        let moved = self.layers.over_panes.record(buffer_age, over_panes);
+        let (over_panes, nothing) = (self.over_panes(), DefaultHasher::new().finish());
+        let moved = self.layers.over_panes.record_over(buffer_age, over_panes, nothing);
         let buffer_age = if moved { 0 } else { buffer_age };
         let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
         self.paint_bars(glyphs, target, repaint);
@@ -343,7 +343,7 @@ fn frame_edges(rect: Rect, line: u32) -> [Rect; 4] {
 }
 
 fn hash_of(value: impl Hash) -> u64 {
-    let mut hasher = std::hash::DefaultHasher::new();
+    let mut hasher = DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
 }

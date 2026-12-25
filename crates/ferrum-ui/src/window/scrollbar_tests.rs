@@ -93,6 +93,20 @@ fn page_up(window: &mut Window) -> Vec<Action> {
     window.named(NamedKey::PageUp, Modifiers::SHIFT)
 }
 
+/// `docs/03` §4: the first notch of a scroll is a frame like the others, not a whole repaint.
+#[test]
+#[cfg(not(miri))]
+fn the_bar_that_appears_repaints_only_its_pane() {
+    let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
+    assert!(!is_shown(&mut window));
+    let _asked = page_up(&mut window);
+    window.daemon(&history(400));
+    let damage = window.paint(1).1;
+    assert!(damage.contains(&strip(&window)), "the bar shows");
+    let pane = window.view.terminal().unwrap().pane();
+    assert!(damage.iter().all(|rect| rect.intersect(&pane) == *rect), "{damage:?}, {pane:?}");
+}
+
 /// `docs/09` §5: it appears on scroll, asks for its marks once, and one timer takes it away.
 #[test]
 fn the_bar_appears_on_scroll_and_goes_after_a_while() {

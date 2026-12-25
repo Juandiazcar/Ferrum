@@ -54,6 +54,19 @@ impl RegionHistory {
     /// Records this frame's look `hash`; returns whether the region must be repainted: the buffer
     /// of age `age` (0: unknown) holds another look, or the last frame, which is on screen, does.
     pub fn record(&mut self, age: u8, hash: u64) -> bool {
+        self.push(age, hash).iter().any(|look| *look != Some(hash))
+    }
+
+    /// The same for what lies over other regions and is painted in every frame: when it moved or
+    /// went, what it covered must be painted again; where there was `nothing`, it covers no trace.
+    pub fn record_over(&mut self, age: u8, hash: u64, nothing: u64) -> bool {
+        let looks = self.push(age, hash);
+        looks.iter().any(|look| *look != Some(hash) && *look != Some(nothing))
+    }
+
+    /// Adds this frame's look; returns those of the frame the buffer of age `age` holds and of the
+    /// last one, which is on screen.
+    fn push(&mut self, age: u8, hash: u64) -> [Option<u64>; 2] {
         if let Some(last) = self.last.replace(hash) {
             self.frames.rotate_right(1);
             self.frames[0] = Some(last);
@@ -63,7 +76,7 @@ impl RegionHistory {
             .and_then(|index| self.frames.get(index))
             .copied()
             .flatten();
-        held != Some(hash) || self.frames[0] != Some(hash)
+        [held, self.frames[0]]
     }
 
     /// The frame just painted had no damage and was not presented: buffer ages do not count it.
@@ -96,5 +109,17 @@ mod tests {
         assert!(history.record(ferrum_render::MAX_BUFFER_AGE + 1, 2), "older than the history");
         history.clear();
         assert!(history.record(1, 2));
+    }
+
+    #[test]
+    fn what_appears_over_a_region_leaves_nothing_to_repaint() {
+        let (nothing, bar, moved) = (0, 1, 2);
+        let mut history = RegionHistory::default();
+        assert!(history.record_over(1, nothing, nothing), "unknown contents");
+        assert!(!history.record_over(1, nothing, nothing));
+        assert!(!history.record_over(2, bar, nothing), "it appears");
+        assert!(!history.record_over(2, bar, nothing), "in the other buffer too");
+        assert!(history.record_over(2, moved, nothing));
+        assert!(history.record_over(1, nothing, nothing), "it went");
     }
 }

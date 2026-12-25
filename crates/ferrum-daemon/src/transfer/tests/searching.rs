@@ -18,8 +18,10 @@ use crate::worker::{SearchJob, Stamp, Worker};
 
 /// One logical line whose search takes about a second for itself.
 const LINE_BYTES: usize = 90_000;
-/// Slices of an import before it is cancelled, over and over.
-const SLICES: usize = 2;
+/// Projects here, and staged by the import that is cancelled over and over. Each of them is read,
+/// written or moved, which takes more than the slice after which it is cancelled, also on a disk
+/// in memory.
+const PROJECTS: u64 = 200;
 
 fn term(text: &str) -> Box<Term> {
     let mut term = Terminal::new(
@@ -60,27 +62,28 @@ fn an_import_a_reflow_and_a_long_search_all_go_on() {
     /// Far below the seconds the search takes here; the release times are in `PROGRESS.md`.
     const WAITS: Duration = Duration::from_millis(500);
     const DEADLINE: Duration = Duration::from_secs(120);
-    let staged = |label, count: u64| {
+    let staged = |label, here: u64, count: u64| {
         let stage = Stage::new(label);
-        stage.have(&project("here", &[1], |_| {}));
+        (0..here).for_each(|n| stage.have(&project("here", &[n], |_| {})));
         (0..count).for_each(|n| stage.add(&project(&format!("p{n}"), &[n], |_| {})));
         stage
     };
-    let (whole, undone) = (staged("import-search", 20), staged("import-stopped", 200));
+    let (whole, undone) =
+        (staged("import-search", 1, 20), staged("import-stopped", PROJECTS, PROJECTS));
     let mut worker = Worker::start(Box::new(|| {})).unwrap();
     let send = |job| assert!(worker.try_send(job).is_ok());
     let asker = CancelOnDrop::default();
     send(search(&asker));
     send(Job::Import(Box::new(Import::new(whole.job(ImportMode::Merge)))));
     send(reflow(term(&"word \r\n".repeat(5_000)), 80));
-    let (mut imported, mut cancelled, mut slices) = (0, 0, 0);
+    let (mut imported, mut cancelled) = (0, 0);
+    let here = vec!["here"; usize::try_from(PROJECTS).unwrap()];
     let (mut waits, mut lent_at, begun) = (Vec::new(), Instant::now(), Instant::now());
     let found = loop {
         assert!(begun.elapsed() < DEADLINE, "the search starves");
         match worker.done.recv_timeout(DEADLINE).unwrap() {
             Done::Importing(mut import) => {
-                slices += 1;
-                if imported > 0 && slices > SLICES {
+                if imported > 0 {
                     import.cancel();
                 }
                 send(Job::Import(import));
@@ -91,8 +94,7 @@ fn an_import_a_reflow_and_a_long_search_all_go_on() {
                     Err(ImportError::Cancelled) => cancelled += 1,
                     Err(other) => panic!("{other}"),
                 }
-                slices = 0;
-                assert_eq!(undone.names(), ["here"]);
+                assert_eq!(undone.names(), here);
                 send(Job::Import(Box::new(Import::new(undone.job(ImportMode::Replace)))));
             }
             Done::Returned { term, .. } => {

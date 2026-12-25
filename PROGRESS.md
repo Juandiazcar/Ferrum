@@ -71,6 +71,21 @@ Gates on the code of this branch rebased onto `stack` (209afc27), with builds of
 Not measured: Linux and Windows, where the painter's change also applies, and the size of `ferrum` on Linux x86_64 (its code and constants
 grew by 6 086 bytes on macOS).
 
+## What the verification of those fixes found (branch `verify-fixes`)
+
+- **The daemon slept on what a late step of its turn left to do.** When one of two Ferrums on a session went, the other got its size
+  back only when something else woke the daemon: after 1 s in the test, up to 30 s by the code. The 24 steps were gone through for the same: a session that fails
+  while its prompts are listed was told as late (an internal error, never seen). A size to apply and events to deliver now count as
+  pending when the daemon decides how long to sleep.
+- **A window without the keyboard could still claim the size**, with a pane that a zoom hid or that waited for its first screen. A
+  claim that was not told yet ends with the keyboard. A project switched, a split and a restored window claim only with it.
+- **Each frame asked X11 whether the window is minimized**, which waits for the server and allocates. Only a window found minimized asks.
+- **The later choice wins over all windows.** A choice counts for the window it was made in and for the one that shows it. What would
+  bring another window to the front, a new one included, gives way to any later choice and is only in the sidebar then. PROVISIONAL,
+  as below.
+
+Not verified: two Ferrums on one session by hand (MV-16-17), and the question to X11 on a real server.
+
 ## What the logs of the soak showed (branch `late-rows`)
 
 - **"row cells take more than the 50 columns of the row" was a defect of the daemon.** A reflow of over 1000 lines that
@@ -84,8 +99,8 @@ grew by 6 086 bytes on macOS).
   that goes to a session or project, also the one on screen (the soak pressed `Alt+1` in session 1). A split and a drop
   are made all the same, without the focus. With no choice in between, or when only the shown session ended, the new one
   takes the focus as before.
-- PROVISIONAL: the spec does not say who wins (`docs/09` §2 has only the click). Two edges stay: a click into the pane that has the focus is no
-  choice; with *Open projects in: New window* a new project still opens its window in front after the user went to another window.
+- PROVISIONAL: the spec does not say who wins (`docs/09` §2 has only the click). An edge stays: a click into the pane that has the focus is no
+  choice, nor is going to another window without choosing there. Over several windows: `verify-fixes`, above.
 - Scripts of the tests: only the soak goes on right after asking for sessions, and it chooses its own next, which now holds.
   The others wait for the text of the session they type into.
 - **An answer could come after a change made later.** `sessions_closed_during_an_import_end` failed once on Linux (run

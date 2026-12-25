@@ -170,6 +170,24 @@ fn a_scrolled_buffer_shows_what_a_whole_repaint_shows() {
     }
 }
 
+/// ADR 0029: the third surface of macOS waits until the compositor holds both others, 4 to 13 frames.
+/// Only the rows that changed meanwhile are painted then, not the window.
+#[test]
+fn a_buffer_of_many_frames_ago_is_not_painted_whole() {
+    let mut screen = Screen::new(4, 3);
+    let (a, others) = (text("a"), ["b", "c"].map(text));
+    let mut paint = |changed: &[Cell], age| {
+        let rows = [&a[..], changed, &a[..]].map(|cells| Row { cells, clusters: "" });
+        screen.paint(&rows, Overlay::default(), age)
+    };
+    let _first = paint(&a, 0);
+    for frame in 0..12 {
+        let _other_buffers = paint(&others[frame % 2], 1);
+    }
+    let damage = paint(&others[0], 13);
+    assert_eq!(damage, [screen.grid.row_rect(1)]);
+}
+
 /// The rows that stay are moved, not painted: a mark left in the buffer moves with its row. Under
 /// something painted over the rows they stay, or it would move too.
 #[test]

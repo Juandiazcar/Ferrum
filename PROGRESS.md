@@ -449,6 +449,32 @@ Stripped bytes. The macOS programs are those of `cargo xtask dist`; no such buil
   spec's template says `unwind`, and the two programs would need a build each); the border of a chrome tile as a filled ring, not a
   stroke, 61 408 bytes less (branch `size-ring`), which moves 64 pixels of the golden image `chrome_tiles` by at most 8 of 255.
 
+### Windows (branch `size-win`, on `stack` at 0ba18e7f)
+
+CI measured 3 077 632 bytes for `ferrumd` on Windows x86_64 (run 51802941363). It is linked here with `lld-link` and without the
+C runtime, so the column of Windows compares trees with each other and is not the size of a release:
+
+| Tree | Windows x86_64 `ferrumd`, no C runtime | Linux x86_64 `ferrumd` | `ferrum` |
+|---|---|---|---|
+| 0ba18e7f | 2 967 552 | 2 996 624 | 5 954 784 |
+| Project files read in `ferrum-project`, one copy of `Client::send` | 2 946 560 | 2 979 728 | 5 955 024 |
+| Two short lists as vectors, names in order without a sort | 2 906 624 | 2 944 600 | 5 955 024 |
+
+- **The release on Windows is not measured.** The Universal CRT now comes from Windows, not from each program; what that saves only CI
+  can say, and whether the programs start.
+- Speed, Apple M2, a busy computer, 0ba18e7f and this branch in turns, 4 rounds, change of the medians:
+  `proto_encode` -0.5 % and -0.1 %, `daemon_search` -2.6 % and -1.9 %, parsing in the daemon -3.3 % to +0.3 %, the frames a client gets
+  (bench `daemon_frame` of `size-daemon-s`) +0.1 % to +0.2 %.
+- Tried and not kept: one function that writes every field of a message, 13 312 bytes less, but `proto_encode/damage_200x60` 27 % slower;
+  a lower limit for inlining (`-inlinehint-threshold` 225 and 100), 27 136 and 48 128 bytes less, but sealing a block 12 % to 15 %
+  slower; `ferrum-daemon` at `"s"`, ASCII parsing in it 22 % to 55 % slower.
+- The compiler vectorizes the loops of a whole program by the level of the crate that is linked: `ferrumd` at `"s"` loses it also in
+  `ferrum-vt`, which is at 3.
+- For the maintainer, not applied: the `main` of `ferrumd` in a package of its own at 2 and the rest of `ferrum-daemon` at `"s"`, 225 792
+  bytes less than 0ba18e7f on Windows (branch `size-daemon-s`, which has no such package yet; measured by linking it at 2). Frames up to
+  18 % and history rows 34 % faster; ASCII parsing 4 % to 10 % and one kind of regular expression 12 % slower. Its row encoder makes
+  `proto_encode/row_200_cols` 34 % slower, to be solved first.
+
 ## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
 
 What was found there and is fixed since: the pass-through mode without a sign and the stale cursor (WP-17 section), and

@@ -8,6 +8,8 @@ use super::*;
 use crate::search::SearchInput;
 use crate::session::sink::Sink;
 
+mod mixed;
+
 /// History lines of which a reflow in slices leaves some for the next slice.
 const MANY_LINES: usize = 40_000;
 /// One logical line with more matches than an answer holds, each found after a look at the rest of

@@ -1,6 +1,7 @@
 //! A frame of the window is on the paint path (`docs/03` §3 rule 8: no per-frame allocation):
 //! once the session's grid exists and the glyphs on screen are cached, applying the daemon's
-//! damage and painting the window (terminal rows, cursor, unchanged chrome) allocates nothing.
+//! damage and painting the window (terminal rows with an image under them, cursor, unchanged
+//! chrome) allocates nothing.
 //! One test per binary: `dhat` profiles the process (`harness = false`, main thread).
 
 #![allow(
@@ -11,8 +12,9 @@
 
 use ferrum_config::{Keybindings, Settings};
 use ferrum_proto::{
-    Attrs, CellRef, CellWidth, Color, Cursor, CursorShape, DaemonMessage, Damage, RowBlock,
-    SessionId, Snapshot, Style, TerminalModes, Text, Viewport,
+    Attrs, Bytes, CellRef, CellWidth, Color, Cursor, CursorShape, DaemonMessage, Damage,
+    IMAGES_MINOR, ImageHold, ImagePlacement, List, RowBlock, SessionId, Snapshot, Style,
+    TerminalModes, Text, Viewport,
 };
 use ferrum_render::Glyphs;
 use ferrum_render::Target;
@@ -65,6 +67,32 @@ fn blocks() -> u64 {
     dhat::HeapStats::get().total_blocks
 }
 
+/// A translucent image of 8 by 8 pixels under the text of the first ten rows.
+fn image() -> [DaemonMessage; 3] {
+    let placement = ImagePlacement {
+        image: 1,
+        line: 0,
+        col: 0,
+        cols: 40,
+        rows: 10,
+        skip: (0, 0),
+        offset: (0, 0),
+        size: (400, 200),
+        cell: (10, 20),
+        source: [0, 0, 8, 8],
+        z: -1,
+        hold: ImageHold::Line,
+    };
+    let placements = List::new(vec![placement]).unwrap();
+    let bytes = Bytes::new([90; 4 * 8 * 8].as_slice());
+    let (session_id, image, size) = (SESSION, 1, (8, 8));
+    [
+        DaemonMessage::ScreenTop { session_id, numbering: 0, line: 0 },
+        DaemonMessage::Images { session_id, numbering: 0, placements },
+        DaemonMessage::ImageData { session_id, image, size, original: size, offset: 0, bytes },
+    ]
+}
+
 fn frames_allocate_nothing() {
     let _profiler = dhat::Profiler::builder().testing().build();
     let settings = Settings::default();
@@ -74,6 +102,7 @@ fn frames_allocate_nothing() {
     let mut glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 3 << 20);
     let mut actions = Vec::new();
     view.handle(&UiEvent::Resized { size: SIZE, scale_factor: 1.0 }, &mut actions);
+    view.set_protocol_minor(IMAGES_MINOR);
     view.set_model(Model { focused: Some(SESSION), ..Model::default() });
     view.prepare(&glyphs, &mut actions).unwrap();
     let viewport: Viewport = view.terminal().unwrap().grid_size().unwrap();
@@ -87,7 +116,11 @@ fn frames_allocate_nothing() {
         has_more: false,
         history_rows: 0,
     });
+    let [top, places, pixels] = image();
+    view.apply(&top, &mut actions).unwrap();
+    view.apply(&places, &mut actions).unwrap();
     view.apply(&snapshot, &mut actions).unwrap();
+    assert!(view.apply(&pixels, &mut actions).unwrap(), "the image is complete: a frame");
     let messages: Vec<DaemonMessage> =
         (0..WARM_UP + FRAMES).map(|i| damage(i, viewport.cols)).collect();
     let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];

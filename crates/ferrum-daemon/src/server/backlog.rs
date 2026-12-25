@@ -2,7 +2,7 @@
 //! bounded queues). The backlog stays bounded: seals, reflows and closes are bounded by the
 //! sessions (at most two pending chunks each, one reflow, one close), copies by the clients (one
 //! each, `copy.rs`), the clip sweep is one, a newer search of a session replaces its older
-//! one, as a newer walk of a view replaces its cancelled one, a newer
+//! one, a newer image of a session and a newer walk of a view their cancelled one, a newer
 //! write of a file replaces the older one where it stands (it carries every change before it, so
 //! an announcement queued after the older write still follows a write that holds its change), and
 //! mutations (announcements) are refused while the backlog
@@ -55,6 +55,12 @@ impl Backlog {
                     .retain(|queued| !matches!(queued, Job::Search(s) if s.session == session));
                 self.jobs.push_back(Job::Search(search));
             }
+            Job::Decode(image) => {
+                let session = image.session;
+                self.jobs
+                    .retain(|queued| !matches!(queued, Job::Decode(d) if d.session == session));
+                self.jobs.push_back(Job::Decode(image));
+            }
             Job::Walk(walk) => {
                 let of = (walk.client, walk.session);
                 self.jobs.retain(
@@ -89,6 +95,29 @@ impl Daemon {
             if let Err(job) = self.worker.try_send(job) {
                 self.backlog.jobs.push_front(job);
                 break;
+            }
+        }
+    }
+
+    /// Ends the worker once it did all that was asked of it.
+    pub(super) fn shutdown(&mut self) {
+        let mut backlog = std::mem::take(&mut self.backlog);
+        while let Some(job) = backlog.pop() {
+            self.submit_blocking(job);
+        }
+        self.worker.stop();
+    }
+
+    /// At shutdown the remaining jobs (project writes) must not be lost: wait for room.
+    fn submit_blocking(&mut self, mut job: Job) {
+        loop {
+            match self.worker.try_send(job) {
+                Ok(()) => return,
+                Err(back) => {
+                    job = back;
+                    while self.worker.done.try_recv().is_ok() {}
+                    std::thread::yield_now();
+                }
             }
         }
     }

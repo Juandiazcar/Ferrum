@@ -4,7 +4,7 @@
 //! buffers, so a frame allocates nothing once the grid exists (unless a row's clusters outgrow its
 //! string).
 
-use ferrum_proto::{CellWidth as ProtoWidth, ProtoError, RowCells};
+use ferrum_proto::{Attrs, CellWidth as ProtoWidth, ProtoError, RowCells};
 use ferrum_render::{Cell, CellText, CellWidth, Row};
 
 use super::colors::{Look, Resolver};
@@ -112,6 +112,8 @@ impl RowGrid {
         if y >= self.rows {
             return Ok(());
         }
+        self.clear_row(y, resolver);
+        self.known.clear();
         let (cols, blank) = (usize::from(self.cols), blank(resolver));
         let start = usize::from(y) * cols;
         let y = usize::from(y);
@@ -125,12 +127,6 @@ impl RowGrid {
         if let Some(wrapped) = self.wrapped.get_mut(y) {
             *wrapped = cells.is_wrapped();
         }
-        row.fill(blank);
-        clusters.clear();
-        self.known.clear();
-        if let Some(links) = links {
-            links.clear();
-        }
         for cell in cells {
             let cell = cell?;
             let wide = cell.width == ProtoWidth::Double;
@@ -140,8 +136,10 @@ impl RowGrid {
                 links.add((cell.col, last), uri, &mut self.known);
             }
             let look = resolver.look(&cell.style);
+            let has_image = cell.style.attrs.contains(Attrs::IMAGE);
             let text = cell_text(cell.text, clusters);
-            put(row, usize::from(cell.col), decoded(text, &look, wide), blank);
+            let cell_of = Cell { has_image, ..decoded(text, &look, wide) };
+            put(row, usize::from(cell.col), cell_of, blank);
         }
         Ok(())
     }
@@ -218,18 +216,19 @@ fn decoded(text: CellText, look: &Look, wide: bool) -> Cell {
         underline: look.underline,
         strokes: look.strokes,
         width: if wide { CellWidth::Wide } else { CellWidth::Single },
+        has_image: false,
     }
 }
 
 /// Writes `cell` at column `col` of `row`, and the spacer after it when it is wide.
 fn put(row: &mut [Cell], col: usize, cell: Cell, blank: Cell) {
     let wide = cell.width == CellWidth::Wide;
-    let bg = cell.bg;
+    let Cell { bg, has_image, .. } = cell;
     if let Some(slot) = row.get_mut(col) {
         *slot = cell;
     }
     if wide && let Some(spacer) = row.get_mut(col + 1) {
-        *spacer = Cell { width: CellWidth::Spacer, bg, ..blank };
+        *spacer = Cell { width: CellWidth::Spacer, bg, has_image, ..blank };
     }
 }
 
@@ -276,6 +275,30 @@ mod tests {
             grid.write(y, cells, &resolver).unwrap();
         }
         grid
+    }
+
+    /// An image that lets the text under it show (sixel, `P2=1`) is on cells with text.
+    #[test]
+    fn cells_with_text_say_that_an_image_is_on_them() {
+        let resolver =
+            Resolver::new(crate::Theme::ferrum_dark().unwrap().terminal, BoldIsBright::Off);
+        let mut grid = RowGrid::default();
+        grid.reset(4, 1, &resolver);
+        let marked = Style { attrs: Attrs::IMAGE, ..Style::default() };
+        let cell = |text, width, style| CellRef { text, width, style };
+        let cells = [
+            cell("a", ProtoWidth::Single, marked),
+            cell("漢", ProtoWidth::Double, marked),
+            cell("b", ProtoWidth::Single, Style::default()),
+        ];
+        let mut block = RowBlock::new();
+        block.push_row(0, 4, cells).unwrap();
+        for row in block.rows() {
+            grid.write(0, row.unwrap().1, &resolver).unwrap();
+        }
+        let cells = grid.row(0).unwrap().cells;
+        assert_eq!([0, 1, 2, 3].map(|col| cells[col].has_image), [true, true, true, false]);
+        assert_eq!(cells[0].text, CellText::Char('a'));
     }
 
     /// Finding 13: a row costs each distinct URI once, and at most the cap of them.

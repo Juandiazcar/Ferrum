@@ -84,6 +84,13 @@ pattern) and gives `WindowView::paint` the window buffer.
   output means the text under it. A drag past the top or bottom edge auto-scrolls one
   line a step (`Action::AutoScroll`, one wake-up at a time, `terminal.auto_scroll_ms`, none once
   the drag ends). Mouse reporting wins unless Shift is held.
+- **Images** (`terminal::images`, `panes::images`, WP-15, `FR-TERM-012`, `FR-TERM-013`): with a
+  daemon of protocol 1.6 and `terminal.images` on, the window says how large its cells are before it
+  attaches a session, keeps the placements of each pane's session and asks for the pixels it lacks,
+  one piece at a time for all panes, within its half of `performance.image_cache_mib`, placements and
+  records included. An image is
+  painted once it is complete; its cells stay the same when the font changes. A row blends at most
+  four times its width, from the top image down; an opaque one hides those below.
 - **Search** (`terminal::view::find`, `widgets::search_bar`, `window::search`, WP-12,
   `FR-TERM-015`): *Find* opens a bar at the pane's top right. The daemon searches (protocol 1.5);
   the view keeps the matches by stable line, tints them, shows the current one, and steps to the

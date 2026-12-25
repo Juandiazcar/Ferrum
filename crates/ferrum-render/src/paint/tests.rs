@@ -1,3 +1,4 @@
+use super::history::MAX_BUFFER_AGE;
 use super::*;
 use crate::font::{BOLD_WEIGHT, Family, FontSpec, Fonts, Slant, TextStyle};
 use crate::synth::Underline;
@@ -129,6 +130,22 @@ fn an_older_buffer_also_repaints_what_changed_in_the_frames_it_missed() {
     let rows = [Row { cells: &b, clusters: "" }, Row { cells: &a, clusters: "" }];
     assert_eq!(screen.paint(&rows, Overlay::default(), 0), [screen.grid.pane]);
     assert_eq!(screen.paint(&rows, Overlay::default(), MAX_BUFFER_AGE + 1), [screen.grid.pane]);
+}
+
+/// The window grew smaller: a frame of the old rows, then one of fewer rows into the other buffer;
+/// the first buffer comes back and shows nothing of the old rows below the grid.
+#[test]
+fn a_buffer_of_the_layout_before_is_painted_in_full() {
+    let mut screen = Screen::new(4, 3);
+    let a = text("aaaa");
+    let rows = [Row { cells: &a, clusters: "" }; 3];
+    let _old_layout = screen.paint(&rows, Overlay::default(), 0);
+    let first_buffer = screen.pixels.clone();
+    screen.grid.rows = 2;
+    let _other_buffer = screen.paint(&rows, Overlay::default(), 0);
+    screen.pixels = first_buffer;
+    assert_eq!(screen.paint(&rows, Overlay::default(), 2), [screen.grid.pane]);
+    assert!(screen.cell_pixels(0, 2).iter().all(|&pixel| pixel == BG));
 }
 
 #[test]

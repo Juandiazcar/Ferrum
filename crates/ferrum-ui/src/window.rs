@@ -30,7 +30,7 @@ mod typing;
 
 use std::time::Duration;
 
-use ferrum_config::{Settings, SidebarState};
+use ferrum_config::Settings;
 use ferrum_proto::SessionId;
 use ferrum_render::font::{CellMetrics, FontSpec};
 use ferrum_render::{Glyphs, Rect};
@@ -38,14 +38,14 @@ use ferrum_render::{Glyphs, Rect};
 use crate::action::Action;
 use crate::draw::{Tiles, UiText};
 use crate::error::UiError;
-use crate::geometry::{Point, Scale};
-use crate::input::{KittyKeyboard, Modifiers};
+use crate::geometry::Point;
+use crate::input::Modifiers;
 use crate::keymap::Keymap;
-use crate::layout::{LayoutSpec, Platform, SidebarMode, TitlebarStyle, WindowLayout, WindowState};
+use crate::layout::{LayoutSpec, Platform, SidebarMode, TitlebarStyle, WindowLayout};
 use crate::model::Model;
 use crate::overlay::Overlay;
 use crate::panes::Panes;
-use crate::terminal::{BoldIsBright, Resolver, TerminalView, WindowFocus};
+use crate::terminal::{TerminalView, WindowFocus};
 use crate::theme::Theme;
 use crate::tokens;
 use crate::widgets::RegionHistory;
@@ -58,7 +58,7 @@ use crate::widgets::tooltip::Tooltip;
 pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
-use settings::WindowSettings;
+use settings::{WindowSettings, first_layout, panes_of};
 
 /// Whether every key goes to the terminal (`docs/09` §7 pass-through toggle).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -167,35 +167,16 @@ impl WindowView {
     /// A window drawn in `style`, sized by the first [`UiEvent::Resized`].
     pub fn new(style: WindowStyle, settings: &Settings, theme: Theme, keymap: Keymap) -> Self {
         let window_settings = WindowSettings::of(settings);
-        let sidebar = match settings.window.sidebar {
-            SidebarState::Collapsed => SidebarMode::Rail,
-            _ => SidebarMode::Expanded(window_settings.sidebar_width),
-        };
-        let bold =
-            if settings.appearance.bold_is_bright { BoldIsBright::On } else { BoldIsBright::Off };
-        let resolver = Resolver::new(theme.terminal.clone(), bold)
-            .with_dim(settings.appearance.dim_text.get());
-        let spec = LayoutSpec {
-            size: (0, 0),
-            scale: Scale::ONE,
-            platform: style.platform,
-            titlebar: style.titlebar,
-            sidebar,
-            state: WindowState::Normal,
-            status_height: u32::from(window_settings.chrome.status_bar_height.get()),
-            sidebar_grip: u32::from(window_settings.chrome.sidebar_grip.get()),
-        };
-        let button_height = u32::from(window_settings.chrome.button_height.get());
+        let (chrome, spec) =
+            (window_settings.chrome, first_layout(style, settings, &window_settings));
         Self {
+            panes: panes_of(&theme, settings, chrome),
             theme,
             spec,
             layout: WindowLayout::compute(&spec),
-            titlebar: Titlebar::new(style.platform, button_height),
+            titlebar: Titlebar::new(style.platform, u32::from(chrome.button_height.get())),
             sidebar: Sidebar::default(),
             status: StatusBar::default(),
-            panes: Panes::new(resolver, kitty_of(settings))
-                .with_chrome(window_settings.chrome)
-                .with_links(settings.terminal.link_characters.clone()),
             window_focus: WindowFocus::Focused,
             pane_state: pane_state::PaneState::default(),
             model: Model::default(),
@@ -368,10 +349,6 @@ impl WindowView {
         self.regions.iter_mut().for_each(RegionHistory::clear);
         self.layout_overlay();
     }
-}
-
-fn kitty_of(settings: &Settings) -> KittyKeyboard {
-    if settings.terminal.kitty_keyboard { KittyKeyboard::Enabled } else { KittyKeyboard::Disabled }
 }
 
 #[cfg(test)]

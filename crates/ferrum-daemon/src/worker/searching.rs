@@ -17,7 +17,7 @@ use crate::search::{Found, Matcher, SearchInput, search};
 
 /// Time a search has the worker for itself between two looks at the other jobs: a quarter of a
 /// frame at 60 Hz, so a reflow hardly waits, and a stream of them leaves the search its part.
-const SLICE: Duration = Duration::from_millis(4);
+pub(super) const SLICE: Duration = Duration::from_millis(4);
 
 /// A query as a client sent it; the worker compiles it (`Matcher::new`), never the I/O thread.
 pub(crate) struct Query {
@@ -101,18 +101,28 @@ impl Desk<'_> {
         }
     }
 
-    /// Does the jobs in the queue, for about as long as one reflow takes; the searches among them
-    /// wait. Two sessions that are resized all the time would keep the queue from ever being empty,
-    /// and the search from going on.
-    fn give_way(&mut self) {
+    /// Does the jobs in the queue, for about as long as one reflow takes, and then a [`SLICE`] of
+    /// an image; the searches among the jobs wait. Two sessions that are resized all the time
+    /// would keep the queue from ever being empty, and the search and the images from going on.
+    /// The jobs have their turn again after the image, so none waits for it and a search in a row.
+    pub(super) fn give_way(&mut self) {
+        self.do_waiting_jobs();
+        if !self.images.is_empty() {
+            self.decode_some();
+            self.do_waiting_jobs();
+        }
+    }
+
+    fn do_waiting_jobs(&mut self) {
         let begun = Instant::now();
         while begun.elapsed() < REFLOW_BUDGET {
             match self.inbox.try_recv() {
                 Ok(Job::Search(job)) => self.waiting.push(job),
                 Ok(job) => self.perform(job),
                 Err(TryRecvError::Empty) => return,
-                // The daemon stops: nobody waits for a search.
+                // The daemon stops: nobody waits for a search or an image.
                 Err(TryRecvError::Disconnected) => {
+                    self.images.clear();
                     self.is_closed = true;
                     return;
                 }

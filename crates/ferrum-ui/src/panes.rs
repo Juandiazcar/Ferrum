@@ -17,6 +17,8 @@ use crate::layout::panes::{Geometry, Sizes};
 use crate::terminal::view::changes_rows;
 use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
 
+mod images;
+
 /// Where a dragged session lands on a pane (`docs/09` §2: "left/right/top/bottom/center swap").
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Placement {
@@ -63,6 +65,7 @@ pub(crate) struct Panes {
     /// `appearance.chrome`, for every pane.
     chrome: ferrum_config::Chrome,
     minor: Option<u16>,
+    images: images::ImagePull,
     /// Sessions whose pane went away while attached: `Detach` goes out with the next layout.
     detached: Vec<SessionId>,
     /// A hash of the frames and dividers last laid out (a change repaints them).
@@ -82,6 +85,7 @@ impl Panes {
             links: ferrum_config::LinkCharacters::default(),
             chrome: ferrum_config::Chrome::default(),
             minor: None,
+            images: images::ImagePull::default(),
             detached: Vec::new(),
             look: 0,
         }
@@ -102,6 +106,7 @@ impl Panes {
     /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).
     pub(crate) fn set_protocol_minor(&mut self, minor: u16) {
         self.minor = Some(minor);
+        self.images.restart();
         self.list.iter_mut().for_each(|pane| pane.view.set_protocol_minor(minor));
     }
 
@@ -184,6 +189,7 @@ impl Panes {
         cell: CellLayout,
         out: &mut Vec<Action>,
     ) -> bool {
+        self.tell_cells(cell.metrics, out);
         if let Some(tree) = &self.tree {
             self.geometry.lay_out(tree, area, sizes, self.zoomed);
         } else {
@@ -208,6 +214,7 @@ impl Panes {
             }
         }
         self.detach_hidden(out);
+        self.ask_for_pixels(out); // a pane that went may have left room
         let look = hash_of((&self.geometry.frames, &self.geometry.dividers));
         std::mem::replace(&mut self.look, look) != look
     }
@@ -270,6 +277,9 @@ impl Panes {
         message: &DaemonMessage,
         out: &mut Vec<Action>,
     ) -> Result<bool, ProtoError> {
+        if let Some(needs_frame) = self.image_message(message, out) {
+            return Ok(needs_frame);
+        }
         let Some(session) = session_of(message) else { return Ok(false) };
         let Some(pane) = self.list.iter_mut().find(|pane| pane.session == session) else {
             return Ok(false);

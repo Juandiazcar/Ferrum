@@ -1,11 +1,12 @@
-//! Painting one row: backgrounds, text, decorations, then the cursor. Glyphs are drawn after
-//! every background of the row, so a glyph may overhang into the next cell (a wide glyph into
-//! its spacer, an italic into its neighbor).
+//! Painting one row: backgrounds, images, text, decorations, images over the text, then the
+//! cursor. Glyphs are drawn after every background of the row, so a glyph may overhang into the
+//! next cell (a wide glyph into its spacer, an italic into its neighbor).
 // perf: `render_repaint/*` (benches/repaint.rs) — backgrounds are filled on the row's first pixel
 // line and copied down.
 
 use super::Grid;
-use super::cell::{Cell, CellText, CellWidth, Highlight, Row, Strokes};
+use super::cell::{Cell, CellText, CellWidth, Highlight, Row, Rows, Strokes};
+use super::image;
 use super::overlay::{Cursor, CursorShape, Overlay};
 use crate::color::Rgb;
 use crate::glyph::{Backdrop, Glyphs, Placement};
@@ -26,19 +27,35 @@ pub(crate) struct Context<'a, 'b> {
     pub(crate) highlights: &'a mut Vec<Highlight>,
 }
 
-/// Paints row `y` (`row` is `None` past the end of the viewport).
-pub(crate) fn paint_row(cx: &mut Context<'_, '_>, y: u16, row: Option<Row<'_>>, overlay: &Overlay) {
+/// Paints row `y` of `rows` (empty past the end of the viewport).
+pub(crate) fn paint_row<R: Rows + ?Sized>(
+    cx: &mut Context<'_, '_>,
+    y: u16,
+    rows: &R,
+    overlay: &Overlay,
+) {
+    let row = rows.row(y);
     let blank = Cell::blank(cx.grid.background, cx.grid.background);
     let cell =
         |col: u16| row.and_then(|row| row.cells.get(usize::from(col)).copied()).unwrap_or(blank);
     resolve_colors(cx, y, &cell, overlay);
     fill_backgrounds(cx, y);
+    rows.images(y, &mut |strip, picture| {
+        if !strip.layer.is_over_text() {
+            image::draw(cx, y, &cell, (strip, picture));
+        }
+    });
     for col in 0..cx.grid.cols {
         draw_text(cx, y, col, (cell(col), row));
     }
     for col in 0..cx.grid.cols {
         draw_decorations(cx, y, col, &cell(col));
     }
+    rows.images(y, &mut |strip, picture| {
+        if strip.layer.is_over_text() {
+            image::draw(cx, y, &cell, (strip, picture));
+        }
+    });
     if let Some(cursor) =
         overlay.cursor.filter(|cursor| cursor.row == y && cursor.col < cx.grid.cols)
     {

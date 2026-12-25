@@ -5,7 +5,9 @@
 //! The format is what `cat` would show: UTF-8 lines with SGR sequences for colors and
 //! attributes, a soft-wrapped line written whole. Links and underline colors are left out. An
 //! archive is untrusted, so reading keeps only that: printable text, line feeds and SGR
-//! ([`Cleaner`]); no other sequence of a file reaches the terminal, and nothing is answered.
+//! ([`Cleaner`]); no other sequence of a file reaches the terminal, and nothing is answered. An
+//! image is left out both ways: blanks are written for the cells it hangs on, and the sequence of
+//! one in a file is text.
 
 use std::fmt::Write as _;
 use std::fs::File;

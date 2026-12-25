@@ -13,10 +13,12 @@ use ferrum_scrollback::Scrollback;
 use ferrum_vt::{Size, Terminal};
 use mio::Interest;
 
+use super::lend::pty_size;
 use super::{Daemon, EXITS, SESSION_BIT, TIMER, session_token};
 use crate::encode::Term;
 use crate::error::DaemonError;
 use crate::os_source::{self, Slot};
+use crate::session::pictures::Pictures;
 use crate::session::sink::{PerClipboard, Sink};
 use crate::session::spawn::{Launch, spawn_spec};
 use crate::session::{Parts, Pty, Session, SessionKind, failed_status};
@@ -122,23 +124,20 @@ impl Daemon {
             Some(spill) => Scrollback::with_spill(config, spill),
             None => Scrollback::new(config),
         };
-        Box::new(Terminal::new(size, scrollback, Sink::default()))
+        let mut term = Box::new(Terminal::new(size, scrollback, Sink::default()));
+        self.fit_images(&mut term);
+        term
     }
 
     fn spawn_pty(&self, start: &Start, size: Size) -> Option<Pty> {
         let one = NonZeroU16::MIN;
-        let to_cells =
-            |value: usize| u16::try_from(value).ok().and_then(NonZeroU16::new).unwrap_or(one);
+        let smallest = PtySize { cols: one, rows: one, cell: (0, 0) };
         let launch = Launch {
             session: start.id.0,
             project: ProjectKey(start.project.0).to_string(),
             profile: start.profile.as_deref(),
             cwd: start.cwd.clone(),
-            size: PtySize {
-                cols: to_cells(size.cols()),
-                rows: to_cells(size.rows()),
-                cell: (0, 0),
-            },
+            size: pty_size(size, self.cell_size).unwrap_or(smallest),
         };
         let spec = spawn_spec(&self.config, &launch);
         match self.ports.pty.spawn(&spec) {
@@ -273,6 +272,7 @@ impl Daemon {
         let Some(mut session) = self.sessions.remove(&id) else { return };
         self.drop_pty(&mut session);
         session.term = Some(term);
+        session.pictures = Pictures::default();
         session.status = failed_status(error);
         session.pending_reads = PerClipboard::default(); // its program ended
         session.pending_answers = PerClipboard::default();

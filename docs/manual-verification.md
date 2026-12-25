@@ -196,6 +196,23 @@ on one system, with real daemons), `ferrum-daemon` `tests/transfer.rs`, `ferrum-
 | MV-14-6 | Responsiveness: while a large export with history and a large import run, typing in a pane and `htop` stay smooth; `Esc` during an export stops it and leaves no file; quitting during an import leaves, at the next start, either everything imported or nothing; ending `ferrumd` during an import with the window open does so at once, the dialog says which, and a `settings.toml` edited meanwhile is in place or in `changed-...` | pending | pending | pending |
 | MV-14-7 | The review (`docs/10` §1): import an archive with a profile, an editor command, `osc52 = "ask"` and a project recipe with a command: each is listed with its value above *Import*, also when the list is longer than the window (`Page Down` reaches all of it without the mouse); *Merge* and *Replace* list what each brings; afterwards the imported sessions run the imported profile's program and the dialog says what applies when | pending | pending | pending |
 
+## Images and advanced protocols (WP-15)
+
+The behavior is tested without a window (`ferrum-vt` `tests/images.rs`, `tests/kitty_graphics.rs`;
+`ferrum-daemon` `server/tests/images.rs`; `ferrum-render` `paint/image/tests.rs`; `ferrum-ui`
+`terminal/images/tests.rs`, `panes/images/tests.rs`). What needs a person and real programs:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-15-1 | `FR-TERM-012`: `kitten icat --transfer-mode stream photo.png` (a file under 1 MiB) shows the photo undistorted at scale 1.0 and 2.0; text printed after it starts below; it scrolls into the history and back; *Font bigger* keeps it on the same cells; `kitten icat --clear` removes it; `clear` removes it | pending | pending | pending |
+| MV-15-2 | `FR-TERM-013`: `img2sixel photo.png` and `chafa -f sixel photo.png` show the photo with its colors; `vim` opened and closed after it leaves the image where it was; typing over it removes the cells typed on | pending | pending | pending |
+| MV-15-3 | `FR-TERM-009`: iTerm2's `imgcat photo.png` (a PNG file under 1 MiB; it sends `MultipartFile`) shows the photo; `imgcat photo.jpg` and a PNG file over 1 MiB show nothing and print no garbage | pending | pending | pending |
+| MV-15-4 | One pane prints images in a loop (`while :; do img2sixel photo.png; done`) while another one is typed in: typing stays fluid, and the memory in the status bar stays within the image cache (3 MB by default) of what it was | pending | pending | pending |
+| MV-15-5 | `FR-TERM-007`: `nvim` scrolling a large file and `tmux` redrawing show no half-drawn frame | pending | pending | pending |
+| MV-15-6 | Undercurl and colored underlines (`docs/12` WP-15): `printf '\e[4:3;58:2::255:80:80mcurl\e[m \e[4:2;58:5:4mdouble\e[m \e[4:4mdots\e[m \e[4:5mdashes\e[m\n'` at scales 1.0, 1.5 and 2.0; a red wave, a blue double line, dots and dashes, none cut | pending | pending | pending |
+| MV-15-7 | Kitty keyboard: `kitten show-key -m kitty` reports Caps Lock, Num Lock, the media keys, and left and right modifiers with their own codes | pending | pending | pending |
+| MV-15-8 | Windows (ConPTY repaints after a resize): with more lines than the window and a sixel and a kitty image among them, one in the history and one on the screen, make the window lower, narrower, both at once, and larger again: each image stays beside the line it was printed with | n/a | n/a | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, installers and signing are added with the later work packages

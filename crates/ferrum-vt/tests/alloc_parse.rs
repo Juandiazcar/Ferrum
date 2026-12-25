@@ -7,13 +7,14 @@
 //! wide characters and clusters. With history on, full chunks are sealed as the daemon does
 //! (`docs/02` §5: the I/O thread hands pending chunks to the worker between reads; here the
 //! worker's part runs on the same thread so that `dhat` sees it, and is counted apart), and once
-//! with nobody sealing (the inline fallback). One test per binary: `dhat` profiles the whole
-//! process.
+//! with nobody sealing (the inline fallback). Images are on (`docs/03` §3 rule 11: nothing is
+//! allocated for them before the first), and one run has an image on the screen. One test per
+//! binary: `dhat` profiles the whole process.
 
 #![allow(clippy::expect_used, reason = "test code: a failed expectation is a failed test")]
 
 use ferrum_scrollback::{ChunkSealer, HOT_CHUNK_LINES, PendingChunk, Scrollback, ScrollbackConfig};
-use ferrum_vt::{NullSink, Size, Terminal};
+use ferrum_vt::{DEFAULT_IMAGE_BYTES, ImageRoom, NullSink, Size, Terminal};
 
 #[cfg(not(miri))] // dhat is not supported under Miri
 #[global_allocator]
@@ -143,6 +144,7 @@ fn feed(
 fn run(max_lines: usize, threshold: usize, sealing: Sealing) -> Pass {
     let config = ScrollbackConfig::new(max_lines, threshold).expect("config");
     let mut term = Terminal::new(Size::new(COLS, ROWS), Scrollback::new(config), NullSink);
+    term.set_image_room(&ImageRoom::new(DEFAULT_IMAGE_BYTES));
     let mut worker = Worker::default();
     let bytes = stream();
     for _ in 0..PASSES {
@@ -157,6 +159,20 @@ fn run(max_lines: usize, threshold: usize, sealing: Sealing) -> Pass {
         assert!(pushed / chunk > pushed_before / chunk, "the pass fills chunks");
     }
     pass
+}
+
+/// Blocks of a pass that scrolls below an image: every scroll and erase looks at the images.
+fn run_below_an_image() -> u64 {
+    let config = ScrollbackConfig::new(0, SPILL_THRESHOLD_LINES).expect("config");
+    let mut term = Terminal::new(Size::new(COLS, ROWS), Scrollback::new(config), NullSink);
+    term.set_image_room(&ImageRoom::new(DEFAULT_IMAGE_BYTES));
+    term.parse(b"\x1b_Ga=T,f=24,s=1,v=1;AAAA\x1b\\\x1b[2;30r\x1b[30;1H");
+    let bytes = stream();
+    let mut worker = Worker::default();
+    feed(&mut term, &bytes, Sealing::Worker, &mut worker);
+    let pass = feed(&mut term, &bytes, Sealing::Worker, &mut worker);
+    assert_eq!(term.image_placements().len(), 1, "the image stayed");
+    pass.parse_blocks
 }
 
 fn parse_allocates_nothing_in_steady_state() {
@@ -177,6 +193,7 @@ fn parse_allocates_nothing_in_steady_state() {
     assert!(pass.sealed > 0, "the pass seals chunks: {pass:?}");
     assert_eq!((pass.parse_blocks, pass.inline_seals), (0, 0), "{pass:?}");
     assert_eq!(pass.seal_blocks, pass.sealed, "one allocation per sealed chunk: {pass:?}");
+    assert_eq!(run_below_an_image(), 0, "an image on the screen makes parsing allocate");
     // Nobody seals: one allocation per chunk sealed inline, none per line.
     let pass = run(RETAINED_LINES, RETAINED_LINES, Sealing::Nobody);
     assert!(pass.inline_seals > 0, "{pass:?}");

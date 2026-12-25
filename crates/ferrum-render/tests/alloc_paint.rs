@@ -1,14 +1,15 @@
 //! Painting is a hot path (`docs/05` §6, `docs/08` §2): once the glyphs on screen are
-//! cached, painting frames (full and incremental, highlights, cursor and selection moving, clusters, box
-//! drawing, decorations) allocates nothing. One test per binary: `dhat`
+//! cached, painting frames (full and incremental, highlights, images, cursor and selection moving,
+//! clusters, box drawing, decorations) allocates nothing. One test per binary: `dhat`
 //! profiles the process.
 
 #![allow(clippy::unwrap_used, reason = "test code: a failed expectation is a failed test")]
 
 use ferrum_render::font::{CellMetrics, Family, FontSpec, Fonts};
 use ferrum_render::{
-    Cell, CellText, CellWidth, Cursor, CursorShape, Frame, Glyphs, Grid, Highlight, Overlay,
-    Painter, Rect, Row, Rows, Selection, SelectionKind, Strokes, Target, Underline,
+    Cell, CellText, CellWidth, Cursor, CursorShape, Frame, Glyphs, Grid, Highlight, ImageLayer,
+    ImageStrip, Overlay, Painter, Picture, Rect, Row, Rows, Selection, SelectionKind, Strokes,
+    Target, Underline,
 };
 
 #[path = "support/screens.rs"]
@@ -78,7 +79,8 @@ fn rows(screen: &[Vec<Cell>]) -> Vec<Row<'_>> {
     screen.iter().map(|cells| Row { cells, clusters: "e\u{301}" }).collect()
 }
 
-/// A screen with search matches on every row, moving with the pass.
+/// A screen with search matches and a translucent image, scaled up, on every row, moving with the
+/// pass.
 struct Matches<'a> {
     rows: &'a [Row<'a>],
     pass: u16,
@@ -96,6 +98,23 @@ impl Rows for Matches<'_> {
             let from = from + index * 16;
             Highlight { from, to: from + 5, bg: screens::FOREGROUND, fg }
         }));
+    }
+
+    fn images(&self, y: u16, draw: &mut dyn FnMut(&ImageStrip, Picture<'_>)) {
+        const PIXELS: [u8; 4 * 64 * 64] = [100; 4 * 64 * 64];
+        let layers = [ImageLayer::Backdrop, ImageLayer::UnderText, ImageLayer::OverText];
+        for layer in layers {
+            let strip = ImageStrip {
+                image: 1,
+                left: i64::from(self.pass),
+                top: i64::from(y) * 16,
+                size: (400, 600),
+                source: [0, 0, 64, 64],
+                columns: (0, screens::COLS),
+                layer,
+            };
+            draw(&strip, Picture { pixels: &PIXELS, size: (64, 64), original: (64, 64) });
+        }
     }
 }
 

@@ -14,6 +14,7 @@ use self::cursor::BlinkPhase;
 use self::paint::CellRect as _;
 use self::scroll::HistoryReplies;
 use super::colors::Resolver;
+use super::images::Images;
 use super::links::{self, Found};
 use super::viewport::{FrameState, ViewportCache, WindowHeader};
 use crate::action::Action;
@@ -87,6 +88,7 @@ pub struct TerminalView {
     /// Prompt navigation.
     asking: prompts::Asking,
     scrollbar: scrollbar::Scrollbar,
+    pub(crate) images: Images,
     /// View rows the search bar covers.
     covered_rows: u16,
     /// The chrome's sizes and tints.
@@ -124,6 +126,7 @@ impl TerminalView {
             find: find::Finder::default(),
             asking: prompts::Asking::default(),
             scrollbar: scrollbar::Scrollbar::default(),
+            images: Images::default(),
             covered_rows: 0,
             chrome: Chrome::default(),
         }
@@ -190,7 +193,7 @@ impl TerminalView {
     /// Detaches from the session shown.
     pub fn clear(&mut self) {
         (self.hovered, self.hover_cell, self.picked) = (None, None, None);
-        self.cache = None;
+        (self.cache, self.images) = (None, Images::default());
         self.painter = Painter::new();
         self.select = select::Selecting::default();
         self.find = find::Finder::default();

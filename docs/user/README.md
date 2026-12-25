@@ -30,6 +30,22 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
   text; once the Ferrum window exits, what was copied from it may be gone unless a clipboard
   manager runs on your desktop.
 
+## Images
+
+- **What works**: programs that show images with the kitty graphics protocol, sixel or iTerm2's
+  inline images (PNG only) show them in the terminal, for example `kitten icat --transfer-mode
+  stream`, `chafa` and `img2sixel`. Images scroll with the text and stay in the history.
+- **Memory**: images take none until the first one. All of them together stay under
+  `performance.image_cache_mib` (3 MiB; Settings → Performance & memory); past it, the ones used
+  longest ago disappear, and an image larger than its share is shown less sharp.
+- **Large images**: with the default 3 MiB one image may send 1 MiB of data, about a PNG photo of
+  900 x 900 pixels or 512 x 512 uncompressed ones; a larger one is not shown. Make the photo
+  smaller, or raise the setting: the limit is a third of it.
+- **Off**: `terminal.images = false` in `settings.toml`; programs are then told that images are not
+  supported.
+- **Flicker**: a program that updates the screen in steps (synchronized output) is shown only
+  between steps, at most `performance.sync_hold_ms` later.
+
 ## Search, prompts and shell integration
 
 - **Find** (`Ctrl+Shift+F` / `Cmd+F`): the search starts at the newest match. `Enter` and *Find
@@ -50,8 +66,8 @@ End-user documentation: install, quick start, projects, shortcuts, themes, FAQ a
 
 - **Export** (`Ctrl+Shift+X` / `Cmd+Shift+E`) writes one `.ferrum` file with your settings and
   keybindings, themes, and projects with their layouts. Terminal history is left out unless you
-  choose it: it can include passwords and other secrets shown in a terminal. An export never
-  replaces a file.
+  choose it: it can include passwords and other secrets shown in a terminal. Images are never
+  exported. An export never replaces a file.
 - **Import** (`Ctrl+Shift+I` / `Cmd+Shift+I`) opens such a file and shows what it holds before
   anything changes. *Merge* adds what is missing and keeps yours where both have something;
   *Replace* takes the archive's version. If a project's folder is not on this computer, the dialog

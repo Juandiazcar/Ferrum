@@ -9,23 +9,23 @@ use super::*;
 use crate::terminal::BoldIsBright;
 use crate::theme::Theme;
 
-const AREA: Rect = Rect::new(100, 50, 1001, 601);
-const SIZES: Sizes = Sizes { line: 1, least: (100, 60) };
+pub(super) const AREA: Rect = Rect::new(100, 50, 1001, 601);
+pub(super) const SIZES: Sizes = Sizes { line: 1, least: (100, 60) };
 
 /// 1 | (2 over 3), each split in half.
-fn three() -> Layout {
+pub(super) fn three() -> Layout {
     let mut layout = Layout::Pane { session: SessionKey(1) };
     assert!(layout.split(SessionKey(1), SessionKey(2), Axis::Horizontal, Side::After));
     assert!(layout.split(SessionKey(2), SessionKey(3), Axis::Vertical, Side::After));
     layout
 }
 
-fn panes() -> Panes {
+pub(super) fn panes() -> Panes {
     let theme = Theme::ferrum_dark().unwrap();
     Panes::new(Resolver::new(theme.terminal, BoldIsBright::Off), KittyKeyboard::Disabled)
 }
 
-fn cell() -> CellLayout {
+pub(super) fn cell() -> CellLayout {
     let fonts = Fonts::new(Family::Embedded, None).unwrap();
     let spec =
         FontSpec { size_px: 13.0, scale_factor: 1.0, line_height: 1.0, letter_spacing_px: 0.0 };

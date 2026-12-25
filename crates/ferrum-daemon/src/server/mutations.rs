@@ -154,16 +154,11 @@ impl Daemon {
         self.announce(DaemonMessage::LayoutEvent { project_id, layout });
     }
 
-    fn restart_session(&mut self, id: SessionId) {
-        let Some(session) = self.sessions.get(&id) else { return };
-        if session.status == SessionStatus::Running {
-            return;
-        }
-        let project_id = session.project;
-        let Some(project) = self.projects.get(key(project_id)) else { return };
-        let Some(entry) = project.sessions().iter().find(|entry| entry.key.0 == id.0) else {
-            return;
-        };
+    /// How session `id`, whose program ended, starts again.
+    fn next_start(&self, id: SessionId) -> Option<Start> {
+        let session = self.sessions.get(&id).filter(|s| s.status != SessionStatus::Running)?;
+        let project = self.projects.get(key(session.project))?;
+        let entry = project.sessions().iter().find(|entry| entry.key.0 == id.0)?;
         let root = project.roots().get(usize::from(entry.root)).cloned();
         let cwd = entry
             .cwd
@@ -171,8 +166,12 @@ impl Daemon {
             .filter(|cwd| cwd.is_dir())
             .or(root)
             .unwrap_or_else(|| project.default_root().to_path_buf());
-        let kind = session.kind;
-        let start = Start { id, project: project_id, kind, profile: entry.profile.clone(), cwd };
+        let (project, kind) = (session.project, session.kind);
+        Some(Start { id, project, kind, profile: entry.profile.clone(), cwd })
+    }
+
+    fn restart_session(&mut self, id: SessionId) {
+        let Some(start) = self.next_start(id) else { return };
         let Some(mut old) = self.sessions.remove(&id) else { return };
         self.drop_pty(&mut old);
         let mut fresh = self.start_session(&start);
@@ -183,6 +182,7 @@ impl Daemon {
         let kept = old.term.take().filter(|_| !old.has_failed());
         let is_new = kept.is_none();
         fresh.term = kept.or(fresh.term);
+        fresh.pictures.adopt(old.pictures);
         self.sessions.insert(id, fresh);
         if is_new {
             self.renumbered(id);

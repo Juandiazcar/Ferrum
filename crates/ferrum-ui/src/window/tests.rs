@@ -154,7 +154,7 @@ fn edges_resize_and_change_the_cursor() {
     view.handle(&UiEvent::Button(click(1439, 899, Instant::now()), ButtonState::Pressed), &mut out);
     assert_eq!(out, [Action::ResizeWindow(layout::ResizeEdge::SouthEast)]);
     out.clear();
-    view.handle(&UiEvent::State(WindowState::Maximized), &mut out);
+    view.handle(&UiEvent::State(layout::WindowState::Maximized), &mut out);
     view.handle(&UiEvent::PointerMoved(Point::new(0, 450)), &mut out);
     assert!(!out.iter().any(|a| matches!(a, Action::SetCursor(CursorIcon::Resize(_)))));
 }

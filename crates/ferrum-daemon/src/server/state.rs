@@ -17,6 +17,7 @@ use ferrum_proto::{
 
 use super::Daemon;
 use crate::layout;
+use crate::projects::Projects;
 
 /// The minor version that added `Failed`, `SpillDisabled`, `FileSetAside` and `SearchResults`.
 pub(super) const MINOR_WITH_FAILED: u16 = 1;
@@ -241,6 +242,18 @@ fn is_projects_message(message: &DaemonMessage) -> bool {
                     | ProjectEvent::Updated { change: ProjectChange::SetRoots(_), .. }
             )
     )
+}
+
+/// `FileSetAside` for every project file set aside at start (`docs/02` §8 and §10).
+pub(super) fn set_aside_messages(projects: &Projects) -> Vec<DaemonMessage> {
+    let text = |path: &std::path::Path| Text::new(path.to_string_lossy());
+    let messages = projects.set_aside.iter();
+    messages
+        .map(|(path, backup)| DaemonMessage::FileSetAside {
+            path: text(path),
+            backup: text(backup),
+        })
+        .collect()
 }
 
 #[cfg(test)]

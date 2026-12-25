@@ -82,6 +82,8 @@ pub struct View {
     /// The numbering and the stable line of the top screen row the client last got
     /// (`ScreenTop`); `None` until its first frame, and after a renumbering until the next one.
     pub(crate) screen_top: Option<(u32, u64)>,
+    /// The numbering and the version of the images the client last got; `None`: it knows of none.
+    pub(crate) images: Option<(u32, u32)>,
 }
 
 impl View {

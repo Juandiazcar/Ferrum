@@ -47,6 +47,7 @@ impl App {
             }
             Action::FocusSession(session) => self.focus(session),
             Action::AttachSession { session, viewport } => self.attach(session, viewport),
+            Action::Images(message) => self.send(&message),
             Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),
             Action::Animate(delay) => self.animate_after(delay),
             Action::Command(command) => self.command(command),

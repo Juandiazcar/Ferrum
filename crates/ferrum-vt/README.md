@@ -11,7 +11,7 @@ selection model, damage tracking and the event sink (`docs/02` §3).
 | Allowed internal dependencies | `ferrum-scrollback` |
 | Must never depend on | `ferrum-daemon`, `ferrum-pty`, `ferrum-platform`, `ferrum-proto`, any OS or socket code |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
-| Dependencies | `vte` (parser only), `unicode-width`, `unicode-segmentation`, `bitflags`, `memchr`, `base64` (OSC 52), `rustc-hash`, `thiserror`, `tracing` |
+| Dependencies | `vte` (parser only), `unicode-width`, `unicode-segmentation`, `bitflags`, `memchr`, `base64` (OSC 52, images), `png` and `flate2` (images), `rustc-hash`, `thiserror`, `tracing` |
 | Dev-dependencies | `insta`, `proptest`, `dhat`, `criterion` |
 
 ## Model
@@ -34,6 +34,18 @@ selection model, damage tracking and the event sink (`docs/02` §3).
 - Events (`Event`) borrow from the terminal and never allocate; replies for the PTY are fixed text
   plus terminal-owned numbers (`Event::Reply`).
 
+- Images (`image/`, `images/`, WP-15): sixel, the kitty graphics protocol and iTerm2's `File=` and
+  `MultipartFile=`. The
+  terminal keeps where an image is (`Placement`, on a stable line, holding on to its line or its
+  cells), never its pixels: `parse_step` pauses with `Pause::Image`, the owner runs the
+  `ImageJob` in steps of bounded work on any thread, keeps the `Picture` and hands the result back
+  (`image_decoded`). They are off until `set_image_room`, and nothing is allocated before the first
+  one. Data being sent, sources, decoder buffers, pictures (`Album`) and the lists of images and
+  placements (`image/records.rs`) take their part of one `ImageRoom`, shared by all terminals, before they are allocated (`tests/alloc_images.rs`); what does
+  not fit once old pictures went is refused. Pixels over the room are averaged down while they are
+  decoded, so a decompression bomb costs time, never memory. Work that a few bytes ask for (lines
+  scrolled for an image, placements gone through) is counted, and ends the step (`Pause::Work`).
+
 ## Public API
 
 | Item | Purpose |
@@ -45,6 +57,7 @@ selection model, damage tracking and the event sink (`docs/02` §3).
 | `reflow_until(stop)` | rewraps again at the current size (continues an interrupted reflow), margins and modes kept |
 | `grid()`, `screen()`, `cursor()`, `modes()`, `scrollback()`, `palette()`, `extras()`, `title()`, `cwd()`, `keyboard_flags()`, `cursor_style()` | read the state |
 | `take_pending_chunk()` / `install_sealed_chunk(SealedBlob)` | hand full history chunks to the worker between reads and put the sealed blobs back (`docs/02` §5, ADR 0028 decision 8) |
+| `set_image_room`, `set_cell_size`, `take_image_job()` / `image_decoded(result)`, `image_placements()`, `image_version()`, `has_image`, `retain_images` | the images (above) |
 | `damage()` / `take_damage()` | dirty rows since the last take |
 | `select_word` (with the word characters of the setting), `select_logical_line` (up to a number of rows; a longer line is walked from the `CopySource`), `selection_text`, `selection_text_within` (cut at a byte cap, `Copied`), `copy_source` (a `CopySource` to copy from on another thread, one chunk read per copy; cancellable), `screen_line` | selection model (`Selection`, `Point`, `SelectionKind`) |
 | `answer_clipboard_request`, `set_palette` | owner decisions fed back |
@@ -58,7 +71,8 @@ selection model, damage tracking and the event sink (`docs/02` §3).
 URI 4 096 bytes; 4 095 hyperlink/underline-color records and 256 KiB of URIs per session (ids no
 row uses are released, `extras_sweep.rs`, from per-block summaries of the history,
 `history_extras.rs`, never by reading it back); grapheme table 4 096 clusters per grid, clusters 64 bytes;
-256 answered color queries per OSC 4; size 1 to 1 024 columns by 1 to 512 rows (`Terminal::resize`
+256 answered color queries per OSC 4; images (10 000 pixels a side, 64 megapixels, two
+thirds of the room of data for one, 256 images, 1 024 placements), checked before anything is allocated; size 1 to 1 024 columns by 1 to 512 rows (`Terminal::resize`
 returns the applied size); an unterminated OSC, DCS, APC, PM, SOS or CSI is reset after 1 MiB.
 
 ## Tests

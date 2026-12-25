@@ -60,6 +60,7 @@ fn text(cache: &ViewportCache, y: u16) -> String {
     row.cells
         .iter()
         .map(|cell| match cell.text {
+            CellText::Empty if cell.has_image => 'I',
             CellText::Empty => '.',
             CellText::Char(ch) => ch,
             CellText::Cluster { .. } => '*',

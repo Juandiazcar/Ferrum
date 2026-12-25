@@ -8,7 +8,9 @@
 use std::time::Duration;
 
 use ferrum_project::{Axis, Layout};
-use ferrum_proto::{ClipboardTarget, ProjectId, SearchOptions, SelectAction, SessionId, Viewport};
+use ferrum_proto::{
+    ClientMessage, ClipboardTarget, ProjectId, SearchOptions, SelectAction, SessionId, Viewport,
+};
 use ferrum_render::Rect;
 
 use crate::edit::{PickPurpose, ProjectDraft, ProjectEdit, TransferRequest};
@@ -154,6 +156,7 @@ pub struct CommandInfo {
     pub chord_mac: &'static str,
 }
 
+pub use host::{CursorIcon, Wake};
 pub use table::COMMANDS;
 
 impl Command {
@@ -161,31 +164,6 @@ impl Command {
     pub fn info(self) -> Option<&'static CommandInfo> {
         COMMANDS.iter().find(|info| info.command == self)
     }
-}
-
-/// The mouse cursor shape the window should show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum CursorIcon {
-    /// The arrow.
-    Default,
-    /// A text beam (over the terminal).
-    Text,
-    /// A pointing hand (buttons).
-    Pointer,
-    /// A resize arrow for an edge or corner.
-    Resize(ResizeEdge),
-}
-
-/// What a timer of [`Action::Wake`] is for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum Wake {
-    /// Search again: the text changed.
-    Search,
-    /// List the prompts again for the scrollbars shown: the text changed.
-    Marks,
-    /// Hide the scrollbars: the last scroll was a while ago.
-    Scrollbar,
 }
 
 /// What a widget asks `ferrum-app` to do.
@@ -296,6 +274,8 @@ pub enum Action {
     },
     /// A pane of this session went away: stop sending its frames.
     DetachSession(SessionId),
+    /// Send this to the daemon: the size of the cells, or a request for an image's pixels.
+    Images(ClientMessage),
     /// Store the shown project's layout (`FR-PROJ-005`, the daemon persists it).
     SaveLayout(Layout),
     /// Split the pane of `session` along `axis` with a new session of the project on its right
@@ -402,4 +382,5 @@ pub enum Action {
     },
 }
 
+mod host;
 mod table;

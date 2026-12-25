@@ -59,7 +59,7 @@
 System font files are memory-mapped by `fontdb` only while they are read; nothing is copied.
 A character the primary face lacks is found through the fallback chain (generic monospace
 families of `docs/11` §2, the emoji fonts, then any system face whose coverage may hold it; the
-coverage of the system faces is read the first time a fallback is needed) and memoized. Emoji
+coverage of the system faces is read by the scan, off the UI thread) and memoized. Emoji
 presentation follows Unicode `Emoji_Presentation` and VS15/VS16. At most 64 fallback faces stay
 loaded; the least recently used is dropped, with its memo entries and cached glyphs.
 Grapheme clusters of several characters (emoji sequences, combining marks) are shaped with

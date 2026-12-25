@@ -1,11 +1,10 @@
 //! The system fonts: discovered once, off the UI thread, then handed to [`super::Fonts`].
 //!
 //! `fontdb` scans the font directories of each OS (`docs/11` §2–§4; no fontconfig): names and
-//! styles only. The first time a fallback is needed, which blocks of 256 code points every face
-//! covers is read and kept (`docs/07`: system fonts are scanned lazily), so that a missing
-//! character maps only the few faces that can have it instead of every file.
+//! styles, and which blocks of 256 code points every face covers, so that a missing character maps
+//! only the few faces that can have it instead of every file. The scan itself waits until something
+//! needs it (`docs/07`: system fonts are scanned lazily).
 
-use std::cell::OnceCell;
 use std::path::Path;
 
 use fontdb::{Database, Family, ID, Query, Style, Weight};
@@ -44,18 +43,17 @@ pub(crate) enum Slant {
 #[derive(Debug, Default)]
 pub struct SystemFonts {
     database: Database,
-    /// Read on the first fallback search.
-    coverage: OnceCell<Vec<(ID, Coverage)>>,
+    coverage: Vec<(ID, Coverage)>,
 }
 
 impl SystemFonts {
-    /// Scans the system font directories for their faces' names and styles. This opens every
-    /// font file once, so call it off the UI thread (`docs/05` §5) and hand the result to
+    /// Scans the system font directories for their faces' names, styles and coverage. This reads
+    /// every font file, so call it off the UI thread (`docs/05` §5) and hand the result to
     /// [`super::Fonts::new`].
     pub fn scan() -> Self {
         let mut database = Database::new();
         database.load_system_fonts();
-        Self { database, coverage: OnceCell::new() }
+        Self { coverage: read_coverage(&database), database }
     }
 
     /// The fonts of one directory (and its subdirectories) instead of the system's: a portable
@@ -64,7 +62,7 @@ impl SystemFonts {
     pub fn scan_dir(dir: &Path) -> Self {
         let mut database = Database::new();
         database.load_fonts_dir(dir);
-        Self { database, coverage: OnceCell::new() }
+        Self { coverage: read_coverage(&database), database }
     }
 
     /// The families of the monospaced faces, sorted and without duplicates (the system part of
@@ -117,30 +115,22 @@ impl SystemFonts {
         Some((id, found))
     }
 
-    /// Faces that may map `ch`, in scan order. The first call reads every face's character map.
+    /// Faces that may map `ch`, in scan order.
     pub(crate) fn candidates(&self, ch: char) -> impl Iterator<Item = ID> + '_ {
-        let coverage = self.coverage.get_or_init(|| self.read_coverage());
-        coverage.iter().filter(move |(_, pages)| pages.may_contain(ch)).map(|(id, _)| *id)
+        self.coverage.iter().filter(move |(_, pages)| pages.may_contain(ch)).map(|(id, _)| *id)
     }
+}
 
-    /// Whether the character maps of the faces were read yet.
-    #[cfg(test)]
-    pub(crate) fn coverage_read(&self) -> bool {
-        self.coverage.get().is_some()
-    }
-
-    fn read_coverage(&self) -> Vec<(ID, Coverage)> {
-        let database = &self.database;
-        let mut coverage = Vec::with_capacity(database.len());
-        for face in database.faces() {
-            let index = face.index;
-            let pages = database.with_face_data(face.id, |bytes, _| page_coverage(bytes, index));
-            if let Some(Some(pages)) = pages {
-                coverage.push((face.id, pages));
-            }
+fn read_coverage(database: &Database) -> Vec<(ID, Coverage)> {
+    let mut coverage = Vec::with_capacity(database.len());
+    for face in database.faces() {
+        let index = face.index;
+        let pages = database.with_face_data(face.id, |bytes, _| page_coverage(bytes, index));
+        if let Some(Some(pages)) = pages {
+            coverage.push((face.id, pages));
         }
-        coverage
     }
+    coverage
 }
 
 fn page_coverage(bytes: &[u8], index: u32) -> Option<Coverage> {

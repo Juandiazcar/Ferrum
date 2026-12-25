@@ -5,7 +5,7 @@
 //! the user picked ("system fonts are preferred when the user selects one"). A character the
 //! primary face does not map is looked up, in order, in the generic monospace families of
 //! `docs/11` §2, the system color emoji fonts of `docs/07` §5, and then every other system face
-//! whose coverage may hold it (read the first time a fallback is needed); emoji presentation
+//! whose coverage may hold it (read by the scan); emoji presentation
 //! tries the emoji fonts first. The answer is memoized, so steady-state painting never searches.
 //! At most `MAX_FACES` fallback faces stay loaded: the least recently used one is dropped with
 //! its memo entries, and the glyph cache forgets its glyphs. When nothing maps a character the
@@ -232,14 +232,9 @@ mod tests {
     fn fallbacks_find_characters_the_embedded_font_lacks() {
         let (_dir, system) = crate::test_fonts::fixture_fonts();
         let mut fonts = Fonts::new(Family::Embedded, Some(system)).unwrap();
-        assert!(!fonts.system().is_some_and(SystemFonts::coverage_read), "nothing read up front");
         let glyph = fonts.glyph('λ', TextStyle::REGULAR, Presentation::Text);
         assert_ne!(glyph.face, FaceId::EMBEDDED);
         assert_ne!(glyph.id, 0);
-        assert!(
-            fonts.system().is_some_and(SystemFonts::coverage_read),
-            "read on the first fallback"
-        );
     }
 
     #[test]

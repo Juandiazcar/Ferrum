@@ -534,9 +534,11 @@ C runtime, so the column of Windows compares trees with each other and is not th
 | 0ba18e7f | 2 967 552 | 2 996 624 | 5 954 784 |
 | Project files read in `ferrum-project`, one copy of `Client::send` | 2 946 560 | 2 979 728 | 5 955 024 |
 | Two short lists as vectors, names in order without a sort | 2 906 624 | 2 944 600 | 5 955 024 |
+| `day25-size`: project files read in `ferrum-daemon` again (`docs/04` §2), on `stack` at b399a5f3 | 2 910 208 | 2 949 784 | 5 955 616 |
 
-- **The release on Windows is not measured.** The Universal CRT now comes from Windows, not from each program; what that saves only CI
-  can say, and whether the programs start.
+- **The release on Windows x86_64, measured on CI** (run 51821805890, on the tree of the row before the last, without the later commits of `stack`):
+  `ferrumd` 2 939 904 bytes and `ferrum` 4 766 208. The Universal CRT now comes from Windows, not from each program; both start once
+  installed.
 - Speed, Apple M2, a busy computer, 0ba18e7f and this branch in turns, 4 rounds, change of the medians:
   `proto_encode` -0.5 % and -0.1 %, `daemon_search` -2.6 % and -1.9 %, parsing in the daemon -3.3 % to +0.3 %, the frames a client gets
   (bench `daemon_frame` of `size-daemon-s`) +0.1 % to +0.2 %.

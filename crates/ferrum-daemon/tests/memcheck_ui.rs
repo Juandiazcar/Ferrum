@@ -375,7 +375,7 @@ fn idle_memory_with_one_empty_session() {
     let mut scene = Scene::start("memidle", idle_script);
     let (ui, daemon) = scene.measure(IDLE);
     let window = scene.window();
-    // An active window costs macOS 2 to 3 MB more than one behind another app.
+    // An active window costs macOS about 2 MB more than one behind another app.
     println!(
         "MEMCHECK idle, scale {} %, focused {}, surface {}: ui {} bytes (most {}, gate \
          {IDLE_UI_GATE_BYTES}), daemon {} bytes (gate {IDLE_DAEMON_GATE_BYTES}) ({})",

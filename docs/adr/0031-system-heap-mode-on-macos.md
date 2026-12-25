@@ -1,6 +1,6 @@
 # 0031. The system heap's space-efficient mode on macOS
 
-- Status: PROVISIONAL (branch `window-floor`; for the maintainer to accept)
+- Status: proposed (PROVISIONAL in `PROGRESS.md`; for the maintainer to accept)
 - Date: 2026-12-24
 
 ## Context
@@ -9,26 +9,38 @@
 22.9 MB behind another app and 24.9 MB in front. A `winit` window with a menu and nothing of Ferrum
 (`crates/ferrum-app/examples/window_floor.rs`) takes 18.5 MB in front, and one surface of 1440x900 adds 5.2 MB.
 
-`vmmap` on that bare window: `AppKit` and what it loads have 5.2 MB of live blocks in 10 MB of heap. The rest is memory they freed,
+`vmmap` on that bare window: `AppKit` and what it loads have 5.3 MB of live blocks in 10.2 MB of heap. The rest is memory they freed,
 which the system's allocator keeps. Asking for it at run time (`malloc_zone_pressure_relief`) returns 0 bytes.
 
 ## Decision
 
-`ferrum` runs with the allocator's space-efficient mode (`MallocSpaceEfficient=1` in the environment), in which it gives the pages it
-frees back to the system. The allocator reads its settings only when a process starts:
+`ferrum` runs with the allocator's space-efficient mode (`MallocSpaceEfficient=1` in the environment), in which it offers the pages it
+frees to the system. The allocator reads its settings only when a process starts:
 
-- `ferrum` starts over once, first thing in `main`, by `exec`: the same program, arguments and process id
-  (`ferrum_platform::memory::use_compact_system_heap`). With the setting there it goes on, and removes it, so that `ferrumd`, the
-  shells and every other program never inherit it.
-- `LSEnvironment` in the `Info.plist` of `Ferrum.app` has the setting, so a start from Finder or the Dock needs no second start.
+- `ferrum` starts over once by `exec`, right after it read its options and before any other work: the same program, process id and
+  environment, and the same arguments after a mark, `--heap-tried` (`ferrum_platform::memory::use_compact_system_heap`).
+- A start with the setting goes on and removes it, so that `ferrumd`, the shells and every other program never inherit it.
+- A start with the mark goes on too, whatever became of the setting: nothing in the environment can make it start over again. The
+  mark is left out of the arguments that a later `ferrum` gets.
+- A process that already had a second thread (a library loaded into it) is left as it is, as changing its environment would not be
+  safe. It has no mode then, or, opened from Finder, the mode, and its children inherit the setting.
+- `LSEnvironment` in the `Info.plist` of `Ferrum.app` has the setting, so a start from Finder or the Dock needs no second start. The
+  start that follows an update does: `ferrum` removed the setting before it handed over to `ferrum-update`.
 
 The Rust code keeps `mimalloc` (ADR 0016). `ferrumd` and the helpers are not changed: they load no `AppKit` window for long.
 
 ## Consequences
 
 - Numbers: `PROGRESS.md`, *The empty window below its limit*.
-- The pages given back are free ones: nothing in use leaves the count. If the system does not need them they stay in place, and
-  `footprint` lists them as reclaimable.
+- **Most of the saving does not leave RAM at once.** The footprint of a window in front with an empty session fell by 4.3 MB (24.86 to
+  20.59, two runs each way). About **0.4 MB** of that is gone. About **3.9 MB** stay in RAM, free and marked for macOS to take when it
+  needs memory (`footprint` lists them as reclaimable); its resident size went only from 104.0 to 103.6 MB.
+- `phys_footprint`, the metric of `docs/03` §1, does not count pages marked so. **With them the window would be at 24.5 MB, above the 22 MB
+  of `AC-MEM-02`.** They hold nothing of Ferrum or `AppKit`, and before this change they were free as well, but macOS did not know it and
+  under pressure had to compress or swap them. That macOS takes them when memory is short is what the mark means; it was not tried here.
+- No cost was found while it runs. With one program and only the mode different, in balanced order: 300 keys 3.02 and 3.07 billion
+  instructions (medians of 4 runs without and with it), the flood 127 and 124 billion, 15.0 and 14.7 s of CPU and 57.3 frames a
+  second both ways (8 runs each). In a profile of the flood the allocator has 5 of some 5500 samples of the main thread.
 - A start by the path of the program costs one more load of the libraries, about 4 to 8 ms.
 - **The setting is not in Apple's manual page of `malloc`.** A macOS that does not know it ignores it: the window then takes what it
   took before, and `memcheck --idle` tells. Older versions than 27 were not measured.

@@ -4,7 +4,18 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
 
 ## The empty window below its limit (branch `window-floor`, on tag `int-22`)
 
-`AC-MEM-02` on macOS **passes**: the system's allocator now gives back what `AppKit` frees (ADR 0031, PROVISIONAL). Maintainer's Mac
+`AC-MEM-02` on macOS **passes by its metric**: the system's allocator now offers what `AppKit` frees to macOS (ADR 0031, PROVISIONAL).
+**Of the 4.3 MB less, about 0.4 MB leave RAM at once. About 3.9 MB stay there, free and marked for macOS to take back when it needs
+them, and `phys_footprint`, the metric of `docs/03` §1, does not count those.** Counted, the window would be at 24.5 MB, above the limit:
+
+| In front, one empty session, two runs each | Without the mode | With it |
+|---|---|---|
+| Footprint | 24.86, 24.87 | 20.63, 20.55 |
+| The system's heap: counted | 10.73, 10.76 | 6.44, 6.44 |
+| The system's heap: free, marked, not counted | 0, 0 | 3.96, 3.78 |
+| Resident size | 103.9, 104.0 | 103.8, 103.4 |
+
+It was not tried that macOS takes them when memory is short. All measurements: maintainer's Mac
 (Apple M2, macOS 27.0.1), release, `phys_footprint` in decimal MB, old and new in turn, on battery, load 3 to 10:
 
 | | `int-22` | Now |
@@ -29,19 +40,35 @@ What it costs, the same way:
 | Warm start with a load of 6 to 10, 4 × 10 launches: medians, slowest | 131, 106, 107, 101; 186 | 124, 108, 111, 110; 159 |
 | Keystroke to frame, 4 runs: p99 (limit 10 ms) | 7.4, 1.8, 7.3, 1.8 | 1.9, 7.2, 1.8, 6.9 |
 | Window that shows the flood, 8 runs: median (limit 60 fps) | 57.8 (51.7 to 60.0) | 57.9 (51.6 to 60.1) |
-| CPU time of the window in 6 of them, median | 14.4 s | 15.5 s |
+| CPU time of the window in 6 of them, median | 14.4 s | 15.5 s: noise, see below |
 | Wake-ups and CPU at rest, in view and minimized | not run | 0 and 0.00 % |
 
-**The flood is below 60 fps in most runs of both versions on battery**; it was not repeated on mains power. The 8 % of CPU come from the
-allocator's mode, as far as these runs can tell.
+**The flood is below 60 fps in most runs of both versions on battery**; it was not repeated on mains power.
+
+The 8 % more CPU (11 % more instructions) were first put down to the allocator's mode. A controlled test does not confirm it: one
+program, only the mode different, in balanced order, medians without and with it:
+
+| | Without the mode | With it |
+|---|---|---|
+| Flood, 8 runs each: instructions, billions (range) | 127 (106 to 149) | 124 (101 to 131) |
+| CPU time | 15.0 s | 14.7 s |
+| Frames a second | 57.3 | 57.3 |
+| 300 keys, 4 runs each: instructions, billions | 3.02 | 3.07 |
+
+A profile of the flood has the allocator in 5 of some 5500 samples of the main thread, so nothing was changed there. Runs
+with the same mode differ by more than that.
 
 What was tried in the bare window (`window_floor`) and not kept is in ADR 0031. The one large saving left is the surface: strips
 would save about 3.7 MB at scale 1 and 15.6 MB at scale 2 in an empty session, against `docs/11` §3 and ADR 0029.
 
 Open items / not verified:
-- macOS 12 to 26 and Intel Macs: the setting is not in Apple's manual; one that ignores it is over the limit as before.
+- macOS 12 to 26 and Intel Macs: the setting is not in Apple's manual; one that ignores it is over the limit as before (MV-GATE-6).
 - The repaint bench was not run: neither `ferrum-render` nor `ferrum-ui` changed. Nothing changes on Linux or Windows (`cfg`), not built there.
-- The start with the `Info.plist` of the package was tried with a small program, not with a built `Ferrum.app`.
+- The start with the `Info.plist` of the package was tried in bundles made by hand, not in the `Ferrum.app` of `cargo xtask dist`
+  (MV-GATE-7).
+
+After the audit (branch `floor-fix`): the restart has a mark that does not depend on the environment, so it happens at most once; the
+environment stays byte for byte; tests hold both places that set the mode.
 
 ## Clashes between the joined packages (branch `joins-fix`, on tag `int-16`)
 
@@ -179,7 +206,7 @@ spec's numbers, in the CI job on the three OS. Results on the maintainer's Mac (
 | Gate | Limit | Measured | Result |
 |---|---|---|---|
 | `AC-MEM-02` daemon, one empty session | below 8 MB | 3.36 to 3.39 MB, 6 runs; 3.11 MB with the median rule below | passes |
-| `AC-MEM-02` window, one empty session | below 22 MB | 25.79, 23.41, 23.12, 22.89, 23.28, 23.46 MB; 23.20 MB with the median rule | **fails** |
+| `AC-MEM-02` window, one empty session | below 22 MB | 25.79, 23.41, 23.12, 22.89, 23.28, 23.46 MB; 23.20 MB with the median rule | **failed**; now 18.6, see *The empty window below its limit* |
 | `AC-MEM-03` returned within 10 s | 70 % at least | before 2 and 6 %; now 87, 91, 86 and 91 %; 91 and 86 % in the hard case below | passes, it failed before |
 
 Each number is now the median of 5 s of samples for each process: one sample could be off by a buffer of the window (5.19 MB) while

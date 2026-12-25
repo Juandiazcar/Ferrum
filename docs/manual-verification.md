@@ -335,6 +335,8 @@ row above.
 | MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes | pending | not needed | not needed |
 | MV-GATE-4 | `vttest`, the menus 1, 2, 3, 6, 8 and 11 of `docs/08` §6; the result goes to the release notes | pending | pending | pending |
 | MV-GATE-5 | The application list of `docs/08` §6: each one started, used for 2 minutes, resized, scrolled and closed | pending | pending | pending |
+| MV-GATE-6 | `AC-MEM-02` where ADR 0031 was not measured: `cargo xtask memcheck --idle` on macOS 12 and on an Intel Mac, with the window in view until it ends; the `MEMCHECK` line has the window below 22 000 000 bytes | not needed | pending | not needed |
+| MV-GATE-7 | ADR 0031 in the package: install the `.dmg` of `cargo xtask dist`, open Ferrum from Finder, leave one empty session for 10 s; `footprint -p $(pgrep -x ferrum)` has *Malloc Small* with a reclaimable part of some MB, `ps -o args= -p $(pgrep -x ferrum)` has no `--heap-tried`, and `env` in the session has no `MallocSpaceEfficient` | not needed | pending | not needed |
 
 ## Later work packages
 

@@ -1,6 +1,6 @@
 # 0026. Windows PTY backend: spike S4 measurements, decision and `PtyBackend` contract tests
 
-- Status: accepted (maintainer decisions 2026-11-21: Windows backend and the `docs/11` §4 rewrite, recorded in `docs/14` §2 as Q-18); amended 2026-11-24 by maintainer decision Q-31 (Windows I/O model: one overlapped-I/O thread for all sessions; W5, the `Readiness` shape, PT-23 and PT-24 below)
+- Status: accepted (maintainer decisions 2026-11-21: Windows backend and the `docs/11` §4 rewrite, recorded in `docs/14` §2 as Q-18); amended 2026-11-24 by maintainer decision Q-31 (Windows I/O model: one overlapped-I/O thread for all sessions; W5, the `Readiness` shape, PT-23 and PT-24 below); decision 2 amended for macOS by ADR 0034 (2026-12-25)
 - Date: 2026-11-21
 - Spike: S4 (`docs/spec/docs/12-build-order.md`). Requirements touched: FR-SESS-009, NFR-REL, NFR-PORT-01, AC-MEM-02 (per-session PTY buffers, `docs/03` §2).
 
@@ -180,7 +180,7 @@ Decision, the workarounds or the contract tests rests on it. It only suggests wh
    - Hidden handles: the reader and writer are `Box<dyn Read/Write>`, so a backend owning the handles can also own cancellation and I/O strategy (source review; no behavior is claimed).
    - R-05: 21 months without a release; a direct backend removes the Windows dependency set (23 crates, `winapi`, `winreg`, `shared_library`, `lazy_static`, `serial2`) from the product.
    - Cost: roughly the spawn, attribute-list, pipe and wait code that `portable-pty` has in `win/psuedocon.rs` (about 150 lines of `unsafe`-adjacent code), plus command-line quoting, PATH search and environment block that `portable-pty` also provides. Every `unsafe` gets `// SAFETY:` and a contract test.
-2. **Unix and macOS: keep `portable-pty` 0.9.0** behind the same traits for v1.0. Every item above passed on Ubuntu and macOS (exit codes, EOF at exit, resize, 64 MB, env, cwd, no lost final output, children die on kill). `rustix` stays the escape hatch (R-05).
+2. **Unix and macOS: keep `portable-pty` 0.9.0** behind the same traits for v1.0. Every item above passed on Ubuntu and macOS (exit codes, EOF at exit, resize, 64 MB, env, cwd, no lost final output, children die on kill). `rustix` stays the escape hatch (R-05). **Amended for macOS by ADR 0034 (2026-12-25)**: `rustix` opens the terminal there; Linux keeps `portable-pty`.
 3. **Fallback if WP-05 cannot make the direct backend pass the contract suite on a supported Windows build** (Windows 10 1809 and later: not exercised here, `docs/manual-verification.md` MV-S4-1 to 3): use `portable-pty` on Windows with the workarounds W1-W8 below and record it in a new ADR.
 4. The decision rests only on reproducible results: the two measured `portable-pty` defects, the maintenance status and the measured behavior above. The maintainer accepted it on 2026-11-21; WP-05 proves the direct backend with the contract suite.
 

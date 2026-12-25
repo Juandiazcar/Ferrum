@@ -1,7 +1,8 @@
-//! Unix and macOS backend (ADR 0026, decision 2): [`open`] opens the pseudo terminal; the
-//! child is started ([`start`]) by `std::process::Command` with the environment given by the spawn and
-//! nothing else (`docs/10` §3 item 10), found by the one lookup rule of every backend
-//! ([`program`](crate::program)), as a session leader with the terminal as its controlling TTY.
+//! Unix and macOS backend (ADR 0026, decision 2; ADR 0034 on macOS): [`open`] opens the pseudo
+//! terminal; the child is started ([`start`]) by `std::process::Command` with the environment
+//! given by the spawn and nothing else (`docs/10` §3 item 10), found by the one lookup rule of
+//! every backend ([`program`](crate::program)), as a session leader with the terminal as its
+//! controlling TTY.
 //! Every descriptor of this process is close-on-exec, so the child inherits only the slave.
 //!
 //! Behavior matches the `ConPTY` backend: the output ends at `close`, never at the child's exit

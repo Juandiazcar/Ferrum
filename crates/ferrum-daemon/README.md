@@ -63,7 +63,11 @@ restored, and no lock, socket, spill or unfinished file of Ferrum is left; `ui_k
 (`cargo xtask memcheck`, `NFR-REL-02`); `src/server/tests/isolation/`: a panic injected in each port and in each guard around the terminal (`src/injected.rs`);
 `flood.rs`: the 20-session scenario (hidden sessions get events only) and flood isolation
 (NFR-PERF-04, p99 at most 10 ms, in the ordinary run; `cargo xtask flood --against <rev>`
-compares with an earlier daemon, `docs/08` §8); `views.rs`: reflow on the worker that yields (output read meanwhile) and gives way to a newer size,
+compares with an earlier daemon, `docs/08` §8), and how often the real `ferrum` shows the flood (60 frames a second, by the same
+command); `startup.rs`: from the launch of the real `ferrum` to its first frame, with and without a running `ferrumd`
+(`cargo xtask startup`, `AC-PERF-05`); `idle.rs`: no thread of `ferrum` and `ferrumd` wakes up at rest, with the window in view,
+without the keyboard and minimized (`cargo xtask idle`, `AC-PERF-06`); `scroll.rs`: every frame of the wheel through 10 000 lines
+(`cargo xtask scroll`, `docs/03` §4); `cat.rs`: `cat` of 100 MB beside Alacritty (`cargo xtask alacritty`); `views.rs`: reflow on the worker that yields (output read meanwhile) and gives way to a newer size,
 search across rewrapped rows, and the `ConPTY` resize repaint kept out of the history (ADR 0026
 W6); `transfer.rs`: exports, replaces and merges with live sessions, a refused import, a crash in the middle, a 1.4 client; `alloc_frame.rs`: damage frames and the screen's top number allocate nothing (`dhat`);
 `clipboard.rs`: selections, copies, OSC 52 and the removal of clips at the start and the exit; `memcheck.rs`: the reference
@@ -76,6 +80,7 @@ adds (`FR-UI-018`, `cargo xtask memcheck` too); `latency.rs`: keystroke to frame
 `docs/08` §8); `soak.rs`: `ferrum` and `ferrumd` for an hour, the test driving random output,
 resizes and attach/detach on the daemon side and the UI's script resizing its window, opening
 and switching sessions and typing (`cargo xtask soak`, `AC-MEM-05`). The UI tests drive
-`ferrum` with its test script (`support/ui_process.rs`) and wait on events only: daemon
-messages and titles the script makes a session's helper set, or the UI's exit. `benches/search.rs`: the search path over
+`ferrum` with its test script (`support/ui_process.rs`) and wait on events: daemon
+messages and titles the script makes a session's helper set, or the UI's exit. Two watch it from outside instead and look every
+few seconds: `idle.rs`, and `memcheck_ui.rs` while it samples the memory. `benches/search.rs`: the search path over
 10 000 lines (`docs/03` §4: at most 15 ms).

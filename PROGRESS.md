@@ -154,20 +154,26 @@ Found in the code while writing, still open:
 ## Gates that were missing (branch `gates`, on tag `int-19`)
 
 Built: `xtask startup`, `xtask idle`, the window's half of `xtask flood`, `memcheck --quick`. All in the `memcheck` job of CI on the
-three OS. Results on the maintainer's Mac (Apple M2, release, load 4 to 7). **None of them has run on Linux or Windows yet.**
+three OS. Results on the maintainer's Mac (Apple M2, release). **None of them has run on Linux or Windows yet.** The column *Now*
+was measured **on battery**, at a load of 2 to 5; the runs before it on mains power, unless it says otherwise.
 
 | Gate | Limit | Before | Now |
 |---|---|---|---|
-| `AC-PERF-05` warm, first frame, slowest of 10 | 120 ms | 140 to 162 ms, **failed** | 103 to 107 ms (median 95) |
-| `AC-PERF-05` cold, first frame with the session, slowest of 10 | 250 ms | not recorded | 168 to 191 ms (median 163) |
-| `AC-PERF-04` window that shows the flood, 20 sessions | 60 fps | 55 to 56, **failed** | 60.09 (the three parts: 9.979, 9.985, 9.987 s) |
+| `AC-PERF-05` warm, first frame, slowest of 10 | 120 ms | 140 to 162 ms, then 103 to 107 (139 on battery, **failed**) | 91 and 93 ms (median 83 and 90) |
+| `AC-PERF-05` cold, first frame with the session, slowest of 10 | 250 ms | 168 to 191 ms | 173 and 174 ms (median 164) |
+| `AC-PERF-04` window that shows the flood, 20 sessions | 60 fps | 55 to 56, **failed** | 60.00 in 3 of 12 runs, 50.6 to 59.8 in the others: **not met**, see below |
+| `docs/03` §4, wheel through 10 000 lines, slowest frame | 4 ms | 29.7 ms at scale 2 (p50 5.15, p99 21.88) | 5.47 ms at scale 1 (p50 1.26, p99 3.76; 8 of 3 334 over): **not met** |
 | `AC-PERF-06` wake-ups and CPU in 30 s, window in view | 0 and 0.0 % | not measured | 0 and 0.00 %, window and daemon |
-| `AC-PERF-06` the same, minimized, and the daemon without a window | 0 and 0.0 % | not measured | 0 and 0.00 % |
-| `AC-PERF-01` latency (existed) | p99 10 ms | | p50 0.17, p99 2.18 ms |
+| `AC-PERF-06` the same without the keyboard, and the daemon without a window | 0 and 0.0 % | not measured | 0 and 0.00 % |
+| `AC-PERF-06` the same, minimized | 0 and 0.0 % | not measured | 0 and 0.00 % in one run; the run before **failed**: 1 to 5 wake-ups in most 5 s for 240 s |
+| `AC-PERF-01` latency (existed) | p99 10 ms | p50 0.17, p99 2.18 ms | p50 0.53, p99 6.99 ms |
 
 Causes fixed:
 
 - Launch: on macOS the menu bar was made before the first frame, and `winit` made its own first. It is now made right after the frame.
+  The first frame then waited for the system to ask for it, 8 ms after the window was there: it is now painted with the window, so
+  the window comes up painted, about 20 ms sooner (104 to 84 ms in 12 launches each). Of the rest, about 30 ms make the
+  application object, 12 end its launch and 30 make the window, all inside AppKit; Ferrum's own part is 1 ms before and 5 ms of paint.
 - Frame rate: the daemon counted each interval from when the frame went out, so every late turn put all the later frames off. It
   counts from when the frame was due; and the interval was 16 667 µs, which is below 60 a second, now 16 666.
 
@@ -177,26 +183,55 @@ Choices where the spec is open (PROVISIONAL):
   The spec gives no percentile: the slowest launch decides. Cold is held to the frame *with the restored session*, the stricter
   reading. A warm start shows its session at 165 ms (median, 181 at most): printed, without a limit, since the spec asks for the
   first frame. Reading the daemon's messages before the first paint would show it about 70 ms sooner; not done.
-- Idle: 30 s in a row without one context switch of any thread, found within 240 s, because after a start or a change of focus macOS
-  itself wakes any window for one to two minutes. A bare `winit` window (`window_floor`) does the same, with 0 to 14 switches each
-  5 s, and rests later. What the gate therefore cannot see: a timer of Ferrum's slower than 30 s. In view the cursor's blink is off, as
-  `NFR-PERF-06` excepts it.
+- Idle: 30 s in a row without one context switch of any thread, found within 240 s (120 s within 360 s for the window
+  in view), because after a start or a change of focus macOS itself wakes any window for one to two minutes. A bare `winit` window
+  (`window_floor`) does the same, with 0 to 14 switches each 5 s, and rests later. The minimized window did not rest in one run.
+  Then this build and `int-22` were watched side by side: both woke in the same seconds, and both rested from the 60th on. What the gate therefore cannot see: a timer slower than 120 s with the window in view, or than 30 s in the other
+  states. In view the cursor's blink is off, as `NFR-PERF-06` excepts it; a window without the keyboard, whose cursor would blink
+  with it, is a state of its own. A state that was not reached fails. On Linux that needs a window manager, so CI starts `openbox`
+  (not run yet).
 - Bursts of about 150 switches in the window about every 10 s, seen once: each was a `Focused` event (the keyboard went to another
   app and back) and the two repaints it needs, not a timer. The person at the computer or macOS moved it.
-- Frame rate: a frame counts when the pane shows another text. 600 frames within 10 s, the median of three such parts. With a load
-  above 12 the parts fall to 52 to 59: measure on a quiet computer.
-- On hosted runners (`--against`, `docs/08` §8) startup is held to +10 % against the base and twice the limits, and the window to 30 fps.
+- Frame rate: a frame counts when the pane shows another text. The rate is the slope of the line nearest to the times of 601 frames,
+  and the median of three such parts decides; so one bad part of 10 s may hide, and the longest wait is printed only. Before, 600
+  frames were divided by 599 intervals, so the 60.09 recorded here was 59.99. The daemon paces 60.002, so there is no margin.
+- Two frames of a session: each interval has one at most, and half an interval lies between any two. A whole interval between any two
+  and 60 a second cannot both hold when a turn of the loop is late.
+- On hosted runners (`--against`, `docs/08` §8) startup is held to +10 % against the base, and the *median* to twice the limits, while
+  the local gate holds the slowest. The window has to show 60 where the base does, else at most 10 % fewer than it and at least 30.
+- Scrolling: a frame is timed from the notch to the frame with all its rows, so the daemon's answer is in it. The notches come 17 ms
+  after the frame before, since the daemon joins faster ones, and the first 500 ms after the last output, whose frame the daemon would
+  make it wait for. The window has 1440×900 real pixels. In CI (`--ceiling`) it is held to 8 ms.
+- Sizes: `xtask dist sizes --against` builds both and compares the three programs as a whole, without a share for each crate, in the
+  packaging job of pull requests. The label is read from the event, so after adding `size-ok` the job has to start from a new push or
+  from closing and opening the pull request. **The label does not exist on GitHub yet.**
+- `UI-BASE` of `memcheck`: `before_window` is read on another thread while macOS makes the menu, so it moves between runs. No limit.
+
+**Frame rate, open, for the maintainer.** When the compositor holds all three surfaces, the texts ask for the frame again one display
+interval later, and by then the next one is there: a frame is lost. How often depends on where the daemon's frames fall between two
+refreshes, so the same programs give 60.00 or 50.6. With the first 8 retries spread over one interval, 6 of 6 runs gave 60.002 to
+60.004; the same `ferrumd` without that, in turns with it, gave 60.003 once in 5 (59.6, 51.5, 51.2, 50.8). It is against the letter of Q-49, `docs/03` §2 and `docs/11` §3 ("one display interval later"), so it is not in the code. Options: (A) take the branch
+`gates-2-retry` and change those three texts; (B) leave it, and the gate fails on this Mac in some runs.
+
+**Scrolling, open.** Fixed: each notch painted two frames, one with blank rows before the answer, and the second often had no free
+surface (17 ms); the memory figure's own frame did the same every 2 s; the first character that the font lacks made the
+main thread read all of the system's fonts (31 ms), which the scan now does on its own thread. Left: 8 frames of 3 334 take 4.0 to 5.5 ms.
+Eight runs of the same scene had a p50 of 0.8 to 2.6 ms and a slowest frame of 5.5 to 22 ms; none was within 4. The cause of what is
+left is not proven: the clock of an idle processor on battery is likely, and the whole pane is painted at each notch. Options: measure
+on mains power first; move the rows that stay instead of painting them again. Asking macOS to run the threads of `ferrumd` and of
+`ipc` in its class for interactive work gave 6.5, 19 and 22 ms, no clear gain, and is left out.
 
 Every other command and line, compared with what exists:
 
 - `memcheck --ci` and its JSON file are only in the example workflow of the spec; the job in `ci.yml` replaces it and saves no file.
   `xtask graph` is only the name of a row in `docs/07`: `check-deps` does it. `bench --quick` existed.
 - Measured in no CI job: `memcheck --hidpi` (`AC-MEM-04`, needs a dense display) and one hour of fuzzing per target on the release
-  commit (`AC-TERM-03`; nightly runs 10 minutes). With `vttest` and the applications of `docs/08` §6 they are now rows MV-GATE-1 to 5
+  commit (`AC-TERM-03`; nightly runs 10 minutes). With `vttest` and the applications of `docs/08` §6 they are now rows MV-GATE-1 to 6
   of `docs/manual-verification.md`.
 - Covered in part: the absolute targets of `AC-PERF-02` and `AC-PERF-03` (the benches are compared with a baseline and twice the
-  target); the size of the programs (`docs/03` §6: held to the 3 and 6 MB, but not to +5 % against `main` with the label `size-ok`).
-- Not measured at all: scrolling 10 000 lines with every frame within 4 ms, and the informational comparison with Alacritty.
+  target).
+- `docs/03` §4, `cat` of 100 MB beside Alacritty 0.17.0, built from its source: `xtask alacritty`, median of 5 each, **1.00** (goal 1.5,
+  informational, not a gate): 1.09 to 1.13 s for Ferrum and 1.09 to 1.12 s for Alacritty, on battery. In no CI job; MV-GATE-6.
 
 ## Idle memory and returned memory (branch `memory-2`, on tag `int-17`)
 
@@ -217,7 +252,7 @@ back 1 s after the first one closes, at the next moment the daemon's loop would 
 prints. With 20 loaded sessions, one of them flooding, ten closed ones each came back 1.0 s later; a release took 0.04 to 0.09 ms,
 and the echo's p99 stayed at 0.4 ms (release build, one run).
 
-**Open: `AC-MEM-03` on Linux.** Rule 7 of `docs/03` §3 allows `malloc_trim` once in 30 s, without exception. A session closed
+**Open: `AC-MEM-03` on Linux (`Q-56` of `docs/14`).** Rule 7 of `docs/03` §3 allows `malloc_trim` once in 30 s, without exception. A session closed
 within 30 s of a release therefore waits for the next one, past the 10 s of the acceptance line. `memcheck --release` closes the nine
 sessions just after a release, so it **is expected to fail on Linux** until this is decided; not run there. Both rules stay as written.
 
@@ -235,12 +270,14 @@ sessions just after a release, so it **is expected to fail on Linux** until this
 
    So one series of runs decides both questions only if it also has 32768 or 16384. What CI must measure for each: the memory
    returned within 10 s (`memcheck --release`), the slope of the soak, the memory of the scenario (each mapping rounds up to a page),
-   and parse, reflow, flood and latency, none more than 10 % slower. Commit 9ceab740 has it at 16384, with a test for Linux; it is
-   reverted, and nothing is set now.
+   and parse, reflow, flood and latency, none more than 10 % slower. The commit *fix(daemon): give a closed session's
+   memory back at once on Linux* had it at 16384, with a test for Linux; it is reverted, and nothing is set now.
 2. Larger blocks for the rows of the screen (about 185 KB a session in small ones), beside 1, if its share is too small.
 3. A decision of the maintainer on `AC-MEM-03` or rule 7, if neither works.
 
 (Solved since: *The empty window below its limit*, above.) `AC-MEM-02` on macOS: **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
+
+`AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
 it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it. The gate stays red until the maintainer decides.** The title of commit
 a93a2f9f leaves the word *active* out.
 `crates/ferrum-app/examples/window_floor.rs` opens the same `winit` window with a `muda` menu and nothing of Ferrum, and paints
@@ -420,7 +457,7 @@ Why each thread wakes up (read in the code, not measured):
 
 | Thread | Wakes for |
 |---|---|
-| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, and one memory release 1 s after large work, at most every 30 s (a closed session: 1 s, on Linux with that limit too) |
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s). One memory release 1 s after large work, at most every 30 s (a closed session: 1 s, on Linux with that limit too); it never sleeps while a session has more to read, and asks for the release all the same |
 | `daemon-worker` | a job (blocks in `recv`) |
 | Exit watchers, ConPTY driver | the system's event, no timeout |
 | UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, one memory release 1 s after the last message, key, click or change of a window, at most every 30 s |
@@ -435,6 +472,8 @@ Why each thread wakes up (read in the code, not measured):
 | `daemon-worker` | a job (blocks in `recv`) |
 | Exit watchers, ConPTY driver | the system's event, no timeout |
 | UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, sessions left to end while the app leaves (1 s), one memory release 1 s after the daemon's last message. The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
+
+| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, a new memory figure (100 ms, unless another frame shows it), one memory release 1 s after the last message, key, click or change of a window, at most every 30 s, sessions left to end while the app leaves (1 s). The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
 | UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer; a setting that waits for the lock of its file (every 10 ms, at most 500 ms) |
 
 Fuzz, 2026-12-24, the maintainer's Mac (Apple M2, load 35 to 68, so the runs per second say little), 60 s each, no crash, hang or

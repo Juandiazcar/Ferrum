@@ -198,7 +198,10 @@ Unit tests:
 script) with a real `ferrumd`, from `ferrum-daemon/tests/`: `latency.rs` (`cargo xtask latency`,
 `NFR-PERF-01`: keystroke to frame-ready with a fake PTY echo), `memcheck_ui.rs`
 (`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2), `ui_windows.rs` (the
-same command: two windows, and what the second one adds) and `soak.rs`
+same command: two windows, and what the second one adds), `startup.rs` (`cargo xtask startup`,
+`AC-PERF-05`), `idle.rs` (`cargo xtask idle`, `AC-PERF-06`), `flood.rs` (`cargo xtask flood`,
+`AC-PERF-04`: the frames a second of the window that shows the flood), `scroll.rs`
+(`cargo xtask scroll`, `docs/03` §4), `cat.rs` (`cargo xtask alacritty`) and `soak.rs`
 (`cargo xtask soak`, `AC-MEM-05`). Window behavior a display shows is in
 `docs/manual-verification.md` (MV-08-*).
 

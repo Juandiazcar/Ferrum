@@ -107,12 +107,18 @@ fn spawn_child(
         .stdout(stdio()?)
         .stderr(stdio()?);
     sys::controlling_terminal(&mut command);
-    command.spawn().map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-            PtyError::ProgramNotFound
-        }
+    command.spawn().map_err(start_error)
+}
+
+/// Why a program did not start. "Operation not permitted" is the system's refusal of a program
+/// that is there, unlike the other error of the same kind, a file that is not executable.
+fn start_error(error: std::io::Error) -> PtyError {
+    use std::io::ErrorKind::{NotFound, PermissionDenied};
+    let is_refused = error.raw_os_error() == Some(rustix::io::Errno::PERM.raw_os_error());
+    match error.kind() {
+        NotFound | PermissionDenied if !is_refused => PtyError::ProgramNotFound,
         _ => PtyError::io("spawn", error),
-    })
+    }
 }
 
 /// Locks without panicking: a poisoned lock only means another thread panicked while holding it,
@@ -310,6 +316,15 @@ mod tests {
         assert!(UnixBackend.spawn(&cat()).is_err());
         let any = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         assert_eq!(waitid(WaitId::All, any).unwrap_err(), rustix::io::Errno::CHILD);
+    }
+
+    #[test]
+    fn a_program_the_system_refuses_is_not_told_as_missing() {
+        use rustix::io::Errno;
+        for missing in [Errno::NOENT, Errno::ACCESS] {
+            assert!(matches!(start_error(missing.into()), PtyError::ProgramNotFound));
+        }
+        assert!(matches!(start_error(Errno::PERM.into()), PtyError::Io { op: "spawn", .. }));
     }
 
     /// The last sessions that are closed leave no zombies: nothing but the exit watcher, which the

@@ -133,7 +133,7 @@ pub struct Daemon {
     /// Changes the clients asked for that wait their turn, and how many more they may ask for.
     waiting: Waiting,
     /// The clients that ended all sessions and wait for the answer, with their request numbers.
-    endings: BTreeMap<u64, u64>,
+    endings: Vec<(u64, u64)>,
     /// The export or import under way (`transfer.rs`).
     transfer: Transfers,
     bus: EventBus,
@@ -202,7 +202,7 @@ impl Daemon {
             worker,
             backlog: Backlog::default(),
             waiting: Waiting::default(),
-            endings: BTreeMap::new(),
+            endings: Vec::new(),
             transfer: Transfers::new(&config.data_dir),
             bus: EventBus::default(),
             read_buf: vec![0; READ_CHUNK_BYTES],

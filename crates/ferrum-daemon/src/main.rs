@@ -12,7 +12,6 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -137,7 +136,7 @@ impl SpillFactory for RunDirSpill {
 struct OldClips {
     settings: PathBuf,
     default_dir: PathBuf,
-    dirs: Mutex<BTreeSet<PathBuf>>,
+    dirs: Mutex<Vec<PathBuf>>,
 }
 
 impl OldClips {
@@ -145,7 +144,7 @@ impl OldClips {
         let default_dir = dirs.runtime.join(clips::CLIPS_DIR);
         let dir = clips_dir(settings, &default_dir);
         let settings = dirs.config.join(SETTINGS_FILE);
-        Self { settings, default_dir, dirs: Mutex::new(BTreeSet::from([dir])) }
+        Self { settings, default_dir, dirs: Mutex::new(vec![dir]) }
     }
 
     /// Removes the clips `max_age` old at `now`; when to look again, if any is left.
@@ -166,7 +165,10 @@ impl ClipSweep for OldClips {
         let read = Settings::read(&self.settings);
         if let Ok(settings) = read {
             let dir = clips_dir(&settings.value, &self.default_dir);
-            self.dirs.lock().unwrap_or_else(PoisonError::into_inner).insert(dir);
+            let mut dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
         }
         self.remove(now, clips::CLIP_MAX_AGE)
     }

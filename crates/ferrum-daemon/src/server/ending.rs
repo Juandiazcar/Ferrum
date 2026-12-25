@@ -15,7 +15,8 @@ impl Daemon {
         }
         self.transfer.hold_starts();
         self.close_all();
-        self.endings.insert(client, request);
+        self.endings.retain(|&(other, _)| other != client);
+        self.endings.push((client, request));
     }
 
     fn close_all(&mut self) {
@@ -31,10 +32,8 @@ impl Daemon {
         if self.endings.is_empty() || self.transfer.is_importing() {
             return;
         }
-        let is_done = |client: &u64| !self.waiting.holds(*client);
-        let done: Vec<u64> = self.endings.keys().copied().filter(is_done).collect();
-        for client in done {
-            let Some(request) = self.endings.remove(&client) else { continue };
+        while let Some(at) = self.endings.iter().position(|&(id, _)| !self.waiting.holds(id)) {
+            let (client, request) = self.endings.remove(at);
             self.close_all();
             self.answer(client, request, None);
         }
@@ -46,7 +45,7 @@ impl Daemon {
     /// `client` may show the sessions an import brought: those that *End sessions* held back
     /// start, once nobody waits for that any more.
     pub(super) fn wants_sessions(&mut self, client: u64) {
-        if !self.endings.contains_key(&client) {
+        if !self.endings.iter().any(|&(ending, _)| ending == client) {
             self.transfer.want_starts();
             if self.endings.is_empty() {
                 self.transfer.settle_starts();

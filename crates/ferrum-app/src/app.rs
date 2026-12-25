@@ -56,8 +56,9 @@ use startup::Startup;
 const MIB: usize = 1 << 20;
 /// Font size steps of *Font bigger/smaller* in points (= logical px, Q-36).
 const FONT_STEP: f32 = 1.0;
-/// How long a new memory figure waits for another frame to show it.
-const METER_WAIT: Duration = Duration::from_millis(100);
+/// How long a change waits for another frame to show it: a new memory figure, and a view that
+/// scrolled, whose rows the daemon sends unless the session has no terminal at the moment.
+const FRAME_WAIT: Duration = Duration::from_millis(100);
 
 /// Events from the IPC thread, and from the menu bar of macOS.
 #[derive(Debug)]
@@ -360,13 +361,17 @@ impl App {
     /// of a scroll or of output, one more leaves them without a free buffer, and the user waits
     /// a display interval for what the figure does not hurry.
     fn refresh_meter(&mut self) {
-        if self.update_model()
-            && let Some(window) = &mut self.window
-        {
-            match window.visibility {
-                crate::ipc::Visibility::Visible => window.retry.later(Instant::now() + METER_WAIT),
-                crate::ipc::Visibility::Hidden => window.window.request_redraw(), // the system holds it back
-            }
+        if self.update_model() {
+            self.paint_soon();
+        }
+    }
+
+    /// Asks for a frame in [`FRAME_WAIT`], unless another one is painted before.
+    fn paint_soon(&mut self) {
+        let Some(window) = &mut self.window else { return };
+        match window.visibility {
+            crate::ipc::Visibility::Visible => window.retry.later(Instant::now() + FRAME_WAIT),
+            crate::ipc::Visibility::Hidden => window.window.request_redraw(), // the system holds it back
         }
     }
 

@@ -223,6 +223,23 @@ fn keys_go_to_the_keymap_then_the_terminal() {
 }
 
 #[test]
+fn the_wheel_asks_for_a_frame_while_the_daemon_is_away() {
+    let (mut view, glyphs) = window(Platform::Other);
+    attach(&mut view, &glyphs, Modes::default());
+    let mut out = Vec::new();
+    view.handle(&UiEvent::PointerMoved(Point::new(700, 400)), &mut out);
+    out.clear();
+    view.disconnected();
+    view.set_model(Model { is_connected: false, ..view.model().clone() });
+    let _drawn = view.prepare(&glyphs, &mut out);
+    out.clear();
+    view.handle(&UiEvent::Wheel(WheelDelta::Lines(1.0)), &mut out);
+    let moved = view.terminal().is_some_and(|terminal| terminal.offset() > 0);
+    let frame = out.contains(&Action::Redraw);
+    assert!(!moved || frame, "the view moved, nobody will answer, and no frame is asked: {out:?}");
+}
+
+#[test]
 fn the_wheel_scrolls_history_or_reports_to_the_program() {
     let (mut view, glyphs) = window(Platform::Other);
     attach(&mut view, &glyphs, Modes::default());

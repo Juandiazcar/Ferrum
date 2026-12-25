@@ -551,3 +551,16 @@ fn windows_are_not_made_again_while_the_daemon_is_away() {
     h.daemon(&[DaemonMessage::Synced]);
     assert!(h.app.can_renew_windows());
 }
+
+/// A session without a terminal at the moment (failed, or its lines wrap anew) sends no rows, so
+/// the scrolled view gets a frame of its own.
+#[test]
+fn a_scrolled_view_does_not_wait_for_rows_that_never_come() {
+    let (mut h, _asked) = two(Settings::default());
+    let deadline = |h: &Harness| h.app.window.as_ref().unwrap().retry.deadline();
+    let session = SessionId(1);
+    assert_eq!(h.app.dispatch(Action::Scroll { session, offset: 0 }), None);
+    assert_eq!(deadline(&h), None, "the live screen is already here");
+    assert_eq!(h.app.dispatch(Action::Scroll { session, offset: 3 }), None);
+    assert!(deadline(&h).is_some(), "a frame, unless the rows bring one before");
+}

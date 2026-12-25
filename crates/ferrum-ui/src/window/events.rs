@@ -69,12 +69,14 @@ impl WindowView {
     ///
     /// An event that scrolls to rows of the history asks for no frame: they are blank until the
     /// daemon's answer, which brings one. Painting both frames showed the blank rows, and left the
-    /// second one without a free buffer.
+    /// second one without a free buffer. Without a connection there is no answer, so it asks.
     pub fn handle(&mut self, event: &UiEvent<'_>, out: &mut Vec<Action>) {
         let before = out.len();
         self.dispatch(event, out);
         let new = out.get(before..).unwrap_or_default();
-        if new.iter().any(|action| matches!(action, Action::Scroll { offset: 1.., .. })) {
+        if self.model.is_connected
+            && new.iter().any(|action| matches!(action, Action::Scroll { offset: 1.., .. }))
+        {
             let mut index = 0;
             out.retain(|action| {
                 index += 1;

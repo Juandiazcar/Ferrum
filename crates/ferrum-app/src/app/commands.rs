@@ -58,6 +58,9 @@ impl App {
             }
             Action::Scroll { session, offset } => {
                 self.send(&ClientMessage::Scroll { session_id: session, offset });
+                if offset > 0 {
+                    self.paint_soon();
+                }
             }
             Action::ResizeSession { session, viewport } => {
                 self.send(&ClientMessage::Resize { session_id: session, viewport });

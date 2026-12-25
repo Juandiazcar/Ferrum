@@ -70,6 +70,9 @@ enum Command {
     /// Reference-scenario memory measurement: `--daemon-only` measures `ferrumd` (WP-06);
     /// without it, `ferrum` and `ferrumd` together (WP-08).
     Memcheck {
+        /// Only the scenario (`AC-MEM-01`): before a push (`docs/06` §4).
+        #[arg(long, conflicts_with_all = ["daemon_only", "hidpi", "idle", "release"])]
+        quick: bool,
         /// Measure the daemon alone against its allowance (`docs/03` §2).
         #[arg(long)]
         daemon_only: bool,
@@ -176,7 +179,8 @@ fn main() -> ExitCode {
                 (false, None) => bench::Mode::Compare,
             },
         ),
-        Command::Memcheck { daemon_only, hidpi, idle, release } => {
+        Command::Memcheck { quick: true, .. } => memcheck::run(memcheck::Scope::Quick),
+        Command::Memcheck { daemon_only, hidpi, idle, release, .. } => {
             memcheck::run(match (daemon_only, hidpi, idle, release) {
                 (true, ..) => memcheck::Scope::DaemonOnly,
                 (_, true, ..) => memcheck::Scope::Hidpi,

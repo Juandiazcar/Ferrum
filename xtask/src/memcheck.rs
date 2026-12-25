@@ -139,7 +139,7 @@ const SCALE_ONE_PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 /// The binaries for the reference window of `docs/03` §1, 1440×900 at 1x. A Mac's display has a
 /// scale of 2, so there the same `ferrum` runs from an app bundle that asks for 1x; the other
 /// systems' runs have the display they are given (Linux CI: Xvfb at 1.0).
-fn at_scale_one(binaries: &Binaries) -> Result<Binaries> {
+pub(crate) fn at_scale_one(binaries: &Binaries) -> Result<Binaries> {
     let (daemon, ui) = (binaries.daemon.clone(), binaries.ui.clone());
     let Some(ui) = ui.filter(|_| cfg!(target_os = "macos")) else {
         return Ok(Binaries { daemon, ui: binaries.ui.clone() });

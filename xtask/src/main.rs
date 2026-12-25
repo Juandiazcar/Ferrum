@@ -14,6 +14,7 @@ mod latency;
 mod memcheck;
 mod out;
 mod release;
+mod scroll;
 mod setup;
 mod soak;
 mod startup;
@@ -109,6 +110,12 @@ enum Command {
     },
     /// No wake-ups and 0.0 % CPU in 30 s (`AC-PERF-06`) of release `ferrum` and `ferrumd` at rest.
     Idle,
+    /// Scrolls through 10 000 lines of history: every frame within 4 ms (`docs/03` §4).
+    Scroll {
+        /// Allow twice the time (`docs/08` §8: hosted runners).
+        #[arg(long)]
+        ceiling: bool,
+    },
     /// Build and pack Ferrum for this system into `dist/` (FR-DIST-001); uploads nothing.
     Dist {
         /// The target triple; this computer's without it.
@@ -193,6 +200,9 @@ fn main() -> ExitCode {
         Command::Latency { against } => latency::run(against.as_deref()),
         Command::Startup { against } => startup::run(against.as_deref()),
         Command::Idle => idle::run(),
+        Command::Scroll { ceiling } => {
+            scroll::run(if ceiling { scroll::Limit::Ceiling } else { scroll::Limit::Target })
+        }
         Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),
         Command::Dist { step: Some(DistStep::Manifest { partial }), .. } => {
             dist::manifest::run(if partial {

@@ -5,7 +5,7 @@ use std::time::{Instant, SystemTime};
 
 use ferrum_config::Chord;
 use ferrum_ui::input::{KeyEvent, Modifiers};
-use ferrum_ui::{Action, UiEvent, press_of};
+use ferrum_ui::{Action, Point, UiEvent, WheelDelta, press_of};
 use winit::dpi::LogicalSize;
 use winit::event_loop::ActiveEventLoop;
 
@@ -37,7 +37,10 @@ impl App {
     /// Runs `step`; `false` while it waits.
     fn script_step(&mut self, step: &Step, event_loop: &ActiveEventLoop) -> bool {
         let Some(window) = &mut self.window else { return false };
-        let input = matches!(step, Step::Type(_) | Step::Key(_) | Step::Latency { .. });
+        let input = matches!(
+            step,
+            Step::Type(_) | Step::Key(_) | Step::Latency { .. } | Step::Scroll { .. }
+        );
         if input
             && window.view.terminal().and_then(ferrum_ui::terminal::TerminalView::session).is_none()
         {
@@ -61,7 +64,7 @@ impl App {
                 }
             }
             Step::Snapshot(path) => return self.snapshot(path),
-            Step::Latency { count, path } => return self.latency(*count, path),
+            Step::Latency { .. } | Step::Scroll { .. } => return self.latency(step),
             Step::Frames { path, .. } | Step::Shown { path, .. } => {
                 return self.write_times(path, step);
             }
@@ -135,13 +138,22 @@ impl App {
         false
     }
 
-    /// Types one key at a time; each is timed until the frame that shows its echo is presented.
-    fn latency(&mut self, count: usize, path: &std::path::Path) -> bool {
+    /// Types one key, or turns the wheel by one notch, at a time; each is timed until the frame
+    /// that shows its echo, or the rows it brought, is presented.
+    fn latency(&mut self, step: &Step) -> bool {
+        let (Step::Latency { count, path } | Step::Scroll { count, path }) = step else {
+            return true;
+        };
         let Some(script) = &mut self.script else { return false };
         if script.keystroke.is_some() || script.resume_at.is_some_and(|at| at > Instant::now()) {
             return false;
         }
-        if script.latencies.len() >= count {
+        let scrolls = matches!(step, Step::Scroll { .. });
+        if scrolls && script.latencies.is_empty() && script.resume_at.is_none() {
+            script.resume_at = Some(Instant::now() + script::SCROLL_START);
+            return false;
+        }
+        if script.latencies.len() >= *count {
             let mut out = String::new();
             for micros in &script.latencies {
                 let _ = writeln!(out, "{micros}"); // writing to a String never fails
@@ -152,8 +164,15 @@ impl App {
         }
         script.keystroke = Some((Instant::now(), false));
         let Some(window) = &mut self.window else { return false };
-        let event = KeyEvent::typed("x", Modifiers::NONE);
-        window.view.handle(&UiEvent::Key(event), &mut self.actions);
+        let event = if scrolls {
+            let size = window.window.inner_size();
+            let middle = Point::new(size.width / 2, size.height / 2); // in the pane
+            window.view.handle(&UiEvent::PointerMoved(middle), &mut self.actions);
+            UiEvent::Wheel(WheelDelta::Lines(1.0))
+        } else {
+            UiEvent::Key(KeyEvent::typed("x", Modifiers::NONE))
+        };
+        window.view.handle(&event, &mut self.actions);
         false
     }
 
@@ -191,7 +210,9 @@ impl App {
             let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
             script.latencies.push(micros);
             script.keystroke = None;
-            script.resume_at = Some(Instant::now() + script::TYPING_INTERVAL);
+            let scrolls = matches!(script.current(), Some(Step::Scroll { .. }));
+            let pause = if scrolls { script::SCROLL_INTERVAL } else { script::TYPING_INTERVAL };
+            script.resume_at = Some(Instant::now() + pause);
         }
     }
 

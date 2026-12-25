@@ -24,6 +24,13 @@ pub(crate) enum Step {
         /// Where the times go.
         path: PathBuf,
     },
+    /// Time wheel notches up through the history.
+    Scroll {
+        /// How many.
+        count: usize,
+        /// Where the times go.
+        path: PathBuf,
+    },
     /// Time the next frames presented.
     Frames {
         /// How many.
@@ -84,6 +91,10 @@ impl Step {
                 let (count, path) = rest.split_once(' ')?;
                 Self::Latency { count: count.parse().ok()?, path: PathBuf::from(path) }
             }
+            "scroll" => {
+                let (count, path) = rest.split_once(' ')?;
+                Self::Scroll { count: count.parse().ok()?, path: PathBuf::from(path) }
+            }
             "frames" => {
                 let (count, path) = rest.split_once(' ')?;
                 Self::Frames { count: count.parse().ok()?, path: PathBuf::from(path) }
@@ -128,6 +139,8 @@ mod tests {
         assert_eq!(Step::parse("resize 800 600"), Some(Step::Resize(800, 600)));
         let latency = Step::parse("latency 30 /tmp/l");
         assert_eq!(latency, Some(Step::Latency { count: 30, path: "/tmp/l".into() }));
+        let scroll = Step::parse("scroll 9 /tmp/w");
+        assert_eq!(scroll, Some(Step::Scroll { count: 9, path: "/tmp/w".into() }));
         let frames = Step::parse("frames 2 /tmp/f");
         assert_eq!(frames, Some(Step::Frames { count: 2, path: "/tmp/f".into() }));
         let shown = Step::parse("shown /tmp/s a b");

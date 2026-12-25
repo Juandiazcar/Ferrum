@@ -12,6 +12,7 @@
 //! | `chord MODS+KEY` | a shortcut, through the keymap (`Ctrl+Shift+T`, `Ctrl+Tab`) |
 //! | `snapshot PATH` | the next frame's pixels as a 24-bit BMP |
 //! | `latency N PATH` | `N` keystrokes [`TYPING_INTERVAL`] apart, each timed until the frame with its echo is ready |
+//! | `scroll N PATH` | `N` notches of the wheel up over the pane, [`SCROLL_INTERVAL`] apart, each timed until the frame with all its rows is ready |
 //! | `frames N PATH` | when each of the next `N` frames with another text in the pane was presented, one line each, in microseconds since the Unix epoch |
 //! | `shown PATH TEXT` | the same for the app's first frame, and for the first one with `TEXT` in the pane since the step began |
 //! | `ready PATH` | an empty file, as a signal to the test |
@@ -46,6 +47,11 @@ pub(crate) use steps::Step;
 /// Time between timed keystrokes: slower than a frame at 60 Hz (16.7 ms), as typing is, so each
 /// echo is a frame of its own (`docs/03` §4 times one keystroke, not a burst).
 pub(crate) const TYPING_INTERVAL: Duration = Duration::from_millis(40);
+/// Time between timed wheel notches: longer than the daemon's frame interval (`docs/02` §4), which
+/// joins faster ones into one frame, so each has its own and none waits for the interval to end.
+pub(crate) const SCROLL_INTERVAL: Duration = Duration::from_millis(17);
+/// Time before the first one: the frames of the output before it are over.
+pub(crate) const SCROLL_START: Duration = Duration::from_millis(500);
 /// How long `minimize` and `restore` wait for the window manager: an observation window, ample
 /// for a minimize animation (about half a second on macOS).
 pub(crate) const WINDOW_WAIT: Duration = Duration::from_secs(5);
@@ -81,9 +87,10 @@ pub(crate) struct Script {
     /// A sample asked for and not taken yet: the app neither opens its window nor paints until
     /// it is, so each stage is measured where it is reached.
     pub(crate) awaiting: Option<Stage>,
-    /// A keystroke being timed: when it was typed, and whether its echo arrived.
+    /// A keystroke (or wheel notch) being timed: when it was made, and whether its echo (or rows)
+    /// arrived.
     pub(crate) keystroke: Option<(Instant, bool)>,
-    /// Keystroke times in microseconds.
+    /// Their times in microseconds.
     pub(crate) latencies: Vec<u64>,
     /// When the app's first frame was presented.
     first_frame: Option<SystemTime>,

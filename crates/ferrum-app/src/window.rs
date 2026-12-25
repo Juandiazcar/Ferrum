@@ -6,7 +6,7 @@
 //! and place as they change.
 
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ferrum_config::{OptionAsAlt, Settings, WindowState as SavedWindow};
 use ferrum_platform::present::{PresentError, Presented};
@@ -21,7 +21,7 @@ use winit::window::{Fullscreen, ImePurpose, UserAttentionType};
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
-use crate::paint::{FrameRetry, Presenter, ReleaseCheck};
+use crate::paint::{Brings, FrameRetry, Presenter, ReleaseCheck};
 
 mod convert;
 #[cfg(test)]
@@ -57,6 +57,16 @@ pub(crate) enum WindowChange {
     },
 }
 
+/// The display interval when nothing tells it: one frame of a 60 Hz display, the slowest common
+/// refresh rate.
+const FALLBACK_INTERVAL: Duration = Duration::from_micros(16_667);
+/// The slowest rate taken for one of a display, in thousandths of a hertz: Windows tells 0 or 1 Hz
+/// for "the default of the hardware".
+const SLOWEST_RATE: u32 = 10_000;
+/// How long a display interval is trusted: Wayland does not tell that the window is on another
+/// monitor, and the user can change the rate of the one it is on.
+const INTERVAL_TRUST: Duration = Duration::from_secs(1);
+
 /// A window and its UI.
 pub(crate) struct AppWindow {
     pub(crate) window: Rc<dyn NativeWindow>,
@@ -65,6 +75,8 @@ pub(crate) struct AppWindow {
     pub(crate) presenter: Presenter,
     /// The frame waiting for a free buffer, if any.
     pub(crate) retry: FrameRetry,
+    /// The refresh interval of the display it is on, and when that was asked.
+    interval: Option<(Duration, Instant)>,
     /// A spare buffer the compositor still read after the last frame, if any.
     pub(crate) release: ReleaseCheck,
     pub(crate) view: WindowView,
@@ -109,6 +121,7 @@ impl AppWindow {
             project: None,
             presenter,
             retry: FrameRetry::default(),
+            interval: None,
             release: ReleaseCheck::default(),
             view,
             modifiers: Modifiers::default(),
@@ -149,6 +162,7 @@ impl AppWindow {
         self.is_quietly_minimized = false;
         self.presenter.resize((size.width, size.height));
         self.retry.forget_shown();
+        self.interval = None; // it can be on another display
         let scale_factor = self.window.scale_factor();
         self.view.handle(&UiEvent::Resized { size: (size.width, size.height), scale_factor }, out);
         self.view.handle(&UiEvent::State(state_of(&*self.window)), out);
@@ -163,14 +177,15 @@ impl AppWindow {
             tracing::warn!(%error, "the window cannot be laid out");
             return;
         }
+        let (begun, interval) = (Instant::now(), self.interval());
         match self.presenter.present(&mut self.view, glyphs) {
             // The compositor still reads every buffer: the frame is asked again one display
             // interval later (the loop's deadline), the view keeping its changes.
-            Presented::Busy => self.retry.busy(Instant::now(), self.presenter.refresh_interval()),
+            Presented::Busy => self.retry.busy(Instant::now(), interval),
             // Spare buffers the compositor still reads are checked again (`check_release`).
             presented @ (Presented::Shown | Presented::Unchanged) => {
                 match presented {
-                    Presented::Shown => self.retry.shown(Instant::now()),
+                    Presented::Shown => self.retry.shown(begun, interval),
                     _ => self.retry.clear(),
                 }
                 self.release.clear();
@@ -190,17 +205,38 @@ impl AppWindow {
         }
     }
 
-    /// Whether a frame that brings no rows of the daemon may be painted now; else its deadline is
-    /// set ([`FrameRetry::has_turn`]).
+    /// Whether the next frame may be painted now; else its deadline is set
+    /// ([`FrameRetry::has_turn`]).
     pub(crate) fn has_turn(&mut self) -> bool {
-        self.retry.has_turn(Instant::now(), self.presenter.refresh_interval())
+        let interval = self.interval();
+        self.retry.has_turn(Instant::now(), interval)
+    }
+
+    /// The refresh interval of the display the window is on: what the presenter knows, else what
+    /// the system tells of the monitor.
+    pub(crate) fn interval(&mut self) -> Duration {
+        let now = Instant::now();
+        if let Some((interval, asked)) = self.interval
+            && now.saturating_duration_since(asked) < INTERVAL_TRUST
+        {
+            return interval;
+        }
+        let of_monitor = || {
+            let rate = self.window.refresh_millihertz().filter(|rate| *rate >= SLOWEST_RATE)?;
+            Some(Duration::from_secs(1_000) / rate)
+        };
+        let told = self.presenter.refresh_interval().or_else(of_monitor);
+        let interval = told.unwrap_or(FALLBACK_INTERVAL);
+        self.interval = Some((interval, now));
+        interval
     }
 
     /// Lets the system discard the spare buffers the compositor let go; one still read is
     /// checked again one display interval later (a bounded tail after a frame, `AC-PERF-06`).
     pub(crate) fn check_release(&mut self) {
         let kept = self.presenter.release_spares();
-        self.release.checked(kept, Instant::now(), self.presenter.refresh_interval());
+        let interval = self.interval();
+        self.release.checked(kept, Instant::now(), interval);
     }
 
     /// Turns a window event into UI events; returns what the application must follow.
@@ -224,7 +260,10 @@ impl AppWindow {
                 }
                 return self.placement();
             }
-            WindowEvent::Moved(_) => return self.placement(),
+            WindowEvent::Moved(_) => {
+                self.interval = None; // it can be on another display
+                return self.placement();
+            }
             WindowEvent::Occluded(occluded) => {
                 let seen = if *occluded { Visibility::Hidden } else { Visibility::Visible };
                 return self.occlusion(seen, glyphs, out);
@@ -243,7 +282,13 @@ impl AppWindow {
                 }
             }
             other => {
+                let before = out.len();
                 self.input(other, out);
+                if matches!(other, WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_))
+                    && out.iter().skip(before).any(|action| matches!(action, Action::Redraw))
+                {
+                    self.retry.brings(Brings::Typed); // it never waits behind output
+                }
                 self.follow_option(); // the choice of a shortcut may have begun or ended
             }
         }

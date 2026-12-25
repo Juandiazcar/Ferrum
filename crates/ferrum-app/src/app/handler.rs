@@ -15,6 +15,7 @@ use winit::window::WindowId;
 
 use super::{App, UserEvent};
 use crate::ipc::Visibility;
+use crate::paint::Brings;
 use crate::script::Stage;
 use crate::window::{AppWindow, WindowChange};
 
@@ -193,7 +194,7 @@ impl App {
         let view = self.window.as_mut().map(|window| &mut window.view);
         super::search::wake_window(&mut self.pending, view, now, &mut self.actions);
         if self.window.as_mut().is_some_and(|window| window.retry.due(now)) {
-            self.paint(); // the frame that waited for a free buffer
+            self.paint(); // the frame that waited for its turn or a free buffer
         }
         if let Some(window) = &mut self.window
             && window.release.due(now)
@@ -220,7 +221,11 @@ impl App {
         let restored = window.find_restored(event, &self.glyphs, &mut self.actions);
         if let WindowEvent::RedrawRequested = event {
             self.window_changed(restored);
-            if self.window.as_mut().is_some_and(AppWindow::has_turn) {
+            let has_turn = |window: &mut AppWindow| {
+                window.retry.brings(Brings::Other);
+                window.has_turn()
+            };
+            if self.window.as_mut().is_some_and(has_turn) {
                 self.paint();
             }
             return;

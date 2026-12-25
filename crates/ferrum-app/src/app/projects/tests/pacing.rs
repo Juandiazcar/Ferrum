@@ -1,0 +1,159 @@
+//! When the frames of a window are painted (`docs/02` §6), with windows that need no display. The display's interval is an hour here, so that what
+//! waits for it waits for good: no test sleeps, nor depends on how long it takes.
+
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use winit::event::{Ime, WindowEvent};
+
+use super::seen::{open, screen, settle, two};
+use super::windows::three;
+use super::*;
+use crate::script::Script;
+use crate::window::AppWindow;
+use crate::window::fakes::{Asked, Presents};
+
+const HOUR: Duration = Duration::from_secs(3_600);
+const MINUTE: Duration = Duration::from_secs(60);
+
+fn window(h: &mut Harness) -> &mut AppWindow {
+    h.app.window.as_mut().unwrap()
+}
+
+/// How long after now the waiting frame is due.
+fn wait(h: &mut Harness) -> Option<Duration> {
+    let deadline = window(h).retry.deadline()?;
+    Some(deadline.saturating_duration_since(Instant::now()))
+}
+
+/// A window that shows sessions 1 and, in the focused pane, 4; it showed no frame yet.
+fn shown_window() -> (Harness, Rc<Asked>) {
+    let mut h = three(Settings::default());
+    let asked = open(&mut h.app);
+    h.daemon(&[session(4, 1)]);
+    settle(&mut h);
+    h.app.pane_action(Action::OpenInSplit(SessionId(4)));
+    settle(&mut h);
+    settle(&mut h);
+    assert_eq!(h.app.focused, Some(SessionId(4)));
+    asked.interval.set(Some(HOUR));
+    asked.presents.set(Presents::Shown);
+    window(&mut h).retry = crate::paint::FrameRetry::default();
+    (h, asked)
+}
+
+fn redraw(h: &mut Harness) {
+    h.app.own_event(&WindowEvent::RedrawRequested);
+}
+
+/// `NFR-PERF-04`: the frame of a title that comes between two frames of output waits, and the next
+/// rows show it; those never wait for it.
+#[test]
+fn a_frame_without_rows_goes_with_the_next_rows() {
+    let (mut h, asked) = shown_window();
+    redraw(&mut h);
+    assert_eq!(asked.painted.get(), 1, "the first one");
+    redraw(&mut h);
+    assert_eq!(asked.painted.get(), 1);
+    assert!(wait(&mut h).is_some_and(|wait| wait > MINUTE), "not in the interval of the last one");
+    h.daemon(&[screen(4)]);
+    assert_eq!((asked.painted.get(), wait(&mut h)), (2, None), "painted with the rows");
+}
+
+#[test]
+fn a_window_of_another_size_is_painted_at_once() {
+    let (mut h, asked) = shown_window();
+    redraw(&mut h);
+    let size = window(&mut h).window.inner_size();
+    h.app.own_event(&WindowEvent::Resized(size));
+    redraw(&mut h);
+    assert_eq!(asked.painted.get(), 2);
+}
+
+/// `docs/02` §6: the window paints once per interval whatever the number of panes with output.
+#[test]
+fn rows_of_two_panes_are_one_frame() {
+    let (mut h, asked) = shown_window();
+    h.daemon(&[screen(4), screen(1), screen(1)]);
+    assert_eq!(asked.painted.get(), 1, "the pane beside goes with the next frame");
+    assert!(wait(&mut h).is_some_and(|wait| wait <= HOUR));
+    h.daemon(&[screen(4)]);
+    assert_eq!((asked.painted.get(), wait(&mut h)), (2, None));
+}
+
+/// The rows of the last frame are followed by others soon, so a title waits half an interval more
+/// than after another frame, also when those rows waited for a buffer.
+#[test]
+fn a_title_waits_for_the_rows_that_follow() {
+    for is_late in [false, true] {
+        let (mut h, asked) = shown_window();
+        h.daemon(&[screen(4)]);
+        if is_late {
+            asked.presents.set(Presents::Busy);
+        }
+        h.daemon(&[screen(4)]);
+        if is_late {
+            assert_eq!(asked.painted.get(), 1, "the compositor has every buffer");
+            asked.presents.set(Presents::Shown);
+            h.app.wake_up(Instant::now() + HOUR + MINUTE);
+        }
+        assert_eq!(asked.painted.get(), 2);
+        redraw(&mut h);
+        assert!(wait(&mut h).unwrap() > HOUR * 2 + MINUTE * 20, "late: {is_late}");
+    }
+}
+
+/// `NFR-PERF-01`: composed text, and text typed into a search, are drawn by the window itself; they
+/// do not wait behind output.
+#[test]
+fn typed_and_composed_text_never_waits() {
+    let (mut h, asked) = shown_window();
+    h.daemon(&[screen(4), screen(4)]);
+    assert_eq!(asked.painted.get(), 2);
+    h.app.own_event(&WindowEvent::Ime(Ime::Preedit("ka".into(), None)));
+    redraw(&mut h);
+    assert_eq!(asked.painted.get(), 3, "composed");
+    let _handled = h.app.dispatch(Action::Command(ferrum_ui::Command::Find));
+    h.app.own_event(&WindowEvent::Ime(Ime::Commit("x".into())));
+    redraw(&mut h);
+    assert_eq!(asked.painted.get(), 4, "typed");
+    redraw(&mut h);
+    assert_eq!(asked.painted.get(), 4, "anything else waits");
+}
+
+/// `docs/02` §6: where the presenter does not know the display (Linux, Windows) the monitor tells
+/// its rate, also after a move to another one.
+#[test]
+fn the_interval_is_that_of_the_monitor() {
+    let (mut h, asked) = shown_window();
+    let mut moved_to = |interval, millihertz| {
+        asked.interval.set(interval);
+        asked.millihertz.set(millihertz);
+        h.app.own_event(&WindowEvent::Moved(winit::dpi::PhysicalPosition::new(0, 0)));
+        window(&mut h).interval().as_micros()
+    };
+    assert_eq!(moved_to(None, Some(144_000)), 6_944);
+    assert_eq!(moved_to(None, Some(59_940)), 16_683);
+    assert_eq!(moved_to(Some(HOUR / 3_600), Some(144_000)), 1_000_000, "the presenter knows it");
+    for unknown in [None, Some(0), Some(1_000)] {
+        assert_eq!(moved_to(None, unknown), 16_667, "{unknown:?}");
+    }
+    asked.millihertz.set(Some(144_000));
+    let size = window(&mut h).window.inner_size();
+    h.app.own_event(&WindowEvent::Resized(size));
+    assert_eq!(window(&mut h).interval().as_micros(), 6_944, "a change of the display's mode");
+}
+
+/// The loop sleeps while a timed key waits for its frame, as it does for a key of the user.
+#[test]
+fn a_timed_key_leaves_no_deadline_that_has_passed() {
+    let (mut h, _asked) = two(Settings::default());
+    let mut script = Script::new("latency 2 times");
+    let step = script.current().unwrap().clone();
+    script.resume_at = Some(Instant::now());
+    h.app.script = Some(script);
+    assert!(!h.app.latency(&step), "it waits for the frame");
+    assert!(h.app.script.as_ref().unwrap().keystroke.is_some());
+    let now = Instant::now();
+    assert!(h.app.timers().all(|at| at > now));
+}

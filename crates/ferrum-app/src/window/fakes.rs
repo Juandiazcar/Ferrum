@@ -11,8 +11,19 @@ use winit::raw_window_handle::{
 };
 use winit::window::{CursorIcon, ResizeDirection, WindowId};
 
-use super::native::{Composing, Placed, Raised, Shown};
+use super::native::{Composing, Displayed, Placed, Raised, Shown};
 use super::*;
+
+/// What becomes of a frame.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) enum Presents {
+    /// The window has no buffer.
+    #[default]
+    Nothing,
+    Shown,
+    /// The compositor reads every buffer.
+    Busy,
+}
 
 /// What the app asked of a window.
 #[derive(Debug, Default)]
@@ -30,6 +41,14 @@ pub(crate) struct Asked {
     pub(crate) minimized_asks: Cell<u32>,
     /// How often a frame was asked for.
     pub(crate) redraws: Cell<u32>,
+    /// The rate of its display: what the test sets.
+    pub(crate) millihertz: Cell<Option<u32>>,
+    /// What its presenter knows of that.
+    pub(crate) interval: Cell<Option<Duration>>,
+    /// What becomes of the next frames: what the test sets.
+    pub(crate) presents: Cell<Presents>,
+    /// How many were shown.
+    pub(crate) painted: Cell<u32>,
 }
 
 pub(super) struct Fake {
@@ -128,11 +147,17 @@ impl HasWindowHandle for Fake {
     }
 }
 
+impl Displayed for Fake {
+    fn refresh_millihertz(&self) -> Option<u32> {
+        self.asked.millihertz.get()
+    }
+}
+
 impl NativeWindow for Fake {}
 
-struct NoBuffer;
+struct NoPixels(Rc<Asked>);
 
-impl WindowPresenter for NoBuffer {
+impl WindowPresenter for NoPixels {
     fn resize(&mut self, _width: u32, _height: u32) -> Result<(), PresentError> {
         Ok(())
     }
@@ -140,8 +165,18 @@ impl WindowPresenter for NoBuffer {
     fn surface_bytes(&self) -> u64 {
         0
     }
+    fn refresh_interval(&self) -> Option<Duration> {
+        self.0.interval.get()
+    }
     fn present(&mut self, _paint: &mut dyn FnMut(Canvas<'_>) -> bool) -> Presented {
-        Presented::Failed(PresentError::Empty)
+        match self.0.presents.get() {
+            Presents::Nothing => Presented::Failed(PresentError::Empty),
+            Presents::Busy => Presented::Busy,
+            Presents::Shown => {
+                self.0.painted.set(self.0.painted.get() + 1);
+                Presented::Shown
+            }
+        }
     }
 }
 
@@ -152,7 +187,7 @@ impl AppWindow {
         let window = Rc::new(Fake::new(number, &asked));
         let shortcuts =
             Keymap::new(ferrum_ui::layout::Platform::current(), &Keybindings::default());
-        let presenter = Presenter::with(Box::new(NoBuffer));
+        let presenter = Presenter::with(Box::new(NoPixels(Rc::clone(&asked))));
         let (window, option) = ((window as Rc<dyn NativeWindow>, presenter), OptionAsAlt::None);
         (Self::over(window, option, (view, shortcuts), glyphs), asked)
     }

@@ -47,7 +47,7 @@ pub use action::{Action, COMMANDS, Command, CommandInfo, CursorIcon, Direction, 
 pub use error::UiError;
 pub use geometry::{Point, Scale};
 pub use keymap::{Chords, Keymap, press_of, without_conflicts};
-pub use panes::Placement;
+pub use panes::{Placement, session_of};
 pub use text_input::{Cap, InputId, Preedit, TextInput, TextOutcome};
 pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme, builtin_theme, builtin_themes};
 pub use window::{

@@ -423,7 +423,7 @@ pub(crate) fn session_with_new_text(message: &DaemonMessage) -> Option<SessionId
 }
 
 /// The session a message is about, for the messages a pane takes.
-fn session_of(message: &DaemonMessage) -> Option<SessionId> {
+pub fn session_of(message: &DaemonMessage) -> Option<SessionId> {
     match message {
         DaemonMessage::Snapshot(snapshot) => Some(snapshot.session_id),
         DaemonMessage::Damage(damage) => Some(damage.session_id),

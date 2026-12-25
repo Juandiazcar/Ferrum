@@ -356,6 +356,7 @@ mod joins;
 #[cfg(target_os = "macos")]
 mod menus;
 mod older;
+mod pacing;
 mod panes;
 mod search;
 mod seen;

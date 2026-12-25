@@ -5,6 +5,7 @@ use ferrum_proto::{DaemonMessage, Refusal, RefusalReason, SessionEvent, SessionI
 use ferrum_ui::edit::settings::SettingsNews;
 
 use super::App;
+use crate::paint::Brings;
 
 impl App {
     pub(super) fn daemon_message(&mut self, message: &DaemonMessage) {
@@ -77,12 +78,16 @@ impl App {
         let Some(window) = &mut self.window else { return };
         match window.view.apply(message, &mut self.actions) {
             Ok(true) => {
-                // The daemon already paces frames (`docs/02` §4: damage coalesced per frame
-                // interval): paint now rather than wait for the platform's next redraw cycle.
+                // The daemon already paces the frames of a session (`docs/02` §4: damage coalesced
+                // per frame interval): paint now rather than wait for the platform's next redraw
+                // cycle. With several panes the window has to (§6).
+                let is_beside = |session| Some(session) != self.focused;
+                let is_beside = ferrum_ui::session_of(message).is_some_and(is_beside);
+                window.retry.brings(if is_beside { Brings::OtherRows } else { Brings::Rows });
+                let has_turn = window.has_turn();
                 self.script_echo();
-                self.paint();
-                if let Some(window) = &mut self.window {
-                    window.retry.brought_rows();
+                if has_turn {
+                    self.paint();
                 }
             }
             Ok(false) => {}

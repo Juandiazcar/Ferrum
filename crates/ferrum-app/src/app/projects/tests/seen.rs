@@ -3,7 +3,6 @@
 
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
 
 use ferrum_config::{Change, KeepSessions, SettingValue};
 use ferrum_proto::{
@@ -48,7 +47,7 @@ pub(super) fn settle(h: &mut Harness) {
 }
 
 /// Windows 1 and 2 with the projects and sessions of their numbers, the first in hand.
-fn two(settings: Settings) -> (Harness, [Rc<Asked>; 2]) {
+pub(super) fn two(settings: Settings) -> (Harness, [Rc<Asked>; 2]) {
     let mut h = three(settings);
     let first = open(&mut h.app);
     new_window(&mut h);
@@ -565,32 +564,4 @@ fn a_scrolled_view_does_not_wait_for_rows_that_never_come() {
     assert_eq!(deadline(&h), None, "the live screen is already here");
     assert_eq!(h.app.dispatch(Action::Scroll { session, offset: 3 }), None);
     assert!(deadline(&h).is_some(), "a frame, unless the rows bring one before");
-}
-
-/// `docs/02` §4, `NFR-PERF-04`: the frame of a title that comes between two frames of output
-/// waits, and the next rows show it; rows never wait.
-#[test]
-fn a_frame_without_rows_goes_with_the_next_rows() {
-    let (mut h, _asked) = two(Settings::default());
-    let shown = Instant::now() + Duration::from_secs(3_600); // the test takes less
-    h.app.window.as_mut().unwrap().retry.shown(shown);
-    let deadline = |h: &Harness| h.app.window.as_ref().unwrap().retry.deadline();
-    h.app.own_event(&WindowEvent::RedrawRequested);
-    assert!(deadline(&h).is_some_and(|at| at > shown), "not in the interval of the last frame");
-    h.daemon(&[screen(1)]);
-    assert_eq!(deadline(&h), None, "painted with the rows");
-}
-
-/// The loop sleeps while a timed key waits for its frame, as it does for a key of the user.
-#[test]
-fn a_timed_key_leaves_no_deadline_that_has_passed() {
-    let (mut h, _asked) = two(Settings::default());
-    let mut script = crate::script::Script::new("latency 2 times");
-    let step = script.current().unwrap().clone();
-    script.resume_at = Some(Instant::now());
-    h.app.script = Some(script);
-    assert!(!h.app.latency(&step), "it waits for the frame");
-    assert!(h.app.script.as_ref().unwrap().keystroke.is_some());
-    let now = Instant::now();
-    assert!(h.app.timers().all(|at| at > now));
 }

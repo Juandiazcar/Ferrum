@@ -14,7 +14,7 @@ use winit::window::Window;
 
 #[path = "paint/retry.rs"]
 mod retry;
-pub(crate) use retry::{FrameRetry, ReleaseCheck};
+pub(crate) use retry::{Brings, FrameRetry, ReleaseCheck};
 
 /// Most damage rectangles passed to the compositor; past it the frame presents their union
 /// (one rectangle per region and per changed terminal row is the usual count).
@@ -84,7 +84,7 @@ impl Presenter {
         self.buffer.surface_bytes()
     }
 
-    /// The display interval a waiting frame is asked again after (`None`: not told).
+    /// The refresh interval of the display (`None`: not told).
     pub(crate) fn refresh_interval(&self) -> Option<std::time::Duration> {
         self.buffer.refresh_interval()
     }
@@ -233,7 +233,7 @@ mod tests {
         shared.borrow_mut().busy = retry::MAX_RETRIES + 1;
         let (mut retry, mut now) = (FrameRetry::default(), Instant::now());
         while presenter.present(&mut view, &mut glyphs) == Presented::Busy {
-            retry.busy(now, Some(INTERVAL));
+            retry.busy(now, INTERVAL);
             let Some(deadline) = retry.deadline() else { break };
             now = deadline; // the loop's deadline, on a clock advanced by hand
         }

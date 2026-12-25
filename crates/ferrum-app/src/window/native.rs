@@ -86,9 +86,21 @@ impl Composing for Window {
     }
 }
 
+/// The display it is on.
+pub(crate) trait Displayed {
+    /// How often it shows a frame, in thousandths of a hertz; `None` when it is not known.
+    fn refresh_millihertz(&self) -> Option<u32>;
+}
+
+impl Displayed for Window {
+    fn refresh_millihertz(&self) -> Option<u32> {
+        self.current_monitor()?.refresh_rate_millihertz()
+    }
+}
+
 /// The whole window.
 pub(crate) trait NativeWindow:
-    Shown + Placed + Raised + Composing + HasDisplayHandle + HasWindowHandle
+    Shown + Placed + Raised + Composing + Displayed + HasDisplayHandle + HasWindowHandle
 {
 }
 

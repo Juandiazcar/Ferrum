@@ -79,10 +79,13 @@ variables move the per-user directories (`docs/11` §1).
 - **Presenting** (`paint.rs`): the window's buffer, through `ferrum-platform`'s
   `WindowPresenter` (`softbuffer` on Linux and Windows, the `IOSurface` presenter on macOS,
   `docs/11` §3), is painted in place with the buffer age it reports and presented with the
-  damage rectangles; nothing is presented when nothing changed. A frame from the daemon is
-  painted when it arrives (the daemon paces frames); one that brings no rows (a title, the pointer,
-  a blink) is painted at most once per display interval, and beside output with the daemon's next
-  frame (`FrameRetry::has_turn`). When the compositor still reads every buffer
+  damage rectangles; nothing is presented when nothing changed. The window paints no more
+  frames than its display shows, one per refresh interval (`docs/02` §6, `FrameRetry::has_turn`): rows of the focused pane are
+  painted when they arrive (the daemon paces them), those of another pane when the display is due a
+  frame, and what brings no rows (a title, the pointer, a blink) then too, beside output with the
+  next rows. An echo between two frames of another pane comes one frame early, and text typed or
+  composed in the window itself never waits; the others then give up a turn. The interval is the
+  presenter's (macOS), else that of the monitor the window is on, else that of 60 Hz. When the compositor still reads every buffer
   the presenter may paint, nothing is painted and the frame is asked again one display interval
   later (`paint/retry.rs`: the event loop's deadline, only while a frame waits, at most 120 times
   per frame, then at the next event: output, input, focus, the window shown again), the view

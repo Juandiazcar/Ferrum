@@ -901,7 +901,9 @@ dependencies = [
  "ferrum-proto",
  "ferrum-render",
  "ferrum-testkit",
+ "serde",
  "thiserror 2.0.21",
+ "toml",
  "tracing",
  "unicode-width",
 ]

@@ -23,6 +23,8 @@ unicode-width = { workspace = true }
 [dev-dependencies]
 dhat = { workspace = true }
 ferrum-testkit = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
 
 # `dhat` counts every thread: run on the main thread (ferrum-testkit `single_test`).
 [[test]]

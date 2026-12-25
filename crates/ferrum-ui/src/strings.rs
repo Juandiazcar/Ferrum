@@ -1,6 +1,7 @@
 //! Every user-facing string of the UI (`docs/09` §11: one `strings` module, English, ready for
 //! localization; no sentence is built by concatenation).
 
+pub mod settings;
 pub mod transfer;
 
 /// The brand wordmark (`docs/spec/docs/design/brand.md`: lowercase).
@@ -372,6 +373,10 @@ pub const SWITCH_SESSION: &str = "{name}   {project}";
 pub const PROJECT: &str = "{project}";
 /// Quick switch input hint.
 pub const HINT_SWITCH: &str = "Go to a project or session";
+/// Command palette input hint.
+pub const HINT_PALETTE: &str = "Run a command";
+/// Input hint of the palette's second step, *Rename session*.
+pub const HINT_SESSION_NAME: &str = "New name of the session";
 
 /// Session tooltip lines (`docs/09` §2): [`DIR`] stands for the working directory.
 pub const TOOLTIP_CWD: &str = "cwd: {dir}";
@@ -394,24 +399,4 @@ pub const SECONDS: &str = "{s}";
 pub const UNKNOWN: &str = "-";
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn templates_fill_their_count() {
-        let mut out = String::from("stale");
-        fill(SESSIONS_MANY, 4, &mut out);
-        assert_eq!(out, "4 sessions");
-        fill(MEMORY, 38, &mut out);
-        assert_eq!(out, "ferrum 38 MB");
-        fill(SESSIONS_ONE, 1, &mut out);
-        assert_eq!(out, "1 session");
-    }
-
-    /// Finding 30: the notice says the cap the daemon cuts at.
-    #[test]
-    fn the_cut_copy_notice_says_the_real_cap() {
-        assert_eq!(ferrum_proto::MAX_SELECTION_TEXT_BYTES, 1_000_000);
-        assert!(COPY_TRUNCATED.contains(" 1 MB "));
-    }
-}
+mod tests;

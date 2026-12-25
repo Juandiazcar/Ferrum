@@ -6,9 +6,11 @@ use std::collections::HashMap;
 
 use ferrum_config::{Binding as UserBinding, Chord, Keybindings};
 
-use crate::action::{COMMANDS, Command};
+use crate::action::{COMMANDS, Command, CommandInfo};
 use crate::input::{Key, KeyEvent, KeyState, MAX_F, Modifiers, NamedKey};
 use crate::layout::Platform;
+
+pub(crate) mod chord;
 
 /// A chord in the form key events are compared with.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -36,16 +38,8 @@ impl Keymap {
     /// action wins; an entry without keys unbinds). Entries naming unknown actions or keys are
     /// skipped: a newer Ferrum's file must still load (`docs/02` §8, forward compatibility).
     pub fn new(platform: Platform, user: &Keybindings) -> Self {
-        let mut chords: Vec<(Command, Option<Chord>)> = COMMANDS
-            .iter()
-            .map(|info| {
-                let text = match platform {
-                    Platform::Mac => info.chord_mac,
-                    Platform::Other => info.chord,
-                };
-                (info.command, Chord::parse(text))
-            })
-            .collect();
+        let mut chords: Vec<(Command, Option<Chord>)> =
+            COMMANDS.iter().map(|info| (info.command, default_chord(info, platform))).collect();
         for binding in &user.bindings {
             let name = binding.action.as_str();
             let Some(info) = COMMANDS.iter().find(|info| info.name == name) else { continue };
@@ -83,11 +77,11 @@ impl Keymap {
         let held = event.modifiers;
         let unshifted = held.without(Modifiers::SHIFT);
         let key = match event.key {
-            Key::Char(ch) => BoundKey::Char(ch.to_ascii_lowercase()),
+            Key::Char(ch) => BoundKey::Char(fold(ch)),
             Key::Named(named) => BoundKey::Named(named),
         };
         let typed = event.printable_text().and_then(single_char).map(BoundKey::Char);
-        let base = event.base.map(|ch| BoundKey::Char(ch.to_ascii_lowercase()));
+        let base = event.base.map(|ch| BoundKey::Char(fold(ch)));
         let shifted_symbol = |key: BoundKey| {
             let symbol = matches!(key, BoundKey::Char(ch) if !ch.is_alphanumeric());
             (symbol && held.contains(Modifiers::SHIFT)).then_some((key, unshifted))
@@ -113,6 +107,42 @@ impl Keymap {
     pub fn is_bound(&self, command: Command) -> bool {
         self.bindings.iter().any(|binding| binding.command == command)
     }
+}
+
+/// The chord `docs/09` §7 gives `info` on `platform`.
+pub(crate) fn default_chord(info: &CommandInfo, platform: Platform) -> Option<Chord> {
+    Chord::parse(match platform {
+        Platform::Mac => info.chord_mac,
+        Platform::Other => info.chord,
+    })
+}
+
+/// `wanted` without the shortcuts whose keys another action has, there or by default, and how
+/// many those are. Their actions have their default instead, or nothing when that is taken too.
+pub fn without_conflicts(platform: Platform, wanted: &Keybindings) -> (Keybindings, usize) {
+    // The last entry of an action counts; one of a newer Ferrum stays as it is.
+    let (mut last, mut result) = (Vec::<&UserBinding>::new(), Keybindings::default());
+    for binding in &wanted.bindings {
+        if COMMANDS.iter().any(|info| info.name == binding.action.as_str()) {
+            last.retain(|known| known.action != binding.action);
+            last.push(binding);
+        } else {
+            result.bindings.push(binding.clone());
+        }
+    }
+    let mut others = Keybindings::default();
+    others.bindings.extend(last.iter().map(|b| UserBinding::new(b.action.clone(), None)));
+    let mut chords = Chords::new(platform, &others);
+    let (kept, refused): (Vec<_>, Vec<_>) = last.into_iter().partition(|b| chords.claim(b));
+    result.bindings.extend(kept.into_iter().cloned());
+    for binding in &refused {
+        let info = COMMANDS.iter().find(|info| info.name == binding.action.as_str());
+        let default = info.and_then(|info| default_chord(info, platform));
+        if !chords.claim(&UserBinding::new(binding.action.clone(), default)) {
+            result.bindings.push(UserBinding::new(binding.action.clone(), None));
+        }
+    }
+    (result, refused.len())
 }
 
 /// The chords in use, for bindings that join these (`docs/09` §8, conflict detection).
@@ -197,7 +227,17 @@ pub fn press_of(chord: &Chord) -> Option<KeyEvent<'static>> {
 fn single_char(text: &str) -> Option<char> {
     let mut chars = text.chars();
     let ch = chars.next()?;
-    chars.next().is_none().then_some(ch.to_ascii_lowercase())
+    chars.next().is_none().then_some(fold(ch))
+}
+
+/// The letter of a key whatever its case; a letter without a lower case of one character is
+/// itself.
+fn fold(ch: char) -> char {
+    let mut lower = ch.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(lower), None) => lower,
+        _ => ch,
+    }
 }
 
 fn bound_key(name: &str) -> Option<BoundKey> {
@@ -211,190 +251,8 @@ fn bound_key(name: &str) -> Option<BoundKey> {
     if let Some(number) = lower.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()) {
         return (1..=MAX_F).contains(&number).then_some(BoundKey::Named(NamedKey::F(number)));
     }
-    let mut chars = lower.chars();
-    match (chars.next(), chars.next()) {
-        (Some(ch), None) => Some(BoundKey::Char(ch)),
-        _ => None,
-    }
+    single_char(name).map(BoundKey::Char)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::action::CommandInfo;
-    use ferrum_config::{ActionName, Binding as UserBinding};
-
-    fn press(key: Key, mods: Modifiers) -> KeyEvent<'static> {
-        KeyEvent::press(key, mods)
-    }
-
-    #[test]
-    fn every_default_chord_parses_and_names_are_unique() {
-        for info in COMMANDS {
-            for chord in [info.chord, info.chord_mac].into_iter().filter(|c| !c.is_empty()) {
-                let parsed = Chord::parse(chord).unwrap_or_else(|| panic!("{chord}"));
-                assert!(bound_key(parsed.key()).is_some(), "{}", info.name);
-            }
-            assert!(ActionName::try_from(info.name.to_owned()).is_ok(), "{}", info.name);
-            assert_eq!(COMMANDS.iter().filter(|other| other.name == info.name).count(), 1);
-        }
-    }
-
-    /// `docs/09` §7: every shortcut reaches its own command, and on Linux and Windows a letter is
-    /// never taken from the program with less than `Ctrl+Shift`.
-    #[test]
-    fn no_two_default_chords_of_a_platform_collide() {
-        for (platform, chord_of) in [
-            (Platform::Other, (|info| info.chord) as fn(&CommandInfo) -> &'static str),
-            (Platform::Mac, |info| info.chord_mac),
-        ] {
-            let keymap = Keymap::new(platform, &Keybindings::default());
-            for info in COMMANDS.iter().filter(|info| !chord_of(info).is_empty()) {
-                let event = press_of(&Chord::parse(chord_of(info)).unwrap()).unwrap();
-                let found = keymap.lookup(&press(event.key, event.modifiers));
-                assert_eq!(found, Some(info.command), "{platform:?} {}", chord_of(info));
-            }
-        }
-        for command in [
-            Command::FindNext,
-            Command::FindPrevious,
-            Command::FindCase,
-            Command::FindRegex,
-            Command::ScrollToBottom,
-        ] {
-            let info = COMMANDS.iter().find(|info| info.command == command).unwrap();
-            assert!(info.chord.starts_with("Ctrl+Shift+"), "{}", info.chord);
-        }
-    }
-
-    #[test]
-    fn chords_name_key_presses() {
-        let press = press_of(&Chord::parse("Ctrl+Shift+T").unwrap()).unwrap();
-        assert_eq!(press.key, Key::Char('t'));
-        assert_eq!(press.modifiers, Modifiers::CTRL.with(Modifiers::SHIFT));
-        let enter = press_of(&Chord::parse("Enter").unwrap()).unwrap();
-        assert_eq!(enter.key, Key::Named(NamedKey::Enter));
-    }
-
-    #[test]
-    fn shortcuts_work_on_other_layouts_and_with_symbol_chords() {
-        let other = Keymap::new(Platform::Other, &Keybindings::default());
-        let ctrl_shift = Modifiers::CTRL.with(Modifiers::SHIFT);
-        let cyrillic = KeyEvent { base: Some('t'), ..KeyEvent::typed("Т", ctrl_shift) };
-        assert_eq!(other.lookup(&cyrillic), Some(Command::NewSession));
-        let mut user = Keybindings::default();
-        user.bindings = vec![
-            UserBinding::new(
-                ActionName::try_from("font_bigger".to_owned()).unwrap(),
-                Chord::parse("Ctrl++"),
-            ),
-            UserBinding::new(
-                ActionName::try_from("font_smaller".to_owned()).unwrap(),
-                Chord::parse("Ctrl+Minus"),
-            ),
-            UserBinding::new(
-                ActionName::try_from("zoom_pane".to_owned()).unwrap(),
-                Chord::parse("Ctrl+Hyperspace"),
-            ),
-        ];
-        let keymap = Keymap::new(Platform::Other, &user);
-        let plus = KeyEvent { key: Key::Char('='), ..KeyEvent::typed("+", ctrl_shift) };
-        assert_eq!(keymap.lookup(&plus), Some(Command::FontBigger));
-        assert_eq!(
-            keymap.lookup(&KeyEvent::typed("-", Modifiers::CTRL)),
-            Some(Command::FontSmaller)
-        );
-        assert!(!keymap.is_bound(Command::ZoomPane), "an unknown key name is unbound (and logged)");
-        let alt_space = press(Key::Char(' '), Modifiers::ALT);
-        assert_eq!(other.lookup(&alt_space), Some(Command::WindowMenu));
-        let mac = Keymap::new(Platform::Mac, &Keybindings::default());
-        assert_eq!(mac.lookup(&alt_space), None, "docs/09 §1.1: Windows/Linux only");
-        let quick = press(Key::Char('p'), Modifiers::CTRL);
-        assert_eq!(other.lookup(&quick), Some(Command::QuickSwitch), "FR-PROJ-006: Ctrl/Cmd+P");
-    }
-
-    #[test]
-    fn a_chord_has_one_action() {
-        let binding = |action: &str, keys: &str| {
-            UserBinding::new(ActionName::try_from(action.to_owned()).unwrap(), Chord::parse(keys))
-        };
-        let mut user = Keybindings::default();
-        user.bindings = vec![binding("zoom_pane", "Ctrl+Alt+Z")];
-        let mut chords = Chords::new(Platform::Other, &user);
-        assert!(!chords.claim(&binding("copy", "Alt+Ctrl+z")), "the user's, however written");
-        assert!(!chords.claim(&binding("copy", "Ctrl+Shift+T")), "a default");
-        assert!(chords.claim(&binding("new_session", "Ctrl+Shift+T")), "its own");
-        assert!(chords.claim(&binding("copy", "Ctrl+Alt+Return")));
-        assert!(!chords.claim(&binding("paste", "Ctrl+Alt+Enter")), "one that was just added");
-        assert!(chords.claim(&binding("paste", "")), "unbound");
-    }
-
-    /// Every action's default, so an import leaves out a binding that would take one of them.
-    #[test]
-    fn every_default_chord_is_taken() {
-        for platform in [Platform::Other, Platform::Mac] {
-            let mut chords = Chords::new(platform, &Keybindings::default());
-            for info in COMMANDS {
-                let chord = if platform == Platform::Mac { info.chord_mac } else { info.chord };
-                let action = ActionName::try_from("another_action".to_owned()).unwrap();
-                let is_free = chords.claim(&UserBinding::new(action, Chord::parse(chord)));
-                assert_eq!(is_free, chord.is_empty(), "{platform:?} {}", info.name);
-            }
-        }
-    }
-
-    #[test]
-    fn defaults_differ_per_platform() {
-        let other = Keymap::new(Platform::Other, &Keybindings::default());
-        let mac = Keymap::new(Platform::Mac, &Keybindings::default());
-        let ctrl_shift = Modifiers::CTRL.with(Modifiers::SHIFT);
-        assert_eq!(other.lookup(&press(Key::Char('t'), ctrl_shift)), Some(Command::NewSession));
-        assert_eq!(mac.lookup(&press(Key::Char('t'), Modifiers::SUPER)), Some(Command::NewSession));
-        assert_eq!(
-            other.lookup(&press(Key::Char('t'), Modifiers::CTRL)),
-            None,
-            "Ctrl+T is the shell's"
-        );
-        let f11 = press(Key::Named(NamedKey::F(11)), Modifiers::NONE);
-        assert_eq!(other.lookup(&f11), Some(Command::ToggleFullscreen));
-        assert_eq!(
-            other.lookup(&press(Key::Char('3'), Modifiers::ALT)),
-            Some(Command::GoToSession(3))
-        );
-        let tab = press(Key::Named(NamedKey::Tab), ctrl_shift);
-        assert_eq!(mac.lookup(&tab), Some(Command::PreviousSession));
-    }
-
-    #[test]
-    fn shifted_symbols_match_and_releases_do_not() {
-        let keymap = Keymap::new(Platform::Other, &Keybindings::default());
-        let plus = press(Key::Char('='), Modifiers::CTRL.with(Modifiers::SHIFT));
-        assert_eq!(keymap.lookup(&plus), Some(Command::FontBigger));
-        let release =
-            KeyEvent { state: KeyState::Released, ..press(Key::Char('='), Modifiers::CTRL) };
-        assert_eq!(keymap.lookup(&release), None);
-    }
-
-    #[test]
-    fn user_entries_rebind_and_unbind() {
-        let mut user = Keybindings::default();
-        user.bindings = vec![
-            UserBinding::new(
-                ActionName::try_from("new_session".to_owned()).unwrap(),
-                Chord::parse("Ctrl+Alt+N"),
-            ),
-            UserBinding::new(ActionName::try_from("toggle_sidebar".to_owned()).unwrap(), None),
-            UserBinding::new(
-                ActionName::try_from("from_the_future".to_owned()).unwrap(),
-                Chord::parse("F9"),
-            ),
-        ];
-        let keymap = Keymap::new(Platform::Other, &user);
-        let ctrl_alt = Modifiers::CTRL.with(Modifiers::ALT);
-        assert_eq!(keymap.lookup(&press(Key::Char('n'), ctrl_alt)), Some(Command::NewSession));
-        let old = press(Key::Char('t'), Modifiers::CTRL.with(Modifiers::SHIFT));
-        assert_eq!(keymap.lookup(&old), None);
-        assert!(!keymap.is_bound(Command::ToggleSidebar));
-        assert!(keymap.is_bound(Command::NewSession));
-    }
-}
+mod tests;

@@ -218,12 +218,12 @@ fn a_request_shows_its_own_session_only() {
 #[test]
 fn one_folder_picker_at_a_time_with_unique_tokens() {
     let mut h = harness(PROJECTS_MINOR);
-    h.act(Action::PickFolders(PickPurpose::NewProject));
-    h.act(Action::PickFolders(PickPurpose::NewProject));
+    h.act(Action::PickFolders(PickPurpose::Folders(ferrum_ui::InputId::default())));
+    h.act(Action::PickFolders(PickPurpose::Folders(ferrum_ui::InputId::default())));
     assert_eq!(h.app.pending.pick.map(|(token, _)| token), Some(1), "the second is refused");
     h.app.picked(1, crate::pick::Picked::Failed);
     assert_eq!(h.app.pending.pick, None, "a failed helper is forgotten");
-    h.act(Action::PickFolders(PickPurpose::NewProject));
+    h.act(Action::PickFolders(PickPurpose::Folders(ferrum_ui::InputId::default())));
     h.app.disconnected();
     assert_eq!(
         h.app.pending.pick.map(|(token, _)| token),

@@ -85,4 +85,13 @@ mod tests {
     fn a_build_number_has_no_suffix() {
         assert_eq!(plist("{{version}} {{digits}}", "1.2.3-rc.1"), "1.2.3-rc.1 1.2.3");
     }
+
+    /// Without it nothing fails and every start from Finder takes longer: `ferrum` starts over.
+    #[test]
+    fn the_application_sets_the_heap_mode_of_adr_0031() {
+        let info: String =
+            include_str!("../../../packaging/macos/Info.plist").split_whitespace().collect();
+        let set = "<key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict>";
+        assert!(info.contains(set), "{info}");
+    }
 }

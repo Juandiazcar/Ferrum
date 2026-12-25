@@ -155,9 +155,10 @@ fn step(client: &mut Client, session: SessionId, random: &mut Lcg, turn: usize) 
             return client.send(&ClientMessage::Resize { session_id: session, viewport });
         }
     };
-    client.type_line(session, &command);
     let title = format!("{DONE_TITLE}{turn}");
-    client.type_line(session, &format!("title {title}"));
+    // One input: a session the UI opened may take the focus after its script went back to the
+    // first one. It then types in here, and a key between the lines would spoil the title.
+    client.type_line(session, &format!("{command}\rtitle {title}"));
     wait_for_title(client, session, &title);
 }
 

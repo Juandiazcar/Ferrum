@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail, ensure};
 
+use crate::worktree::Worktree;
 use crate::{out, tools};
 
 /// Where the packages go, and what they are made of (removed at the next run).
@@ -32,6 +33,8 @@ const MARKER: &str = "ferrum-package";
 const PROGRAMS: [&str; 3] = ["ferrum", "ferrumd", "ferrum-update"];
 /// The most bytes of the programs that have a limit (`NFR-SIZE-01`).
 const MAX_BYTES: [(&str, u64); 2] = [("ferrum", 6_000_000), ("ferrumd", 3_000_000)];
+/// How much larger than on `main` a program may be without the label `size-ok` (`docs/03` §6).
+const MAX_GROWTH_PERCENT: u64 = 5;
 /// The legal texts of every package.
 const LEGAL: [&str; 4] =
     ["LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY.md", "assets/fonts/OFL.txt"];
@@ -115,6 +118,67 @@ fn check_sizes(build: &Build) -> Result<()> {
     }
     ensure!(!is_over, "a program is over its limit (NFR-SIZE-01)");
     Ok(())
+}
+
+/// Whether a program may grow by more than [`MAX_GROWTH_PERCENT`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Growth {
+    Limited,
+    /// The pull request has the label `size-ok`.
+    Accepted,
+}
+
+/// Compares the sizes of the programs with those of `rev` (`docs/03` §6): `Ok(false)` when one is
+/// more than [`MAX_GROWTH_PERCENT`] larger, unless `growth` is accepted. Both are built here,
+/// with the same toolchain and flags.
+pub(crate) fn sizes(rev: &str, growth: Growth) -> Result<bool> {
+    enter_root()?;
+    let target = host()?;
+    let (os, arch) = platform(&target)?;
+    let (version, directory) = workspace()?;
+    let programs = directory.join(&target).join("release");
+    let head = Build { version, target, os, arch, programs };
+    let scratch = directory.join("sizes-previous");
+    let tree = Worktree::add(&std::env::current_dir()?, scratch.join("src"), rev)?;
+    let (manifest, previous) = (tree.path.join("Cargo.toml"), scratch.join("target"));
+    let mut base = build_command(&head);
+    base.extend(["--manifest-path", arg(&manifest)?, "--target-dir", arg(&previous)?]);
+    ensure!(tools::build_release(&build_command(&head))?, "the programs did not build");
+    ensure!(tools::build_release(&base)?, "the programs of {rev} did not build");
+    let previous = previous.join(&head.target).join("release");
+    let grown = grown(&head, &previous)?;
+    if grown.is_empty() || growth == Growth::Accepted {
+        return Ok(true);
+    }
+    out::error(&format!(
+        "{} grew more than {MAX_GROWTH_PERCENT} % against {rev} (docs/03 §6). If it is worth it, \
+         give the pull request the label size-ok and push, or close and reopen it: a job that is \
+         only run again still sees the old labels",
+        grown.join(", ")
+    ));
+    Ok(false)
+}
+
+/// Prints the size of each program beside the one in `previous`; those that grew too much.
+fn grown(head: &Build, previous: &Path) -> Result<Vec<&'static str>> {
+    anyhow::ensure!(previous.is_dir(), "the programs of the base are not there");
+    let mut grown = Vec::new();
+    for program in PROGRAMS {
+        let file = head.file_of(program);
+        let now = head.programs.join(&file).metadata()?.len();
+        let Ok(before) = previous.join(&file).metadata() else {
+            out::info(&format!("{program}: {now} bytes, new"));
+            continue;
+        };
+        let before = before.len();
+        #[allow(clippy::cast_precision_loss, reason = "a program is far below 2^52 bytes")]
+        let percent = (now as f64 / before as f64 - 1.0) * 100.0;
+        out::info(&format!("{program}: {before} -> {now} bytes, {percent:+.2} %"));
+        if now * 100 > before * (100 + MAX_GROWTH_PERCENT) {
+            grown.push(program);
+        }
+    }
+    Ok(grown)
 }
 
 /// The repository's root, where all the paths here start.
@@ -266,6 +330,27 @@ mod tests {
         assert!(check_sizes(&build).is_err());
         std::fs::remove_dir_all(&programs).unwrap();
         assert!(check_sizes(&build).is_err(), "nothing was built");
+    }
+
+    #[test]
+    fn a_program_may_grow_by_five_percent() {
+        let root = std::env::temp_dir().join(format!("ferrum-growth-{}", std::process::id()));
+        let (now, before) = (root.join("now"), root.join("before"));
+        let size = |dir: &Path, program: &str, bytes| {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::File::create(dir.join(program)).unwrap().set_len(bytes).unwrap();
+        };
+        let programs = now.clone();
+        let (version, target) = (String::new(), String::new());
+        let build = Build { version, target, os: "linux", arch: "x86_64", programs };
+        size(&before, "ferrum", 1_000);
+        size(&before, "ferrumd", 1_000);
+        size(&now, "ferrum", 1_050);
+        size(&now, "ferrumd", 1_051);
+        size(&now, "ferrum-update", 9_000); // not in the earlier revision
+        assert_eq!(grown(&build, &before).unwrap(), ["ferrumd"]);
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(grown(&build, &before).is_err(), "nothing was built");
     }
 
     /// A change of any of these is a change of the programs.

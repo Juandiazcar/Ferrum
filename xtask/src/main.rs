@@ -145,6 +145,15 @@ enum DistStep {
         #[arg(long)]
         partial: bool,
     },
+    /// Compare the programs' sizes with an earlier revision's (`docs/03` §6).
+    Sizes {
+        /// The git revision.
+        #[arg(long, value_name = "REV")]
+        against: String,
+        /// Only print them: the pull request has the label `size-ok`.
+        #[arg(long)]
+        size_ok: bool,
+    },
     /// Write the licenses of the crates in the programs to `dist/LICENSES-CRATES.txt`.
     Licenses,
 }
@@ -204,6 +213,10 @@ fn main() -> ExitCode {
             scroll::run(if ceiling { scroll::Limit::Ceiling } else { scroll::Limit::Target })
         }
         Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),
+        Command::Dist { step: Some(DistStep::Sizes { against, size_ok }), .. } => {
+            let growth = if size_ok { dist::Growth::Accepted } else { dist::Growth::Limited };
+            dist::sizes(&against, growth)
+        }
         Command::Dist { step: Some(DistStep::Manifest { partial }), .. } => {
             dist::manifest::run(if partial {
                 dist::manifest::Platforms::Some

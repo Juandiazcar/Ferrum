@@ -158,6 +158,10 @@ fn send_view(
     }
     send_images(client, term, (id, numbering), view);
     let mut send = |message: &DaemonMessage| client.send(message);
+    // However the terminal got another size (a reflow that gave way, a new one after a failure).
+    if view.told.replace(term.size()) != Some(term.size()) {
+        view.snapshot.get_or_insert(0);
+    }
     if let Some(history) = view.snapshot.take() {
         encoder.snapshot(term, (id, history), view, &mut send);
     }

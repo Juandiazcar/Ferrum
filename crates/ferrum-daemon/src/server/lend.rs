@@ -100,17 +100,12 @@ impl Daemon {
 
     /// Every view of a resized session gets a fresh snapshot at the size applied.
     fn resized(&mut self, id: SessionId) {
-        self.owe_snapshots(id);
-        self.schedule_frame(id);
-    }
-
-    /// The next frame of session `id` is a snapshot, which tells its size, for every view.
-    fn owe_snapshots(&mut self, id: SessionId) {
         for client in self.clients.values_mut() {
             if let Some(view) = client.views.get_mut(&id) {
                 view.snapshot.get_or_insert(0);
             }
         }
+        self.schedule_frame(id);
     }
 
     /// Acts on everything the worker finished.
@@ -224,10 +219,8 @@ impl Daemon {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let newer_size = session.reflow_cancel.load(Ordering::Acquire);
         if reflowed == Reflowed::Interrupted && newer_size {
-            // The newer size is pending and rewraps everything: no frame for this one, but one that
-            // is due already tells it, or its rows would not fit the size the client knows.
+            // The newer size is pending and rewraps everything: no frame for this one.
             tracing::debug!(session = id.0, "a reflow gave way to a newer size");
-            self.owe_snapshots(id);
             return self.start_search(id);
         }
         if reflowed == Reflowed::Interrupted {

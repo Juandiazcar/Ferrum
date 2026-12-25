@@ -78,6 +78,21 @@ fn a_restart_waits_for_the_terminal_that_is_lent() {
     assert!(dump.find("old-end") < dump.find("fresh") && dump.contains("old-end"), "{dump}");
 }
 
+/// The widths `client` was told since `new`, after `widths`; every row has the last one.
+fn check_widths(client: &TestClient, new: usize, widths: &mut Vec<u16>) {
+    for message in &client.got[new..] {
+        let (rows, told) = match message {
+            DaemonMessage::Snapshot(s) => (&s.rows, Some(s.viewport.cols)),
+            DaemonMessage::Damage(damage) => (&damage.rows, None),
+            _ => continue,
+        };
+        widths.extend(told);
+        for row in rows.rows() {
+            assert_eq!(Some(&row.unwrap().1.cols()), widths.last());
+        }
+    }
+}
+
 /// A reflow that gives way to a newer size leaves the terminal at a width no client was told: the
 /// frame that is due then says the size of its rows.
 #[test]
@@ -94,18 +109,29 @@ fn every_row_has_the_width_of_the_last_snapshot() {
     rig.until("the last size", |rig| {
         rig.daemon.schedule_frame(session_id);
         let new = client.receive();
-        for message in &client.got[new..] {
-            let (rows, told) = match message {
-                DaemonMessage::Snapshot(s) => (&s.rows, Some(s.viewport.cols)),
-                DaemonMessage::Damage(damage) => (&damage.rows, None),
-                _ => continue,
-            };
-            widths.extend(told);
-            for row in rows.rows() {
-                assert_eq!(Some(&row.unwrap().1.cols()), widths.last());
-            }
-        }
+        check_widths(&client, new, &mut widths);
         widths.last() == Some(&40)
     });
     assert_eq!(widths, [SCREEN.cols, 30, 40], "the size it gave way at was shown too");
+}
+
+/// A session that fails while a size waits gets a terminal of that size, which no client was told.
+#[test]
+fn a_session_that_failed_in_a_resize_tells_its_size() {
+    let (mut rig, faults, mut client, [session_id, _], _release) = lent();
+    client.receive();
+    client.got.clear();
+    faults.set(Fault::Write);
+    rig.send(&client, &ClientMessage::Input { session_id, bytes: Bytes::new(b"x") });
+    rig.turn();
+    assert!(rig.daemon.sessions[&session_id].has_failed());
+    rig.send(&client, &ClientMessage::Restart { session_id });
+    rig.turn();
+    rig.print(&client, session_id, "fresh", "fresh");
+    let mut widths = vec![SCREEN.cols];
+    rig.until("the new size", |_| {
+        let new = client.receive();
+        check_widths(&client, new, &mut widths);
+        widths.last() == Some(&30)
+    });
 }

@@ -66,6 +66,8 @@ pub struct View {
     /// What the client last got, so unchanged values are not resent.
     pub(crate) cursor: Option<Cursor>,
     pub(crate) modes: Option<TerminalModes>,
+    /// The size its last snapshot told: rows of another one do not fit what the client keeps.
+    pub(crate) told: Option<ferrum_vt::Size>,
     /// A snapshot is owed, with this many history rows.
     pub(crate) snapshot: Option<u16>,
     /// History rows still owed (0 is the row just above the screen), sent a step at a time while

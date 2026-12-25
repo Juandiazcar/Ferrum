@@ -136,9 +136,30 @@ Measured on this Mac, 4 processes that close `yes` through `ferrum-pty` beside 4
 A C program without Ferrum shows the same. Not proved: that the one failure of PT-18 was this; the test itself never
 failed again. It now says how the reads ended and the state of the program.
 
-Open: another program that closes its terminals this way can still hang up one of Ferrum, and so can Ferrum if it exits before
-a program it ended is dead. In the C program `openpty` itself went wrong in this race: it failed several times with the
-kernel's error -6, and once it never returned.
+**An open that never returned (branch `pty-fixes`, `R-17`).** That fix did not end another fault of the same race, also through
+`ferrum-pty`: `openpty` could stay for ever in one call, the grant of the terminal, which would have frozen every session of the
+daemon. The kernel asks for the call to be restarted each time, so the thread repeats it; a signal is handled and does
+not end it, and a descriptor changed to `/dev/null` does (1 of 1 in the C program). So the grant runs on a thread of its own for
+250 ms at most, and then another terminal is opened. The open that failed with -6 is tried again too.
+
+| 4 threads that close `yes`, 4 that open terminals, 12 s, 5 runs in turns | Before | After |
+|---|---|---|
+| Runs that never ended | 3 | 0 |
+| Opening a terminal, median (3 × 1 200) | 1.02 to 1.03 ms | 0.16 to 0.18 ms |
+| Starting a session, median (3 × 600) | 1.71 to 1.79 ms | 0.95 to 1.09 ms |
+
+In 14 more runs with the new code the limit was never reached, so in Ferrum it is proved only with a grant made to never
+return. It is faster because `portable-pty` is not used on macOS any more (`rustix`, the escape hatch of `R-05`).
+
+Open:
+
+- Another program that closes its terminals this way can still hang up one of Ferrum, and so can Ferrum if it exits before a
+  program it ended is dead: 6 of 430 000 terminals beside processes that exit right after a close.
+- `ProgramNotFound` for a program that is there: 3 failures of the contract suite within 17 s, one of them with the code from
+  before. It is not a panic of the daemon's code nor a limit of time: the test unwraps a spawn that failed. PT-22 failed once
+  in the audit with its message lost, perhaps for this. Not reproduced in
+  more than 400 rounds, also with a helper and a test program that the system had never seen. The refusal of the system
+  (`EPERM`) is now told as such and not as a missing program, so the next one says more.
 
 ## What the measurement jobs found (branch `ci-gates`)
 

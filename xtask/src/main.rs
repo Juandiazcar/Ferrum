@@ -8,6 +8,7 @@ mod check;
 mod deps;
 mod dist;
 mod flood;
+mod idle;
 mod import_refs;
 mod latency;
 mod memcheck;
@@ -103,6 +104,8 @@ enum Command {
         #[arg(long, value_name = "REV")]
         against: Option<String>,
     },
+    /// No wake-ups and 0.0 % CPU in 30 s (`AC-PERF-06`) of release `ferrum` and `ferrumd` at rest.
+    Idle,
     /// Build and pack Ferrum for this system into `dist/` (FR-DIST-001); uploads nothing.
     Dist {
         /// The target triple; this computer's without it.
@@ -185,6 +188,7 @@ fn main() -> ExitCode {
         Command::Flood { against } => flood::run(against.as_deref()),
         Command::Latency { against } => latency::run(against.as_deref()),
         Command::Startup { against } => startup::run(against.as_deref()),
+        Command::Idle => idle::run(),
         Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),
         Command::Dist { step: Some(DistStep::Manifest { partial }), .. } => {
             dist::manifest::run(if partial {

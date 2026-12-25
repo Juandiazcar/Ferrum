@@ -9,6 +9,10 @@
 //! ratios: at most [`MAX_SLOWDOWN`] (maintainer decision Q-34: the p50 is compared, the p99 only
 //! has its absolute limit). Too few valid pairs fail; a revision without a daemon has nothing to
 //! compare with.
+//!
+//! The other half of the requirement is the window's: it shows the flooding session, among 20, at
+//! [`MIN_FPS`] at least. With `--against` (hosted runners, `docs/08` §8) only the loose ceiling
+//! holds, twice the time a frame.
 
 use std::path::{Path, PathBuf};
 
@@ -42,8 +46,46 @@ const TEST_ARGS: &[&str] = &[
     "--nocapture",
 ];
 
-/// Runs the gate; `Ok(true)` when it passes.
+/// NFR-PERF-04: frames a second of the window that shows the flood.
+const MIN_FPS: f64 = 60.0;
+/// `docs/08` §8: the absolute ceiling is twice the target.
+const CEILING_FACTOR: f64 = 2.0;
+/// The window's half of the test.
+const WINDOW_CASE: &str = "the_window_shows_the_flood";
+
+/// Runs both halves of the gate; `Ok(true)` when they pass.
 pub(crate) fn run(against: Option<&str>) -> Result<bool> {
+    let echo = echo(against)?;
+    let min_fps = if against.is_some() { MIN_FPS / CEILING_FACTOR } else { MIN_FPS };
+    Ok(window(min_fps)? && echo)
+}
+
+/// The window's half.
+fn window(min_fps: f64) -> Result<bool> {
+    let binaries = crate::memcheck::build(crate::Ui::With)?;
+    let release = Path::new(&binaries.daemon).parent().context("ferrumd has no directory")?;
+    let report = release.join("flood-window-report.txt");
+    // A report left by an earlier run must not be read as this one's.
+    let _stale = std::fs::remove_file(&report);
+    let path = report.to_str().context("the target directory is not valid UTF-8")?;
+    let extra = [("FERRUM_FLOOD_REPORT", path)];
+    if !crate::memcheck::run_cases("flood", &[WINDOW_CASE], &binaries, &extra)? {
+        out::error("xtask flood: the window's test failed (see its output above)");
+        return Ok(false);
+    }
+    let text = std::fs::read_to_string(&report).context("the window's test reported nothing")?;
+    let fps = text.trim().strip_prefix("fps ").context("no frame rate in the report")?;
+    let fps: f64 = fps.parse()?;
+    if fps < min_fps {
+        out::error(&format!("xtask flood: the window at {fps:.2} frames/s, below {min_fps}"));
+        return Ok(false);
+    }
+    out::info(&format!("flood: the window at {fps:.2} frames/s, at least {min_fps}"));
+    Ok(true)
+}
+
+/// The other sessions' half.
+fn echo(against: Option<&str>) -> Result<bool> {
     let metadata = MetadataCommand::new().no_deps().exec().context("cargo metadata failed")?;
     let root = PathBuf::from(metadata.workspace_root.as_std_path());
     let target = PathBuf::from(metadata.target_directory.as_std_path());

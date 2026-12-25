@@ -5,12 +5,16 @@
 //! The latency gate is absolute here (NFR-PERF-04); `cargo xtask flood --against <rev>` runs it
 //! against the daemon of an earlier commit on the same machine as well and compares the two
 //! (`docs/08` §8), reading what this test writes to `FERRUM_FLOOD_REPORT`.
+//!
+//! The other half of the requirement, the window's frame rate while it shows the flooding session,
+//! needs the real `ferrum`, so only `xtask` runs it (`the_window_shows_the_flood`).
 
 #![allow(
     clippy::unwrap_used,
     clippy::panic,
     clippy::indexing_slicing,
     clippy::print_stderr,
+    clippy::print_stdout,
     reason = "test code; the measured latencies are printed into the test log"
 )]
 
@@ -18,11 +22,14 @@
 mod harness;
 #[path = "support/helper.rs"]
 mod helper;
+#[path = "support/ui_process.rs"]
+mod ui_process;
 
 use std::time::{Duration, Instant};
 
 use ferrum_proto::{ClientMessage, DaemonMessage, SessionEvent, SessionId, Text};
 use harness::{Client, Home, kill};
+use ui_process::{start_ui, ui_executable, wait_for_ui_session, wait_ui_exit, write_script};
 
 /// The session child (see `support/helper.rs`); ignored when run directly.
 #[test]
@@ -43,6 +50,14 @@ const ECHO_P99: Duration = Duration::from_millis(10);
 const THROUGHPUT_MARKS: usize = 4;
 /// Where the measurement goes for `cargo xtask flood`.
 const REPORT_VAR: &str = "FERRUM_FLOOD_REPORT";
+/// Frames of a part, 10 s at 60 a second, and the parts timed while the window shows the flood,
+/// after [`FIRST_FRAMES`].
+const FRAMES: usize = 600;
+const PARTS: usize = 3;
+/// How long the window may take for all of them, at half the rate.
+const WATCH: Duration = Duration::from_secs(90);
+/// Frames before them, among them those from before the flood.
+const FIRST_FRAMES: usize = 60;
 
 fn start_sessions(client: &mut Client, home: &Home) -> Vec<SessionId> {
     let project = client.create_project(&home.dir("data"));
@@ -206,5 +221,54 @@ fn twenty_sessions_run_without_a_ui() {
     client.pump_until("the history rows", |c| c.mirrors[&last].is_complete());
     let text = client.mirrors[&last].text();
     assert!(text.contains("LINE10\n"), "the history of a hidden session was kept");
+    kill(&mut daemon);
+}
+
+/// Frames a second of the median part, and the longest time between two frames, of the times (µs)
+/// the window wrote. A part is the time in which [`FRAMES`] frames were shown, first and last
+/// included. The median, so another program on the machine cannot decide it in one moment, and
+/// one good moment cannot either.
+fn frame_rate(times: &str) -> (f64, Duration) {
+    let times: Vec<u64> = times.lines().map(|line| line.parse().unwrap()).collect();
+    let flooded = &times[FIRST_FRAMES..];
+    let longest = flooded.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
+    let mut parts: Vec<u64> =
+        flooded.as_chunks::<FRAMES>().0.iter().map(|part| part[FRAMES - 1] - part[0]).collect();
+    assert_eq!(parts.len(), PARTS, "the window timed too few frames");
+    parts.sort_unstable();
+    eprintln!("NFR-PERF-04 window: {FRAMES} frames in {parts:?} µs");
+    let took = Duration::from_micros(parts[PARTS / 2]).as_secs_f64();
+    (f64::from(u32::try_from(FRAMES).unwrap()) / took, Duration::from_micros(longest))
+}
+
+#[test]
+#[ignore = "the frame rate of NFR-PERF-04, run by cargo xtask flood with a release ferrum"]
+fn the_window_shows_the_flood() {
+    let home = Home::new("fps");
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let times = home.dir("frames.txt");
+    let steps = [
+        "quick-terminal".to_owned(),
+        "wait-text READY".to_owned(),
+        "wait-text F0".to_owned(),
+        format!("frames {} {}", FIRST_FRAMES + PARTS * FRAMES, times.display()),
+        "quit".to_owned(),
+    ];
+    let script = write_script(&home, &steps);
+    let mut ui = start_ui(&ui_executable(), &home, &home.run_dir(), &script);
+    let (project, flooder) = wait_for_ui_session(&mut client);
+    for _ in 1..SESSIONS {
+        let session = client.create_session(project);
+        client.attach(session, 0);
+        client.wait_text(session, "READY", |text| text.contains("READY"));
+    }
+    client.type_line(flooder, "flood");
+    wait_ui_exit(&mut ui, &home, WATCH);
+    let (rate, longest) = frame_rate(&std::fs::read_to_string(&times).unwrap());
+    eprintln!("NFR-PERF-04 window: {rate:.2} frames/s, longest wait {longest:?}");
+    if let Some(path) = std::env::var_os(REPORT_VAR) {
+        std::fs::write(path, format!("fps {rate}\n")).unwrap();
+    }
     kill(&mut daemon);
 }

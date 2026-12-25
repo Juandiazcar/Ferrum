@@ -26,6 +26,8 @@ pub(crate) struct Asked {
     pub(crate) is_fullscreen: Cell<bool>,
     pub(crate) is_maximized: Cell<bool>,
     pub(crate) is_minimized: Cell<bool>,
+    /// How often it was asked whether it is minimized.
+    pub(crate) minimized_asks: Cell<u32>,
     /// How often a frame was asked for.
     pub(crate) redraws: Cell<u32>,
 }
@@ -90,6 +92,7 @@ impl Placed for Fake {
 
 impl Raised for Fake {
     fn is_minimized(&self) -> Option<bool> {
+        self.asked.minimized_asks.set(self.asked.minimized_asks.get() + 1);
         Some(self.asked.is_minimized.get())
     }
     fn set_minimized(&self, _minimized: bool) {

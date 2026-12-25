@@ -287,12 +287,16 @@ impl AppWindow {
         glyphs: &Glyphs,
         out: &mut Vec<Action>,
     ) -> WindowChange {
+        // First: on X11 `is_minimized` waits for the server and allocates, and each frame gets here.
+        if !self.is_quietly_minimized {
+            return WindowChange::None;
+        }
         let is_back = match event {
             WindowEvent::Focused(true) => true, // it can come before the manager says so
             WindowEvent::RedrawRequested => self.window.is_minimized() != Some(true),
             _ => false,
         };
-        if self.is_quietly_minimized && is_back {
+        if is_back {
             return self.occlusion(Visibility::Visible, glyphs, out);
         }
         WindowChange::None

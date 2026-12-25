@@ -50,7 +50,8 @@ fn a_hidden_window_arms_no_timer_for_the_running_dot() {
 /// a timer that repeats finds it, and is the last one.
 #[test]
 fn a_window_minimized_without_a_word_rests_until_it_is_seen() {
-    for back in [WindowEvent::Occluded(false), WindowEvent::Focused(true)] {
+    let frame = WindowEvent::RedrawRequested;
+    for back in [WindowEvent::Occluded(false), WindowEvent::Focused(true), frame] {
         let mut h = harness(SESSION_STATE_MINOR);
         let asked = open(&mut h.app);
         let system = h.app.window.as_ref().unwrap().window.id();
@@ -75,7 +76,8 @@ fn a_window_minimized_without_a_word_rests_until_it_is_seen() {
         h.app.arm_blink();
         assert_eq!((h.app.next_blink, h.app.pending.spinner_at), (None, None), "at rest");
 
-        // The window manager says a moment later that it is minimized no more.
+        // The window manager says a moment later that it is minimized no more, but before a frame.
+        asked.is_minimized.set(back != WindowEvent::RedrawRequested);
         assert!(h.app.deliver(system, &back));
         asked.is_minimized.set(false);
         settle(&mut h);
@@ -119,6 +121,21 @@ fn a_window_restored_without_the_keyboard_is_painted() {
     asked.is_minimized.set(false);
     assert!(h.app.deliver(system, &WindowEvent::RedrawRequested));
     assert_eq!(seen(&h), Visibility::Visible);
+}
+
+/// On X11 the question waits for the server and allocates: no frame of a window in view asks it.
+#[test]
+fn a_frame_in_view_does_not_ask_whether_the_window_is_minimized() {
+    let mut h = harness(SESSION_STATE_MINOR);
+    let asked = open(&mut h.app);
+    let system = h.app.window.as_ref().unwrap().window.id();
+    h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced, screen(1)]);
+    settle(&mut h);
+    let before = asked.minimized_asks.get();
+    for _ in 0..10 {
+        assert!(h.app.deliver(system, &WindowEvent::RedrawRequested));
+    }
+    assert_eq!(asked.minimized_asks.get(), before);
 }
 
 /// However it came back, a frame is asked for, and it is not taken for minimized any more: a

@@ -2,7 +2,7 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
-## Scrolling, the flood and the stall (branch `smooth`)
+## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 
 Traced stage by stage with a build that is not committed (each stage's time, processor time and core). Maintainer's Mac (Apple M2, 60 Hz,
 mains power), release, the versions in turns.
@@ -14,26 +14,37 @@ interactive work: there a paint took 1.89 ms (median) against 0.41. That state c
 - Every notch painted every row. Now the rows that stay are moved in the surface (216 µs against 755 in the bench of the dense screen).
 - 14 to 31 % of the frames got a surface 4 to 13 frames old, and the painter remembered 3, so it painted all of the window. Now 16.
 - The bar that appears at the first notch repainted all of the window. Now only its pane.
-- 30.1 s after the start `AppKit` saved the windows for its own restoration, which Ferrum does not use, and held the thread up to 24 ms
+- 30.1 s after the start `AppKit` saved the windows for its own restoration, which nothing in Ferrum reads, and held the thread up to 24 ms
   while it asked the window server for every window: in 6 of 6 traces, and in 2 of them a notch fell on it (23.7 and 25.3 ms). The
-  earlier frames of 18 and 26 ms fit that, though those runs were not traced. `ferrum_platform::restoration` turns it off.
+  earlier frames of 18 and 26 ms fit that, though those runs were not traced. `ferrum_platform::restoration` turns it off,
+  with the setting `ApplePersistence`, which Apple does not document: if a macOS ignores it, only that pause comes back.
 
-| 3 334 notches, in turns | p50 | p99 | slowest | over 4 ms |
+Every run of 3 334 notches with the final code of `smooth`, before its rebase, and no compiler beside it, by the cores it ran on (told by its p50):
+
+| 3 334 notches | p50 | p99 | slowest | over 4 ms |
 |---|---|---|---|---|
 | `int-28`, slow cores, two runs | 2.83, 2.73 | 4.85, 4.87 | 8.47, 9.85 | 311, 279 |
-| **now**, slow cores, three runs | 2.02, 1.78, 1.91 | 3.39, 3.38, 3.29 | 5.70, 9.04, 9.77 | **9, 11, 9** |
+| `int-28`, slow cores, four more, only the slowest frame kept | | | 23.85, 10.89, 6.52, 13.26 | |
+| `smooth`, slow cores, seven runs | 1.61 to 2.02 | 2.77 to 3.41 | 5.70, 9.04, 9.77, 6.13, 7.09, 12.45, 4.73 | 9, 11, 9, 6, 12, at least 8, 4 |
+| `smooth`, slow cores, four more, not all counted | 1.94 in one | 3.30 in one | 7.53, 9.57, 11.74, 9.88 | |
 | `int-28`, mostly fast cores | 0.76 | 3.50 | 5.25 | at least 8 |
-| **now**, fast cores | 0.57 | 1.01 | 3.60 | **0** |
+| `smooth`, fast cores, six runs | 0.47 to 0.71 | 0.85 to 2.71 | 3.60, 2.29, 1.80, 6.00, 4.14, 7.51 | 0, 0, 0, 2, 1, 5 |
 
-What is left over 4 ms, on the slow cores only: the first notch after a rest (3 rows painted, cold), notches 77, 99 and 494 in every run (6 to 9
-rows; probably glyphs drawn for the first time), and threads that macOS wakes 2 to 7 ms late. The class of interactive work for the `ipc`
-thread, measured again in that state, gained nothing (p99 3.19 and 3.34 ms with it, 3.19 and 3.18 without) and is left out. Builds beside the
-measurement matter more than any of this: with compilers running, runs had 3, 37 and 95 frames over, whichever of two late builds was measured;
-without them, 4 and 5.
+So the limit is not met. Fewer frames are over it than before, but some are in half of the runs on the fast cores and in every counted one on
+the slow cores. With compilers beside it, runs of the same code had 1, 2, 3, 12, 36, 37 and 95 frames over, the slowest 28.86 ms. Three more had
+3, 28 and 70 over while another job kept the machine busy on purpose, and are no evidence.
+
+What is left over 4 ms: the first notch after a rest (3 rows painted, cold), often but not always the same few notches (77, 99 and 494, with
+6 to 9 rows; probably glyphs drawn for the first time, not proven), and threads that macOS wakes 2 to 7 ms late. The class of interactive
+work for the `ipc` thread, measured again on the slow cores, gained nothing (p99 3.19 and 3.34 ms with it, 3.19 and 3.18 without) and is left out.
 
 **Flood (`NFR-PERF-04`, `Q-57`).** The three surfaces were held because the window painted 77 to 83 frames a second on a display of 60. Each
-title of the flood, about 50 a second, had a frame of its own between two of the daemon's, and 14 to 31 a second were refused. `docs/02` §4
-allows one frame per refresh. Now a frame that brings no rows waits for its turn, or goes with the next rows: 60.00 painted and 0.04 refused.
+title of the flood, about 50 a second, had a frame of its own between two of the daemon's, and 14 to 31 a second were refused. `docs/02` §6
+allows one frame per refresh of the display. Now a shown frame takes one interval, and what comes in it waits for the next or goes with the
+next rows: 60.00 painted and 0.04 refused. That holds for all of the window: the rows of a second pane wait too (`smooth` painted them at
+once; tested with a clock of its own, not measured on a display). Only what is typed never waits, also text being composed with an input
+method or typed into the search, a dialog or the palette. The interval is the display's: of the window's monitor where the presenter does
+not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell. The flood is measured with one pane.
 
 | Frames a second, three rounds in turns | | | |
 |---|---|---|---|
@@ -51,25 +62,40 @@ was painted for 39.4 s, and the frame came 0.1 ms after macOS said it was in vie
 happens (4.7 s, then painted 3 ms after). For the run of 8 878 ms itself there is no trace. No lost wake-up or request was
 found by reading the code. Three runs of `scroll` never ended. In the one looked into, the Terminal lay in front of all of the
 window. Now `latency`, `scroll` and `flood` stop at once and fail with "nothing was measured: the window was covered", also when it stays
-covered (6 to 7 s, not 300). App Nap was not tested.
+covered (6 to 7 s, not 300), and tell the times from before the cover. `startup` and `soak` do the same: a covered soak used up
+its rounds without a key sent, and passed. Tried with a real soak that a window covered for 5 s: it fails as void. App Nap was not tested.
 
 The test script kept the time of the key before armed, so the measured app turned without a pause until each frame was there. It sleeps now, as
 it does for a user's key.
 
-Gates on the code of this branch rebased onto `stack` (209afc27), with builds of others beside most of them:
+Gates, `smooth` rebased onto `stack` (209afc27) with builds of others beside most of them, and `smooth-fixes` with no compiler beside
+it, except in half of the first run of `scroll` and of one of the flood:
 
-| Gate | Limit | Now |
-|---|---|---|
-| `xtask scroll` | every frame within 4 ms | **fails**: 1 and 2 of 3 334 over on the fast cores (p99 0.87 and 0.98, slowest 4.15 and 9.19 ms); before the rebase 6 and 12 on the slow ones |
-| `xtask flood`, window | 60 | 60.001, 60.003 |
-| `xtask latency` | p50 4, p99 10 ms | 0.23 and 4.38 ms, 0.18 and 1.85 ms; in five rounds in turns with `int-28` the p99 was 7.3 to 7.6 ms, and 7.1 to 7.6 there |
-| `xtask startup` | cold 250, warm 120 ms | slowest of 10: 180 and 98 ms |
-| `xtask idle` | no wake-ups | 0, in every state |
-| `xtask memcheck` | combined 50 MB | 32.5 MB |
-| `xtask memcheck --idle` | window 22, daemon 8 MB | 19.97 and 2.90 MB |
+| Gate | Limit | `smooth` | `smooth-fixes` |
+|---|---|---|---|
+| `xtask scroll` | every frame within 4 ms | **fails**: 1 and 2 of 3 334 over (slowest 4.15 and 9.19 ms); before the rebase 6 and 12 | **fails in 3 of 3 runs**: 2, 5 and 6 over (slowest 8.92, 6.79 and 10.42 ms; p50 1.54 to 1.62, p99 2.55 to 3.03) |
+| `xtask flood`, window | 60 | 60.001, 60.003 | 60.001 to 60.003 in 6 runs, **59.999 in 1, which fails** |
+| `xtask latency` | p50 4, p99 10 ms | 0.23 and 4.38 ms, 0.18 and 1.85 ms; p99 7.3 to 7.6 in five rounds in turns with `int-28` (7.1 to 7.6) | 0.49 and 7.12 ms |
+| `xtask startup` | cold 250, warm 120 ms | slowest of 10: 180 and 98 ms | 179 and 103 ms |
+| `xtask idle` | no wake-ups | 0, in every state | 0, in every state |
+| `xtask memcheck` | combined 50 MB | 32.5 MB | 32.6 MB |
+| `xtask memcheck --idle` | window 22, daemon 8 MB | 19.97 and 2.90 MB | 20.06 and 2.92 MB |
 
-Not measured: Linux and Windows, where the painter's change also applies, and the size of `ferrum` on Linux x86_64 (its code and constants
-grew by 6 086 bytes on macOS).
+The run of the flood at 59.999 lost no frame (the longest wait between two was 19.3 ms). The daemon sends one every 16 666 µs, 60.002 a
+second, so the gate has a margin of 1 in 25 000, and frames that come half a millisecond later at the end of 10 s than at the start use it
+up. In five rounds in turns, the window of `smooth` and that of `smooth-fixes` had 60.002 in every run. Six more runs are left out, one of `scroll` with no frame over
+and five of the flood: another job loaded the machine during them, and they were repeated.
+
+A soak of 9 minutes passes (the memory goes up and down with the size of the window, 41 to 84 MB). One of 3 minutes fails its growth check, as
+before: the histories still fill. The hour of `AC-MEM-05` was not run.
+
+In CI the slowest frame of `scroll` with `smooth` was 1.69 ms on Linux and 1.66 ms on Windows. Not measured: a display above 60 Hz, a flood
+in two panes, and the size of `ferrum` with `smooth-fixes` on Linux x86_64 (4 372 176 bytes on macOS).
+
+**A lock on the settings files held too long.** A test of the settings failed now and then in full runs. `flock` lasts as long as any copy of
+the open file, and a program that another thread is starting has one until it runs. So a lock given back was held a moment longer, and the
+next change waited 10 ms and was stored then. The order was never lost, only the test did not expect the wait. The lock is given back
+explicitly now.
 
 ## What the verification of those fixes found (branch `verify-fixes`)
 

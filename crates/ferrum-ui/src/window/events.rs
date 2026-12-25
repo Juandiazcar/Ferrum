@@ -83,6 +83,7 @@ impl WindowView {
                 self.pointer = None;
                 self.unhover_others(None, out);
                 self.hover_divider(None, out);
+                let _elsewhere = self.hover_scrollbars(None, out);
                 if self.titlebar.hover(None, out) | self.sidebar.hover(None, out) {
                     out.push(Action::Redraw);
                 }
@@ -132,7 +133,10 @@ impl WindowView {
             return;
         }
         match self.ime_input() {
-            Some(input) => input.commit(text),
+            Some(input) => {
+                input.commit(text);
+                self.input_changed(out);
+            }
             None => out.extend(self.focused_view().and_then(|view| view.commit(text))),
         }
         out.push(Action::Redraw);
@@ -181,15 +185,27 @@ impl WindowView {
         if self.captured_motion(point, out) {
             return true;
         }
+        if self.search_hover(point, out) {
+            let _elsewhere = self.hover_scrollbars(None, out);
+            out.push(Action::SetCursor(CursorIcon::Default));
+            self.hover_divider(None, out);
+            return true;
+        }
         let edge = layout::resize_edge(&self.spec, point)
             .or_else(|| {
                 layout::on_sidebar_grip(&self.layout, &self.spec, point).then_some(ResizeEdge::East)
             })
             .or_else(|| self.divider_edge(point));
         if let Some(edge) = edge {
+            let _elsewhere = self.hover_scrollbars(None, out);
             out.push(Action::SetCursor(CursorIcon::Resize(edge)));
+            return true;
         }
-        edge.is_some()
+        let on_scrollbar = self.hover_scrollbars(Some(point), out);
+        if on_scrollbar {
+            out.push(Action::SetCursor(CursorIcon::Default));
+        }
+        on_scrollbar
     }
 
     /// Motion while a button is held on the terminal, a divider or the sidebar's edge; `false`
@@ -199,6 +215,10 @@ impl WindowView {
             Some(Capture::Terminal(session)) => self.terminal_drag(session, point, out),
             Some(Capture::Divider(index)) => self.drag_divider(index, point, out),
             Some(Capture::SidebarGrip) => self.drag_sidebar(point.x, out),
+            Some(Capture::Scrollbar(session, grab)) => {
+                self.drag_scrollbar((session, grab), point, out);
+            }
+            Some(Capture::Chip) => {}
             Some(Capture::Titlebar | Capture::Sidebar) | None => return false,
         }
         true
@@ -213,10 +233,13 @@ impl WindowView {
         let _dropped = self.end_pick(out);
         self.pointer_took_over(out);
         let point = click.point;
-        if self.pressed_over(click, out) {
+        if self.pressed_over(click, out) || self.search_pressed(click, out) {
             return;
         }
         if click.button == PointerButton::Left && self.edge_pressed(point, out) {
+            return;
+        }
+        if self.scrollbar_pressed(click, out) {
             return;
         }
         let layout = self.layout;
@@ -261,6 +284,7 @@ impl WindowView {
             return;
         }
         self.overlay_release(out);
+        self.search_released(out);
         match self.capture.take() {
             Some(Capture::Terminal(session)) => self.terminal_release(session, click, out),
             Some(Capture::Divider(index)) => {
@@ -277,6 +301,9 @@ impl WindowView {
             Some(Capture::Sidebar) => self.sidebar_released(click, out),
             Some(Capture::SidebarGrip) => {
                 out.push(Action::SidebarResized(self.settings.sidebar_width));
+            }
+            Some(Capture::Scrollbar(..) | Capture::Chip) => {
+                let _on_it = self.hover_scrollbars(Some(click.point), out);
             }
             None => {}
         }

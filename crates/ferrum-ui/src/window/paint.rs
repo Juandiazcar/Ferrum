@@ -53,6 +53,9 @@ impl WindowView {
     ) -> &[Rect] {
         self.damage.clear();
         let buffer_age = if std::mem::take(&mut self.layers.repaint_all) { 0 } else { buffer_age };
+        let over_panes = self.over_panes();
+        let moved = self.layers.over_panes.record(buffer_age, over_panes);
+        let buffer_age = if moved { 0 } else { buffer_age };
         let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
         let card = self.empty_card();
         self.paint_bars(glyphs, target, repaint);
@@ -67,6 +70,13 @@ impl WindowView {
             theme: &self.theme,
             metrics: self.settings.chrome,
         };
+        for view in self.panes.shown() {
+            view.paint_over(&mut canvas, &mut self.damage);
+        }
+        if let Some(panel) = &self.search.bar {
+            panel.paint(&mut canvas);
+            self.damage.push(panel.rect());
+        }
         super::overlays::paint_layers(&self.layers, card, &mut canvas, &mut self.damage);
         &self.damage
     }

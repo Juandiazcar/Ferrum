@@ -95,11 +95,16 @@ type Enter = fn(&mut Term);
 /// nothing the user is in by then and says so; one that does not ask goes to its session.
 #[test]
 fn a_late_paste_replaces_nothing_the_user_is_in() {
-    let busy: [(&str, Enter); 4] = [
+    let busy: [(&str, Enter); 5] = [
         ("quick switch", |term| term.view.open_quick_switch()),
         ("menu", |term| term.view.open_menu(0, Point::new(5, 5))),
         ("rename", |term| {
             assert!(term.view.sidebar.start_rename(&model(), SidebarRow::Project(0), 20));
+        }),
+        ("search", |term| {
+            term.view.set_protocol_minor(ferrum_proto::SEARCH_MINOR);
+            term.view.open_search(&mut Vec::new());
+            assert!(term.view.is_searching());
         }),
         ("picking", |term| {
             let _out = term.key("Y", Modifiers::CTRL.with(Modifiers::SHIFT));
@@ -113,7 +118,7 @@ fn a_late_paste_replaces_nothing_the_user_is_in() {
             let picked = term.view.terminal().unwrap().picked_target().map(str::to_owned);
             let renamed = term.view.sidebar.renaming().map(|(_, input)| input.text().to_owned());
             let overlay = term.view.layers.overlay.as_ref().map(std::mem::discriminant);
-            (overlay, renamed, picked)
+            (overlay, renamed, picked, term.view.is_searching())
         };
         let before = state(&term);
         let mut out = Vec::new();

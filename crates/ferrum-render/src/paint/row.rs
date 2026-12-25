@@ -5,7 +5,7 @@
 // line and copied down.
 
 use super::Grid;
-use super::cell::{Cell, CellText, CellWidth, Row, Strokes};
+use super::cell::{Cell, CellText, CellWidth, Highlight, Row, Strokes};
 use super::overlay::{Cursor, CursorShape, Overlay};
 use crate::color::Rgb;
 use crate::glyph::{Backdrop, Glyphs, Placement};
@@ -19,8 +19,11 @@ pub(crate) struct Context<'a, 'b> {
     pub(crate) grid: &'a Grid,
     /// The pane, the grid and the target intersected: nothing is drawn outside.
     pub(crate) clip: Rect,
-    /// Text and background color of every column after the selection and the block cursor.
+    /// Text and background color of every column after the highlights, the selection and
+    /// the block cursor.
     pub(crate) colors: &'a mut Vec<(Rgb, Rgb)>,
+    /// The highlights of the row.
+    pub(crate) highlights: &'a mut Vec<Highlight>,
 }
 
 /// Paints row `y` (`row` is `None` past the end of the viewport).
@@ -54,11 +57,13 @@ fn resolve_colors(
         let cell = cell(col);
         (cell.fg, cell.bg)
     }));
-    if let Some(selection) = overlay.selection
-        && let Some((from, to)) = selection.columns(y, cx.grid.cols)
-    {
-        for colors in cx.colors.iter_mut().take(usize::from(to)).skip(usize::from(from)) {
-            *colors = (selection.fg.unwrap_or(colors.0), selection.bg);
+    let selected = overlay.selection.and_then(|selection| {
+        let (from, to) = selection.columns(y, cx.grid.cols)?;
+        Some(Highlight { from, to, bg: selection.bg, fg: selection.fg })
+    });
+    for span in cx.highlights.iter().chain(&selected) {
+        for colors in cx.colors.iter_mut().take(usize::from(span.to)).skip(usize::from(span.from)) {
+            *colors = (span.fg.unwrap_or(colors.0), span.bg);
         }
     }
     if let Some(cursor) =

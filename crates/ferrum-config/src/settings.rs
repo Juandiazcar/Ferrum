@@ -29,8 +29,9 @@ pub use appearance::{
 };
 pub use chrome::{
     ButtonHeight, Chrome, ControlGlyph, DialogWidth, DisclosureArrow, DotSize, FocusBorder,
-    FocusRing, HoverTint, ItemIndent, RowHeight, RowHeightCompact, RowHoverTint, RulerTick,
-    SelectedTint, ShakeMs, ShakeOffset, SidebarGrip, StatusBarHeight,
+    FocusRing, HoverTint, ItemIndent, MatchTint, RowHeight, RowHeightCompact, RowHoverTint,
+    RulerTick, ScrollbarLingerMs, ScrollbarWidth, SearchWidth, SelectedTint, ShakeMs, ShakeOffset,
+    SidebarGrip, StatusBarHeight,
 };
 pub use import_export::{ArchiveMaxEntries, ArchiveMaxTotalMib, ImportExport};
 pub use links::{DEFAULT_URL_SCHEMES, LinkCharacters, LinkChars, MAX_LINK_ITEMS, UrlSchemes};
@@ -43,7 +44,7 @@ pub use shells::{Profile, Shells};
 pub use terminal::{
     AutoScrollMs, Bell, COLUMN_PLACEHOLDER, DEFAULT_WORD_CHARACTERS, EDITOR_PLACEHOLDER,
     EditorCommand, FILE_PLACEHOLDER, LINE_PLACEHOLDER, OptionAsAlt, Osc52Policy, PasteLimitMb,
-    RightClick, ScrollSpeed, ScrollbackLines, Terminal, TitleReporting,
+    RightClick, ScrollSpeed, ScrollbackLines, SearchRefreshMs, Terminal, TitleReporting,
 };
 pub use window::{
     DoubleClickMs, DragThreshold, DropEdgePercent, KeepSessions, NewSessionRoot, OpenProjectIn,

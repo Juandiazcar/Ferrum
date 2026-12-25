@@ -31,6 +31,7 @@ impl App {
     pub(super) fn dispatch(&mut self, action: Action) -> Option<Action> {
         let action = self.project_action(action)?;
         let action = self.clipboard_action(action)?;
+        let action = self.search_action(action)?;
         match self.pane_action(action)? {
             Action::Input { session, bytes } => {
                 self.send(&ClientMessage::Input {

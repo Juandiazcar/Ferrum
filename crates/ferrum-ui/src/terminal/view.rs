@@ -5,16 +5,16 @@
 //! wheel, shows the IME composition at the cursor (`FR-UI-016`), and paints through the
 //! process's [`Glyphs`] with a [`Painter`] that repaints only changed rows.
 
+use ferrum_config::Chrome;
 use ferrum_proto::{DaemonMessage, ProtoError, SessionId, Snapshot, Viewport};
 use ferrum_render::font::CellMetrics;
-use ferrum_render::{Cell, Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
+use ferrum_render::{Cell, Painter, Rect};
 
 use self::cursor::BlinkPhase;
+use self::paint::CellRect as _;
 use self::scroll::HistoryReplies;
 use super::colors::Resolver;
-use super::link_rows::LinkRows;
 use super::links::{self, Found};
-use super::preedit::PreeditRows;
 use super::viewport::{FrameState, ViewportCache, WindowHeader};
 use crate::action::Action;
 use crate::geometry::{Point, inset};
@@ -82,6 +82,15 @@ pub struct TerminalView {
     link_modifier: LinkModifier,
     /// Cells of the underlined link's rows.
     link_rows: Vec<Cell>,
+    /// The search matches shown.
+    find: find::Finder,
+    /// Prompt navigation.
+    asking: prompts::Asking,
+    scrollbar: scrollbar::Scrollbar,
+    /// View rows the search bar covers.
+    covered_rows: u16,
+    /// The chrome's sizes and tints.
+    chrome: Chrome,
 }
 
 impl TerminalView {
@@ -112,12 +121,27 @@ impl TerminalView {
             link_scratch: links::Scratch::default(),
             link_modifier: LinkModifier::Up,
             link_rows: Vec::new(),
+            find: find::Finder::default(),
+            asking: prompts::Asking::default(),
+            scrollbar: scrollbar::Scrollbar::default(),
+            covered_rows: 0,
+            chrome: Chrome::default(),
         }
+    }
+
+    /// Draws its marks with `chrome` (`appearance.chrome`).
+    pub(crate) fn set_chrome(&mut self, chrome: Chrome) {
+        self.chrome = chrome;
     }
 
     /// The session shown, if any.
     pub fn session(&self) -> Option<SessionId> {
         self.cache.as_ref().map(ViewportCache::session)
+    }
+
+    /// How many lines above the live screen the view is (0: live).
+    pub fn offset(&self) -> u32 {
+        self.cache.as_ref().map_or(0, ViewportCache::offset)
     }
 
     /// The pane rectangle.
@@ -169,6 +193,8 @@ impl TerminalView {
         self.cache = None;
         self.painter = Painter::new();
         self.select = select::Selecting::default();
+        self.find = find::Finder::default();
+        self.forget_prompts();
     }
 
     /// Applies a daemon message for this view's session (or a snapshot that attaches it).
@@ -225,6 +251,7 @@ impl TerminalView {
         if changes_rows(message) {
             self.picked = None;
         }
+        self.note_history(message);
         Ok(Some(state))
     }
 
@@ -233,6 +260,7 @@ impl TerminalView {
     /// for a selection it had sent).
     fn apply_snapshot(&mut self, snapshot: &Snapshot) -> Result<FrameState, ProtoError> {
         (self.select.span, self.picked) = (None, None);
+        self.forget_prompts();
         if let Some(cache) = self.cache.as_mut().filter(|c| c.session() == snapshot.session_id) {
             return cache.apply_snapshot(snapshot, &mut self.resolver);
         }
@@ -314,84 +342,21 @@ impl TerminalView {
         let session = self.session()?;
         (!self.scratch.is_empty()).then(|| Action::Input { session, bytes: self.scratch.clone() })
     }
-
-    fn grid(&self) -> Option<Grid> {
-        let metrics = self.metrics?;
-        let size = self.cache.as_ref().map_or(self.grid_size()?, ViewportCache::size);
-        let area = inset(self.pane, self.padding.0, self.padding.1);
-        Some(Grid {
-            pane: self.pane,
-            x: area.x,
-            y: area.y,
-            cols: size.cols,
-            rows: size.rows,
-            metrics,
-            background: self.resolver.background(),
-        })
-    }
-
-    /// The cell under `point`, clamped to the grid.
-    fn cell_at(&self, point: Point) -> Option<(u16, u16)> {
-        let grid = self.grid()?;
-        if !point.is_in(self.pane) {
-            return None;
-        }
-        let col = point.x.saturating_sub(grid.x) / grid.metrics.width.max(1);
-        let row = point.y.saturating_sub(grid.y) / grid.metrics.height.max(1);
-        let col = u16::try_from(col).unwrap_or(u16::MAX).min(grid.cols.saturating_sub(1));
-        let row = u16::try_from(row).unwrap_or(u16::MAX).min(grid.rows.saturating_sub(1));
-        Some((col, row))
-    }
-
-    /// Paints the pane into `target` and returns the damaged rectangles. `buffer_age` is the
-    /// window buffer's age (0: unknown contents).
-    pub fn paint<'p>(
-        &'p mut self,
-        glyphs: &mut Glyphs,
-        target: &mut Target<'_>,
-        buffer_age: u8,
-    ) -> &'p [Rect] {
-        let Some(grid) = self.grid() else { return &[] };
-        let Some(cache) = self.cache.as_ref() else {
-            target.fill(self.pane, self.resolver.background());
-            self.painter = Painter::new();
-            return std::slice::from_ref(&self.pane);
-        };
-        let overlay = Overlay { cursor: self.cursor(cache), selection: self.painted_selection() };
-        let underlined = self.underlined();
-        let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
-        let rows = LinkRows::new(&rows, underlined, &mut self.link_rows);
-        let frame = Frame { grid, rows: &rows, overlay, buffer_age };
-        self.painter.paint(glyphs, target, &frame)
-    }
 }
 
 /// Whether `message` may change the rows shown: not a frame that only moves the cursor.
-fn changes_rows(message: &DaemonMessage) -> bool {
+pub(crate) fn changes_rows(message: &DaemonMessage) -> bool {
     !matches!(message, DaemonMessage::Damage(d) if d.rows.is_empty() && d.scroll_delta == 0)
 }
 
-/// The cell rectangle of `grid` at (`col`, `row`).
-trait CellRect {
-    fn cell(&self, col: u16, row: u16) -> Rect;
-}
-
-impl CellRect for Grid {
-    fn cell(&self, col: u16, row: u16) -> Rect {
-        let (width, height) = (self.metrics.width, self.metrics.height);
-        Rect::new(
-            self.x.saturating_add(u32::from(col).saturating_mul(width)),
-            self.y.saturating_add(u32::from(row).saturating_mul(height)),
-            width,
-            height,
-        )
-    }
-}
-
 mod cursor;
+pub(crate) mod find;
 mod hover;
+mod paint;
 mod pick;
+pub(crate) mod prompts;
 mod scroll;
+pub(crate) mod scrollbar;
 mod select;
 
 pub use hover::LinkModifier;

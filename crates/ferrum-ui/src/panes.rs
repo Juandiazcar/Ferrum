@@ -14,6 +14,7 @@ use crate::action::{Action, Direction};
 use crate::geometry::inset;
 use crate::input::KittyKeyboard;
 use crate::layout::panes::{Geometry, Sizes};
+use crate::terminal::view::changes_rows;
 use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
 
 /// Where a dragged session lands on a pane (`docs/09` §2: "left/right/top/bottom/center swap").
@@ -59,6 +60,8 @@ pub(crate) struct Panes {
     kitty: KittyKeyboard,
     /// `terminal.link_characters`, for every pane.
     links: ferrum_config::LinkCharacters,
+    /// `appearance.chrome`, for every pane.
+    chrome: ferrum_config::Chrome,
     minor: Option<u16>,
     /// Sessions whose pane went away while attached: `Detach` goes out with the next layout.
     detached: Vec<SessionId>,
@@ -77,6 +80,7 @@ impl Panes {
             resolver,
             kitty,
             links: ferrum_config::LinkCharacters::default(),
+            chrome: ferrum_config::Chrome::default(),
             minor: None,
             detached: Vec::new(),
             look: 0,
@@ -86,6 +90,12 @@ impl Panes {
     /// Panes cut links out of the text with `links` (`terminal.link_characters`).
     pub(crate) fn with_links(mut self, links: ferrum_config::LinkCharacters) -> Self {
         self.links = links;
+        self
+    }
+
+    /// Panes draw their marks with `chrome` (`appearance.chrome`).
+    pub(crate) fn with_chrome(mut self, chrome: ferrum_config::Chrome) -> Self {
+        self.chrome = chrome;
         self
     }
 
@@ -142,6 +152,7 @@ impl Panes {
         let mut view = TerminalView::new(self.resolver.clone(), self.kitty);
         let _no_report = view.set_focus(WindowFocus::Unfocused); // nothing attached yet
         view.set_link_characters(self.links.clone());
+        view.set_chrome(self.chrome);
         if let Some(minor) = self.minor {
             view.set_protocol_minor(minor);
         }
@@ -243,6 +254,11 @@ impl Panes {
         self.list.iter_mut().map(|pane| (pane.session, &mut pane.view))
     }
 
+    /// The views on screen.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = &TerminalView> {
+        self.list.iter().filter(|pane| pane.shown).map(|pane| &pane.view)
+    }
+
     /// Applies a daemon message to its session's pane: `true` when a frame is needed. A pane
     /// whose cache went stale is attached again with the next layout; a history that moved is
     /// asked for again (`Action::Scroll`).
@@ -284,6 +300,15 @@ impl Panes {
         for pane in self.list.iter_mut().filter(|pane| pane.shown) {
             damage.extend_from_slice(pane.view.paint(glyphs, target, buffer_age));
         }
+    }
+}
+
+/// The session whose text `message` changes: a new screen, or a frame that is more than a cursor.
+pub(crate) fn session_with_new_text(message: &DaemonMessage) -> Option<SessionId> {
+    match message {
+        DaemonMessage::Snapshot(_) => session_of(message),
+        DaemonMessage::Damage(_) if changes_rows(message) => session_of(message),
+        _ => None,
     }
 }
 

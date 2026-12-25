@@ -143,10 +143,30 @@ impl<'a> Row<'a> {
     }
 }
 
+/// Columns of a row drawn with other colors, such as a search match: over the cells, under the
+/// selection and the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Highlight {
+    /// First column.
+    pub from: u16,
+    /// The column after the last one.
+    pub to: u16,
+    /// Background color.
+    pub bg: Rgb,
+    /// Text color; `None` keeps the cell's own.
+    pub fg: Option<Rgb>,
+}
+
 /// Where the painter reads rows from: the UI's viewport cache.
 pub trait Rows {
     /// Row `y` of the viewport, or `None` past its end (drawn empty).
     fn row(&self, y: u16) -> Option<Row<'_>>;
+
+    /// Adds the highlights of row `y` to `out`, which comes empty; a later one is drawn over the
+    /// ones before it. None by default.
+    fn highlights(&self, y: u16, out: &mut Vec<Highlight>) {
+        let (_, _) = (y, out);
+    }
 }
 
 impl Rows for [Row<'_>] {

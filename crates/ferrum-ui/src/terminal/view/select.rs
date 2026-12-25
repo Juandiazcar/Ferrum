@@ -45,7 +45,7 @@ pub(super) struct Selecting {
     /// The last press: when, where, and how many quick clicks it ended.
     last_click: Option<(Instant, Cell, u8)>,
     /// The numbering and the line number of the top row of the frame shown.
-    top: Option<(u32, u64)>,
+    pub(super) top: Option<(u32, u64)>,
     /// The same of `SessionId`'s next frame: it takes effect with that frame.
     next_top: Option<(SessionId, (u32, u64))>,
 }

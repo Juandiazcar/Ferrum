@@ -1,9 +1,9 @@
 //! Scrolling the history (`docs/09` §5: wheel, Shift+PageUp/Down) and what the daemon's protocol
 //! version allows of it; a paste, like a key, comes back to the live screen.
 
-use ferrum_proto::{HISTORY_WINDOW_MINOR, Modes};
+use ferrum_proto::{DaemonMessage, HISTORY_WINDOW_MINOR, Modes};
 
-use super::TerminalView;
+use super::{TerminalView, changes_rows};
 use crate::action::Action;
 use crate::geometry::Point;
 use crate::input::{
@@ -93,7 +93,25 @@ impl TerminalView {
         if offset != before {
             out.push(Action::Scroll { session: cache.session(), offset });
             self.picked = None;
+            self.scrollbar.has_scrolled = true;
             let _changed = self.look_again(); // other text there; every scroll repaints
+        }
+    }
+
+    /// What a message with rows says about the history: how far it reaches, and that output came
+    /// while the view was scrolled back.
+    pub(super) fn note_history(&mut self, message: &DaemonMessage) {
+        match message {
+            DaemonMessage::HistoryWindow { total, .. } => {
+                if let Some((numbering, top)) = self.select.top {
+                    let first = top.saturating_sub(u64::from(*total));
+                    self.scrollbar.set_first_line(numbering, first);
+                }
+            }
+            DaemonMessage::Damage(_) if changes_rows(message) && self.offset() > 0 => {
+                self.scrollbar.chip.has_unseen = true;
+            }
+            _ => {}
         }
     }
 
@@ -111,7 +129,7 @@ impl TerminalView {
     }
 
     /// Scrolls back to the live screen when the view is scrolled.
-    pub(super) fn back_to_live(&mut self, out: &mut Vec<Action>) {
+    pub(crate) fn back_to_live(&mut self, out: &mut Vec<Action>) {
         let Some(cache) = self.cache.as_mut() else { return };
         if cache.offset() > 0 {
             if let Err(error) = cache.scroll_by(i64::MIN, &self.resolver) {

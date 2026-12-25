@@ -10,6 +10,7 @@
 mod clipboard;
 mod events;
 mod focus;
+mod incoming;
 mod keys;
 mod overlays;
 mod paint;
@@ -19,6 +20,8 @@ mod pane_events;
 mod pane_input;
 mod pane_paint;
 mod pane_state;
+mod scrollbars;
+mod search;
 mod settings;
 mod sidebar_events;
 mod terminal_mouse;
@@ -27,7 +30,7 @@ mod typing;
 use std::time::Duration;
 
 use ferrum_config::{Settings, SidebarState};
-use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
+use ferrum_proto::SessionId;
 use ferrum_render::font::{CellMetrics, FontSpec};
 use ferrum_render::{Glyphs, Rect};
 
@@ -74,6 +77,10 @@ enum Capture {
     Sidebar,
     /// Dragging the sidebar's edge.
     SidebarGrip,
+    /// Dragging the scrollbar of this session's pane, held that far under the thumb's top.
+    Scrollbar(SessionId, u32),
+    /// The *Scroll to bottom* chip.
+    Chip,
 }
 
 /// One window's widgets and state.
@@ -119,6 +126,12 @@ pub struct WindowView {
     pressed_for: terminal_mouse::PressedFor,
     /// Whether an auto-scroll step is asked for.
     auto_scroll: terminal_mouse::AutoScroll,
+    /// Find in scrollback.
+    search: search::Search,
+    /// The protocol minor of the daemon.
+    minor: u16,
+    /// The timer of the scrollbars' marks runs.
+    marks_armed: bool,
 }
 
 /// What the window draws over its regions, and its state.
@@ -134,6 +147,8 @@ struct Layers {
     empty: CardState,
     /// Something drawn over other regions went away: the next frame repaints everything.
     repaint_all: bool,
+    /// What is drawn over the panes, by the age of the buffer: where it was, they repaint.
+    over_panes: RegionHistory,
 }
 
 /// Which way the window is drawn.
@@ -155,11 +170,6 @@ impl WindowView {
         };
         let bold =
             if settings.appearance.bold_is_bright { BoldIsBright::On } else { BoldIsBright::Off };
-        let kitty = if settings.terminal.kitty_keyboard {
-            KittyKeyboard::Enabled
-        } else {
-            KittyKeyboard::Disabled
-        };
         let resolver = Resolver::new(theme.terminal.clone(), bold)
             .with_dim(settings.appearance.dim_text.get());
         let spec = LayoutSpec {
@@ -174,14 +184,14 @@ impl WindowView {
         };
         let button_height = u32::from(window_settings.chrome.button_height.get());
         Self {
-            settings: window_settings,
             theme,
             spec,
             layout: WindowLayout::compute(&spec),
             titlebar: Titlebar::new(style.platform, button_height),
             sidebar: Sidebar::default(),
             status: StatusBar::default(),
-            panes: Panes::new(resolver, kitty)
+            panes: Panes::new(resolver, kitty_of(settings))
+                .with_chrome(window_settings.chrome)
                 .with_links(settings.terminal.link_characters.clone()),
             window_focus: WindowFocus::Focused,
             pane_state: pane_state::PaneState::default(),
@@ -206,6 +216,10 @@ impl WindowView {
             notice: None,
             pressed_for: terminal_mouse::PressedFor::default(),
             auto_scroll: terminal_mouse::AutoScroll::default(),
+            settings: window_settings,
+            search: search::Search::default(),
+            minor: 0,
+            marks_armed: false,
         }
     }
 
@@ -294,9 +308,10 @@ impl WindowView {
         self.panes.view_mut(self.model.focused?)
     }
 
-    /// Where the input method should place its window: the focused pane's cursor cell.
+    /// Where the input method should place its window: the search query, else the focused pane's
+    /// cursor cell.
     pub fn ime_area(&self) -> Option<Rect> {
-        self.terminal()?.ime_area()
+        self.query_area().or_else(|| self.terminal()?.ime_area())
     }
 
     /// Sets the protocol minor version negotiated with the daemon (its `Welcome`): below
@@ -304,24 +319,12 @@ impl WindowView {
     /// [`TerminalView::set_protocol_minor`]).
     pub fn set_protocol_minor(&mut self, minor: u16) {
         self.panes.set_protocol_minor(minor);
+        self.minor = minor;
         self.protocol = if minor >= ferrum_proto::PROJECTS_MINOR {
             crate::overlay::Protocol::Projects
         } else {
             crate::overlay::Protocol::Older
         };
-    }
-
-    /// Applies a daemon message to the pane of its session; `true` when a frame is needed.
-    /// A pane that must be attached again, or a history to ask for again, pushes its action.
-    ///
-    /// # Errors
-    /// [`ProtoError`] for a malformed row.
-    pub fn apply(
-        &mut self,
-        message: &DaemonMessage,
-        out: &mut Vec<Action>,
-    ) -> Result<bool, ProtoError> {
-        self.panes.apply(message, out)
     }
 
     /// Recomputes the metrics and the panes' layout for the glyphs' fonts; pushes the session
@@ -355,6 +358,8 @@ impl WindowView {
             self.layers.repaint_all = true; // panes moved: every row is somewhere else
         }
         self.panes.sync_focus(self.model.focused, self.window_focus, out);
+        self.sync_search(out);
+        self.sync_scrollbars(out);
         Ok(())
     }
 
@@ -363,6 +368,10 @@ impl WindowView {
         self.regions.iter_mut().for_each(RegionHistory::clear);
         self.layout_overlay();
     }
+}
+
+fn kitty_of(settings: &Settings) -> KittyKeyboard {
+    if settings.terminal.kitty_keyboard { KittyKeyboard::Enabled } else { KittyKeyboard::Disabled }
 }
 
 #[cfg(test)]
@@ -375,6 +384,10 @@ mod pane_flow_tests;
 mod pane_tests;
 #[cfg(test)]
 mod pane_zoom_tests;
+#[cfg(test)]
+mod scrollbar_tests;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]

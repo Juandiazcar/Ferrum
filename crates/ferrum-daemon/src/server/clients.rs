@@ -185,6 +185,7 @@ impl Daemon {
                 let sessions: Vec<_> = self.sessions.keys().copied().collect();
                 for session in sessions {
                     self.end_search(id, session);
+                    self.fit(session);
                 }
             }
         }

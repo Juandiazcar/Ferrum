@@ -134,7 +134,7 @@ impl Daemon {
             // gets a fresh snapshot of the blank failed screen.
             if outcome.is_none() {
                 failed = true;
-                view = View::attached(0);
+                view.restart(0);
             }
             client.views.insert(id, view);
         }

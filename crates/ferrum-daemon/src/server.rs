@@ -144,6 +144,8 @@ pub struct Daemon {
     /// Reused lists of sessions and clients to visit in a turn (no allocation per turn).
     scratch_ids: Vec<SessionId>,
     scratch_clients: Vec<u64>,
+    /// The number of the last claim of a session's size (`requests.rs`).
+    last_claim: u64,
     /// What is queued for all clients (`client/outputs.rs`).
     outputs: Arc<Outputs>,
     /// The number of the last OSC 52 read, unique in this daemon.
@@ -210,6 +212,7 @@ impl Daemon {
             reload: settings::Reload::default(),
             scratch_ids: Vec::new(),
             scratch_clients: Vec::new(),
+            last_claim: 0,
             outputs: Arc::default(),
             last_read: 0,
             cell_size: None,

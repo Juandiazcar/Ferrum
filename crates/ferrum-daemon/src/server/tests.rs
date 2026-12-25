@@ -33,6 +33,7 @@ mod releasing;
 mod restarting;
 mod selecting;
 mod settings;
+mod sizing;
 mod syncing;
 mod transfers;
 mod wrapping;

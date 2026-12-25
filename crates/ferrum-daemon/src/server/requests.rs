@@ -2,6 +2,7 @@
 //! (`docs/02` §4); searches and prompts are in `find` and `listing`. Mutations of
 //! sessions and projects are in `mutations`, held to the client's rate limit in `waiting`.
 
+use std::cmp::Reverse;
 use std::sync::atomic::Ordering;
 
 use ferrum_proto::{CLIPBOARD_MINOR, ClientMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport};
@@ -11,7 +12,6 @@ use super::Daemon;
 use crate::client::Phase;
 use crate::frame::HistoryReply;
 use crate::session::writer::InputRefused;
-use crate::view::View;
 
 impl Daemon {
     /// Handles one request of an accepted client.
@@ -24,7 +24,9 @@ impl Daemon {
             ClientMessage::Input { session_id, bytes } => {
                 self.input(session_id, bytes.as_slice());
             }
-            ClientMessage::Resize { session_id, viewport } => self.resize(session_id, viewport),
+            ClientMessage::Resize { session_id, viewport } => {
+                self.resize_view(client, session_id, viewport);
+            }
             ClientMessage::Scroll { session_id, offset } => self.scroll(client, session_id, offset),
             ClientMessage::Search { .. }
             | ClientMessage::Find { .. }
@@ -78,8 +80,10 @@ impl Daemon {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         session.activity_sent = false;
         let Some(c) = self.clients.get_mut(&client) else { return };
-        c.views.insert(id, View::attached(history));
-        self.resize(id, viewport);
+        let view = c.views.entry(id).or_default();
+        view.restart(history);
+        view.pane = Some(viewport);
+        self.fit(id);
         self.schedule_frame(id);
         self.refresh_cwd(id);
     }
@@ -90,6 +94,32 @@ impl Daemon {
             c.listings.forget(id);
         }
         self.end_search(client, id);
+        self.fit(id);
+    }
+
+    /// The pane of `client` has the size `viewport`. The same size again is a claim: its window
+    /// got the keyboard, and the session has the size of the window that had it last.
+    fn resize_view(&mut self, client: u64, id: SessionId, viewport: Viewport) {
+        let Some(view) = self.clients.get_mut(&client).and_then(|c| c.views.get_mut(&id)) else {
+            return self.resize(id, viewport); // it shows the session nowhere
+        };
+        if view.pane.replace(viewport) == Some(viewport) {
+            self.last_claim += 1;
+            view.claim = self.last_claim;
+        }
+        self.fit(id);
+    }
+
+    /// Gives session `id` the size of the pane that claimed it last, or with no claim of the
+    /// client that came first. One that goes leaves it to the others.
+    pub(super) fn fit(&mut self, id: SessionId) {
+        let panes = self.clients.iter().filter_map(|(&client, c)| {
+            let view = c.views.get(&id)?;
+            Some(((view.claim, Reverse(client)), view.pane?))
+        });
+        if let Some((_, viewport)) = panes.max_by_key(|&(order, _)| order) {
+            self.resize(id, viewport);
+        }
     }
 
     /// Writes input to the session's child; its echo is paced like any output.

@@ -86,6 +86,22 @@ fn panes_attach_once_sized_route_messages_and_detach_when_they_go() {
 }
 
 #[test]
+fn a_session_left_and_shown_again_before_the_next_layout_ends_attached() {
+    let mut panes = panes();
+    let mut out = Vec::new();
+    panes.show(None, Some(SessionId(1)));
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    out.clear();
+    panes.show(None, Some(SessionId(2)));
+    panes.show(None, Some(SessionId(1)));
+    panes.lay_out(AREA, SIZES, cell(), &mut out);
+    let viewport = panes.view(SessionId(1)).unwrap().grid_size().unwrap();
+    let session = SessionId(1);
+    let expected = [Action::DetachSession(session), Action::AttachSession { session, viewport }];
+    assert_eq!(out, expected, "attached last, or the daemon sends the pane nothing more");
+}
+
+#[test]
 fn without_a_layout_the_focused_session_fills_the_area_and_zoom_ends_with_a_change() {
     let mut panes = panes();
     let mut out = Vec::new();

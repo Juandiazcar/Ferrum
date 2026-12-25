@@ -59,6 +59,10 @@ fn text_pixels(pane: &Pane, pixels: &[u32]) -> usize {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "tiny-skia 0.12 picks its tail stages by comparing function pointers (RasterPipelineBuilder::compile), which Miri gives distinct addresses, so its 16-pixel stages panic past the tile (pipeline/mod.rs:205): a Miri limitation, not UB here; native runs on the three OS cover it"
+)]
 fn the_shake_moves_the_border_only_and_never_erases_the_text() {
     let mut pane = Pane::new(SIZE, Some(side_by_side()));
     let viewport = pane.view.terminal().unwrap().grid_size().unwrap();
@@ -90,6 +94,10 @@ fn left_border(pane: &Pane, pixels: &[u32]) -> u32 {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "tiny-skia 0.12 picks its tail stages by comparing function pointers (RasterPipelineBuilder::compile), which Miri gives distinct addresses, so its 16-pixel stages panic past the tile (pipeline/mod.rs:205): a Miri limitation, not UB here; native runs on the three OS cover it"
+)]
 fn without_padding_the_shake_shows_on_the_border_and_the_text_stays() {
     let mut settings = Settings::default();
     settings.appearance.padding_x = ferrum_config::PaddingX::new(0).unwrap();

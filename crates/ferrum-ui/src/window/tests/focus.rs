@@ -22,6 +22,10 @@ fn window_with_focus_chord() -> (WindowView, Glyphs, KeyEvent<'static>) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "tiny-skia 0.12 picks its tail stages by comparing function pointers (RasterPipelineBuilder::compile), which Miri gives distinct addresses, so its 16-pixel stages panic past the tile (pipeline/mod.rs:205): a Miri limitation, not UB here; native runs on the three OS cover it"
+)]
 fn the_keyboard_walks_the_chrome_in_tab_order_with_a_focus_ring() {
     use crate::widgets::sidebar::SidebarRow;
     use crate::widgets::titlebar::TitleHit;

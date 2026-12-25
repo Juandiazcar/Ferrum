@@ -242,6 +242,7 @@ fn a_synthesized_glyph_spans_every_cell_of_a_wide_cell() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "fontdb maps the font files; Miri cannot map memory")]
 fn a_character_the_embedded_font_lacks_asks_for_the_system_fonts() {
     let (mut embedded, metrics) = glyphs(None);
     draw(&mut embedded, metrics, "Aé─", TextStyle::REGULAR);

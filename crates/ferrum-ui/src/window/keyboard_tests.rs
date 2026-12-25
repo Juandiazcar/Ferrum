@@ -98,6 +98,10 @@ fn painted(view: &mut WindowView, glyphs: &mut Glyphs, pixels: &mut [u32], age: 
 
 /// The menu shrinks to its confirmation: the frame equals one painted from scratch.
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "tiny-skia 0.12 picks its tail stages by comparing function pointers (RasterPipelineBuilder::compile), which Miri gives distinct addresses, so its 16-pixel stages panic past the tile (pipeline/mod.rs:205): a Miri limitation, not UB here; native runs on the three OS cover it"
+)]
 fn a_shrinking_overlay_repaints_what_it_uncovered() {
     let mut glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 3 << 20);
     let open_and_confirm = |view: &mut WindowView, glyphs: &mut Glyphs, pixels: &mut [u32]| {

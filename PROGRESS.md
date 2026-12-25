@@ -141,8 +141,8 @@ Owners, KB (`footprint -v`, one run):
 ## Release size (branch `size-final`, on tag `int-10`)
 
 Both programs are under `NFR-SIZE-01` on macOS arm64 and, linked on the maintainer's Mac, on Linux x86_64. **Windows and Linux
-arm64 are not measured on this tree**; the size step of the `memcheck` job checks the three systems of CI. The sizes in the
-sections of the packages below are older.
+arm64 are not measured on this tree**; `cargo xtask dist` checks both limits on every program that is packed, in CI and in the
+release. The sizes in the sections of the packages below are older.
 
 Stripped bytes after each commit, `ferrumd` (limit 3 000 000) and `ferrum` (limit 6 000 000):
 
@@ -175,7 +175,7 @@ branch was then at its `skrifa` commit; the ligatures were measured again after 
 | `vt_reflow`, `proto_encode`, `daemon_search`, `scrollback_*` | -6.5 % to +2.1 % |
 | `render_repaint` `typical`, `dense`, `dense_2x` | +3.6 %, +1.9 %, +8.0 % (medians of the pairs: -2.8 %, -1.5 %, +1.3 %) |
 | `render_repaint/damage_4_rows` | +4.8 %, and -1.4 % when repeated with 5 rounds |
-| `render_repaint/dense_ligatures_200x60` | +14 % at first, over the 10 % of the gate; with the runs kept 1.06 ms instead of 1.72 ms, -39 % |
+| `render_repaint/dense_ligatures_200x60` | +14 % at first, over the 10 % of the gate; with the runs kept 1.06 ms instead of 1.72 ms. **Only in a new window**: after scrolling it was slower than before, see below |
 | First paint of a dense screen, each glyph rasterized once (scratch program) | about 200 µs; 184 µs with the font crates at level 3 |
 
 On the tree without WP-12 to WP-18, before and after the profile: on the Linux x86_64 runner the reference memory was 22.63 /
@@ -185,6 +185,27 @@ latency and flood are not measured.** zstd has its feature `thin`: 240 / 723 MB/
 
 Only the builds of `cargo xtask` leave the folder of the crates out of the paths; a plain `cargo build --release` is larger by
 the difference of that row.
+
+### After the verification (branch `size-fix`, on tag `int-19`)
+
+Stripped bytes. The macOS programs are those of `cargo xtask dist`; no such build of `int-19` was measured:
+
+| Commit | Linux x86_64 `ferrumd` | `ferrum` | macOS arm64 `ferrumd` | `ferrum` |
+|---|---|---|---|---|
+| `int-19` | 2 957 920 | 5 976 416 | | |
+| `refactor(config)`: paths in order without a sort | 2 959 696 | 5 966 880 | 2 562 480 | 4 282 464 |
+| `perf(config)`: settings read into their defaults (`fields.rs`) | 2 941 536 | 5 948 640 | 2 562 640 | 4 282 640 |
+
+- `ferrum` has 51 360 bytes left on Linux x86_64. The aim of 150 KB is not reached.
+- Full repaint of the dense screen with ligatures, `int-19` and this branch in turns, 3 rounds, load 4 to 7: after 50 other screens
+  5.33 to 5.67 ms before and 0.99 to 1.02 ms now; in a new window 1.00 to 1.87 ms and 0.99 to 1.07 ms. `dense_200x60`, without
+  ligatures, 0.76 to 0.81 ms in both.
+- Tried on Linux x86_64 and not kept, change of `ferrum`: `--icf=safe` -2 656 bytes; zstd, tar, fontdb, softbuffer, rfd,
+  tracing-subscriber and postcard at `"z"` +2 736; read-fonts, font-types, tiny-skia-path and bytemuck at 2 +17 888; one copy of the
+  decoder's `next_value` for each type +10 992.
+- For the maintainer, not applied: `panic = "abort"` for `ferrum` alone, 474 048 bytes less (measured on `int-19`; the profile of the
+  spec's template says `unwind`, and the two programs would need a build each); the border of a chrome tile as a filled ring, not a
+  stroke, 61 408 bytes less (branch `size-ring`), which moves 64 pixels of the golden image `chrome_tiles` by at most 8 of 255.
 
 ## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
 

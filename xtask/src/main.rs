@@ -15,6 +15,7 @@ mod out;
 mod release;
 mod setup;
 mod soak;
+mod startup;
 mod tools;
 mod worktree;
 
@@ -91,6 +92,13 @@ enum Command {
     /// Keystroke-to-frame-ready latency (`AC-PERF-01`) of release `ferrum` and `ferrumd`, and
     /// with `--against` the comparison with an earlier revision on this machine (`docs/08` §8).
     Latency {
+        /// Also measure this git revision and compare (CI).
+        #[arg(long, value_name = "REV")]
+        against: Option<String>,
+    },
+    /// Launch to first frame (`AC-PERF-05`) of release `ferrum`, without and with `ferrumd`
+    /// running, and with `--against` the comparison with an earlier revision (`docs/08` §8).
+    Startup {
         /// Also measure this git revision and compare (CI).
         #[arg(long, value_name = "REV")]
         against: Option<String>,
@@ -176,6 +184,7 @@ fn main() -> ExitCode {
         }
         Command::Flood { against } => flood::run(against.as_deref()),
         Command::Latency { against } => latency::run(against.as_deref()),
+        Command::Startup { against } => startup::run(against.as_deref()),
         Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),
         Command::Dist { step: Some(DistStep::Manifest { partial }), .. } => {
             dist::manifest::run(if partial {

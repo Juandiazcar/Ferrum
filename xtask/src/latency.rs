@@ -45,9 +45,9 @@ const HARNESS: &str = "crates/ferrum-daemon/tests/latency.rs";
 const REPORT_VAR: &str = "FERRUM_LATENCY_REPORT";
 
 /// A workspace checkout and the target directory its release binaries are built in.
-struct Tree {
-    manifest: PathBuf,
-    target: PathBuf,
+pub(crate) struct Tree {
+    pub(crate) manifest: PathBuf,
+    pub(crate) target: PathBuf,
 }
 
 /// The percentiles of one run, in microseconds.
@@ -227,7 +227,8 @@ fn slower_than(rev: &str, what: &str, ratio: f64) -> bool {
     true
 }
 
-fn build(tree: &Tree) -> Result<()> {
+/// Builds the release `ferrum` and `ferrumd` of `tree`.
+pub(crate) fn build(tree: &Tree) -> Result<()> {
     let (manifest, target) = (tree.manifest.to_string_lossy(), tree.target.to_string_lossy());
     let argv = [
         "cargo",

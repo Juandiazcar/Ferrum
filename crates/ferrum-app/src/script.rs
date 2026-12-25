@@ -12,6 +12,8 @@
 //! | `chord MODS+KEY` | a shortcut, through the keymap (`Ctrl+Shift+T`, `Ctrl+Tab`) |
 //! | `snapshot PATH` | the next frame's pixels as a 24-bit BMP |
 //! | `latency N PATH` | `N` keystrokes [`TYPING_INTERVAL`] apart, each timed until the frame with its echo is ready |
+//! | `frames N PATH` | when each of the next `N` frames with another text in the pane was presented, one line each, in microseconds since the Unix epoch |
+//! | `shown PATH TEXT` | the same for the app's first frame, and for the first one with `TEXT` in the pane since the step began |
 //! | `ready PATH` | an empty file, as a signal to the test |
 //! | `report PATH` | the process memory at startup stages, with its breakdown |
 //! | `desktop PATH` | what the system has of the window and of the menu bar (`tests/real_window.rs`) |
@@ -37,7 +39,7 @@ mod steps;
 use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(crate) use steps::Step;
 
@@ -71,6 +73,9 @@ pub(crate) enum Stage {
 #[derive(Debug)]
 pub(crate) struct Script {
     steps: VecDeque<Step>,
+    /// Whether a `report` step wants the memory samples: they hold the window back while they are
+    /// taken, so a script that times the app has none.
+    has_report: bool,
     /// The [`Stage`]s whose memory sample was asked for.
     sampled: Vec<Stage>,
     /// A sample asked for and not taken yet: the app neither opens its window nor paints until
@@ -80,6 +85,14 @@ pub(crate) struct Script {
     pub(crate) keystroke: Option<(Instant, bool)>,
     /// Keystroke times in microseconds.
     pub(crate) latencies: Vec<u64>,
+    /// When the app's first frame was presented.
+    first_frame: Option<SystemTime>,
+    /// When the first frame with the text of the `shown` step was.
+    pub(crate) text_frame: Option<SystemTime>,
+    /// When each frame of the `frames` step under way was.
+    frames: Option<Vec<SystemTime>>,
+    /// The pane's text in the last of them.
+    shown_text: String,
     /// The next timed keystroke waits until then; `minimize` and `restore` give up then.
     pub(crate) resume_at: Option<Instant>,
     /// The window the steps are for; `None`: the one with the keyboard.
@@ -98,13 +111,18 @@ impl Script {
                 return None;
             }
         };
-        let steps = text.lines().filter_map(Step::parse).collect();
+        let steps: VecDeque<Step> = text.lines().filter_map(Step::parse).collect();
         Some(Self {
+            has_report: steps.iter().any(|step| matches!(step, Step::Report(_))),
             steps,
             sampled: Vec::new(),
             awaiting: None,
             keystroke: None,
             latencies: Vec::new(),
+            first_frame: None,
+            text_frame: None,
+            frames: None,
+            shown_text: String::new(),
             resume_at: None,
             window: None,
         })
@@ -123,14 +141,60 @@ impl Script {
         tracing::warn!(left = self.steps.len(), "test script step done");
     }
 
-    /// Whether `stage` is reached for the first time (its sample is then asked for).
+    /// The app presented a frame at `now`.
+    pub(crate) fn frame_shown(&mut self, now: SystemTime) {
+        self.first_frame.get_or_insert(now);
+    }
+
+    /// Whether the `frames` step is under way.
+    pub(crate) fn times_frames(&self) -> bool {
+        self.frames.is_some()
+    }
+
+    /// A frame with `text` in the pane was presented at `now`: it counts when the text is another
+    /// one, not when only something beside it moved.
+    pub(crate) fn pane_shown(&mut self, now: SystemTime, text: String) {
+        if let Some(frames) = &mut self.frames
+            && text != self.shown_text
+        {
+            frames.push(now);
+            self.shown_text = text;
+        }
+    }
+
+    /// The times of the next `count` frames, once they were presented.
+    pub(crate) fn frames(&mut self, count: usize) -> Option<String> {
+        let frames = self.frames.get_or_insert_with(|| Vec::with_capacity(count));
+        if frames.len() < count {
+            return None;
+        }
+        self.frames.take().map(epoch_lines)
+    }
+
+    /// The times of the app's first frame and of the first one with the text.
+    pub(crate) fn shown(&mut self) -> Option<String> {
+        let text = self.text_frame.take()?;
+        Some(epoch_lines(self.first_frame.into_iter().chain([text])))
+    }
+
+    /// Whether `stage` is reached for the first time and its sample is wanted.
     pub(crate) fn first_reach(&mut self, stage: Stage) -> bool {
-        if self.sampled.contains(&stage) {
+        if !self.has_report || self.sampled.contains(&stage) {
             return false;
         }
         self.sampled.push(stage);
         true
     }
+}
+
+/// One line for each of `times`: microseconds since the Unix epoch.
+fn epoch_lines(times: impl IntoIterator<Item = SystemTime>) -> String {
+    let mut out = String::new();
+    for at in times {
+        let since = at.duration_since(UNIX_EPOCH).unwrap_or_default();
+        let _ = writeln!(out, "{}", since.as_micros()); // writing to a String never fails
+    }
+    out
 }
 
 /// A blocking part of a step, run on the IPC thread ([`Recorder`]).

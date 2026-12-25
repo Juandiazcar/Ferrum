@@ -1,7 +1,7 @@
 //! Running the test script (`crate::script`) as the app's events arrive.
 
 use std::fmt::Write as _;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use ferrum_config::Chord;
 use ferrum_ui::input::{KeyEvent, Modifiers};
@@ -12,6 +12,7 @@ use winit::event_loop::ActiveEventLoop;
 use super::App;
 use crate::ipc::Visibility;
 use crate::script::{self, Chore, Stage, Step};
+use crate::window::AppWindow;
 
 impl App {
     /// Runs script steps until one has to wait.
@@ -43,13 +44,7 @@ impl App {
             return false; // keys wait for a session to type into
         }
         match step {
-            Step::WaitText(text) => {
-                let mut screen = String::new();
-                if let Some(view) = window.view.terminal() {
-                    view.screen_text(&mut screen);
-                }
-                return screen.contains(text.as_str());
-            }
+            Step::WaitText(text) => return shows(window, text),
             Step::WaitTitle(title) => return window.title() == *title,
             Step::Type(text) => {
                 for ch in text.chars() {
@@ -67,9 +62,12 @@ impl App {
             }
             Step::Snapshot(path) => return self.snapshot(path),
             Step::Latency { count, path } => return self.latency(*count, path),
+            Step::Frames { path, .. } | Step::Shown { path, .. } => {
+                return self.write_times(path, step);
+            }
             Step::Ready(path) => self.ipc.script(Chore::Write(path.clone(), Vec::new())),
             Step::Report(path) => self.report(path),
-            Step::Desktop(path) => self.describe_desktop(path),
+            Step::Desktop(path) => return self.describe_desktop(path),
             Step::QuickTerminal => {
                 if !self.state.is_synced {
                     return false;
@@ -95,6 +93,19 @@ impl App {
             Step::Quit => event_loop.exit(),
         }
         true
+    }
+
+    /// Writes the times that `step` asks for, once there are; whether it is done.
+    fn write_times(&mut self, path: &std::path::Path, step: &Step) -> bool {
+        let times = self.script.as_mut().and_then(|script| match step {
+            Step::Frames { count, .. } => script.frames(*count),
+            _ => script.shown(),
+        });
+        let is_done = times.is_some();
+        if let Some(times) = times {
+            self.ipc.script(Chore::Write(path.to_owned(), times.into_bytes()));
+        }
+        is_done
     }
 
     /// The next steps are for window `number`, once it is open.
@@ -162,6 +173,19 @@ impl App {
         };
         self.script_stage(Stage::FirstFrame);
         let Some(script) = &mut self.script else { return };
+        let now = SystemTime::now();
+        script.frame_shown(now);
+        if script.times_frames()
+            && let Some(window) = &self.window
+        {
+            script.pane_shown(now, screen_text(window));
+        }
+        if let Some(Step::Shown { text, .. }) = script.current()
+            && script.text_frame.is_none()
+            && self.window.as_ref().is_some_and(|window| shows(window, text))
+        {
+            script.text_frame = Some(now);
+        }
         if let Some((typed, true)) = script.keystroke {
             let elapsed = painted.saturating_duration_since(typed);
             let micros = u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
@@ -171,8 +195,8 @@ impl App {
         }
     }
 
-    /// Samples the memory at `stage`, the first time it is reached; the app waits for it
-    /// ([`sampling`](Self::sampling)).
+    /// Samples the memory at `stage`, the first time it is reached, for a script that reports it;
+    /// the app waits for it ([`sampling`](Self::sampling)).
     pub(super) fn script_stage(&mut self, stage: Stage) {
         let Some(script) = &mut self.script else { return };
         if !script.first_reach(stage) {
@@ -262,8 +286,9 @@ impl App {
         true
     }
 
-    /// What the system has of the window and of the menu bar (`tests/real_window.rs`).
-    fn describe_desktop(&self, path: &std::path::Path) {
+    /// What the system has of the window and of the menu bar (`tests/real_window.rs`), once it has
+    /// both.
+    fn describe_desktop(&self, path: &std::path::Path) -> bool {
         let mut out = format!("Frames {:?}\n", self.desktop.frames);
         if let Some(window) = &self.window {
             let _ = writeln!(out, "Focused {}", window.window.has_focus());
@@ -271,10 +296,12 @@ impl App {
             let _ = writeln!(out, "OptionAsAlt {:?}", window.window.option_as_alt());
         }
         #[cfg(target_os = "macos")]
-        if let Some(look) = self.desktop.menu.look() {
+        {
+            let Some(look) = self.desktop.menu.look() else { return false };
             let _ = write!(out, "{look}");
         }
         self.ipc.script(Chore::Write(path.to_owned(), out.into_bytes()));
+        true
     }
 
     /// The memory report (`docs/03` §1): the process at each stage, the window's scale, and the
@@ -290,4 +317,18 @@ impl App {
         let _ = writeln!(out, "GlyphCache {}", self.glyphs.cache_bytes());
         self.ipc.script(Chore::Report(path.to_owned(), out));
     }
+}
+
+/// The text on the screen of the pane of `window`.
+fn screen_text(window: &AppWindow) -> String {
+    let mut screen = String::new();
+    if let Some(view) = window.view.terminal() {
+        view.screen_text(&mut screen);
+    }
+    screen
+}
+
+/// Whether the pane of `window` has `text` on its screen.
+fn shows(window: &AppWindow, text: &str) -> bool {
+    screen_text(window).contains(text)
 }

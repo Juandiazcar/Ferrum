@@ -263,7 +263,7 @@ impl<S: EventSink> Core<S> {
             let blank = self.screen().cursor.pen.blank();
             self.screen_mut().grid.erase_cells(y, x, to, blank);
         }
-        let Some(row) = self.screen_mut().grid.row_mut(y) else { return };
+        let Some(mut row) = self.screen_mut().grid.row_mut(y) else { return };
         for col in x..to {
             if let Some(cell) = row.get_mut(col) {
                 cell.mark_image();

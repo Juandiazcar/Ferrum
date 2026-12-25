@@ -49,7 +49,7 @@ Dependency rule (enforced by `cargo xtask check-deps`): the exact allowed edges 
 
 ### 3.1 Live grid
 - `Cell` is 16 bytes: `ch: u32` (scalar or index into a per-grid grapheme table), `fg: u32`, `bg: u32`, `attrs: u16`, `flags: u16`.
-- Rows are `Vec<Cell>` in a ring buffer sized to the visible rows only (typically 30–70 rows × 80–250 cols → 40–280 KB per grid). Alt screen has its own grid, allocated lazily.
+- The cells of all rows are one `Vec<Cell>`, used as a ring buffer of rows sized to the visible rows only (typically 30–70 rows × 80–250 cols → 40–280 KB per grid). Alt screen has its own grid, allocated lazily.
 - Line flags: `wrapped` (soft wrap, needed for reflow), `prompt_mark`, `command_start/end` (OSC 133).
 
 ### 3.2 Scrollback (`ferrum-scrollback`)

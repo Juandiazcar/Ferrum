@@ -41,7 +41,7 @@ impl<S: EventSink> Core<S> {
             _ => return,
         };
         let y = self.screen().cursor.y;
-        if let Some(row) = self.screen_mut().grid.row_mut(y) {
+        if let Some(mut row) = self.screen_mut().grid.row_mut(y) {
             row.insert_flag(flag);
         }
         self.sink.event(Event::ShellMark(mark));

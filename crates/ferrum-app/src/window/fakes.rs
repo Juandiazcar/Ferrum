@@ -26,6 +26,8 @@ pub(crate) struct Asked {
     pub(crate) is_fullscreen: Cell<bool>,
     pub(crate) is_maximized: Cell<bool>,
     pub(crate) is_minimized: Cell<bool>,
+    /// How often a frame was asked for.
+    pub(crate) redraws: Cell<u32>,
 }
 
 pub(super) struct Fake {
@@ -46,7 +48,9 @@ impl Shown for Fake {
     fn set_title(&self, title: &str) {
         self.asked.titles.borrow_mut().push(title.to_owned());
     }
-    fn request_redraw(&self) {}
+    fn request_redraw(&self) {
+        self.asked.redraws.set(self.asked.redraws.get() + 1);
+    }
     fn set_cursor(&self, _cursor: CursorIcon) {}
     fn set_ime_cursor_area(&self, _position: PhysicalPosition<u32>, _size: PhysicalSize<u32>) {}
 }

@@ -216,11 +216,12 @@ impl App {
 
     /// An event of the window in hand.
     pub(super) fn own_event(&mut self, event: &WindowEvent) {
-        if let WindowEvent::RedrawRequested = event {
-            return self.paint();
-        }
         let Some(window) = &mut self.window else { return };
         let restored = window.find_restored(event, &self.glyphs, &mut self.actions);
+        if let WindowEvent::RedrawRequested = event {
+            self.window_changed(restored);
+            return self.paint();
+        }
         let change = window.event(event, &self.glyphs, &mut self.actions);
         self.window_changed(restored);
         self.window_changed(change);

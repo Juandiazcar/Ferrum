@@ -251,8 +251,7 @@ impl AppWindow {
             Visibility::Hidden => self.hide(),
             Visibility::Visible => {
                 // On X11 this comes before the window manager says that it is minimized no more.
-                self.show(self.window.inner_size(), glyphs, out);
-                out.push(Action::Redraw);
+                self.show(self.window.inner_size(), glyphs, out); // asks for a frame
             }
         }
         WindowChange::Visibility(self.visibility)
@@ -269,15 +268,21 @@ impl AppWindow {
         WindowChange::Visibility(self.visibility)
     }
 
-    /// Shows a window that [`Self::find_minimized`] hid when it gets the keyboard: a window
-    /// manager that keeps minimized windows mapped tells nothing else.
+    /// Shows a window that [`Self::find_minimized`] hid when it gets the keyboard, or when the
+    /// system asks for a frame and it is minimized no more: a window manager that keeps minimized
+    /// windows mapped tells nothing else.
     pub(crate) fn find_restored(
         &mut self,
         event: &WindowEvent,
         glyphs: &Glyphs,
         out: &mut Vec<Action>,
     ) -> WindowChange {
-        if self.is_quietly_minimized && *event == WindowEvent::Focused(true) {
+        let is_back = match event {
+            WindowEvent::Focused(true) => true, // it can come before the manager says so
+            WindowEvent::RedrawRequested => self.window.is_minimized() != Some(true),
+            _ => false,
+        };
+        if self.is_quietly_minimized && is_back {
             return self.occlusion(Visibility::Visible, glyphs, out);
         }
         WindowChange::None

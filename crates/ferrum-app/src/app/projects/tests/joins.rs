@@ -1,17 +1,21 @@
 //! Clashes between packages: each test states what should hold.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use ferrum_config::KeepSessions;
 use ferrum_proto::{END_SESSIONS_MINOR, PROTOCOL_VERSION, SESSION_STATE_MINOR};
 use ferrum_ui::Command;
 use winit::event::WindowEvent;
+use winit::window::WindowId;
 
 use super::seen::{open, screen, settle};
 use super::windows::id;
 use super::*;
 use crate::app::closing::ASK_AGAIN;
 use crate::app::updates::Updates;
+use crate::ipc::Visibility;
+use crate::window::fakes::Asked;
 
 fn notice(h: &Harness) -> Option<String> {
     h.app.window.as_ref().unwrap().view.notice().map(str::to_owned)
@@ -77,6 +81,62 @@ fn a_window_minimized_without_a_word_rests_until_it_is_seen() {
         settle(&mut h);
         h.app.arm_blink();
         assert!(h.app.next_blink.is_some() && h.app.pending.spinner_at.is_some(), "{back:?}");
+    }
+}
+
+/// A window with the keyboard and a cursor that blinks, minimized without a word and found so.
+fn quietly_minimized() -> (Harness, Rc<Asked>, WindowId) {
+    let mut h = harness(SESSION_STATE_MINOR);
+    let asked = open(&mut h.app);
+    let system = h.app.window.as_ref().unwrap().window.id();
+    h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+    let DaemonMessage::Snapshot(mut first) = screen(1) else { unreachable!() };
+    first.cursor.is_blinking = true;
+    h.daemon(&[DaemonMessage::Snapshot(first)]);
+    assert!(h.app.deliver(system, &WindowEvent::Focused(true)));
+    settle(&mut h);
+    h.app.arm_blink();
+    asked.is_minimized.set(true);
+    let before = asked.redraws.get();
+    h.app.wake_up(h.app.next_blink.unwrap());
+    assert_eq!(asked.redraws.get(), before, "the beat that finds it asks for no frame");
+    assert_eq!(seen(&h), Visibility::Hidden);
+    (h, asked, system)
+}
+
+fn seen(h: &Harness) -> Visibility {
+    h.app.window.as_ref().unwrap().visibility
+}
+
+/// A window manager that keeps minimized windows mapped and restores one without the keyboard
+/// (*restore all*) only has it asked for a frame.
+#[test]
+fn a_window_restored_without_the_keyboard_is_painted() {
+    let (mut h, asked, system) = quietly_minimized();
+    assert!(h.app.deliver(system, &WindowEvent::Focused(false)));
+    assert!(h.app.deliver(system, &WindowEvent::RedrawRequested));
+    assert_eq!(seen(&h), Visibility::Hidden, "Ferrum itself asks for frames meanwhile");
+    asked.is_minimized.set(false);
+    assert!(h.app.deliver(system, &WindowEvent::RedrawRequested));
+    assert_eq!(seen(&h), Visibility::Visible);
+}
+
+/// However it came back, a frame is asked for, and it is not taken for minimized any more: a
+/// window that is covered later and gets the keyboard (a locked screen) stays hidden.
+#[test]
+fn a_window_that_came_back_is_minimized_no_more() {
+    for back in [WindowEvent::Occluded(false), WindowEvent::Focused(true)] {
+        let (mut h, asked, system) = quietly_minimized();
+        asked.is_minimized.set(false);
+        settle(&mut h);
+        let before = asked.redraws.get();
+        assert!(h.app.deliver(system, &back));
+        assert!(h.app.actions.contains(&Action::Redraw), "{back:?}");
+        settle(&mut h);
+        assert!(asked.redraws.get() > before, "{back:?}");
+        assert!(h.app.deliver(system, &WindowEvent::Occluded(true)));
+        assert!(h.app.deliver(system, &WindowEvent::Focused(true)));
+        assert_eq!(seen(&h), Visibility::Hidden, "{back:?}");
     }
 }
 

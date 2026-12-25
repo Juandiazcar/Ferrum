@@ -223,17 +223,26 @@ struct Shown {
     look: Option<Look>,
 }
 
+/// When the menu bar was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Made {
+    Now,
+    Before,
+}
+
 impl MenuBar {
-    /// Puts the menu bar in place, the first time. Without one the app still works, by its own
-    /// keys and the palette.
-    pub(crate) fn show(&mut self) {
+    /// Puts the menu bar in place, the first time: after the first frame, since making it takes
+    /// longer than one (`NFR-PERF-05`). Without one the app still works, by its own keys and the
+    /// palette.
+    pub(crate) fn show(&mut self) -> Made {
         if std::mem::replace(&mut self.was_made, true) {
-            return;
+            return Made::Before;
         }
         match Shown::new() {
             Ok(shown) => self.shown = Some(shown),
             Err(error) => tracing::warn!(%error, "the menu bar could not be made"),
         }
+        Made::Now
     }
 
     /// Makes it look like `look`.

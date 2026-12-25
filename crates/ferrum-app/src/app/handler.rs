@@ -115,7 +115,9 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "macos")]
-        self.desktop.menu.show(); // now, since making it takes longer than a frame (`NFR-PERF-05`)
+        if self.desktop.menu.show() == crate::menu::Made::Now {
+            self.settle_menu(); // its items say at once what can be done
+        }
         self.take_all_drops();
         // Settling the windows can ask for images: nothing is left undone while the loop sleeps.
         while self.has_actions() {

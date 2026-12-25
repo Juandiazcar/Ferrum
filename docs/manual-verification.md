@@ -323,6 +323,19 @@ and an invented project. To take them again after a visible change:
 | MV-19-2 | The table *Differences between systems* of `docs/user/compat.md` is what happens | pending | pending | pending |
 | MV-19-3 | The folders of `docs/user/install.md` are where the files are, and portable mode writes nowhere else | pending | pending | pending |
 
+## Release gates that no job runs (`docs/08` §5 and §6)
+
+Before a release, on the commit that is released. The other lines of `docs/08` §5 are measured in CI, or have a
+row above.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-GATE-1 | `AC-MEM-04`: `cargo xtask memcheck --hidpi` on a display at 1.5 or more, with the window in view until it ends | pending | pending | pending |
+| MV-GATE-2 | `AC-PERF-01`, `AC-PERF-04`, `AC-PERF-05` at their targets, on a computer with a load below its number of cores: `cargo xtask latency`, `flood` and `startup` without `--against` (hosted runners hold the comparison and twice the target only) | pending | pending | pending |
+| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes | pending | not needed | not needed |
+| MV-GATE-4 | `vttest`, the menus 1, 2, 3, 6, 8 and 11 of `docs/08` §6; the result goes to the release notes | pending | pending | pending |
+| MV-GATE-5 | The application list of `docs/08` §6: each one started, used for 2 minutes, resized, scrolled and closed | pending | pending | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior and signing are added with the later work packages

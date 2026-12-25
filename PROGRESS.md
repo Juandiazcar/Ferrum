@@ -56,6 +56,53 @@ Found in the code while writing, still open:
   debug build, the status bar said 39 MB on `int-2` and 55 MB on `int-11`, then 83 to 86 MB after a session ended
   and was restarted. One picture of that window is 15.6 MB.
 
+## Gates that were missing (branch `gates`, on tag `int-19`)
+
+Built: `xtask startup`, `xtask idle`, the window's half of `xtask flood`, `memcheck --quick`. All in the `memcheck` job of CI on the
+three OS. Results on the maintainer's Mac (Apple M2, release, load 4 to 7). **None of them has run on Linux or Windows yet.**
+
+| Gate | Limit | Before | Now |
+|---|---|---|---|
+| `AC-PERF-05` warm, first frame, slowest of 10 | 120 ms | 140 to 162 ms, **failed** | 103 to 107 ms (median 95) |
+| `AC-PERF-05` cold, first frame with the session, slowest of 10 | 250 ms | not recorded | 168 to 191 ms (median 163) |
+| `AC-PERF-04` window that shows the flood, 20 sessions | 60 fps | 55 to 56, **failed** | 60.09 (the three parts: 9.979, 9.985, 9.987 s) |
+| `AC-PERF-06` wake-ups and CPU in 30 s, window in view | 0 and 0.0 % | not measured | 0 and 0.00 %, window and daemon |
+| `AC-PERF-06` the same, minimized, and the daemon without a window | 0 and 0.0 % | not measured | 0 and 0.00 % |
+| `AC-PERF-01` latency (existed) | p99 10 ms | | p50 0.17, p99 2.18 ms |
+
+Causes fixed:
+
+- Launch: on macOS the menu bar was made before the first frame, and `winit` made its own first. It is now made right after the frame.
+- Frame rate: the daemon counted each interval from when the frame went out, so every late turn put all the later frames off. It
+  counts from when the frame was due; and the interval was 16 667 µs, which is below 60 a second, now 16 666.
+
+Choices where the spec is open (PROVISIONAL):
+
+- Startup: cold means that `ferrumd` does not run, as `NFR-PERF-05` says; the system's file cache is left alone and is warm in both.
+  The spec gives no percentile: the slowest launch decides. Cold is held to the frame *with the restored session*, the stricter
+  reading. A warm start shows its session at 165 ms (median, 181 at most): printed, without a limit, since the spec asks for the
+  first frame. Reading the daemon's messages before the first paint would show it about 70 ms sooner; not done.
+- Idle: 30 s in a row without one context switch of any thread, found within 240 s, because after a start or a change of focus macOS
+  itself wakes any window for one to two minutes. A bare `winit` window (`window_floor`) does the same, with 0 to 14 switches each
+  5 s, and rests later. What the gate therefore cannot see: a timer of Ferrum's slower than 30 s. In view the cursor's blink is off, as
+  `NFR-PERF-06` excepts it.
+- Bursts of about 150 switches in the window about every 10 s, seen once: each was a `Focused` event (the keyboard went to another
+  app and back) and the two repaints it needs, not a timer. The person at the computer or macOS moved it.
+- Frame rate: a frame counts when the pane shows another text. 600 frames within 10 s, the median of three such parts. With a load
+  above 12 the parts fall to 52 to 59: measure on a quiet computer.
+- On hosted runners (`--against`, `docs/08` §8) startup is held to +10 % against the base and twice the limits, and the window to 30 fps.
+
+Every other command and line, compared with what exists:
+
+- `memcheck --ci` and its JSON file are only in the example workflow of the spec; the job in `ci.yml` replaces it and saves no file.
+  `xtask graph` is only the name of a row in `docs/07`: `check-deps` does it. `bench --quick` existed.
+- Measured in no CI job: `memcheck --hidpi` (`AC-MEM-04`, needs a dense display) and one hour of fuzzing per target on the release
+  commit (`AC-TERM-03`; nightly runs 10 minutes). With `vttest` and the applications of `docs/08` §6 they are now rows MV-GATE-1 to 5
+  of `docs/manual-verification.md`.
+- Covered in part: the absolute targets of `AC-PERF-02` and `AC-PERF-03` (the benches are compared with a baseline and twice the
+  target); the size of the programs (`docs/03` §6: held to the 3 and 6 MB, but not to +5 % against `main` with the label `size-ok`).
+- Not measured at all: scrolling 10 000 lines with every frame within 4 ms, and the informational comparison with Alacritty.
+
 ## Idle memory and returned memory (branch `memory-2`, on tag `int-17`)
 
 `docs/08` §5 names `memcheck --idle` (`AC-MEM-02`) and `memcheck --release` (`AC-MEM-03`), and neither existed. Both do now, with the
@@ -75,13 +122,28 @@ back 1 s after the first one closes, at the next moment the daemon's loop would 
 prints. With 20 loaded sessions, one of them flooding, ten closed ones each came back 1.0 s later; a release took 0.04 to 0.09 ms,
 and the echo's p99 stayed at 0.4 ms (release build, one run).
 
-On Linux rule 7 of `docs/03` §3 allows `malloc_trim` once in 30 s, without exception. So there a closed session does not wait for
-it: `ferrumd` has glibc map blocks from 16 KiB apart (`map_large_blocks_apart`, ADR 0016, PROVISIONAL), and `free` returns those at
-once. They are 73.5 to 73.8 % of a loaded session (counted on macOS, reference fixture, 3 seeds). What a large operation frees in
-smaller blocks waits for the trim. **Not run on Linux or Windows.** Two checks in CI judge it: `freed_large_blocks_go_back_at_once`
-(Linux), and `memcheck --release`, which closes the nine sessions just after a release, when Linux has no trim left for them. If it
-fails there, the options are larger blocks for the rows of the screen (about 185 KB a session), or a decision on `AC-MEM-03` and
-rule 7, which then cannot both hold.
+**Open: `AC-MEM-03` on Linux.** Rule 7 of `docs/03` §3 allows `malloc_trim` once in 30 s, without exception. A session closed
+within 30 s of a release therefore waits for the next one, past the 10 s of the acceptance line. `memcheck --release` closes the nine
+sessions just after a release, so it **is expected to fail on Linux** until this is decided; not run there. Both rules stay as written.
+
+1. First option: a fixed `mallopt(M_MMAP_THRESHOLD, …)`, set once by `ferrumd`. glibc then maps large blocks apart, and `free` returns
+   those without a trim; fixing it also stops glibc from raising the limit by itself. Read in the spec, it meets both rules: rule 7
+   limits only `malloc_trim`, `docs/07` names `mallopt`, and `docs/03` §7 decides against `M_ARENA_MAX`, which is another setting. The
+   soak on Linux (`AC-MEM-05`) has the same candidate at 65536, **but that value cannot pass this gate**: sealed chunks are about
+   38 KB. Share of a loaded session in blocks of at least that size (requested bytes, counted on macOS, reference fixture, 3 seeds):
+
+   | Threshold | Share of the session | |
+   |---|---|---|
+   | 65536 | 24 % | two buffers of about 80 and 90 KB |
+   | 32768 | 71 % | the sealed chunks too; just over the 70 % |
+   | 16384 | 74 % | |
+
+   So one series of runs decides both questions only if it also has 32768 or 16384. What CI must measure for each: the memory
+   returned within 10 s (`memcheck --release`), the slope of the soak, the memory of the scenario (each mapping rounds up to a page),
+   and parse, reflow, flood and latency, none more than 10 % slower. Commit 9ceab740 has it at 16384, with a test for Linux; it is
+   reverted, and nothing is set now.
+2. Larger blocks for the rows of the screen (about 185 KB a session in small ones), beside 1, if its share is too small.
+3. A decision of the maintainer on `AC-MEM-03` or rule 7, if neither works.
 
 `AC-MEM-02` on macOS: **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
 it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it. The gate stays red until the maintainer decides.** The title of commit
@@ -105,8 +167,6 @@ stacks 80, page table 64. Nothing in it reaches 22 MB: without any of it an acti
 - a limit for macOS that excludes the window's surface, as `AC-MEM-04` does (Ferrum: 20.6 active, 18.1 behind), or one above the floor;
 - the system's allocator in the window process: at most 0.8 MB, against ADR 0016, and not enough alone;
 - a window without the native titlebar: about 5.4 MB in a bare AppKit program, against `docs/11` §4.1 (native traffic lights).
-
-Gates of `docs/08` §5 that still do not exist: `xtask startup` (`AC-PERF-05`) and `xtask idle` (`AC-PERF-06`).
 
 ## Memory of the two processes (branch `memory`, on tag `int-12`)
 
@@ -1350,7 +1410,7 @@ Mac (Apple M2, macOS 27.0.1), `phys_footprint`, UI + daemon, 1-minute load from 
 
 Open items / not verified:
 - MV-08-10: the composited macOS window by eye (the agents' session cannot capture the screen).
-- `cargo xtask idle` (`AC-PERF-06`, `docs/08`) does not exist yet; idleness was measured with `ps`
+- `cargo xtask idle` (`AC-PERF-06`, `docs/08`) did not exist then; idleness was measured with `ps`
   and `top` as above.
 - The UI process base (Q-38: 4.5 MB by WP-17) is unchanged by this item: the M2's `UI-BASE` reads
   14.5 MB (the first frame without its surface and the glyph cache).

@@ -199,6 +199,38 @@ impl Daemon {
         done.unwrap_or(false)
     }
 
+    /// An import replaced the projects: what waits about one, which was asked of the one before, is
+    /// not done to the new one that may have its id. What only makes a new one still waits.
+    pub(super) fn forget_replaced(&mut self) {
+        let clients: Vec<u64> = self.waiting.0.keys().copied().collect();
+        for client in clients {
+            let all: Vec<_> = std::iter::from_fn(|| self.waiting.pop(client)).collect();
+            for message in all {
+                match message {
+                    ClientMessage::CreateProject { .. }
+                    | ClientMessage::NewProject(_)
+                    | ClientMessage::QuickTerminal { .. } => {
+                        let now = self.ports.clock.now();
+                        let _fits = self.waiting.push(client, &message, now); // it did before
+                    }
+                    other => self.tell_forgotten(client, &other),
+                }
+            }
+        }
+    }
+
+    /// `client` learns what is there instead of what it asked for, where it waits for an answer.
+    fn tell_forgotten(&mut self, client: u64, message: &ClientMessage) {
+        tracing::warn!("a change of a project that an import replaced is not made");
+        match *message {
+            ClientMessage::OpenProject { request, .. }
+            | ClientMessage::DuplicateLayout { request, .. } => self.answer(client, request, None),
+            ClientMessage::SaveLayout { project_id, .. } => self.layout_reply(client, project_id),
+            ClientMessage::SetRecipe { project_id, .. } => self.recipe_reply(client, project_id),
+            _ => {}
+        }
+    }
+
     /// A layout that waited, without the sessions that closed meanwhile: it would be refused.
     fn without_gone_panes(&self, message: ClientMessage) -> ClientMessage {
         let ClientMessage::SaveLayout { project_id, layout } = message else { return message };

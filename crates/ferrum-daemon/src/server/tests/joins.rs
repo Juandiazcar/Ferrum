@@ -241,3 +241,49 @@ fn a_layout_that_waited_keeps_what_did_not_close() {
     let layout = crate::layout::to_proto(rig.daemon.projects.ordered().next().unwrap().layout());
     assert_eq!(layout, Layout(List::new(vec![split(300), a, b]).unwrap()));
 }
+
+/// *Remove project* waits for an import that brings the same project back from a backup: it was
+/// asked of the one before. A project made meanwhile is still made.
+#[test]
+fn what_waited_is_not_done_to_a_project_that_an_import_replaced() {
+    use ferrum_project::transfer::{READY_DIR, staging_dir};
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let other = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    let project_id = rig.daemon.sessions[&session].project;
+    let key = ferrum_project::ProjectId(project_id.0);
+    let ready = staging_dir(&rig.dir.join("data"), 7).join(READY_DIR).join("projects");
+    std::fs::create_dir_all(&ready).unwrap();
+    let project = rig.daemon.projects.get(key).unwrap();
+    let schema = &ferrum_project::PROJECT_SCHEMA;
+    let text = ferrum_config::store::to_toml_string(project, schema).unwrap();
+    std::fs::write(ready.join(key.file_name()), text).unwrap();
+    begin_import(&mut rig, &other, ferrum_proto::ImportMode::Replace);
+    let roots = List::new(vec![Text::new(rig.dir.path().to_string_lossy())]).unwrap();
+    let layout = ferrum_proto::Layout::default();
+    for message in [
+        ClientMessage::CreateProject { name: Text::new("made meanwhile"), roots },
+        ClientMessage::SaveLayout { project_id, layout },
+        ClientMessage::SetRecipe { project_id, was: None, recipe: None },
+        ClientMessage::RemoveProject { project_id },
+        ClientMessage::OpenProject { project_id, request: 9 },
+    ] {
+        rig.send(&client, &message);
+    }
+    rig.daemon.serve_clients();
+    assert!(rig.daemon.transfer.is_importing());
+    rig.wait(&mut client, "the answer", |m| {
+        matches!(m, DaemonMessage::Answered { request: 9, session: None })
+    });
+    rig.until("the rest", |rig| rig.daemon.waiting.is_empty());
+    client.receive();
+    let has = |is: fn(&DaemonMessage) -> bool| client.got.iter().any(is);
+    assert!(has(|m| matches!(m, DaemonMessage::LayoutEvent { .. })), "the save is answered");
+    assert!(has(|m| matches!(m, DaemonMessage::Recipe { .. })), "and the recipe");
+    assert!(!rig.daemon.transfer.is_importing());
+    let names: Vec<&str> =
+        rig.daemon.projects.ordered().map(ferrum_project::Project::name).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(rig.daemon.projects.get(key).is_some() && names[1] == "made meanwhile");
+}

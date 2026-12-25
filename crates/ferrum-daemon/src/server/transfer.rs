@@ -291,6 +291,9 @@ impl Daemon {
                     self.end_projects();
                 }
                 self.adopt(imported);
+                if is_replaced {
+                    self.forget_replaced();
+                }
                 self.transferred(asker, TransferResult::Done);
             }
             Err(error) => {

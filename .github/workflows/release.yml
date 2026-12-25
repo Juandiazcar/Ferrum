@@ -86,6 +86,8 @@ jobs:
     steps:
       - name: Build tools
         run: |
+          # Debian 11 is past its support: its security packages are only in the archive now.
+          sed -i -E 's#http://(deb|security)\.debian\.org#http://archive.debian.org#' /etc/apt/sources.list
           apt-get update
           apt-get install -y --no-install-recommends \
             build-essential ca-certificates curl git ncurses-bin pkg-config squashfs-tools

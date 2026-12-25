@@ -46,6 +46,11 @@ impl DaemonConfig {
         }
     }
 
+    /// Longest time synchronized output holds a session's frames back (FR-TERM-007).
+    pub fn sync_hold(&self) -> Duration {
+        Duration::from_millis(u64::from(self.settings.performance.sync_hold_ms.get()))
+    }
+
     /// How long the daemon waits with no session and no client before it exits (FR-SESS-003).
     pub fn exit_grace(&self) -> Duration {
         Duration::from_secs(u64::from(self.settings.performance.daemon_exit_grace_secs.get()))

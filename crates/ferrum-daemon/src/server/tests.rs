@@ -24,6 +24,7 @@ mod cwd;
 mod finding;
 mod osc52;
 mod selecting;
+mod syncing;
 mod transfers;
 mod wrapping;
 

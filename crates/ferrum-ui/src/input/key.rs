@@ -16,6 +16,10 @@ impl Modifiers {
     pub const CTRL: Self = Self(1 << 2);
     /// Super (Cmd on macOS, the Windows key).
     pub const SUPER: Self = Self(1 << 3);
+    /// Caps Lock is on ([`KeyEvent::locks`] only).
+    pub const CAPS_LOCK: Self = Self(1 << 6);
+    /// Num Lock is on ([`KeyEvent::locks`] only).
+    pub const NUM_LOCK: Self = Self(1 << 7);
 
     /// These modifiers plus `other`.
     #[must_use]
@@ -39,7 +43,8 @@ impl Modifiers {
         self.0 == 0
     }
 
-    /// The bits shift 1, alt 2, ctrl 4, super 8: the xterm and kitty modifier bits.
+    /// The bits shift 1, alt 2, ctrl 4, super 8, caps lock 64, num lock 128: the xterm and kitty
+    /// modifier bits.
     pub const fn bits(self) -> u8 {
         self.0
     }
@@ -110,6 +115,52 @@ pub enum NamedKey {
     Alt,
     /// A Super key.
     Super,
+    /// A Hyper key (X11 and Wayland).
+    Hyper,
+    /// A Meta key (X11 and Wayland).
+    Meta,
+    /// `AltGr` (ISO level 3 shift).
+    AltGraph,
+    /// A media or volume key.
+    Media(MediaKey),
+}
+
+impl NamedKey {
+    /// Whether it is a modifier or lock key, which does nothing by itself.
+    pub const fn is_modifier(self) -> bool {
+        matches!(
+            self,
+            Self::Shift
+                | Self::Control
+                | Self::Alt
+                | Self::Super
+                | Self::Hyper
+                | Self::Meta
+                | Self::AltGraph
+                | Self::CapsLock
+                | Self::NumLock
+                | Self::ScrollLock
+        )
+    }
+}
+
+/// The media and volume keys, in the order of kitty's functional key table.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[allow(missing_docs, reason = "each name is the key's own")]
+pub enum MediaKey {
+    Play,
+    Pause,
+    PlayPause,
+    Reverse,
+    Stop,
+    FastForward,
+    Rewind,
+    TrackNext,
+    TrackPrevious,
+    Record,
+    LowerVolume,
+    RaiseVolume,
+    MuteVolume,
 }
 
 /// The key pressed.
@@ -154,6 +205,9 @@ pub struct KeyEvent<'a> {
     pub key: Key,
     /// Modifiers held.
     pub modifiers: Modifiers,
+    /// The locks that are on ([`Modifiers::CAPS_LOCK`], [`Modifiers::NUM_LOCK`]). Apart from
+    /// `modifiers`, so no shortcut depends on them.
+    pub locks: Modifiers,
     /// Press, repeat or release.
     pub state: KeyState,
     /// Location.
@@ -172,6 +226,7 @@ impl<'a> KeyEvent<'a> {
         Self {
             key,
             modifiers,
+            locks: Modifiers::NONE,
             state: KeyState::Pressed,
             location: KeyLocation::Standard,
             text: None,

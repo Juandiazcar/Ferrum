@@ -19,7 +19,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
 use ferrum_pty::{ExitStatus, PtyChild, PtyReader, PtyResize, PtySession};
-use ferrum_vt::Size;
+use ferrum_vt::{Pause, Size};
 
 use crate::encode::Term;
 use crate::worker::{CancelOnDrop, Query};
@@ -119,6 +119,15 @@ pub(crate) enum Pump {
     Panicked,
 }
 
+/// What the end of a synchronized update (FR-TERM-007) does to a turn of reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum UpdateEnds {
+    /// It ends the turn: a client shows the session and its next frame is due.
+    Show,
+    /// Reading goes on: no frame may go yet, and a later update replaces this one.
+    Pass,
+}
+
 /// Flags set from the backend's threads (`Readiness::Notify`, Windows).
 #[derive(Debug, Default)]
 pub(crate) struct Notified {
@@ -170,6 +179,11 @@ pub(crate) struct Session {
     pub(crate) last_frame: Option<Instant>,
     /// Since when synchronized output (mode 2026) holds the damage back.
     pub(crate) sync_since: Option<Instant>,
+    /// The program ended a synchronized update since the last look (it may have begun another).
+    pub(crate) update_ended: bool,
+    /// Output read and not parsed yet: what followed the end of an update shown on its own. At
+    /// most one read, parsed before the next one.
+    carry: Vec<u8>,
     /// A search waiting for the terminal (lent to a reflow): the client that asked, the query.
     pub(crate) pending_search: Option<(u64, Query)>,
     /// The search running on the worker and the client that asked: dropping it stops the search.
@@ -241,6 +255,8 @@ impl Session {
             reflow_resume: None,
             pending_search: None,
             sync_since: None,
+            update_ended: false,
+            carry: Vec::new(),
             frame_due: None,
             last_frame: None,
             searching: None,
@@ -262,16 +278,22 @@ impl Session {
         }
     }
 
-    /// Reads and parses output until nothing is ready or the quantum is used up.
-    pub(crate) fn pump(&mut self, buf: &mut [u8]) -> Pump {
-        let (Some(term), Some(pty)) = (self.term.as_deref_mut(), self.pty.as_mut()) else {
-            return Pump::Drained;
-        };
+    /// Reads and parses output until nothing is ready, the quantum is used up, or a synchronized
+    /// update ended and `ends` says that its frame may go now.
+    pub(crate) fn pump(&mut self, buf: &mut [u8], ends: UpdateEnds) -> Pump {
         let mut parsed = 0;
+        if !self.carry.is_empty() {
+            let carried = std::mem::take(&mut self.carry);
+            parsed = carried.len();
+            if let Some(pump) = self.feed(&carried, ends) {
+                return pump;
+            }
+        }
         for _ in 0..FAIRNESS_READS_PER_TURN {
-            if parsed >= FAIRNESS_QUANTUM_BYTES {
+            if parsed >= FAIRNESS_QUANTUM_BYTES || self.term.is_none() {
                 break;
             }
+            let Some(pty) = self.pty.as_mut() else { return Pump::Drained };
             let read = match pty.reader.try_read(buf) {
                 Ok(Some(0)) => return Pump::Ended,
                 Ok(Some(read)) => read,
@@ -284,15 +306,34 @@ impl Session {
                     return Pump::Ended;
                 }
             };
-            let chunk = buf.get(..read).unwrap_or_default();
-            // The terminal is left as the panic found it; the session is failed and never parses
-            // again, so the broken state cannot be observed.
-            if catch_unwind(AssertUnwindSafe(|| term.parse(chunk))).is_err() {
-                return Pump::Panicked;
+            if let Some(pump) = self.feed(buf.get(..read).unwrap_or_default(), ends) {
+                return pump;
             }
             parsed += read;
         }
         Pump::More
+    }
+
+    /// Parses `bytes`; `Some` when the turn ends here, with the rest kept in `carry`.
+    fn feed(&mut self, bytes: &[u8], ends: UpdateEnds) -> Option<Pump> {
+        let term = self.term.as_deref_mut()?;
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            // The terminal is left as the panic found it; the session is failed and never parses
+            // again, so the broken state cannot be observed.
+            let Some((used, pause)) = guarded(|| term.parse_step(rest)) else {
+                return Some(Pump::Panicked);
+            };
+            rest = rest.get(used..).unwrap_or_default();
+            if pause == Some(Pause::UpdateEnd) {
+                self.update_ended = true;
+                if ends == UpdateEnds::Show {
+                    self.carry.extend_from_slice(rest);
+                    return Some(Pump::More);
+                }
+            }
+        }
+        None
     }
 
     /// Records the exit status of the child.

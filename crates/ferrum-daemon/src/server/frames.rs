@@ -2,9 +2,10 @@
 //! accumulated damage to every view that is not congested. Pacing is per session, so a busy
 //! session never delays the first frame of another one (NFR-PERF-04). Synchronized output (mode
 //! 2026, FR-TERM-007) holds a session's damage back until the program ends the update, or at
-//! most [`SYNC_HOLD`]; the frame goes at the next frame boundary once it ends.
-
-use std::time::Duration;
+//! most `performance.sync_hold_ms` (a program that never ends its update cannot freeze its view);
+//! the frame goes at the next frame boundary once it ends. Each update has its own hold, and when a
+//! frame may go the output is read only up to the end of the update (`Session::pump`), so a
+//! program whose updates follow each other without a pause never shows half of one.
 
 use ferrum_proto::{CLIPBOARD_MINOR, DaemonMessage, SessionId};
 use ferrum_vt::Mode;
@@ -15,9 +16,6 @@ use crate::encode::Term;
 use crate::frame::{FrameEncoder, HistoryForm, HistoryReply, Tail, WrapMarks, screen_top};
 use crate::view::View;
 
-/// Longest time synchronized output holds damage back; a program that never ends its update
-/// cannot freeze its view (the hold xterm-compatible terminals use is of this order).
-const SYNC_HOLD: Duration = Duration::from_millis(150);
 /// History rows sent between two checks of the client's buffer: about 50 KiB of rows at 200
 /// columns, so a client is never more than one step past congestion.
 const HISTORY_STEP_ROWS: u32 = 256;
@@ -52,7 +50,9 @@ impl Daemon {
     pub(super) fn end_sync_hold(&mut self, id: SessionId) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let Some(term) = session.term.as_deref() else { return };
-        if session.sync_since.is_none() || term.modes().contains(Mode::SYNC_UPDATE) {
+        let ended = std::mem::take(&mut session.update_ended);
+        let holds = term.modes().contains(Mode::SYNC_UPDATE) && !ended;
+        if session.sync_since.is_none() || holds {
             return;
         }
         session.sync_since = None;
@@ -63,13 +63,13 @@ impl Daemon {
     /// Moves a session's damage into its views; false while the terminal is lent (it gets a
     /// frame when it comes back) or held by synchronized output.
     fn collect_damage(&mut self, id: SessionId) -> bool {
-        let now = self.ports.clock.now();
+        let (now, hold) = (self.ports.clock.now(), self.config.sync_hold());
         let Some(session) = self.sessions.get_mut(&id) else { return false };
         let Some(term) = session.term.as_deref_mut() else { return false };
         if term.modes().contains(Mode::SYNC_UPDATE) {
             let since = *session.sync_since.get_or_insert(now);
-            if now.duration_since(since) < SYNC_HOLD {
-                session.frame_due = Some(since + SYNC_HOLD);
+            if now.duration_since(since) < hold {
+                session.frame_due = Some(since + hold);
                 return false;
             }
         } else {

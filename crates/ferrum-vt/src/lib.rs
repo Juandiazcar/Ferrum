@@ -75,6 +75,7 @@ mod width;
 pub use cell::{Attrs, BLANK_CHAR, Cell, CellFlags, Underline};
 pub use charset::{Charset, Charsets};
 pub use color::{Color, ColorKind};
+pub use core::Pause;
 pub use cursor::{Cursor, CursorShape, CursorStyle, Pen, SavedCursor};
 pub use damage::Damage;
 pub use error::VtError;

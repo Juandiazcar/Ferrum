@@ -133,10 +133,7 @@ impl WindowView {
         command: Option<Command>,
         out: &mut Vec<Action>,
     ) -> bool {
-        let is_modifier = matches!(
-            event.key,
-            Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt | NamedKey::Super)
-        );
+        let is_modifier = matches!(event.key, Key::Named(key) if key.is_modifier());
         if event.state == KeyState::Released || is_modifier || command == Some(Command::OpenLink) {
             return false;
         }

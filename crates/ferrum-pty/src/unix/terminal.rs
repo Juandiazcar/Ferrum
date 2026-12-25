@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rustix::event::{PollFd, PollFlags};
 
@@ -20,7 +20,7 @@ use crate::PtyError;
 /// One terminal: master, the parent's slave descriptor and the `close` wake pipe.
 pub(super) struct Terminal {
     master: File,
-    slave: Mutex<Option<OwnedFd>>,
+    slave: Mutex<Option<Arc<OwnedFd>>>,
     wake_read: std::io::PipeReader,
     wake_write: std::io::PipeWriter,
     closed: AtomicBool,
@@ -65,7 +65,7 @@ impl Terminal {
             std::io::pipe().map_err(|source| PtyError::io("prepare the terminal", source))?;
         Ok(Self {
             master: File::from(master),
-            slave: Mutex::new(Some(slave)),
+            slave: Mutex::new(Some(Arc::new(slave))),
             wake_read,
             wake_write,
             closed: AtomicBool::new(false),
@@ -178,7 +178,7 @@ impl Terminal {
     }
 
     /// The parent's slave descriptor, while the output is not over.
-    pub(super) fn with_slave<T>(&self, action: impl FnOnce(&OwnedFd) -> T) -> Option<T> {
+    pub(super) fn with_slave<T>(&self, action: impl FnOnce(&Arc<OwnedFd>) -> T) -> Option<T> {
         self.slave.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(action)
     }
 

@@ -238,7 +238,7 @@ impl UnixChild {
         // while the parent holds its slave descriptor, so no other session can reuse the terminal.
         // The child itself is ended whatever happens to the list.
         let attached = catch_unwind(AssertUnwindSafe(|| list(self))).ok().flatten();
-        ended::expect(&self.process);
+        ended::expect(&self.process, self.terminal.with_slave(Arc::clone));
         let killed = kill(&self.process);
         processes::kill_all(&attached.unwrap_or_default());
         self.terminal.close();
@@ -376,6 +376,34 @@ mod tests {
                 assert!(keys.is_empty(), "nobody watches them");
             }
         }
+    }
+
+    /// A terminal whose program is still dying keeps its number: on macOS its end would hang up the
+    /// next terminal with that number (see [`ended`]).
+    #[test]
+    fn a_closed_terminal_is_kept_until_its_program_is_reaped() {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let spec = SpawnSpec { program: "/usr/bin/yes".into(), ..cat() };
+        let (master, slave, tty) = open_terminal(spec.size).unwrap();
+        let terminal = Arc::new(Terminal::new(master, slave).unwrap());
+        let child = terminal
+            .with_slave(|slave| {
+                spawn_child(&spec, std::path::Path::new("/usr/bin/yes"), &[], slave)
+            })
+            .unwrap()
+            .unwrap();
+        let slave = terminal.with_slave(Arc::downgrade).unwrap();
+        // Unread output holds the end of the program back on macOS until the terminal is dropped.
+        assert!(terminal.read(&mut [0; 1], Wait::Forever).unwrap() > Some(0));
+        let pid = child.id();
+        let process = Arc::new(Mutex::new(Process { child, killed: false }));
+        Box::new(UnixChild { process, terminal, tty, pid, has_ended: false }).close().unwrap();
+        let is_kept = slave.strong_count() > 0;
+        let leader = WaitId::Pid(Pid::from_raw(i32::try_from(pid).unwrap()).unwrap());
+        let dead = waitid(leader, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT);
+        assert!(is_kept || dead.is_err(), "released before the program was reaped");
+        ended::reap();
+        assert_eq!(slave.strong_count(), 0, "kept after the program was reaped");
     }
 
     /// The program ends even if the processes on its terminal cannot be listed.

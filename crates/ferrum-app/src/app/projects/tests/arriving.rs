@@ -184,6 +184,25 @@ fn a_choice_in_another_window_keeps_the_focus_where_it_is_shown() {
     }
 }
 
+/// A window shows what it asked for while the user chooses in another one, which it does not cover;
+/// not after a choice that was made in it and led to the other.
+#[test]
+fn a_choice_counts_for_the_windows_it_was_part_of() {
+    let choice = Action::FocusSession(SessionId(5));
+    for (is_made_here, focused) in [(true, 1), (false, NEW.0)] {
+        let mut h = two_windows(Settings::default());
+        run(&mut h, Action::Command(Command::NewSession));
+        if is_made_here {
+            run(&mut h, choice.clone());
+        } else {
+            let made = h.app.with_parked(0, |app| app.dispatch(choice.clone()));
+            assert_eq!(made, None);
+        }
+        h.daemon(&[session(NEW.0, 1)]);
+        assert_eq!(windows(&h), [(Some(1), Some(focused)), (Some(2), Some(5))]);
+    }
+}
+
 /// The first window asked for a session that another one shows, or that a new window would. What
 /// the user chose since in any window stays in front.
 #[test]

@@ -180,7 +180,10 @@ fn a_pane_that_changed_before_its_first_screen_claims_its_size() {
     let session = SessionId(1);
     panes.show(None, Some(session));
     let first = told(&mut panes, AREA.width);
-    panes.sync_focus(Some(session), WindowFocus::Focused, &mut Vec::new());
+    for _ in 0..2 {
+        // Again with each layout: the claim stays.
+        panes.sync_focus(Some(session), WindowFocus::Focused, &mut Vec::new());
+    }
     assert_eq!(told(&mut panes, 600), [], "it would be no claim, but a size that changed");
     panes.apply(&snapshot(1, first[0]), &mut Vec::new()).unwrap();
     let sizes = told(&mut panes, 600);

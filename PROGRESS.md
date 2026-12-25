@@ -74,9 +74,9 @@ grew by 6 086 bytes on macOS).
 ## What the verification of those fixes found (branch `verify-fixes`)
 
 - **The daemon slept on what a late step of its turn left to do.** When one of two Ferrums on a session went, the other got its size
-  back only when something else woke the daemon: after 1 s in the test, up to 30 s by the code. The 24 steps were gone through for the same: a session that fails
-  while its prompts are listed was told as late (an internal error, never seen). A size to apply and events to deliver now count as
-  pending when the daemon decides how long to sleep.
+  back only when something else woke the daemon: after 1 s in the test, up to 30 s by the code. The 24 steps
+  were gone through for the same: a session that fails while its prompts are listed was told as late (an internal error, never seen).
+  A size to apply and events to deliver now count as pending when the daemon decides how long to sleep.
 - **A window without the keyboard could still claim the size**, with a pane that a zoom hid or that waited for its first screen. A
   claim that was not told yet ends with the keyboard. A project switched, a split and a restored window claim only with it.
 - **Each frame asked X11 whether the window is minimized**, which waits for the server and allocates. Only a window found minimized asks.

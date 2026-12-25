@@ -207,13 +207,13 @@ Choices where the spec is open (PROVISIONAL):
   from closing and opening the pull request. **The label does not exist on GitHub yet.**
 - `UI-BASE` of `memcheck`: `before_window` is read on another thread while macOS makes the menu, so it moves between runs. No limit.
 
-**Frame rate, open, for the maintainer.** When the compositor holds all three surfaces, the texts ask for the frame again one display
+**Frame rate, open (`Q-57` of `docs/14`).** When the compositor holds all three surfaces, the texts ask for the frame again one display
 interval later, and by then the next one is there: a frame is lost. How often depends on where the daemon's frames fall between two
 refreshes, so the same programs give 60.00 or 50.6. With the first 8 retries spread over one interval, 6 of 6 runs gave 60.002 to
 60.004; the same `ferrumd` without that, in turns with it, gave 60.003 once in 5 (59.6, 51.5, 51.2, 50.8). It is against the letter of Q-49, `docs/03` §2 and `docs/11` §3 ("one display interval later"), so it is not in the code. Options: (A) take the branch
 `gates-2-retry` and change those three texts; (B) leave it, and the gate fails on this Mac in some runs.
 
-**Scrolling, open.** Fixed: each notch painted two frames, one with blank rows before the answer, and the second often had no free
+**Scrolling, open (`Q-58` of `docs/14`).** Fixed: each notch painted two frames, one with blank rows before the answer, and the second often had no free
 surface (17 ms); the memory figure's own frame did the same every 2 s; the first character that the font lacks made the
 main thread read all of the system's fonts (31 ms), which the scan now does on its own thread. Left: 8 frames of 3 334 take 4.0 to 5.5 ms.
 Eight runs of the same scene had a p50 of 0.8 to 2.6 ms and a slowest frame of 5.5 to 22 ms; none was within 4. The cause of what is
@@ -221,17 +221,25 @@ left is not proven: the clock of an idle processor on battery is likely, and the
 on mains power first; move the rows that stay instead of painting them again. Asking macOS to run the threads of `ferrumd` and of
 `ipc` in its class for interactive work gave 6.5, 19 and 22 ms, no clear gain, and is left out.
 
+**To be measured again on mains power**, on a quiet computer; these numbers were taken on battery and are not final:
+
+- `AC-PERF-01`: p50 went from 0.17 to 0.53 and p99 from 2.18 to 6.99 ms, both within the limit. The cause is not known. Battery is likely
+  (other runs on it gave a p99 of 1.8 and 7.4 in turn for one program), but `latency --against int-22` was not run.
+- `AC-PERF-05`, the first frame. `AC-PERF-04`, the 60 frames a second. The 4 ms of the scrolling.
+
+One `memcheck` of nine failed at `gates-r1`. The cause is still unknown.
+
 Every other command and line, compared with what exists:
 
 - `memcheck --ci` and its JSON file are only in the example workflow of the spec; the job in `ci.yml` replaces it and saves no file.
   `xtask graph` is only the name of a row in `docs/07`: `check-deps` does it. `bench --quick` existed.
 - Measured in no CI job: `memcheck --hidpi` (`AC-MEM-04`, needs a dense display) and one hour of fuzzing per target on the release
-  commit (`AC-TERM-03`; nightly runs 10 minutes). With `vttest` and the applications of `docs/08` §6 they are now rows MV-GATE-1 to 6
+  commit (`AC-TERM-03`; nightly runs 10 minutes). With `vttest` and the applications of `docs/08` §6 they are now rows MV-GATE-1, 3, 4 and 5
   of `docs/manual-verification.md`.
 - Covered in part: the absolute targets of `AC-PERF-02` and `AC-PERF-03` (the benches are compared with a baseline and twice the
   target).
 - `docs/03` §4, `cat` of 100 MB beside Alacritty 0.17.0, built from its source: `xtask alacritty`, median of 5 each, **1.00** (goal 1.5,
-  informational, not a gate): 1.09 to 1.13 s for Ferrum and 1.09 to 1.12 s for Alacritty, on battery. In no CI job; MV-GATE-6.
+  informational, not a gate): 1.09 to 1.13 s for Ferrum and 1.09 to 1.12 s for Alacritty, on battery. In no CI job; MV-GATE-8.
 
 ## Idle memory and returned memory (branch `memory-2`, on tag `int-17`)
 
@@ -275,10 +283,11 @@ sessions just after a release, so it **is expected to fail on Linux** until this
 2. Larger blocks for the rows of the screen (about 185 KB a session in small ones), beside 1, if its share is too small.
 3. A decision of the maintainer on `AC-MEM-03` or rule 7, if neither works.
 
-(Since then the gate passes with ADR 0031: *The empty window below its limit*, above.)
+`AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the gate passes with ADR 0031**, which is PROVISIONAL (*The empty window below its limit*,
+above). What follows was measured before it.
 
-`AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
-it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it. The gate stays red until the maintainer decides.** The title of commit
+**The limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
+it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it.** The title of commit
 a93a2f9f leaves the word *active* out.
 `crates/ferrum-app/examples/window_floor.rs` opens the same `winit` window with a `muda` menu and nothing of Ferrum, and paints
 nothing. MB, 3 runs each, 1440×900 at scale 1:
@@ -457,22 +466,9 @@ Why each thread wakes up (read in the code, not measured):
 
 | Thread | Wakes for |
 |---|---|
-| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s). One memory release 1 s after large work, at most every 30 s (a closed session: 1 s, on Linux with that limit too); it never sleeps while a session has more to read, and asks for the release all the same |
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s), and one memory release 1 s after large work, at most every 30 s (a closed session: 1 s, on Linux with that limit too) |
 | `daemon-worker` | a job (blocks in `recv`) |
 | Exit watchers, ConPTY driver | the system's event, no timeout |
-| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, one memory release 1 s after the last message, key, click or change of a window, at most every 30 s |
-| UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer |
-
-| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s). Memory release only when already awake |
-| `daemon-worker` | a job (blocks in `recv`) |
-| Exit watchers, ConPTY driver | the system's event, no timeout |
-| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, sessions left to end while the app leaves (1 s). The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
-
-| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s), and one memory release 1 s after large work |
-| `daemon-worker` | a job (blocks in `recv`) |
-| Exit watchers, ConPTY driver | the system's event, no timeout |
-| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, sessions left to end while the app leaves (1 s), one memory release 1 s after the daemon's last message. The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
-
 | UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, a new memory figure (100 ms, unless another frame shows it), one memory release 1 s after the last message, key, click or change of a window, at most every 30 s, sessions left to end while the app leaves (1 s). The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
 | UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer; a setting that waits for the lock of its file (every 10 ms, at most 500 ms) |
 

@@ -71,10 +71,10 @@ fn start_sessions(client: &mut Client, home: &Home) -> Vec<SessionId> {
 
 /// Echo latencies (keystroke sent to the echoed text received) of `SAMPLES` round trips over
 /// `sessions`, sorted. A round is one person's step in one session: a line and its echo
-/// (measured), the program's answer, then a second line whose answer the daemon sends no earlier
-/// than one frame interval after the first frame (`docs/02` §4: at most one frame per interval
-/// and session). So every wait is on a daemon event, nothing on the test's clock, and a session
-/// is typed into again only after its frames are an interval or more old, as with a person
+/// (measured), the program's answer, then a second line whose answer the daemon sends in
+/// the next frame interval, no earlier than half of one after the first frame (`docs/02` §4: at
+/// most one frame per interval and session). So every wait is on a daemon event, nothing on the test's clock, and a session
+/// is typed into again only after its frames are intervals old, as with a person
 /// typing in 19 sessions in turn.
 fn echo_latencies(client: &mut Client, sessions: &[SessionId], tag: &str) -> Vec<Duration> {
     let samples = samples();

@@ -89,15 +89,15 @@ impl Daemon {
     /// Registers the exit watcher with the loop.
     pub(super) fn watch_exits(&mut self) -> Result<(), DaemonError> {
         let readiness = self.ports.exits.readiness();
-        let waker = Arc::clone(&self.waker);
+        let (waker, told) = (Arc::clone(&self.waker), Arc::clone(&self.exits_told));
         let notify = Box::new(move || {
+            told.store(true, Ordering::Release); // the waker's event does not say who woke it
             let _woken = waker.wake(); // a lost wake-up is caught by the next event
         });
         let slot = Slot { token: EXITS, interest: Interest::READABLE };
         let installed = os_source::register(self.poll.registry(), readiness, slot, notify)
             .map_err(DaemonError::poll("register the exit watcher"))?;
         if let Some(notify) = installed {
-            // Windows: every notification also means "look at the exit watcher".
             self.ports.exits.set_notify(notify);
             self.exits_ready = true;
         }
@@ -253,7 +253,9 @@ impl Daemon {
     /// Children that exited: their status is read and announced, and their terminals closed.
     pub(super) fn handle_exits(&mut self) {
         let must_ask_all = self.ask_all_at.is_some_and(|at| at <= self.ports.clock.now());
-        if !std::mem::take(&mut self.exits_ready) && self.exiting.is_empty() && !must_ask_all {
+        let is_told = self.exits_told.swap(false, Ordering::AcqRel);
+        let is_ready = std::mem::take(&mut self.exits_ready) || is_told;
+        if !is_ready && self.exiting.is_empty() && !must_ask_all {
             return;
         }
         let mut keys = Vec::new();

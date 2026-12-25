@@ -35,6 +35,7 @@ mod waiting;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
 use ferrum_platform::ipc::Listener;
@@ -163,6 +164,8 @@ pub struct Daemon {
     accept_ready: bool,
     /// The exit watcher may have something to tell.
     exits_ready: bool,
+    /// Set by an exit watcher that notifies (Windows), from its own thread.
+    exits_told: Arc<AtomicBool>,
     /// A step of the loop panicked in this turn (`isolation.rs`).
     must_retry: bool,
     /// Sessions whose child is exiting, but the system has no status for it yet.
@@ -216,6 +219,7 @@ impl Daemon {
             release: ReleaseTimer::default(),
             accept_ready: true,
             exits_ready: false,
+            exits_told: Arc::default(),
             must_retry: false,
             exiting: Vec::new(),
             ask_all_at: None,

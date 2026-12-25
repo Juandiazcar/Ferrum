@@ -32,6 +32,7 @@ struct State {
     fault: Option<Fault>,
     watched: Vec<u64>,
     told: Vec<u64>,
+    notify: Option<Notify>,
 }
 
 /// The program, its terminal and the exit watcher.
@@ -107,6 +108,9 @@ impl ExitWatch for Program {
     fn readiness(&self) -> Readiness {
         Readiness::Notify
     }
+    fn set_notify(&mut self, notify: Notify) {
+        self.state().notify = Some(notify);
+    }
     fn watch(&mut self, key: u64, _: ExitSource) -> Result<(), PtyError> {
         if self.state().fault == Some(Fault::Watch) {
             return Err(PtyError::InvalidSpec("no room"));
@@ -177,6 +181,19 @@ fn forty() -> SessionEvent {
 
 const RUNS: SessionEvent = SessionEvent::Command { is_running: true };
 const EXITED: SessionEvent = SessionEvent::Exited { code: Some(3) };
+
+/// On Windows the watcher has no descriptor: its notification alone has to bring the exit.
+#[test]
+fn an_exit_that_the_watcher_notifies_of_is_told() {
+    let (mut rig, mut client, session, program) = running();
+    rig.daemon.watch_exits().unwrap();
+    rig.turn();
+    program.state().status = Some(ExitStatus::Exited(3));
+    program.state().told.push(session.0);
+    program.state().notify.as_ref().unwrap()();
+    rig.daemon.cycle(&mut Events::with_capacity(EVENTS_PER_POLL)).unwrap();
+    assert_eq!(ends(&mut rig, &mut client), [EXITED]);
+}
 
 /// It can be started again, and the end of the new program is told too.
 fn restarts(rig: &mut Rig, client: &mut TestClient, session: SessionId, program: &Program) {

@@ -4,6 +4,8 @@
 
 use std::time::Instant;
 
+use ferrum_config::Settings;
+use ferrum_project::{Axis, Layout, SessionKey, Side};
 use ferrum_proto::{
     CellRef, CellWidth, Cursor, CursorShape, DaemonMessage, Damage, Modes, RowBlock,
     SelectionShape, SelectionSpan, SessionId, Snapshot, Style, TerminalModes, Text,
@@ -12,9 +14,10 @@ use ferrum_render::{Rgb, Target};
 
 use super::pane_tests::{Pane, press, side_by_side};
 use super::*;
-use crate::action::{Command, Wake};
+use crate::action::{Command, Direction, Wake};
 use crate::input::{Key, KeyEvent, NamedKey};
 use crate::model::{SessionState, SetAsideFile};
+use crate::panes::Placement;
 use crate::widgets::{Click, PointerButton};
 
 /// Two window sizes: room for the sidebar, two panes and their cards.
@@ -124,17 +127,21 @@ struct Twins {
     partial: Pane,
     whole: Pane,
     screen: Screen,
-    size: usize,
+    size: (u32, u32),
 }
 
 impl Twins {
     fn new(kind: Buffers) -> Self {
+        Self::with(kind, SIZES[0], &Settings::default(), &side_by_side())
+    }
+
+    fn with(kind: Buffers, size: (u32, u32), settings: &Settings, layout: &Layout) -> Self {
         let pane = || {
-            let mut pane = Pane::new(SIZES[0], Some(side_by_side()));
+            let mut pane = Pane::with(settings, size, Some(layout.clone()));
             pane.view.set_protocol_minor(ferrum_proto::PROTOCOL_VERSION.minor); // or the find bar never opens
             pane
         };
-        Self { partial: pane(), whole: pane(), screen: Screen::new(kind, SIZES[0]), size: 0 }
+        Self { partial: pane(), whole: pane(), screen: Screen::new(kind, size), size }
     }
 
     fn each(&mut self, step: impl Fn(&mut Pane)) {
@@ -175,7 +182,7 @@ impl Twins {
     /// The same, the one that paints by age into buffer `index`.
     fn paint_into(&mut self, index: usize) -> Option<String> {
         self.each(|pane| pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap());
-        let size = SIZES[self.size];
+        let size = self.size;
         self.screen.present(&mut self.partial, index);
         let mut whole = vec![GARBAGE; (size.0 * size.1) as usize];
         let mut target = Target::new(&mut whole, size.0, size.1).unwrap();
@@ -273,13 +280,13 @@ impl Twins {
     }
 
     fn point(&self, random: &mut Random) -> Point {
-        let (width, height) = SIZES[self.size];
+        let (width, height) = self.size;
         Point::new(random.below(width), random.below(height))
     }
 
     fn resize(&mut self) {
-        self.size = 1 - self.size;
-        let size = SIZES[self.size];
+        self.size = if self.size == SIZES[0] { SIZES[1] } else { SIZES[0] };
+        let size = self.size;
         self.screen = Screen::new(self.screen.kind, size);
         self.event(&UiEvent::Resized { size, scale_factor: 1.0 });
     }
@@ -399,6 +406,129 @@ fn partial_repaints_show_what_a_whole_repaint_shows() {
         series(Buffers::Swapped, seed);
         series(Buffers::Single, seed);
     }
+}
+
+/// Shows what `cover` puts over a pane, and scrolls the text of both panes under it line by line,
+/// down and up again, each line another text: rows moved in a buffer must not take what lay over them along.
+fn scrolls_under(mut twins: Twins, what: &str, cover: impl Fn(&mut Pane)) {
+    let mut random = Random(0);
+    for session in SESSIONS {
+        let size = twins.whole.view.pane_view(session).unwrap().grid_size().unwrap();
+        twins.apply(&tests::snapshot(session, size, Modes::default()));
+        twins.apply(&scrolled(session, size, (0, 0)));
+    }
+    assert_eq!(twins.paint(&mut random), None);
+    twins.each(cover);
+    twins.each(|pane| pane.view.prepare(&pane.glyphs, &mut Vec::new()).unwrap());
+    for (line, delta) in [(1, 1), (2, 1), (3, 1), (2, -1), (1, -1), (0, -1), (1, 1)] {
+        assert_eq!(twins.paint(&mut random), None, "{what}, line {line}, {delta}");
+        for session in SESSIONS {
+            let size = twins.whole.view.pane_view(session).unwrap().grid_size().unwrap();
+            twins.apply(&scrolled(session, size, (line, delta)));
+        }
+        assert_eq!(twins.paint(&mut random), None, "{what}, line {line}, {delta}");
+    }
+}
+
+/// A screen of numbered lines, the first of which is `line`: after a scroll by `delta` rows the new
+/// row, else every one.
+fn scrolled(
+    session: SessionId,
+    size: ferrum_proto::Viewport,
+    (line, delta): (u16, i32),
+) -> DaemonMessage {
+    let mut rows = RowBlock::new();
+    let new = match delta {
+        0 => 0..size.rows,
+        1 => size.rows - 1..size.rows,
+        _ => 0..1,
+    };
+    for y in new {
+        let text = format!("{}", (y + line) % 10);
+        let cell = CellRef { text: &text, width: CellWidth::Single, style: Style::default() };
+        rows.push_row(y, size.cols, std::iter::repeat_n(cell, usize::from(size.cols))).unwrap();
+    }
+    let DaemonMessage::Damage(damage) = cursor_at(0) else { unreachable!() };
+    DaemonMessage::Damage(Damage { session_id: session, rows, scroll_delta: delta, ..damage })
+}
+
+#[test]
+#[cfg(not(miri))]
+fn what_lies_over_the_text_stays_where_it_is_while_it_scrolls() {
+    let twins = || Twins::new(Buffers::Swapped);
+    scrolls_under(twins(), "nothing", |_| ());
+    scrolls_under(twins(), "the find bar", |pane| {
+        let _opened = pane.event(&UiEvent::Key(press(Command::Find)));
+        assert!(pane.view.search.bar.is_some());
+    });
+    scrolls_under(twins(), "the card of files", |pane| {
+        let (path, backup) = ("/d/a.toml".into(), "a.bak".into());
+        let set_aside = vec![SetAsideFile { path, backup }];
+        pane.view.set_model(Model { set_aside, ..pane.view.model().clone() });
+    });
+    scrolls_under(twins(), "the drop zone", |pane| {
+        let below = Placement::Beside(Direction::Down);
+        pane.view.pane_state.drop = Some((SESSIONS[1], SESSIONS[0], below));
+    });
+    for refusal in [pane_state::Refusal::Shaking(0), pane_state::Refusal::Marked] {
+        scrolls_under(twins(), "the border", |pane| pane.view.pane_state.refusal = Some(refusal));
+    }
+}
+
+/// `docs/09` §12: the panel with the whole text of an ended session lies over the pane beside it.
+#[test]
+#[cfg(not(miri))]
+fn the_text_of_an_ended_session_stays_over_the_text_beside_it() {
+    let mut layout = Layout::Pane { session: SessionKey(1) };
+    assert!(layout.split(SessionKey(1), SessionKey(2), Axis::Vertical, Side::After));
+    let size = (1_000, 330);
+    let twins = Twins::with(Buffers::Swapped, size, &Settings::default(), &layout);
+    scrolls_under(twins, "the panel", |pane| {
+        let _asked = ended_tests::change(pane, |entry| {
+            entry.state = SessionState::Failed;
+            let (reason, command) = ("no such file, again ".repeat(9), "fihs".to_owned());
+            entry.details.start_failure = Some(crate::model::StartFailure { reason, command });
+        });
+        let (_, details) = pane.view.ended_details().expect("no room in the pane");
+        assert!(!details.rect.intersect(&pane.frame(2).rect).is_empty(), "over the other pane");
+    });
+}
+
+/// The bar has the whole height of the pane and a background of its own, so also one wider than the
+/// padding, over the text, takes nothing along.
+#[test]
+#[cfg(not(miri))]
+fn a_wide_scrollbar_stays_over_the_text() {
+    let mut settings = Settings::default();
+    settings.appearance.padding_x = ferrum_config::PaddingX::new(0).unwrap();
+    settings.appearance.chrome.scrollbar_width = ferrum_config::ScrollbarWidth::new(16).unwrap();
+    let twins = Twins::with(Buffers::Swapped, SIZES[0], &settings, &side_by_side());
+    scrolls_under(twins, "the bar", |pane| {
+        let session_id = SESSIONS[0];
+        let top = DaemonMessage::ScreenTop { session_id, numbering: 0, line: 90 };
+        for message in [top, cursor_at(0)] {
+            let _needs_frame = pane.view.apply(&message, &mut Vec::new()).unwrap();
+        }
+        let area = pane.view.pane_view(session_id).unwrap().pane();
+        let asked = pane.event(&UiEvent::PointerMoved(Point::new(area.right() - 12, area.y + 9)));
+        let request = asked.iter().find_map(|action| match action {
+            Action::ListPrompts { request, .. } => Some(*request),
+            _ => None,
+        });
+        let (request, previous, next) = (request.expect("its marks"), None, None);
+        let (numbering, first_line, lines) = (0, 0, ferrum_proto::List::default());
+        let marks = DaemonMessage::Prompts {
+            session_id,
+            request,
+            numbering,
+            first_line,
+            previous,
+            next,
+            lines,
+        };
+        let is_shown = pane.view.apply(&marks, &mut Vec::new()).unwrap();
+        assert!(is_shown);
+    });
 }
 
 /// A frame that only moves the cursor of the first session to `row`.

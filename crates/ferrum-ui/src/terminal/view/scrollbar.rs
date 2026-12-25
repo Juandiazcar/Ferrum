@@ -294,12 +294,9 @@ impl TerminalView {
         self.show_line(track.first.saturating_add(lines), 0, out);
     }
 
-    /// Whether the chip, or a bar wider than the padding, lies over the text.
-    pub(crate) fn is_text_covered(&self, scale: Scale) -> bool {
-        let is_over =
-            |track: &Track| self.grid().is_some_and(|grid| track.rect.x < text_end(&grid));
-        let track = self.track(scale).filter(|_| self.is_bar_wanted());
-        self.scrollbar.chip.rect.is_some() || track.as_ref().is_some_and(is_over)
+    /// Whether the chip is shown.
+    pub(crate) fn has_chip(&self) -> bool {
+        self.scrollbar.chip.rect.is_some()
     }
 
     /// Adds where the bar and the chip are to `look`: where they were is repainted.

@@ -10,6 +10,7 @@ use ferrum_proto::{DaemonMessage, SEARCH_MINOR, SessionId};
 use super::{Capture, Notice, WindowView};
 use crate::action::{Action, Command, Wake};
 use crate::geometry::Point;
+use crate::terminal::TerminalView;
 use crate::terminal::view::find::Toward;
 use crate::terminal::view::prompts::{Jumped, PromptList};
 use crate::terminal::view::scrollbar::Grab;
@@ -156,15 +157,15 @@ impl WindowView {
         }
     }
 
-    /// Whether something that [`Self::over_panes`] tells of, the drop zone or a border that shakes
-    /// lies over the text of a pane now.
+    /// Whether something lies over a part of a pane's text now, so that a row that moves would take
+    /// it along. The bars have the whole height of a pane and are painted in every frame; a border
+    /// that shakes stays in the padding.
     pub(super) fn covers_text(&self) -> bool {
-        self.panes.shown().any(|view| view.is_text_covered(self.spec.scale))
+        self.panes.shown().any(TerminalView::has_chip)
             || self.search_area().is_some()
             || self.ended_details().is_some()
             || self.set_aside.card.is_some()
             || self.pane_state.drop.is_some()
-            || self.pane_state.refusal.is_some()
     }
 
     /// Where the bars, the chips, the search, the text of a card and the notification of files

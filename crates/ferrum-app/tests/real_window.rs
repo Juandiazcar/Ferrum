@@ -100,6 +100,15 @@ fn the_system_is_told_which_option_keys_are_alt() {
     }
 }
 
+/// `docs/03` §4: `AppKit` does not hold up frames to save windows that Ferrum does not restore.
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "opens windows: run by CI, see the top of this file"]
+fn the_system_is_told_not_to_save_the_windows() {
+    let (told, _) = run("", "desktop {told}\nquit\n");
+    assert!(told.contains("SavesWindows Some(false)\n"), "{told}");
+}
+
 /// `docs/11` §3, `docs/09` §7: Ferrum's menu bar is there and follows the window: in pass-through
 /// no item has keys.
 #[cfg(target_os = "macos")]

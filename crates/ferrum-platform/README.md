@@ -59,7 +59,9 @@
   thread and has 500 ms; without an answer the native titlebar is used
   (`docs/11` §4.1). `can_ask` is `false` elsewhere.
 - `restoration::turn_off` (macOS): `AppKit` does not save the windows for its own restoration, which held the
-  main thread for up to 24 ms 30 s after the start; Ferrum keeps its windows itself.
+  main thread for up to 24 ms 30 s after the start. Ferrum restores no windows; the size and place it keeps are
+  its own (`window.toml`). The setting, `ApplePersistence`, is not documented by Apple: where it has no effect
+  such a frame is late, and nothing else changes.
 - `secure_input::SecureInput` (macOS, WP-16, `docs/11` §3): keeps the keystrokes from other apps while it is
   held; let go when dropped, and by the system when the process ends. The two calls are behind
   `SecureEventInput`, as their effect is shared by every process.

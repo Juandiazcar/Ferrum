@@ -325,6 +325,7 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         {
+            let _ = writeln!(out, "SavesWindows {:?}", ferrum_platform::restoration::is_on());
             let Some(look) = self.desktop.menu.look() else { return false };
             let _ = write!(out, "{look}");
         }

@@ -34,7 +34,7 @@ backend.
 - **The loop, and so every session, can wait up to 0.75 s** when three grants in a row do not return. One gives 0.25 s. `NFR-PERF-04`
   asks for a p99 of 10 ms in the other sessions: one such wait is far over that. Under stress, one grant went past the limit in about
   490 000 terminals opened, and the next one worked. Without the limit the wait has no end.
-- A thread is made for each session that starts. `docs/02` §5 does not list it.
+- A thread is made for each session that starts. `docs/02` §5 lists it.
 - Opening a terminal takes 0.17 ms in the median against 1.02, and starting a session 1.0 against 1.75. That was before
   `/dev/null` was opened first, which adds about 0.06 ms (measured in turns, on a busy machine).
 - One `unsafe` call more, `dup2`, in the audited module. No new dependency: `rustix` was there.

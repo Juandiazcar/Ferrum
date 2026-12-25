@@ -12,8 +12,8 @@ use ferrum_scrollback::ScrollbackConfig;
 use crate::frame::{Blink, DefaultCursor};
 
 /// Frame interval of damage at the 60 Hz default (`docs/02` §6), also used for `auto`: the daemon
-/// has no display, the UI paces its own frames.
-const FRAME_60_HZ: Duration = Duration::from_micros(16_667);
+/// has no display, the UI paces its own frames. Rounded down: rounded up it is below 60 a second.
+const FRAME_60_HZ: Duration = Duration::from_micros(16_666);
 /// Frame interval at 30 Hz.
 const FRAME_30_HZ: Duration = Duration::from_micros(33_333);
 /// Frame interval at 120 Hz.

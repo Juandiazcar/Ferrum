@@ -21,13 +21,14 @@ fn the_frames_of_a_client_with_room_again_are_scheduled_at_the_next_try() {
     let (mut rig, faults, client, sessions) = two_sessions();
     let resuming = rig.daemon.clients.get_mut(&client.id).unwrap();
     (resuming.skipped_frames, resuming.has_room) = (true, true);
+    let before = sessions.map(|id| rig.daemon.sessions[&id].last_frame);
     faults.set_after(1, Fault::Clock); // between the two sessions
     rig.daemon.attempt(Daemon::resume_frames);
     assert!(faults.have_struck());
     assert!(rig.daemon.next_wait().is_some_and(|wait| wait <= RETRY));
     rig.turn();
-    let now = Some(rig.clock.now());
-    assert_eq!(sessions.map(|id| rig.daemon.sessions[&id].last_frame), [now, now]);
+    let after = sessions.map(|id| rig.daemon.sessions[&id].last_frame);
+    assert!(before.iter().zip(&after).all(|(before, after)| before < after), "a frame for each");
     let resumed = &rig.daemon.clients[&client.id];
     assert!(!resumed.skipped_frames && !resumed.has_room && !rig.daemon.must_retry);
 }

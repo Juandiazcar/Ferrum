@@ -419,3 +419,28 @@ fn a_failed_session_keeps_its_size() {
     let term = rig.daemon.sessions[&doomed].term.as_deref().unwrap();
     assert_eq!(term.size(), ferrum_vt::Size::new(30, 6));
 }
+
+/// A loop that comes late to each frame still sends them at their rate (`NFR-PERF-04`), and never
+/// two in one interval.
+#[test]
+fn late_turns_do_not_slow_the_frames_down() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let session = rig.session(&mut client);
+    rig.until("quiet", |rig| rig.daemon.deadline().is_none());
+    let start = rig.clock.now();
+    let (mut frames, mut last) = (0, None);
+    while rig.clock.now() < start + Duration::from_secs(1) {
+        rig.daemon.schedule_frame(session);
+        rig.pass(Duration::from_millis(10));
+        let state = rig.daemon.sessions.get_mut(&session).unwrap();
+        state.term.as_mut().unwrap().parse(b"x\r\n");
+        rig.daemon.send_frames();
+        let sent = rig.daemon.sessions[&session].last_frame;
+        if sent != last {
+            frames += 1;
+            last = sent;
+        }
+    }
+    assert!((59..=61).contains(&frames), "{frames} frames in a second");
+}

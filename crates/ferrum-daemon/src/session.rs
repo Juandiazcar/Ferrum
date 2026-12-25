@@ -153,10 +153,13 @@ pub(crate) struct Session {
     pub(crate) reflow_budget: Duration,
     /// A reflow yielded at its time budget and continues with this (doubled) one.
     pub(crate) reflow_resume: Option<Duration>,
-    /// When this session's next damage frame is due, and when its last one was sent: damage is
-    /// paced per session, so a busy session never delays another one's first frame.
+    /// When this session's next damage frame is due: damage is paced per session, so a busy
+    /// session never delays another one's first frame.
     pub(crate) frame_due: Option<Instant>,
+    /// When the interval of its last frame began, from which the next one counts.
     pub(crate) last_frame: Option<Instant>,
+    /// The boundary that made a frame due now.
+    pub(crate) boundary: Option<Instant>,
     /// Since when synchronized output (mode 2026) holds the damage back.
     pub(crate) sync_since: Option<Instant>,
     /// The program ended a synchronized update since the last look (it may have begun another).
@@ -255,6 +258,7 @@ impl Session {
             pictures: Pictures::default(),
             frame_due: None,
             last_frame: None,
+            boundary: None,
             searching: None,
             cwd: crate::cwd::Known::default(),
             sealed_waiting: Vec::new(),

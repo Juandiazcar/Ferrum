@@ -7,6 +7,8 @@
 //! frame may go the output is read only up to the end of the update (`Session::pump`), so a
 //! program whose updates follow each other without a pause never shows half of one.
 
+use std::time::Instant;
+
 use ferrum_proto::{CLIPBOARD_MINOR, DaemonMessage, IMAGES_MINOR, SessionId};
 use ferrum_vt::Mode;
 
@@ -30,11 +32,18 @@ impl Daemon {
     /// Sends the frames that are due.
     pub(super) fn send_frames(&mut self) {
         let now = self.ports.clock.now();
-        let is_due = |session: &mut Session| session.frame_due.take_if(|at| *at <= now).is_some();
+        let interval = self.config.frame_interval();
+        let is_due = |session: &mut Session| {
+            session.boundary = session.frame_due.take_if(|at| *at <= now);
+            session.boundary.is_some()
+        };
         self.each_session(is_due, |daemon, id| {
             if daemon.collect_damage(id) {
                 if let Some(session) = daemon.sessions.get_mut(&id) {
-                    session.last_frame = Some(now);
+                    // A loop that was a little late does not put the next frames off as well, or
+                    // a flood is shown below its rate (`NFR-PERF-04`).
+                    let is_near = |at: &Instant| now.duration_since(*at) < interval;
+                    session.last_frame = session.boundary.filter(is_near).or(Some(now));
                 }
                 daemon.send_views(id);
             }

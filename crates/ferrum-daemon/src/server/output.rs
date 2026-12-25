@@ -205,8 +205,8 @@ impl Daemon {
     }
 
     /// Asks for a frame of session `id` at its next frame boundary (`docs/02` §4: coalesced per
-    /// frame interval, at most one frame per interval): at once when the last one went out at
-    /// least an interval ago, else when the interval ends. Input never shortens the interval.
+    /// frame interval, at most one frame per interval): at once when the interval of the last one
+    /// is over, else when it ends. Input never shortens the interval.
     pub(super) fn schedule_frame(&mut self, id: SessionId) {
         let now = self.ports.clock.now();
         let interval = self.config.frame_interval();

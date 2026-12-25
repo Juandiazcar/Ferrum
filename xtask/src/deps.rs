@@ -12,6 +12,8 @@ use crate::out;
 
 const RULES_PATH: &str = "xtask/deps-rules.toml";
 const TESTKIT: &str = "ferrum-testkit";
+/// `ferrum-project` may use the types of `ferrum-config` only (`docs/04` §2).
+const TYPES_ONLY_SOURCE: &str = "crates/ferrum-project/src";
 
 #[derive(Deserialize)]
 pub(crate) struct Rules {
@@ -124,6 +126,44 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// What `source` names of `ferrum_config` that is no type or constant: those have capitals, a module
+/// or a function has not. A function of a type is not noticed.
+fn no_types(source: &str) -> Vec<String> {
+    let code: Vec<&str> =
+        source.lines().map(|line| line.split("//").next().unwrap_or_default()).collect();
+    let code = code.join("\n");
+    let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let mut found = Vec::new();
+    for used in code.split("ferrum_config").skip(1) {
+        let used = used.strip_prefix("::").unwrap_or("self");
+        let names = match used.strip_prefix('{') {
+            Some(list) => list.split(';').next(),
+            None => used.split(|c| !is_name(c) && c != '*').next(),
+        };
+        let names = names.unwrap_or_default().split(|c| !is_name(c) && c != '*');
+        let is_type = |name: &str| name.starts_with(|c: char| c.is_ascii_uppercase());
+        found.extend(
+            names.filter(|name| !matches!(*name, "" | "as") && !is_type(name)).map(str::to_owned),
+        );
+    }
+    found
+}
+
+fn check_types_only(dir: &Path, errors: &mut Vec<String>) -> Result<()> {
+    for entry in std::fs::read_dir(dir).with_context(|| format!("cannot read {}", dir.display()))? {
+        let path = entry?.path();
+        if path.is_dir() {
+            check_types_only(&path, errors)?;
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            for name in no_types(&std::fs::read_to_string(&path)?) {
+                let path = path.display();
+                errors.push(format!("{path}: only types of ferrum-config, not `{name}`"));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn load_nodes() -> Result<Vec<Node>> {
     let metadata = MetadataCommand::new().exec().context("`cargo metadata` failed")?;
     let members: BTreeSet<_> = metadata.workspace_members.iter().collect();
@@ -154,7 +194,8 @@ pub(crate) fn run() -> Result<bool> {
         .with_context(|| format!("cannot read {RULES_PATH} (run from the repository root)"))?;
     let rules: Rules = toml::from_str(&text).with_context(|| format!("invalid {RULES_PATH}"))?;
     let nodes = load_nodes()?;
-    let errors = validate(&nodes, &rules);
+    let mut errors = validate(&nodes, &rules);
+    check_types_only(Path::new(TYPES_ONLY_SOURCE), &mut errors)?;
     for error in &errors {
         out::error(&format!("check-deps: {error}"));
     }
@@ -235,6 +276,22 @@ mod tests {
         assert!(errors.contains(&"`a` must never depend on `winit`".to_string()));
         assert!(errors.contains(&"`c` has no entry in xtask/deps-rules.toml".to_string()));
         assert!(errors.contains(&"rules list `ghost` but it is not a workspace crate".to_string()));
+    }
+
+    #[test]
+    fn only_types_of_another_crate_are_seen_as_types() {
+        let types = "//! `ferrum_config::store`\nuse ferrum_config::{\n    MAX_X, Rgb as Color,\n};\n\
+                     fn f(x: ferrum_config::Schema) {}";
+        assert_eq!(no_types(types), Vec::<String>::new());
+        for (source, found) in [
+            ("use ferrum_config::store::{self, Loaded};", "store"),
+            ("use ferrum_config::{Rgb,\n    store};", "store"),
+            ("let theme = ferrum_config::user_themes(dir);", "user_themes"),
+            ("use ferrum_config::*;", "*"),
+            ("use ferrum_config as config;", "self"),
+        ] {
+            assert_eq!(no_types(source), [found], "{source}");
+        }
     }
 
     #[test]

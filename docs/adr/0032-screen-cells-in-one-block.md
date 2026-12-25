@@ -47,8 +47,11 @@ It needs the fixed threshold beside it. Neither passes alone.
 - The block itself costs no memory. The threshold does, as each mapping rounds up to a page: the daemon in the reference scenario
   goes from 9.90 to 9.98 MB to 10.09 to 10.14 MB, of the 18 MB it may have; both programs together from 21.11 to 21.30 MB to 21.32
   to 21.39 MB. An idle daemon stays at 3.4 to 3.5 MB (three runs each).
-- Parse is 1.2 % faster to 3.9 % slower, reflow 1.1 % faster, and all 26 benches are within 10 % (one comparison on one runner,
-  without the threshold).
+- The block: parse is 1.2 % faster to 3.9 % slower, reflow 1.1 % faster, and all 26 benches are within 10 % (51815518203).
+- The threshold, on the same code in turns, medians of 3 (51827967588): parse 1.0 to 6.7 % slower (`ascii_8mib` the most), reflow
+  2.7 % slower. The page faults of the new mappings are the likely cause.
+- Both, against the code before them (51827967588): the echo beside a flood 1.2 % slower (p50, 16 pairs), a key to its frame 22 %
+  faster at p50 and 1.7 % slower at p99, scrolling 0.3 % faster at p50 and 2.3 % slower at p99, the window at 60 frames a second.
 - A change of the number of rows allocates the block again and copies the rows that stay.
 - `ferrum_vt::Row` is now a view of the grid, with `RowMut` to write.
 

@@ -53,6 +53,7 @@ fn run() -> anyhow::Result<()> {
     let dirs = Dirs::resolve().context("the per-user directories are unknown")?;
     dirs.prepare_runtime().context("the run directory is not usable")?;
     init_logging(&dirs);
+    ferrum_platform::memory::map_large_blocks_apart();
     let _lock = match InstanceLock::acquire(&dirs.runtime) {
         Ok(lock) => lock,
         // Another daemon of this user is running and serves the clients.

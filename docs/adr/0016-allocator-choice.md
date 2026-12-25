@@ -212,6 +212,10 @@ with the lowest mean steady-state memory. Throughput = interleaved series.
   The glibc trim policy of `docs/03` §3 rule 7 stays as written (`malloc_trim(0)` at most once per
   30 s when idle); it needs a libc call, so it belongs behind a trait in `ferrum-platform`
   (`unsafe` allowed there by `docs/05` §4, ADR 0023), not in the `forbid(unsafe)` mains.
+- **Linux, added 2026-12-25 (Q-56, maintainer decision)**: `ferrumd` sets `M_MMAP_THRESHOLD` to 32 KiB
+  at its start, so `free` returns the chunks of history and the screen of a closed session (ADR 0032)
+  at once, and `AC-MEM-03` does not wait for `malloc_trim`. It is the largest value measured that
+  passes; ADR 0032 has the numbers. It also stops glibc from raising the threshold by itself.
 - **macOS**: rule 7 says "if `mimalloc` wins, use its purge APIs". Those APIs (`mi_collect`) are
   `unsafe` calls (`libmimalloc-sys`), so the same placement applies (behind a trait in
   `ferrum-platform`); whether any explicit purge is needed (mimalloc also purges by itself after a

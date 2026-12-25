@@ -225,20 +225,49 @@ fn twenty_sessions_run_without_a_ui() {
 }
 
 /// Frames a second of the median part, and the longest time between two frames, of the times (µs)
-/// the window wrote. A part is the time in which [`FRAMES`] frames were shown, first and last
-/// included. The median, so another program on the machine cannot decide it in one moment, and
-/// one good moment cannot either.
+/// the window wrote. The median, so another program on the machine cannot decide it in one
+/// moment, and one good moment cannot either.
 fn frame_rate(times: &str) -> (f64, Duration) {
     let times: Vec<u64> = times.lines().map(|line| line.parse().unwrap()).collect();
     let flooded = &times[FIRST_FRAMES..];
+    assert_eq!(flooded.len(), PARTS * FRAMES + 1, "the window timed too few frames");
     let longest = flooded.windows(2).map(|pair| pair[1] - pair[0]).max().unwrap();
-    let mut parts: Vec<u64> =
-        flooded.as_chunks::<FRAMES>().0.iter().map(|part| part[FRAMES - 1] - part[0]).collect();
-    assert_eq!(parts.len(), PARTS, "the window timed too few frames");
-    parts.sort_unstable();
-    eprintln!("NFR-PERF-04 window: {FRAMES} frames in {parts:?} µs");
-    let took = Duration::from_micros(parts[PARTS / 2]).as_secs_f64();
-    (f64::from(u32::try_from(FRAMES).unwrap()) / took, Duration::from_micros(longest))
+    let mut rates: Vec<f64> =
+        (0..PARTS).map(|part| rate(&flooded[part * FRAMES..=(part + 1) * FRAMES])).collect();
+    eprintln!("NFR-PERF-04 window: {FRAMES} frames at {rates:.3?} a second");
+    rates.sort_by(f64::total_cmp);
+    (rates[PARTS / 2], Duration::from_micros(longest))
+}
+
+/// Frames a second of the frames at `times` (µs): the slope of the line that is nearest to all of
+/// them (least squares). A count between the first and the last one would move by more than the
+/// daemon's 60.002 is above the limit when one of the two is a few milliseconds late.
+fn rate(times: &[u64]) -> f64 {
+    let number = |n: usize| f64::from(u32::try_from(n).unwrap());
+    let middle = number(times.len() - 1) / 2.0;
+    let (mut frames, mut micros) = (0.0, 0.0);
+    for (n, at) in times.iter().enumerate() {
+        let from_middle = number(n) - middle;
+        frames += from_middle * from_middle;
+        micros += from_middle * Duration::from_micros(at - times[0]).as_secs_f64();
+    }
+    frames / micros
+}
+
+/// A frame every 16 690 µs is 59.92 a second, and one lost frame of 600 is seen too.
+#[test]
+fn a_rate_below_60_is_below_60() {
+    let every = |micros: u64, late: fn(u64) -> u64| {
+        let frames = u64::try_from(FIRST_FRAMES + PARTS * FRAMES).unwrap();
+        let times = (0..=frames).map(|n| format!("{}\n", n * micros + late(n)));
+        frame_rate(&times.collect::<String>()).0
+    };
+    assert!(every(16_666, |_| 0) >= 60.0);
+    assert!(every(16_666, |n| (n * 7_919) % 5_000) >= 60.0, "each up to 5 ms late");
+    assert!(every(16_667, |_| 0) < 60.0);
+    assert!((59.91..59.93).contains(&every(16_690, |_| 0)));
+    let lost = |n: u64| if n % 600 > 300 { 16_666 * (n / 600 + 1) } else { 16_666 * (n / 600) };
+    assert!(every(16_666, lost) < 60.0, "one frame of each part was lost");
 }
 
 #[test]
@@ -252,7 +281,7 @@ fn the_window_shows_the_flood() {
         "quick-terminal".to_owned(),
         "wait-text READY".to_owned(),
         "wait-text F0".to_owned(),
-        format!("frames {} {}", FIRST_FRAMES + PARTS * FRAMES, times.display()),
+        format!("frames {} {}", FIRST_FRAMES + PARTS * FRAMES + 1, times.display()),
         "quit".to_owned(),
     ];
     let script = write_script(&home, &steps);
@@ -266,7 +295,7 @@ fn the_window_shows_the_flood() {
     client.type_line(flooder, "flood");
     wait_ui_exit(&mut ui, &home, WATCH);
     let (rate, longest) = frame_rate(&std::fs::read_to_string(&times).unwrap());
-    eprintln!("NFR-PERF-04 window: {rate:.2} frames/s, longest wait {longest:?}");
+    eprintln!("NFR-PERF-04 window: {rate:.3} frames/s, longest wait {longest:?}");
     if let Some(path) = std::env::var_os(REPORT_VAR) {
         std::fs::write(path, format!("fps {rate}\n")).unwrap();
     }

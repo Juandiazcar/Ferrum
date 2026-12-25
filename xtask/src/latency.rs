@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use cargo_metadata::MetadataCommand;
 
+use crate::memcheck::Binaries;
 use crate::worktree::Worktree;
 use crate::{out, tools};
 
@@ -48,6 +49,18 @@ const REPORT_VAR: &str = "FERRUM_LATENCY_REPORT";
 pub(crate) struct Tree {
     pub(crate) manifest: PathBuf,
     pub(crate) target: PathBuf,
+}
+
+impl Tree {
+    /// The release programs that [`build`] makes.
+    pub(crate) fn binaries(&self) -> Result<Binaries> {
+        let release = self.target.join("release");
+        let path = |name: &str| -> Result<String> {
+            let exe = release.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+            Ok(exe.to_str().context("the target directory is not valid UTF-8")?.to_owned())
+        };
+        Ok(Binaries { daemon: path("ferrumd")?, ui: Some(path("ferrum")?) })
+    }
 }
 
 /// The percentiles of one run, in microseconds.

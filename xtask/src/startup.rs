@@ -13,14 +13,14 @@
 //! commit more than twice its target. A revision whose `ferrum` cannot time its frames is not
 //! compared; that is said, and the ceiling still applies.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use cargo_metadata::MetadataCommand;
 
 use crate::flood::median;
 use crate::latency::{Tree, build};
-use crate::memcheck::{Binaries, run_cases};
+use crate::memcheck::run_cases;
 use crate::out;
 use crate::worktree::Worktree;
 
@@ -139,19 +139,15 @@ fn within(run: &Run, statistic: fn(&[f64]) -> f64, factor: f64) -> bool {
 
 /// Runs the startup test against the programs of `tree`.
 fn measure(tree: &Tree) -> Result<Run> {
-    let utf8 = |path: &Path| -> Result<String> {
-        Ok(path.to_str().context("the target directory is not valid UTF-8")?.to_owned())
-    };
-    let release = tree.target.join("release");
-    let exe = |name: &str| utf8(&release.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)));
-    let binaries = Binaries { daemon: exe("ferrumd")?, ui: Some(exe("ferrum")?) };
-    let report = utf8(&tree.target.join("startup-report.txt"))?;
+    let binaries = tree.binaries()?;
+    let report = tree.target.join("startup-report.txt");
+    let report = report.to_str().context("the target directory is not valid UTF-8")?;
     // A report left by an earlier run must not be read as this one's.
-    let _stale = std::fs::remove_file(&report);
-    let extra = [(REPORT_VAR, report.as_str())];
+    let _stale = std::fs::remove_file(report);
+    let extra = [(REPORT_VAR, report)];
     let passed = run_cases("startup", &["launch_to_first_frame"], &binaries, &extra)?;
     anyhow::ensure!(passed, "the startup test failed (see its output above)");
-    let text = std::fs::read_to_string(&report).context("the startup test reported nothing")?;
+    let text = std::fs::read_to_string(report).context("the startup test reported nothing")?;
     for (line, what) in PRINTED {
         out::info(&format!("startup: {what}: median {:.0} ms", middle(&times(&text, line)?)));
     }

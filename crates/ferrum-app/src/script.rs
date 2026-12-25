@@ -177,9 +177,11 @@ impl Script {
     }
 
     /// The times of the `latency` or `scroll` step, one line each, once there are `count` or they
-    /// are void: a covered window may stay so.
+    /// are void: a covered window may stay so. The pause after the last one belongs to the step, or
+    /// the first key of the next would wait in the daemon for the frame interval of that echo.
     pub(crate) fn take_latencies(&mut self, count: usize) -> Option<String> {
-        if self.latencies.len() < count && !self.is_covered {
+        let is_pausing = self.resume_at.is_some_and(|at| at > Instant::now());
+        if (self.latencies.len() < count || is_pausing) && !self.is_covered {
             return None;
         }
         (self.keystroke, self.resume_at) = (None, None);
@@ -332,6 +334,9 @@ mod tests {
         assert_eq!(script.keystroke, None);
         script.advance();
         script.latencies.push(9);
+        script.resume_at = Some(Instant::now() + TYPING_INTERVAL * 1_000);
+        assert_eq!(script.take_latencies(1), None, "the pause after the last one");
+        script.resume_at = Some(Instant::now());
         assert_eq!(script.take_latencies(1).as_deref(), Some("9\n"), "the next step starts anew");
         script.advance();
         assert_eq!(script.frames(2), None);

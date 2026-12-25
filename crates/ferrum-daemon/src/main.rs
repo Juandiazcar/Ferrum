@@ -217,3 +217,24 @@ fn remove_run_files(dirs: &Dirs) {
         let _removed = std::fs::remove_file(dirs.runtime.join(name)); // absent on Windows: fine
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A daemon sweeps for weeks: only another directory is one more.
+    #[test]
+    fn a_sweep_adds_a_directory_of_clips_once() {
+        let missing = Path::new("/nonexistent/ferrum");
+        let clips = OldClips {
+            settings: missing.join(SETTINGS_FILE), // no file: the default directory
+            default_dir: missing.join("clips"),
+            dirs: Mutex::new(vec![missing.join("before")]),
+        };
+        for _ in 0..3 {
+            clips.sweep(SystemTime::now());
+        }
+        let dirs = clips.dirs.into_inner().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(dirs, ["before", "clips"].map(|dir| missing.join(dir)));
+    }
+}

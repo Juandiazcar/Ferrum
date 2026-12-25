@@ -256,6 +256,16 @@ mod tests {
         assert_eq!(block, "a=1\0B=2\0\0");
     }
 
+    /// Names equal but for case stay as they came: Windows takes the first.
+    #[test]
+    fn equal_names_keep_their_order() {
+        let named = |(name, value)| (wide(name), wide(value));
+        let variables = [("b", "1"), ("Path", "x"), ("PATH", "y"), ("path", "z"), ("A", "2")];
+        let block = environment_block(variables.map(named).to_vec());
+        let block = String::from_utf16(&block).unwrap();
+        assert_eq!(block, "A=2\0b=1\0Path=x\0PATH=y\0path=z\0\0");
+    }
+
     #[test]
     fn an_empty_environment_is_two_nuls() {
         assert_eq!(environment_block(Vec::new()), vec![0, 0]);

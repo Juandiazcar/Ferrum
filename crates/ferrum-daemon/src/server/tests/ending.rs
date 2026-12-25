@@ -132,3 +132,18 @@ fn an_older_client_ends_nothing_with_it() {
     rig.daemon.serve_clients();
     assert!(rig.daemon.sessions.contains_key(&session) && rig.daemon.endings.is_empty());
 }
+
+/// It is answered once, with the number it asked with last.
+#[test]
+fn a_client_that_asks_twice_waits_once() {
+    let mut rig = Rig::new();
+    let client = rig.connect(PROTOCOL_VERSION);
+    let other = rig.connect(PROTOCOL_VERSION);
+    rig.stage_project(7, "none");
+    begin_import(&mut rig, &other, ImportMode::Merge);
+    for request in [4, 5] {
+        rig.send(&client, &ClientMessage::EndSessions { request });
+    }
+    rig.daemon.serve_clients();
+    assert_eq!(rig.daemon.endings, [(client.id, 5)]);
+}

@@ -4,11 +4,11 @@
 //! frames of the pointer moving over text with no link (the link lookup under it), frames of
 //! output on another row while the pointer rests on a link (the link looked for again and kept),
 //! frames of the pointer moving along a link, on one row and over its two rows, frames with a link
-//! picked by keyboard (*Open link*; the link goes over two rows), and frames of output, scrolling and the
-//! pointer on the scrollbar while a search is open (the bar, the matches on view and on the
-//! scrollbar, the prompt marks and the *Scroll to bottom* chip, `docs/09` §5)
-//! lay out and paint without one allocation. One test per binary: `dhat` profiles the process
-//! (`harness = false`, main thread).
+//! picked by keyboard (*Open link*; the link goes over two rows), and frames of output, scrolling
+//! and the pointer on the scrollbar while a search is open (the bar, the matches on view and on the
+//! scrollbar, the prompt marks and the *Scroll to bottom* chip, `docs/09` §5) lay out and paint
+//! without one allocation. One test per binary: `dhat` profiles the process (`harness = false`,
+//! main thread).
 
 #![allow(
     clippy::unwrap_used,

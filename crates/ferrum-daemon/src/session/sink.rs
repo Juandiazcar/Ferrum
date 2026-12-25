@@ -174,8 +174,8 @@ impl EventSink for Sink {
             Event::ClipboardLoad { selection } => {
                 *self.osc52.reads.slot(read_target(selection)) = Some(selection.to_owned());
             }
-            // Prompt marks belong to WP-12; the palette is read from the terminal when rows are
-            // encoded.
+            // Prompt marks are flags of the lines themselves (`prompts.rs`); the palette is read
+            // from the terminal when rows are encoded.
             _ => {}
         }
     }

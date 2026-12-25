@@ -4,7 +4,7 @@
 terminal pane, input mapping and theme application (`docs/02` §7).
 
 **Status:** WP-08 core, WP-09 projects and sidebar, WP-10 splits, WP-11 selection, clipboard,
-drops and links. Settings panels and the palette arrive with WP-13.
+drops and links, WP-12 search, scrollbar and prompt navigation. Settings panels and the palette arrive with WP-13.
 
 | | |
 |---|---|
@@ -84,6 +84,20 @@ pattern) and gives `WindowView::paint` the window buffer.
   output means the text under it. A drag past the top or bottom edge auto-scrolls one
   line a step (`Action::AutoScroll`, one wake-up at a time, `terminal.auto_scroll_ms`, none once
   the drag ends). Mouse reporting wins unless Shift is held.
+- **Search** (`terminal::view::find`, `widgets::search_bar`, `window::search`, WP-12,
+  `FR-TERM-015`): *Find* opens a bar at the pane's top right. The daemon searches (protocol 1.5);
+  the view keeps the matches by stable line, tints them, shows the current one, and steps to the
+  older (`Enter`, *Find next*) or newer (`Shift+Enter`, *Find previous*), wrapping. The toggles (case, regular
+  expression) search again; an invalid expression is told from no match. While the session prints,
+  the search is asked again at most every `terminal.search_refresh_ms` and keeps its place, or
+  the nearest match when its own was evicted. A closed or emptied search is cancelled with an
+  empty query.
+- **Scrollbar and prompts** (`terminal::view::scrollbar`, `terminal::view::prompts`,
+  `window::scrollbars`, WP-12, `docs/09` §5): a thin overlay in the pane's right padding, shown on
+  scroll, hover and search and gone after `appearance.chrome.scrollbar_linger_ms` (one wake-up),
+  with the matches and prompt marks; the thumb drags. While it is shown, output or a new screen
+  asks for the marks again, one question at a time and at the pace of the search's refresh. *Previous/next prompt* puts the prompt on
+  the view's first row; the chip brings a scrolled view back when output arrives.
 - **Copy and paste** (`paste`, `quote`, `window::clipboard`, WP-11, `FR-UI-009` to
   `FR-UI-011`): *Copy* and *Paste*, smart copy (`terminal.smart_copy`: Ctrl+C copies a
   selection), Ctrl+V on Windows off the alternate screen (`docs/14` Q-51), copy-on-select, the primary
@@ -101,8 +115,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   replaces an overlay or a rename: it stays denied). The status bar shows a notice until the next
   key or click, else the picked or hovered link's target; Ctrl/Cmd+click opens a link
   (`Action::OpenLink`). `tests/alloc_selection.rs`: a selection drag with its painting and the
-  pointer moving over text, output while the pointer rests on a link, and a picked link allocate
-  nothing per frame.
+  pointer moving over text, output while the pointer rests on a link, a picked link and an
+  open search allocate nothing per frame.
 - **Widgets** (`widgets`): the custom titlebar (mark, project, palette button, window controls,
   drag region, double-click, window menu), the sidebar (projects, sessions with status dots, the
   new-project button, the rail), the status bar (project, branch, cwd, session count, extension

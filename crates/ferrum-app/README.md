@@ -108,11 +108,16 @@ variables move the per-user directories (`docs/11` §1).
   command template run as an argv array (`docs/10` §3 items 6 and 7); what does not open says why
   in the status bar. The text inputs copy and paste through the same chores. At most 64 chores
   wait for the IPC thread.
+- **Search, prompts and the working directory** (`app/search.rs`, WP-12): `Find` and
+  `ListPrompts` go to the daemon and their answers to the window; the focused session's directory
+  is asked for again when it or the window gets the focus (`RefreshCwd`, protocol 1.5).
 - **Timers** (deadlines of the event loop): the cursor blink, armed while a blinking cursor shows
   in a focused window; the sidebar tooltip's one-shot delay, armed when the pointer comes to rest
   on a session item; a frame waiting for a free buffer (above), only while one waits; the check
   of a spare buffer still read, only while one is kept; a selection drag's auto-scroll step, only
-  while the drag is past a pane's edge. The daemon, not the app, removes the old clips.
+  while the drag is past a pane's edge; an open search's refresh and the reading of a shown
+  scrollbar's marks, only after new output, and the scrollbar's end, only while it shows. The
+  daemon, not the app, removes the old clips.
 - **State** (`state.rs`): projects and sessions from the daemon's events, the sidebar model and
   `docs/09` §2 name resolution (user name, program title when `terminal.use_program_title`,
   profile name and directory).

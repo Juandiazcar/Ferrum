@@ -13,5 +13,8 @@ ferrum-pty = { workspace = true }
 ferrum-scrollback = { workspace = true }
 terminal_size = { workspace = true }
 
+[dev-dependencies]
+ferrum-vt = { workspace = true }
+
 [lints]
 workspace = true

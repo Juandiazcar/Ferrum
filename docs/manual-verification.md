@@ -168,6 +168,17 @@ a person at a real desktop can see, with the system clipboard, a file manager an
 |---|---|---|---|---|
 | MV-X11-1 | (`AC-MEM-05`) On a real X11 desktop with a compositor, at scale 1 and at scale 2: run `yes` in a pane for five minutes (more than 8 192 frames, so the presenter is renewed), then stop it and type. No flicker, no black or stale frame at any moment, and the last line typed is shown. Repeat while resizing the window | pending | n/a | n/a |
 
+## Search, prompts and shell integration (WP-12)
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-12-1 | `FR-TERM-015`, `docs/09` §5: *Find* opens the bar at the focused pane's top right; typing tints the matches and shows the newest; `Enter`, `Shift+Enter`, the arrows and the buttons step and wrap; the case and regular-expression toggles search again; on Linux and Windows each of `Ctrl+Shift+F3`, `F2`, `A`, `R` and `M` reaches Ferrum (no desktop takes it); `(` with the expression toggle on says "Invalid expression"; a word that is not there says "No results"; the bar looks right at 100 % and 200 %, over a light and a dark program, and on a pane too narrow for it | pending | pending | pending |
+| MV-12-2 | Search while `yes` or a build prints: the matches stay on their text, the count grows, typing stays fluid; in `less` or `vim` only the screen is searched; an IME composes in the bar | pending | pending | pending |
+| MV-12-3 | `docs/09` §5 scrollbar: thin, over the pane's right padding, appears on scroll and on hover and goes about a second later; it does not appear on output alone; it comes on hover in a session that was never scrolled; while it stays, new prompts get their marks and evicted ones go; matches in yellow and prompts in the accent; the thumb drags to both ends; the *scroll to bottom* chip comes when output arrives while scrolled up | pending | pending | pending |
+| MV-12-4 | `FR-TERM-009` prompt jumps: `Ctrl+Shift+Up/Down` (`Cmd+Up/Down`) after several commands, after a resize and past 10 000 lines; with integration off the status bar says there are no marks | pending | pending | pending |
+| MV-12-5 | `FR-SESS-005` with shells the maintainer's Mac does not have: bash 4.4 or later (with a list `PROMPT_COMMAND` on 5.1), fish 4.x, `pwsh` 7 and Windows PowerShell 5.1: the user's prompt (starship, oh-my-posh), key bindings and `$?` are as without Ferrum; `Enter` on an empty line adds no exit status; the startup files are unchanged. `tests/shell_integration/` covers bash, zsh with powerlevel10k, fish and `pwsh` 7 in CI | pending | pending | pending |
+| MV-12-6 | `docs/11` §2 cwd fallback: with integration off, change to `/tmp` in a shell that sends no OSC 7, then focus another session and come back: the status bar shows `/tmp`, and after a daemon restart the session starts there | pending | n/a | n/a |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, installers and signing are added with the later work packages

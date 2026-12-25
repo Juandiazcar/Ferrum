@@ -50,7 +50,7 @@ impl ReleaseTimer {
     }
 
     /// A large operation ended at `now`: what it freed goes back once the work pauses, and after
-    /// [`RELEASE_INTERVAL`] also when it does not.
+    /// `RELEASE_INTERVAL` also when it does not.
     pub fn worked(&mut self, now: Instant) {
         let latest = *self.working_since.get_or_insert(now) + RELEASE_INTERVAL;
         self.work_due = self.after(RELEASE_INTERVAL, latest.min(now + QUIET));

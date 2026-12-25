@@ -540,7 +540,7 @@ stacks 80, page table 64. Nothing in it reaches 22 MB: without any of it an acti
 
 ## Memory of the daemon on Linux (branch `linux-memory`, on `stack` b399a5f3)
 
-Two gates failed on Linux: `AC-MEM-03` always (17 to 34 % returned, 70 % asked) and the soak, `AC-MEM-05`, now and then. All numbers are
+Two gates failed on Linux: `AC-MEM-03` always (17 to 34 % returned in 5 runs, 70 % asked) and the soak, `AC-MEM-05`, now and then. All numbers are
 from GitHub's `ubuntu-latest` (x86-64, PSS). Limits, duration, warm-up, workload and seed are unchanged.
 
 What changed:
@@ -551,11 +551,18 @@ What changed:
 4. The soak takes a sample every 10 s, not every minute: the window's surface has a random size, which moved the slope by up to 0.4 MB/h.
 5. The soak sends a command and its title as one input. A key of the UI between them made it wait for a title nobody set: 14 of 111
    short runs on `stack` (51828047054), one of six of an hour (51819171364), none of 214 since (51833868422). The daemon was idle and
-   answered the next line: the test was wrong, not the daemon.
+   answered the next line: the test was wrong, not the daemon. Those runs were
+   made on b399a5f3, where a session the UI had asked for took the keyboard from the one chosen after it. That is fixed (*What the logs of
+   the soak showed*), so a key can no longer get there; one input stays.
+6. The soak fails when a command did nothing, and when it measured for less than 24 minutes after the warm-up (branch `memory-last`,
+   after the runs below, which all measured for 50 minutes or more). The window's surface alone gives the slope a standard error of
+   0.4 MB/h then, 4.6 after 5 minutes and 0.15 after 50, by calculation for Linux. **On a Mac with a Retina display it is about 3 MB/h
+   even after 50 minutes**: the surface is far larger there. A run of 7 minutes on the M2 did all its commands and 40 rounds in view, went up
+   and down between 32 and 86 MB and failed the limit; it says nothing of a growth. The soak of the gate runs on Linux.
 
 | Gate | Before | After |
 |---|---|---|
-| `AC-MEM-03`, returned | 25 to 34 % (4 runs) | 88, 90, 90 % (51815518203), 87 % with the final code (51827967588) |
+| `AC-MEM-03`, returned | 17 % (51802941363), 33, 34, 32, 25 % (51808512039, 51813734816, 51815518203) | 88, 90, 90 % (51815518203), 87 % with the final code (51827967588) |
 | Daemon in the reference scenario (18 MB allowed) | 9.89 to 9.95 MB | 10.09 to 10.14 MB, **about 0.2 MB more**; 9.98 MB in the run with the final code |
 | Both programs in it | 21.19 to 21.36 MB | 21.32 to 21.39 MB; 21.28 MB |
 | Idle daemon | 3.45 to 3.49 MB | 3.43 to 3.51 MB; 3.29 MB |
@@ -582,8 +589,8 @@ The cost, against the code before both changes: `ascii_8mib` 7.1 % slower, the o
 reflow 2.6 % faster (medians of 4 in turns, 51846594712). The echo beside a flood 1.2 % slower at p50, a key to its frame 22 % faster at
 p50 and 1.7 % slower at p99, scrolling the same at p50 and 2.3 % slower at p99, the window at 60 frames a second (51827967588).
 
-Open: some of these soaks logged in the window `a row from the daemon did not decode`, with `row cells take more than the 50 columns of
-the row`. Not looked into here.
+Some of these soaks logged in the window `a row from the daemon did not decode`, with `row cells take more than the 50 columns of
+the row`: a defect of the daemon, fixed since (*What the logs of the soak showed*).
 
 ## Memory of the two processes (branch `memory`, on tag `int-12`)
 

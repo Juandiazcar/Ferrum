@@ -20,7 +20,9 @@ selection model, damage tracking and the event sink (`docs/02` §3).
   `fg` and `bg` carry a 12-bit `ExtraId` (hyperlink and underline color, interned in `Extras`), so a
   scrollback `Style` of `(fg, bg, attrs)` needs no conversion. Multi-scalar clusters live in the
   per-grid `GraphemeTable` (compacted when full). Every width comes from `width.rs`.
-- `Grid` is a ring of rows sized to the screen. A whole-screen scroll advances the ring start.
+- `Grid` is a ring of rows sized to the screen, with the cells of all rows in one block (ADR 0032).
+  `Row` is a view of one row to read, `RowMut` one to write. A whole-screen scroll advances the ring
+  start.
   Rows that scroll off the top of the primary screen are encoded into `ferrum_scrollback::Scrollback`
   (`codec.rs`); trailing blanks of a soft-wrapped row are kept with the internal `WRAP_PAD` style.
 - `Terminal<S: EventSink>` owns the parser front end (`input.rs`), both screens, the scrollback and

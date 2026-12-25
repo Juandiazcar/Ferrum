@@ -6,7 +6,8 @@
 
 ## Context
 
-`AC-MEM-03` asks that 70 % of what nine loaded sessions took is returned within 10 s of their end. On Linux 17 to 34 % came back:
+`AC-MEM-03` asks that 70 % of what nine loaded sessions took is returned within 10 s of their end. On Linux 17 to 34 % came back
+(17 % in 51802941363, before the runs of the table below; 25 to 34 % in those):
 `docs/03` §3 rule 7 lets `malloc_trim` run once in 30 s, and these sessions close just after a release. What `free` returns by
 itself is a block that glibc mapped apart from its heap, and the free end of the heap.
 
@@ -30,6 +31,7 @@ of about 100 bytes above it keep it from being the end of the heap. No setting o
 
 A grid keeps the cells of all its rows in one `Vec<Cell>`, and for each row where its cells start and its flags. For the reference
 screen that is one block of 176 000 bytes, which glibc maps apart with a threshold of 32 768, and `free` returns it at once.
+A screen below 32 KiB, 80×24 with its 30 720 bytes for one, stays in the heap as before: little beside the history of its session.
 
 The ring stays: scrolling the screen moves its start, and scrolling a region swaps the rows' places, no cells.
 

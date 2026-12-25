@@ -27,6 +27,7 @@
   `malloc_trim(0)` on glibc, `mi_collect(true)` for `mimalloc` on macOS, `HeapCompact` on Windows.
   `use_compact_system_heap` (macOS, ADR 0031): the process starts over once, at the start of `main`,
   so that the system's own allocator offers the pages that `AppKit` frees to the system.
+  `map_large_blocks_apart` (glibc, ADR 0016): `free` alone gives back a block of 32 KiB or more.
 - `ipc::endpoint` and `ipc::server_pid` (WP-08): the address the UI's `interprocess` client
   connects to (the socket path, or the pipe name), and the process id of the daemon serving a
   connection after checking it runs as the current user (`SO_PEERCRED`, `LOCAL_PEERPID`,

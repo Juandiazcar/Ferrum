@@ -199,7 +199,9 @@ const APART_BYTES: libc::c_int = 32 * 1_024;
 /// release has no limit. For the start of a process, before it allocates much.
 pub fn map_large_blocks_apart() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    // SAFETY: `mallopt` only stores a number in the allocator, under its lock.
+    // SAFETY: `mallopt` asks nothing of its caller (glibc 2.39, `malloc/malloc.c`): it sets the
+    // allocator up if nothing has, takes the lock of the main arena, merges the free small blocks
+    // there and stores the number. No block in use is touched.
     if unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, APART_BYTES) } == 0 {
         tracing::warn!("glibc refused the mmap threshold; freed memory goes back later");
     }

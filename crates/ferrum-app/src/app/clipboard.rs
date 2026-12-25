@@ -241,7 +241,7 @@ impl App {
         ShellKind::of_program(profile.map_or(self.default_shell.as_str(), |p| p.command.as_str()))
     }
 
-    fn notify(&mut self, notice: &ferrum_ui::Notice) {
+    pub(super) fn notify(&mut self, notice: &ferrum_ui::Notice) {
         if let Some(window) = &mut self.window {
             window.view.notify(notice);
             window.window.request_redraw();

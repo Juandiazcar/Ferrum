@@ -23,6 +23,7 @@ impl App {
                 }
             }
         }
+        self.settle_window(event_loop);
         self.refresh_model();
     }
 
@@ -51,6 +52,7 @@ impl App {
             Action::DetachSession(session_id) => self.send(&ClientMessage::Detach { session_id }),
             Action::Animate(delay) => self.animate_after(delay),
             Action::Command(command) => self.command(command),
+            Action::Settings(request) => self.settings_request(request),
             Action::SidebarResized(width) => {
                 let state = self.window_state;
                 let size = (f64::from(state.width.get()), f64::from(state.height.get()));
@@ -119,6 +121,13 @@ impl App {
                 }
             }
             Command::RestartDaemon => self.restart_daemon(),
+            Command::Settings => self.open_settings(),
+            Command::CommandPalette => {
+                if let Some(window) = &mut self.window {
+                    window.view.open_palette();
+                    window.window.request_redraw();
+                }
+            }
             other => tracing::debug!(?other, "this command arrives with a later work package"),
         }
     }

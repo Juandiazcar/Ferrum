@@ -54,7 +54,7 @@ struct Editing {
 pub(crate) struct SettingsPanel {
     pub(super) rect: Rect,
     platform: Platform,
-    settings: Settings,
+    pub(crate) settings: Settings,
     values: Values,
     bindings: Keybindings,
     keymap: Keymap,

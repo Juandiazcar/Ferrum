@@ -1,14 +1,16 @@
-//! The settings a window reads, taken from [`Settings`] once at creation.
+//! The settings a window reads, taken from [`Settings`] when it is made and when they change.
 
 use std::time::Duration;
 
-use ferrum_config::{Chrome, Settings, SidebarState, StatusBar as StatusSettings};
+use ferrum_config::{Chrome, Keybindings, Settings, SidebarState, StatusBar as StatusSettings};
 use ferrum_render::font::FontSpec;
 
-use super::WindowStyle;
+use super::{WindowStyle, WindowView};
 use crate::geometry::Scale;
 use crate::input::KittyKeyboard;
+use crate::keymap::Keymap;
 use crate::layout::{LayoutSpec, SidebarMode, WindowState};
+use crate::overlay::Overlay;
 use crate::panes::Panes;
 use crate::terminal::{BoldIsBright, Resolver};
 use crate::theme::Theme;
@@ -123,6 +125,64 @@ impl WindowSettings {
                 letter_spacing_px: appearance.letter_spacing.get(),
             },
         }
+    }
+}
+
+/// What the window takes with changed settings.
+#[derive(Debug, Clone, Copy)]
+pub struct SettingsChange<'a> {
+    /// The settings so far.
+    pub before: &'a Settings,
+    /// The settings now.
+    pub after: &'a Settings,
+    /// The shortcuts now.
+    pub bindings: &'a Keybindings,
+}
+
+impl WindowView {
+    /// Follows changed settings, shortcuts and `theme` at once (`docs/09` §8 "changes apply
+    /// live"); call [`prepare`](Self::prepare) after. What the user changed in the window for
+    /// this run (the sidebar's width and state, the font size) stays unless its own setting
+    /// changed.
+    pub fn apply_settings(&mut self, change: SettingsChange<'_>, theme: Theme) {
+        let SettingsChange { before, after, bindings } = change;
+        let (old, new) = (&before.appearance, &after.appearance);
+        let mut settings = WindowSettings::of(after);
+        if old.sidebar_width == new.sidebar_width {
+            settings.sidebar_width = self.settings.sidebar_width;
+        }
+        if old.font_size == new.font_size {
+            settings.font.size_px = self.settings.font.size_px;
+        }
+        let is_rail = if before.window.sidebar == after.window.sidebar {
+            self.spec.sidebar == SidebarMode::Rail
+        } else {
+            after.window.sidebar == SidebarState::Collapsed
+        };
+        self.spec.sidebar =
+            if is_rail { SidebarMode::Rail } else { SidebarMode::Expanded(settings.sidebar_width) };
+        self.spec.status_height = u32::from(settings.chrome.status_bar_height.get());
+        self.spec.sidebar_grip = u32::from(settings.chrome.sidebar_grip.get());
+        self.titlebar.set_button_height(u32::from(settings.chrome.button_height.get()));
+        self.panes.apply_settings(after, resolver_of(after, &theme), kitty_of(after));
+        self.keymap = Keymap::new(self.platform, bindings);
+        (self.settings, self.theme) = (settings, theme);
+        self.terminal_metrics = None;
+        self.layers.repaint_all = true;
+        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+            panel.refresh(after, bindings);
+        }
+        self.relayout();
+    }
+}
+
+impl WindowView {
+    /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
+    pub fn take_over(&mut self, old: &mut Self) {
+        self.layers.overlay = old.layers.overlay.take();
+        self.set_home(std::mem::take(&mut old.home));
+        self.set_font_size(old.font_size());
+        self.layout_overlay();
     }
 }
 

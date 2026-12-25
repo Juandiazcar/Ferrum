@@ -2,7 +2,7 @@
 //!
 //! Contents so far: [`private_fs`], owner-only file and directory creation (WP-04); [`Dirs`], the
 //! per-user directories; [`memory`], freed heap memory back to the OS; [`InstanceLock`] and the handshake nonce file ([`instance`]); and
-//! [`default_shell`], the shell without a profile; and [`ipc`], the daemon's local endpoint (Unix socket or Windows named pipe) with peer checks
+//! [`default_shell`], the shell without a profile, and [`installed_shells`], those to make one of; and [`ipc`], the daemon's local endpoint (Unix socket or Windows named pipe) with peer checks
 //! behind the [`ipc::Listener`] and [`ipc::Connection`] traits (WP-06); [`present`], the window
 //! presenter behind the [`present::WindowPresenter`] trait (`softbuffer` on Linux and Windows,
 //! `IOSurface`s on macOS, `docs/11` §3); [`clipboard`] (`arboard`; on Linux
@@ -38,4 +38,4 @@ pub use dirs::{
     prepare_private_dir,
 };
 pub use instance::{InstanceLock, LockError};
-pub use shells::default_shell;
+pub use shells::{InstalledShell, MAX_SHELLS, default_shell, installed_shells};

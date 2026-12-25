@@ -44,6 +44,11 @@
   Windows: `DETACHED_PROCESS` in a new process group), `FR-SESS-003`, `docs/11` §2; and
   `autostart::terminate_daemon`, which stops a daemon that refused the UI's protocol version
   when the user restarts it (`docs/02` §4): `SIGTERM`, or `TerminateProcess`.
+- `installed_shells` (WP-13, `FR-SESS-004`): the shells the settings offer as profiles, at most
+  `MAX_SHELLS` (32: a computer has a handful, and `/etc/shells` is not ours to trust with the
+  size): the login shell, `/etc/shells`, `bash`, `zsh`, `fish` and `pwsh` on the `PATH`; on Windows
+  PowerShell 7, Windows PowerShell, `cmd`, Git Bash and the WSL distributions (`wsl -l -q`, given
+  2 s).
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.

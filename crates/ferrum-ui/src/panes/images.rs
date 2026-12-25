@@ -33,10 +33,15 @@ impl Panes {
     /// Holds images within the UI's half of `performance.image_cache_mib` (the daemon has the
     /// other one, `docs/03` §2); none when `terminal.images` is off.
     pub(crate) fn with_images(mut self, settings: &ferrum_config::Settings) -> Self {
+        self.set_image_room(settings);
+        self
+    }
+
+    /// See [`Self::with_images`].
+    pub(super) fn set_image_room(&mut self, settings: &ferrum_config::Settings) {
         let cache = u64::from(settings.performance.image_cache_mib.get()) << 20;
         let room = if settings.terminal.images { cache / 2 } else { 0 };
         self.images.room = usize::try_from(room).unwrap_or(usize::MAX);
-        self
     }
 
     /// Tells the daemon the size of the cells when it is another one: from the first time on, it

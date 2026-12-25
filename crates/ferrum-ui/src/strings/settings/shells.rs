@@ -35,7 +35,12 @@ pub(super) const PROFILE_SETTINGS: &[Setting] = &[
         "NAME=value, separated by spaces; put quotes around a value that has spaces.",
         Pairs,
     ),
-    set("cwd", "Start folder", "A full path. Empty starts in the project's folder.", OptionalText),
+    set(
+        "cwd",
+        "Start folder",
+        "A full path, used when the project's folder does not exist.",
+        OptionalText,
+    ),
     set("icon", "Icon", "A character shown next to the name.", OptionalText),
     set(
         "shell_integration",

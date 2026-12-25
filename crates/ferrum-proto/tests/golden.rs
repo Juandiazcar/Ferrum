@@ -34,6 +34,8 @@ mod projects_1_3;
 mod sample;
 #[path = "support/search_1_5.rs"]
 mod search_1_5;
+#[path = "support/settings_1_7.rs"]
+mod settings_1_7;
 #[path = "support/transfer_1_5.rs"]
 mod transfer_1_5;
 
@@ -87,6 +89,7 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
         search_1_5::client(),
         transfer_1_5::client(),
         images_1_6::client(),
+        settings_1_7::client(),
     ]
     .concat()
 }

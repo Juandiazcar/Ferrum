@@ -224,10 +224,11 @@ fn search_requests() -> impl Strategy<Value = ClientMessage> {
     ]
 }
 
-/// The requests protocol 1.6 adds.
+/// The requests protocols 1.6 and 1.7 add.
 fn image_requests() -> impl Strategy<Value = ClientMessage> {
     use ClientMessage as M;
     prop_oneof![
+        Just(M::ReloadSettings),
         any::<(u16, u16)>().prop_map(|(width, height)| M::CellSize { width, height }),
         (session(), any::<u32>(), any::<u32>())
             .prop_map(|(session_id, image, offset)| M::GetImage { session_id, image, offset }),

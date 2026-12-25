@@ -13,8 +13,7 @@ use ferrum_render::font::SystemFonts;
 
 use super::pacing::{Backoff, Meter};
 use super::{
-    Connector, Events, KEEP_OUTBOX, Link, MeterSetting, Picker, Requests, SHORT_ID, Visibility,
-    Wire, lock, wire,
+    Connector, Events, KEEP_OUTBOX, Link, Picker, Requests, SHORT_ID, Visibility, Wire, lock, wire,
 };
 use crate::app::UserEvent;
 use crate::script::Recorder;
@@ -49,7 +48,6 @@ pub(super) struct Worker<E> {
     connector: Box<dyn Connector>,
     picker: Box<dyn Picker>,
     desk: super::desk::Desk,
-    meter_setting: MeterSetting,
     requests: Arc<Requests>,
     events: E,
     meter: Meter,
@@ -63,7 +61,6 @@ pub(super) struct Worker<E> {
 impl<E: Events> Worker<E> {
     pub(super) fn new(
         (connector, picker, clipboard): super::Services,
-        meter_setting: MeterSetting,
         requests: Arc<Requests>,
         events: E,
     ) -> Self {
@@ -74,7 +71,6 @@ impl<E: Events> Worker<E> {
             connector,
             picker,
             desk,
-            meter_setting,
             requests,
             events,
             meter,
@@ -237,7 +233,7 @@ impl<E: Events> Worker<E> {
     fn desk_chores(&mut self) {
         let chores = std::mem::take(&mut *lock(&self.requests.desk));
         for chore in chores {
-            if let Some(event) = self.desk.run(chore) {
+            for event in self.desk.run(chore) {
                 let _gone = self.events.send(event);
             }
         }
@@ -293,7 +289,8 @@ impl<E: Events> Worker<E> {
     }
 
     fn sample_memory(&mut self) {
-        let Some(pid) = self.daemon_pid.filter(|_| self.meter_setting == MeterSetting::On) else {
+        let Some(pid) = self.daemon_pid.filter(|_| self.requests.meter.load(Ordering::Acquire))
+        else {
             return;
         };
         let visibility = if self.requests.visible.load(Ordering::Acquire) {

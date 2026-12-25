@@ -24,6 +24,7 @@ mod opening;
 mod output;
 mod requests;
 mod select;
+mod settings;
 mod state;
 mod transfer;
 
@@ -126,6 +127,8 @@ pub struct Daemon {
     bus: EventBus,
     read_buf: Vec<u8>,
     encoder: FrameEncoder,
+    /// Whether the settings are being read again (`settings.rs`).
+    reload: settings::Reload,
     /// Reused lists of sessions and clients to visit in a turn (no allocation per turn).
     scratch_ids: Vec<SessionId>,
     scratch_clients: Vec<u64>,
@@ -181,6 +184,7 @@ impl Daemon {
             bus: EventBus::default(),
             read_buf: vec![0; READ_CHUNK_BYTES],
             encoder: FrameEncoder::new(config.default_cursor()),
+            reload: settings::Reload::default(),
             scratch_ids: Vec::new(),
             scratch_clients: Vec::new(),
             outputs: Arc::default(),

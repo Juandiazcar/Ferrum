@@ -11,14 +11,14 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::Context as _;
-use ferrum_config::{Keybindings, Settings, Titlebar, WindowState};
+use ferrum_config::{Keybindings, Settings, Theme as ThemeFile, Titlebar, WindowState};
 use ferrum_platform::Dirs;
 use ferrum_proto::{
     ClientMessage, DaemonMessage, ProjectId, Refusal, RefusalReason, SessionEvent, SessionId,
     Viewport,
 };
+use ferrum_render::Glyphs;
 use ferrum_render::font::{Family, Fonts, SystemFonts};
-use ferrum_render::{Antialias, Glyphs};
 use ferrum_ui::layout::{Platform, TitlebarStyle};
 use ferrum_ui::{Action, Theme, WindowStyle};
 use winit::event_loop::{ControlFlow, EventLoop};
@@ -30,11 +30,12 @@ mod panes;
 mod projects;
 mod scripted;
 mod search;
+mod settings;
 mod startup;
 mod transfer;
 
 use crate::Options;
-use crate::ipc::{DaemonConnector, HelperPicker, Ipc, Link, MeterSetting};
+use crate::ipc::{DaemonConnector, HelperPicker, Ipc, Link};
 use crate::script::Script;
 use crate::state::{ClientState, Extras};
 use crate::window::AppWindow;
@@ -94,6 +95,8 @@ pub(crate) enum UserEvent {
     ClipboardFailed,
     /// The program that opens a link did not start.
     LaunchFailed,
+    /// A chore of the settings was done (`ipc::SettingsChore`).
+    Settings(crate::ipc::SettingsAnswer),
 }
 
 /// Runs the UI until its window closes.
@@ -110,11 +113,7 @@ pub(crate) fn run(options: Options) -> anyhow::Result<()> {
     event_loop.set_control_flow(ControlFlow::Wait);
     let daemon = daemon_path().context("the ferrumd executable is not next to ferrum")?;
     let connector = DaemonConnector { runtime: dirs.runtime.clone(), daemon, started: None };
-    let meter = if startup.settings.window.status_bar.memory {
-        MeterSetting::On
-    } else {
-        MeterSetting::Off
-    };
+    let meter = settings::meter(&startup.settings);
     let exe = std::env::current_exe().context("the ferrum executable is unknown")?;
     let picker = HelperPicker::new(exe);
     let clipboard = Box::new(ferrum_platform::clipboard::SystemClipboard::default());
@@ -141,6 +140,8 @@ struct App {
     window_state: WindowState,
     glyphs: Glyphs,
     theme: Theme,
+    /// What `theme` was made of.
+    theme_file: ThemeFile,
     window: Option<AppWindow>,
     ipc: Ipc,
     link: Option<Link>,
@@ -168,6 +169,9 @@ struct App {
     held: Vec<DaemonMessage>,
     /// Copies and clipboard reads waiting for answers (WP-11).
     clip: clipboard::Clip,
+    /// Where the settings' files are, and what a change waits for (`settings.rs`).
+    places: settings::Places,
+    settling: settings::Settling,
     /// Where pasted images are saved (`terminal.clips_dir`, else `runtime_dir/clips`).
     clips_dir: PathBuf,
     /// The login shell's program, the shell of sessions without a profile.
@@ -178,16 +182,22 @@ struct App {
 
 impl App {
     fn new(startup: Startup, ipc: Ipc) -> anyhow::Result<Self> {
-        let Startup { options, settings, keybindings, window_state, naming, script, desk } =
-            startup;
+        let Startup {
+            options,
+            settings,
+            keybindings,
+            window_state,
+            naming,
+            script,
+            desk,
+            theme: theme_file,
+        } = startup;
         let fonts = Fonts::new(Family::Embedded, None).context("the embedded font is unusable")?;
-        let cache = usize::from(settings.performance.glyph_cache_mib.get()).saturating_mul(MIB);
-        let mut glyphs = Glyphs::new(fonts, cache);
-        // `docs/02` §6: LCD text only over opaque backgrounds; the window is opaque, and the
-        // renderer falls back to grayscale over a translucent backdrop by itself.
-        let lcd = settings.appearance.lcd_text;
-        glyphs.set_antialias(if lcd { Antialias::Lcd } else { Antialias::Grayscale });
-        let theme = theme(&settings)?;
+        let mut glyphs = Glyphs::new(fonts, settings::glyph_cache(&settings));
+        glyphs.set_antialias(settings::antialias(&settings));
+        let theme_file = theme_file.context("the built-in theme is invalid")?;
+        let theme = settings::theme(&theme_file, &settings);
+        let clips_dir = desk.places.clips_dir(&settings);
         let restore = panes::Restore::of(settings.projects.restore_last_layout);
         if settings.appearance.font_family != ferrum_config::DEFAULT_FONT_FAMILY {
             ipc.scan_fonts();
@@ -199,6 +209,7 @@ impl App {
             window_state,
             glyphs,
             theme,
+            theme_file,
             window: None,
             ipc,
             link: None,
@@ -217,7 +228,9 @@ impl App {
             script,
             held: Vec::new(),
             clip: clipboard::Clip::default(),
-            clips_dir: desk.clips_dir,
+            clips_dir,
+            places: desk.places,
+            settling: settings::Settling::default(),
             default_shell: desk.default_shell,
             host: desk.host,
         })
@@ -264,6 +277,7 @@ impl App {
             if let Some(window) = &mut self.window {
                 window.view.set_protocol_minor(protocol_version.minor);
             }
+            self.settle_daemon();
         }
         self.apply_to_view(message);
         self.clipboard_message(message);
@@ -334,15 +348,6 @@ fn refused_version(message: &DaemonMessage) -> Option<String> {
         return None;
     };
     Some(format!("{}.{}", daemon_version.major, daemon_version.minor))
-}
-
-/// The theme of the settings: Ferrum Dark, the only built-in theme until WP-13 adds the others.
-fn theme(settings: &Settings) -> anyhow::Result<Theme> {
-    let theme = Theme::ferrum_dark().context("the built-in theme is invalid")?;
-    if settings.appearance.theme != theme.name {
-        tracing::warn!("the configured theme is not available yet; Ferrum Dark is used");
-    }
-    Ok(theme)
 }
 
 #[cfg(test)]

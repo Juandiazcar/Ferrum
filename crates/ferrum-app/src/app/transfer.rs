@@ -90,6 +90,9 @@ impl App {
     }
 
     fn transfer_done(&mut self, outcome: &TransferOutcome) {
+        if matches!(outcome, TransferOutcome::Imported { .. }) {
+            self.reload_settings();
+        }
         if let Some(window) = &mut self.window {
             window.view.transfer_finished(outcome, &mut self.actions);
             window.window.request_redraw();

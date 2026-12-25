@@ -27,7 +27,6 @@ use super::Daemon;
 use super::backlog::Backlog;
 use super::lifecycle::Start;
 use super::state::project_info;
-use crate::frame::FrameEncoder;
 use crate::history::{Dump, Replay};
 use crate::session::guarded;
 use crate::transfer::{Import, ImportError, ImportJob, Imported, history_path, waiting_histories};
@@ -315,9 +314,7 @@ impl Daemon {
 
     /// Takes the imported projects in and queues the start of their sessions.
     fn adopt(&mut self, imported: Imported) {
-        self.config.settings = imported.settings;
-        self.encoder = FrameEncoder::new(self.config.default_cursor());
-        self.resize_image_room();
+        self.adopt_settings(imported.settings);
         self.transfer.histories = imported.histories;
         for project in imported.projects {
             let info = project_info(&project);

@@ -60,6 +60,7 @@ use crate::widgets::tooltip::Tooltip;
 pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
+pub use settings::SettingsChange;
 use settings::{WindowSettings, first_layout, panes_of};
 
 /// Whether every key goes to the terminal (`docs/09` §7 pass-through toggle).
@@ -367,6 +368,8 @@ mod pane_zoom_tests;
 mod scrollbar_tests;
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod settings_tests;
 #[cfg(test)]
 mod sidebar_tests;
 #[cfg(test)]

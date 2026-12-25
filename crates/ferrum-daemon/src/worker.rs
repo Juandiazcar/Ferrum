@@ -128,6 +128,8 @@ pub(crate) enum Job {
     Prompts(Box<PromptJob>),
     Copy(Box<CopyJob>),
     Walk(Box<WalkJob>),
+    /// Read the settings file.
+    Settings(std::path::PathBuf),
     /// Remove the pasted images that are a day old.
     Sweep(Arc<dyn ClipSweep>, SystemTime),
     Close(Box<dyn PtyChild>),
@@ -204,6 +206,8 @@ pub(crate) enum Done {
     },
     /// The sweep ran: how long until the oldest clip left is due, if any is.
     Swept(Option<SystemTime>),
+    /// The settings of the file; `None` when it is missing or cannot be used.
+    Settings(Option<Box<ferrum_config::Settings>>),
     /// The projects are copied, or could not be.
     Staged(std::io::Result<()>),
     /// A history was written up to here; `Ok(None)`: to its end.
@@ -311,6 +315,12 @@ impl Desk<'_> {
     }
 }
 
+/// The settings in `file`; `None` when it is missing or cannot be used (`docs/02` §10).
+pub(crate) fn read_settings(file: &std::path::Path) -> Option<ferrum_config::Settings> {
+    let loaded = ferrum_config::store::load(file, &ferrum_config::SETTINGS_SCHEMA).ok()?;
+    (!matches!(loaded.source, ferrum_config::Source::Defaults)).then_some(loaded.value)
+}
+
 fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
     match job {
         Job::Seal { session, chunk } => Some(Done::Sealed { session, blob: sealer.seal(chunk) }),
@@ -319,6 +329,7 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
         Job::Copy(job) => Some(copy(*job)),
         Job::Walk(job) => Some(walk(*job)),
         Job::Sweep(sweep, now) => Some(run_sweep(&*sweep, now)),
+        Job::Settings(file) => Some(Done::Settings(read_settings(&file).map(Box::new))),
         Job::Stage { files, dir } => Some(Done::Staged(transfer::stage(&files, &dir))),
         Job::Dump(dump) => Some(Done::Dumped(advance_dump(dump))),
         Job::Import(import) => Some(advance_import(import)),

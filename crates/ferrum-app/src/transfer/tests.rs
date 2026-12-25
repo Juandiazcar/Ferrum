@@ -392,6 +392,7 @@ fn an_export_reproduces_everything_on_another_computer() {
         SETTINGS_FILE,
         &(settings_text(17.0)
             + "[appearance.chrome]\nscrollbar_width = 8\n[terminal]\nsearch_refresh_ms = 300\n\
+               [shells]\ndefault_profile = \"work\"\n\
                [[shells.profiles]]\nname = \"work\"\ncommand = \"work-shell\"\n"),
     );
     a.write_config(KEYBINDINGS_FILE, BINDINGS);

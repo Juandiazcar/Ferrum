@@ -106,6 +106,7 @@ fn imported_sessions_start_with_the_imported_profiles() {
     let mut client = rig.connect(PROTOCOL_VERSION);
     let mut settings = Settings::default();
     settings.shells.profiles = vec![Profile::new("work", "work-shell")];
+    settings.shells.default_profile = Some("work".to_owned());
     settings.performance.max_fps = ferrum_config::MaxFps::Fps30;
     settings.save(&rig.dir.join("settings.toml")).unwrap();
     rig.stage_project(7, "work");

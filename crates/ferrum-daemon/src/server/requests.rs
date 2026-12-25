@@ -44,6 +44,7 @@ impl Daemon {
                     c.phase = Phase::Closing;
                 }
             }
+            ClientMessage::ReloadSettings => self.reload_settings(client),
             ClientMessage::StageProjects { .. } | ClientMessage::ImportProjects { .. } => {
                 self.handle_transfer(client, &message);
             }

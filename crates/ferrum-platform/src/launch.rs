@@ -40,6 +40,17 @@ impl Launcher {
         self.start(command)
     }
 
+    /// Opens the file or folder `path` with the platform's opener.
+    ///
+    /// # Errors
+    /// As [`Self::open_url`].
+    pub fn open_path(&mut self, path: &std::path::Path) -> io::Result<()> {
+        let (program, args) = OPENER;
+        let mut command = Command::new(program);
+        command.args(args).arg(path);
+        self.start(command)
+    }
+
     /// Runs `program` with `args` (the editor command template, filled).
     ///
     /// # Errors

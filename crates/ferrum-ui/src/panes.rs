@@ -103,6 +103,31 @@ impl Panes {
         self
     }
 
+    /// The panes follow changed settings: `resolver` and what [`Self::with_chrome`],
+    /// [`Self::with_links`] and [`Self::with_images`] take. Cells are colored when they arrive,
+    /// so with other colors the next layout attaches the sessions again for a new screen.
+    pub(crate) fn apply_settings(
+        &mut self,
+        settings: &ferrum_config::Settings,
+        resolver: Resolver,
+        kitty: KittyKeyboard,
+    ) {
+        self.set_image_room(settings);
+        (self.kitty, self.chrome) = (kitty, settings.appearance.chrome);
+        self.links = settings.terminal.link_characters.clone();
+        let is_recolored = self.resolver != resolver;
+        self.resolver = resolver;
+        for pane in &mut self.list {
+            pane.view.set_kitty(kitty);
+            pane.view.set_chrome(self.chrome);
+            pane.view.set_link_characters(self.links.clone());
+            if is_recolored {
+                pane.view.set_resolver(self.resolver.clone());
+                pane.attached = false;
+            }
+        }
+    }
+
     /// The protocol minor of the daemon, for every pane (see [`TerminalView::set_protocol_minor`]).
     pub(crate) fn set_protocol_minor(&mut self, minor: u16) {
         self.minor = Some(minor);

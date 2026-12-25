@@ -7,8 +7,11 @@
 
 use std::ffi::OsString;
 
+mod installed;
 #[cfg(unix)]
 mod passwd;
+
+pub use installed::{InstalledShell, MAX_SHELLS, installed_shells};
 
 /// List of installed shells (`docs/11` §1).
 #[cfg(unix)]

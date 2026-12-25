@@ -28,8 +28,8 @@ pub struct ProtocolVersion {
 /// `ClipboardReply`); 1.5 adds the search by stable lines and the prompt marks (`Find` and
 /// `Matches`, `ListPrompts` and `Prompts`), `RefreshCwd` and the daemon's part of an export or
 /// import (`StageProjects`, `ImportProjects`, `Transferred`); 1.6 adds the images (`Images`,
-/// `GetImage` and `ImageData`, `CellSize`, [`Attrs::IMAGE`](crate::Attrs)).
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 6 };
+/// `GetImage` and `ImageData`, `CellSize`, [`Attrs::IMAGE`](crate::Attrs)); 1.7 adds `ReloadSettings`.
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 7 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
@@ -56,6 +56,10 @@ pub const TRANSFER_MINOR: u16 = 5;
 /// The first minor version with the messages 1.6 adds (see [`PROTOCOL_VERSION`]). Before it the
 /// daemon announces no image and leaves [`Attrs::IMAGE`](crate::Attrs) out of the rows.
 pub const IMAGES_MINOR: u16 = 6;
+
+/// The first minor version with `ReloadSettings`. An older daemon reads the settings only when it
+/// starts and at an import.
+pub const SETTINGS_MINOR: u16 = 7;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

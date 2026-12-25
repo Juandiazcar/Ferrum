@@ -50,5 +50,6 @@ pub use panes::Placement;
 pub use text_input::{Cap, InputId, Preedit, TextInput, TextOutcome};
 pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme, builtin_theme, builtin_themes};
 pub use window::{
-    ButtonState, ClipboardExtras, FocusStop, Notice, UiEvent, WheelDelta, WindowStyle, WindowView,
+    ButtonState, ClipboardExtras, FocusStop, Notice, SettingsChange, UiEvent, WheelDelta,
+    WindowStyle, WindowView,
 };

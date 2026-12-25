@@ -1,0 +1,81 @@
+//! Settings that change while the window is open (`docs/09` §8 "changes apply live").
+
+use ferrum_config::{Change, Keybindings, SettingValue, Settings};
+use ferrum_proto::SessionId;
+
+use super::pane_tests::{Pane, side_by_side};
+use super::*;
+
+const SIZE: (u32, u32) = (1_000, 700);
+
+fn changed(settings: &Settings, key: &str, value: SettingValue) -> Settings {
+    settings.changed(&[Change::set(key, value)]).unwrap()
+}
+
+fn apply(pane: &mut Pane, before: &Settings, after: &Settings) -> Vec<Action> {
+    let bindings = Keybindings::default();
+    let theme = Theme::from_config(
+        &crate::theme::builtin_theme(&after.appearance.theme).unwrap(),
+        after.appearance.cursor_color,
+    );
+    pane.view.apply_settings(SettingsChange { before, after, bindings: &bindings }, theme);
+    let mut out = Vec::new();
+    pane.view.prepare(&pane.glyphs, &mut out).unwrap();
+    out
+}
+
+fn attached(out: &[Action]) -> Vec<SessionId> {
+    let attach = |action: &Action| match action {
+        Action::AttachSession { session, .. } => Some(*session),
+        _ => None,
+    };
+    out.iter().filter_map(attach).collect()
+}
+
+/// Cells are colored when they arrive: other colors need a new screen of every pane, the others
+/// settings none.
+#[test]
+fn other_colors_attach_the_panes_again_and_other_settings_do_not() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    let start = Settings::default();
+    let speed = changed(&start, "terminal.scroll_speed", SettingValue::Int(7));
+    assert_eq!(attached(&apply(&mut pane, &start, &speed)), []);
+    assert_eq!(pane.view.settings.scroll_speed, 7);
+    let light = changed(&speed, "appearance.theme", SettingValue::Text("One Dark".into()));
+    let background = pane.view.theme.terminal.background;
+    assert_eq!(attached(&apply(&mut pane, &speed, &light)), [SessionId(1), SessionId(2)]);
+    assert_ne!(pane.view.theme.terminal.background, background);
+    let contrast = changed(&light, "appearance.minimum_contrast", SettingValue::Float(4.5));
+    assert_eq!(attached(&apply(&mut pane, &light, &contrast)).len(), 2);
+}
+
+#[test]
+fn sizes_follow_at_once_and_what_the_user_set_in_the_window_stays() {
+    let mut pane = Pane::new(SIZE, None);
+    let start = Settings::default();
+    pane.view.set_sidebar_width(300);
+    pane.view.set_font_size(20.0);
+    let status = "appearance.chrome.status_bar_height";
+    let taller = changed(&start, status, SettingValue::Int(32));
+    apply(&mut pane, &start, &taller);
+    assert_eq!(pane.view.layout().status.height, 32);
+    assert_eq!(pane.view.layout().sidebar.width, 300, "dragged");
+    assert!((pane.view.font_size() - 20.0).abs() < f32::EPSILON, "zoomed");
+    let font = changed(&taller, "appearance.font_size", SettingValue::Float(11.0));
+    let wide = changed(&font, "appearance.sidebar_width", SettingValue::Int(200));
+    apply(&mut pane, &taller, &wide);
+    assert_eq!(pane.view.layout().sidebar.width, 200);
+    assert!((pane.view.font_size() - 11.0).abs() < f32::EPSILON);
+}
+
+/// An open settings page shows the values in force, also those of an import.
+#[test]
+fn an_open_settings_page_follows() {
+    let mut pane = Pane::new(SIZE, None);
+    let start = Settings::default();
+    pane.view.open_settings(&start, &Keybindings::default(), &mut Vec::new());
+    let after = changed(&start, "appearance.font_size", SettingValue::Float(17.0));
+    apply(&mut pane, &start, &after);
+    let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
+    assert_eq!(panel.settings.appearance.font_size, after.appearance.font_size);
+}

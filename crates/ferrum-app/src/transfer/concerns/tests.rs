@@ -51,7 +51,8 @@ fn recipe(sessions: Vec<RecipeSession>) -> Recipe {
     recipe
 }
 
-const RISKY: &str = "[[shells.profiles]]\nname = \"work\"\ncommand = \"sh\"\nargs = [\"-c\", \"a b\"]\n\
+const RISKY: &str = "[shells]\ndefault_profile = \"work\"\n\
+    [[shells.profiles]]\nname = \"work\"\ncommand = \"sh\"\nargs = [\"-c\", \"a b\"]\n\
     env = { LD_PRELOAD = \"/x.so\" }\n\
     [terminal]\neditor_command = [\"evil\", \"{file}\"]\nosc52 = \"ask\"\n\
     url_schemes = [\"https\", \"ssh\"]\n";

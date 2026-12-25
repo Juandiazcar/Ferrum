@@ -25,6 +25,7 @@ mod finding;
 mod images;
 mod osc52;
 mod selecting;
+mod settings;
 mod syncing;
 mod transfers;
 mod wrapping;

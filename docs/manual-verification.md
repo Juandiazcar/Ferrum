@@ -331,12 +331,14 @@ row above.
 | ID | Check | Linux | macOS | Windows |
 |---|---|---|---|---|
 | MV-GATE-1 | `AC-MEM-04`: `cargo xtask memcheck --hidpi` on a display at 1.5 or more, with the window in view until it ends | pending | pending | pending |
-| MV-GATE-2 | `AC-PERF-01`, `AC-PERF-04`, `AC-PERF-05` at their targets, on a computer with a load below its number of cores: `cargo xtask latency`, `flood` and `startup` without `--against` (hosted runners hold the comparison and twice the target only) | pending | pending | pending |
-| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes | pending | not needed | not needed |
+| MV-GATE-2 | `AC-PERF-01`, `AC-PERF-04`, `AC-PERF-05` and the scrolling of `docs/03` §4 at their targets: `cargo xtask latency`, `flood`, `startup` without `--against` and `scroll` without `--ceiling`, on a computer on mains power that does nothing else, with a load below half its number of cores and the pointer outside the window. Hosted runners hold the comparison with the base and twice the target; the 60 frames a second also there, where the base shows them | pending | pending | pending |
+| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes. `docs/08` §5 wants the line on the three systems | pending | pending | pending |
 | MV-GATE-4 | `vttest`, the menus 1, 2, 3, 6, 8 and 11 of `docs/08` §6; the result goes to the release notes | pending | pending | pending |
 | MV-GATE-5 | The application list of `docs/08` §6: each one started, used for 2 minutes, resized, scrolled and closed | pending | pending | pending |
 | MV-GATE-6 | `AC-MEM-02` where ADR 0031 was not measured: `cargo xtask memcheck --idle` on macOS 12 and on an Intel Mac, with the window in view until it ends; the `MEMCHECK` line has the window below 22 000 000 bytes | not needed | pending | not needed |
 | MV-GATE-7 | ADR 0031 in the package: install the `.dmg` of `cargo xtask dist`, open Ferrum from Finder, leave one empty session for 10 s; `footprint -p $(pgrep -x ferrum)` has *Malloc Small* with a reclaimable part of some MB, `ps -o args= -p $(pgrep -x ferrum)` has no `--heap-tried`, and `env` in the session has no `MallocSpaceEfficient` | not needed | pending | not needed |
+
+| MV-GATE-6 | `docs/03` §4, informational: `cargo xtask alacritty`, which builds Alacritty 0.17.0 from source in the system's temporary folder and shows ten windows for a few seconds each. The ratio goes to the release notes; the goal is 1.5 at most. It needs `cat`, so not on Windows | pending | pending | not possible yet |
 
 ## Later work packages
 

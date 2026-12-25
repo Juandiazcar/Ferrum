@@ -3,6 +3,7 @@
 //! `memcheck --daemon-only` measures the daemon (WP-06); `memcheck`, `latency` and `soak` run the
 //! release `ferrum` and `ferrumd` together (WP-08). `dist` and `release` make a release (WP-18).
 
+mod alacritty;
 mod bench;
 mod check;
 mod deps;
@@ -116,6 +117,9 @@ enum Command {
         #[arg(long)]
         ceiling: bool,
     },
+    /// The time of `cat` of 100 MB beside Alacritty's, built from source (`docs/03` §4);
+    /// informational.
+    Alacritty,
     /// Build and pack Ferrum for this system into `dist/` (FR-DIST-001); uploads nothing.
     Dist {
         /// The target triple; this computer's without it.
@@ -212,6 +216,7 @@ fn main() -> ExitCode {
         Command::Scroll { ceiling } => {
             scroll::run(if ceiling { scroll::Limit::Ceiling } else { scroll::Limit::Target })
         }
+        Command::Alacritty => alacritty::run(),
         Command::Dist { step: Some(DistStep::Licenses), .. } => dist::licenses::run(),
         Command::Dist { step: Some(DistStep::Sizes { against, size_ok }), .. } => {
             let growth = if size_ok { dist::Growth::Accepted } else { dist::Growth::Limited };

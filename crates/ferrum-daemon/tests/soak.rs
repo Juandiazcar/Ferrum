@@ -1,6 +1,6 @@
 //! `cargo xtask soak` (`AC-MEM-05`, `docs/03` §6, ADR 0022: lands with WP-08): `ferrum` and
 //! `ferrumd` run for an hour (`FERRUM_SOAK_MINUTES`, default 60) under random output, resizes and
-//! attach/detach; their combined memory (the metric of `docs/03` §1) is sampled every minute and
+//! attach/detach; their combined memory (the metric of `docs/03` §1) is sampled every 10 s and
 //! must not grow by more than 1 MB/h after the warm-up (a least-squares slope over the samples
 //! after it). Run by `xtask` against release builds (`FERRUM_TEST_FERRUM`, `FERRUM_TEST_FERRUMD`).
 //!
@@ -51,8 +51,10 @@ const DEFAULT_MINUTES: u64 = 60;
 /// Seconds in a minute and in an hour (the slope is per hour, `AC-MEM-05`).
 const SECONDS_PER_MINUTE: u64 = 60;
 const SECONDS_PER_HOUR: f64 = 3_600.0;
-/// Memory is sampled once a minute.
-const SAMPLE_EVERY: Duration = Duration::from_secs(SECONDS_PER_MINUTE);
+/// Memory is sampled every 10 seconds, about once per round of the UI: its window's surface has a
+/// random size each round (0.5 to 2.6 MB of PSS), which moved the slope of one sample a minute by
+/// up to 0.4 MB/h.
+const SAMPLE_EVERY: Duration = Duration::from_secs(10);
 /// The first sixth of the run (10 minutes of an hour) is warm-up: caches and pools fill.
 const WARM_UP_DIVISOR: u32 = 6;
 /// `AC-MEM-05`: at most 1 MB/h of growth after the warm-up.

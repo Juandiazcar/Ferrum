@@ -126,7 +126,7 @@ impl Script {
     }
 
     /// The script with the steps of `text`.
-    fn new(text: &str) -> Self {
+    pub(crate) fn new(text: &str) -> Self {
         let steps: VecDeque<Step> = text.lines().filter_map(Step::parse).collect();
         Self {
             has_report: steps.iter().any(|step| matches!(step, Step::Report(_))),
@@ -171,13 +171,18 @@ impl Script {
         );
     }
 
-    /// The times of the `latency` or `scroll` step, one line each.
-    pub(crate) fn take_latencies(&mut self) -> String {
+    /// The times of the `latency` or `scroll` step, one line each, once there are `count` or they
+    /// are void: a covered window may stay so.
+    pub(crate) fn take_latencies(&mut self, count: usize) -> Option<String> {
+        if self.latencies.len() < count && !self.is_covered {
+            return None;
+        }
+        (self.keystroke, self.resume_at) = (None, None);
         let mut out = String::new();
         for micros in self.latencies.drain(..) {
             let _ = writeln!(out, "{micros}"); // writing to a String never fails
         }
-        self.end_times(out)
+        Some(self.end_times(out))
     }
 
     /// `times` with what is known of the window while they were taken; the next step starts anew.
@@ -204,10 +209,10 @@ impl Script {
         }
     }
 
-    /// The times of the next `count` frames, once they were presented.
+    /// The times of the next `count` frames, once they were presented or are void.
     pub(crate) fn frames(&mut self, count: usize) -> Option<String> {
         let frames = self.frames.get_or_insert_with(|| Vec::with_capacity(count));
-        if frames.len() < count {
+        if frames.len() < count && !self.is_covered {
             return None;
         }
         let times = self.frames.take().map(epoch_lines)?;
@@ -304,17 +309,25 @@ mod tests {
         script.covered();
         script.advance();
         script.latencies.push(7);
-        assert_eq!(script.take_latencies(), "7\n", "nothing was timed while it was covered");
-        script.covered();
+        let seven = script.take_latencies(1);
+        assert_eq!(seven.as_deref(), Some("7\n"), "nothing was timed while it was covered");
         script.latencies.push(8_878_067);
-        assert_eq!(script.take_latencies(), "8878067\ncovered\n");
+        assert_eq!(script.take_latencies(2), None, "one more to come");
+        script.keystroke = Some((Instant::now(), false));
+        script.covered();
+        assert_eq!(
+            script.take_latencies(2).as_deref(),
+            Some("8878067\ncovered\n"),
+            "nothing is waited for: it may stay covered"
+        );
+        assert_eq!(script.keystroke, None);
         script.advance();
         script.latencies.push(9);
-        assert_eq!(script.take_latencies(), "9\n", "the next step starts anew");
+        assert_eq!(script.take_latencies(1).as_deref(), Some("9\n"), "the next step starts anew");
         script.advance();
-        assert_eq!(script.frames(1), None);
-        script.covered();
+        assert_eq!(script.frames(2), None);
         script.pane_shown(UNIX_EPOCH, "text".to_owned());
-        assert_eq!(script.frames(1).as_deref(), Some("0\ncovered\n"));
+        script.covered();
+        assert_eq!(script.frames(2).as_deref(), Some("0\ncovered\n"));
     }
 }

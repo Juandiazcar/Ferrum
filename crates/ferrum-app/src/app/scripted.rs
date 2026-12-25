@@ -155,6 +155,10 @@ impl App {
             return true;
         };
         let Some(script) = &mut self.script else { return false };
+        if let Some(out) = script.take_latencies(*count) {
+            self.ipc.script(Chore::Write(path.to_owned(), out.into_bytes()));
+            return true;
+        }
         if script.keystroke.is_some() || script.resume_at.is_some_and(|at| at > Instant::now()) {
             return false;
         }
@@ -162,11 +166,6 @@ impl App {
         if scrolls && script.latencies.is_empty() && script.resume_at.is_none() {
             script.resume_at = Some(Instant::now() + script::SCROLL_START);
             return false;
-        }
-        if script.latencies.len() >= *count {
-            let out = script.take_latencies();
-            self.ipc.script(Chore::Write(path.to_owned(), out.into_bytes()));
-            return true;
         }
         script.keystroke = Some((Instant::now(), false));
         let Some(window) = &mut self.window else { return false };

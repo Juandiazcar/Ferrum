@@ -136,6 +136,8 @@ impl WindowView {
         match command {
             Command::NewProject => self.open_new_project(),
             Command::QuickSwitch => self.open_quick_switch(),
+            Command::ExportData => self.open_export(),
+            Command::ImportData => self.open_import(),
             Command::RenameSession => self.rename_command(),
             Command::ProjectMenu => self.open_focused_menu(),
             Command::MoveItem(direction) => self.move_item(direction, out),

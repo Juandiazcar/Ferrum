@@ -6,7 +6,7 @@ of all crates (`docs/02` §1).
 **Status:** WP-08 walking skeleton (one window with the custom titlebar, the sidebar, one
 terminal pane and the status bar with Ferrum's live memory) and WP-09 projects: the sidebar's
 actions, dialogs and quick switch sent to the daemon, the empty state, dropped folders and the
-folder-picker helper.
+folder-picker helper. WP-14: exports and imports in a helper process.
 
 | | |
 |---|---|
@@ -16,8 +16,8 @@ folder-picker helper.
 | Must never depend on | ferrum-testkit (except as a dev-dependency) |
 | `unsafe` | forbidden (`#![forbid(unsafe_code)]`) |
 
-Binary: `ferrum` (`src/main.rs`, no library target). Options `--native-titlebar` and
-`--pick-folder <token>` (the folder-picker helper, started by the UI); the `FERRUM_*_DIR`
+Binary: `ferrum` (`src/main.rs`, no library target). Options `--native-titlebar` and, for the
+helpers the UI starts, `--pick-folder`, `--pick-archive` and `--transfer`, each with a `<token>`; the `FERRUM_*_DIR`
 variables move the per-user directories (`docs/11` §1).
 
 ## Model
@@ -88,7 +88,25 @@ variables move the per-user directories (`docs/11` §1).
   the OS holds it, then a zero unit) and exits; the IPC thread starts it, one at a time, and
   waits on its output pipe (Unix) or process handle (Windows) in the same wait as its read of
   the daemon. The dialog's libraries never load in the UI process; the dialogs' path field is
-  the fallback when the helper cannot answer.
+  the fallback when the helper cannot answer. `--pick-archive <token>` chooses one `.ferrum` file.
+- **Export and import** (WP-14, `transfer.rs`, `app/transfer.rs`, `FR-DATA-002`/`003`): `ferrum
+  --transfer <token>` reads one job from its standard input, does it and prints the outcome (both
+  TOML), started and awaited as the pickers are, so packing never holds the window, the IPC
+  thread or the daemon. It reads and replaces the settings, keybindings and themes itself; the
+  projects and histories are the daemon's, asked for over its own connection (protocol 1.5) and
+  handed over in `data_dir/.transfer-<id>`. An import swaps its own files (`ferrum_config::swap`),
+  has the daemon swap the projects, then commits or undoes the first swap. One that was cut short
+  is ended the way the daemon's part ended (`transfer/recovery.rs`): by the helper itself when the
+  daemon goes away (the IPC thread ends pickers and exports with the connection, never an import),
+  else before the settings are read at start and before another import. With the lock the daemon
+  holds while it imports, and once the staging directory is gone, that part cannot change any more.
+  The outcome says whether the import is undone, or not yet, and whether something the user changed
+  meanwhile was kept apart. Windows and helpers share `data_dir/.transfer.lock`; the one that
+  starts alone removes every staging directory and the half-written archives they note, any other
+  only those over a day old, and none while an import could not be ended. No lock is waited for
+  without a bound. `transfer/concerns.rs`
+  lists what an archive brings that can run something or loosen a protection, each value on one
+  line with its hidden characters escaped and, when it is cut, the count of what is missing. The job and outcome never go to argv or the log. One transfer runs at a time; leaving the dialog stops any but an import.
 - **Selection, clipboard, drops and links** (`app/clipboard.rs`, `app/clipboard/links.rs`,
   `ipc/desk.rs`, WP-11): `SelectStable` goes to the daemon, a copy asks it for the selection's text
   (protocol 1.4; none against a 1.3 daemon) and the IPC thread writes it to the clipboard or the
@@ -129,10 +147,18 @@ runs.
 
 ## Tests
 
-`state`, `script`, `ipc` (the chores: path checks, helpers started on the IPC thread) and
-`app/projects` (drafts, the 1.0 forms; `tests/panes.rs`: splits, drops, open in split, stale
-echoes and refusals, `restore_last_layout` across a reconnect and the shake's wake-ups, each
-through a fake daemon on protocol 1.0 and on 1.3) unit tests. The system tests run this binary (release, driven by its test
+Unit tests:
+
+- `state`, `script`, and `ipc` (the chores: path checks, helpers started on the IPC thread);
+- `app/projects`: drafts and the 1.0 forms; `tests/transfer.rs`: one transfer at a time;
+  `tests/panes.rs`: splits, drops, open in split, stale echoes and refusals,
+  `restore_last_layout` across a reconnect and the shake's wake-ups, each through a fake daemon
+  on protocol 1.0 and on 1.3;
+- `transfer`: `AC-DATA-01` between two temporary homes, each with a real daemon;
+  `tests/refused.rs`: everything that must change nothing; `tests/crashes.rs`: an import stopped at
+  every step, then the window, the daemon and a second import in every order.
+
+`tests/transfer_helper.rs` runs the real helper process. The system tests run this binary (release, driven by its test
 script) with a real `ferrumd`, from `ferrum-daemon/tests/`: `latency.rs` (`cargo xtask latency`,
 `NFR-PERF-01`: keystroke to frame-ready with a fake PTY echo), `memcheck_ui.rs`
 (`cargo xtask memcheck`, `AC-MEM-01`, and the process base of `docs/03` §2) and `soak.rs`

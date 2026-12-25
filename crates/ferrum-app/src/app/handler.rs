@@ -186,6 +186,7 @@ impl App {
         if let Some(width) = self.window_state.sidebar_width {
             view.set_sidebar_width(u32::from(width.get()));
         }
+        view.set_home(std::env::home_dir().unwrap_or_default());
         if let Some(minor) = self.protocol_minor {
             view.set_protocol_minor(minor);
         }

@@ -2,7 +2,9 @@
 //! platform family, changed by the user's `keybindings.toml` entries, looked up for each key
 //! press before the key goes to the terminal.
 
-use ferrum_config::{Chord, Keybindings};
+use std::collections::HashMap;
+
+use ferrum_config::{Binding as UserBinding, Chord, Keybindings};
 
 use crate::action::{COMMANDS, Command};
 use crate::input::{Key, KeyEvent, KeyState, MAX_F, Modifiers, NamedKey};
@@ -110,6 +112,31 @@ impl Keymap {
     /// Whether `command` has a chord.
     pub fn is_bound(&self, command: Command) -> bool {
         self.bindings.iter().any(|binding| binding.command == command)
+    }
+}
+
+/// The chords in use, for bindings that join these (`docs/09` §8, conflict detection).
+#[derive(Debug, Clone)]
+pub struct Chords(HashMap<(BoundKey, Modifiers), String>);
+
+impl Chords {
+    /// The chords of the defaults of `platform` with the changes of `user`.
+    pub fn new(platform: Platform, user: &Keybindings) -> Self {
+        let action = |command| COMMANDS.iter().find(|info| info.command == command);
+        let bindings = Keymap::new(platform, user).bindings.into_iter();
+        let taken = bindings
+            .filter_map(|b| Some(((b.key, b.modifiers), action(b.command)?.name.to_owned())));
+        Self(taken.collect())
+    }
+
+    /// Takes the chord of `binding` for its action; `false` when another action has it. A
+    /// binding without keys, or with a key no event can match, takes none.
+    pub fn claim(&mut self, binding: &UserBinding) -> bool {
+        let Some(chord) = &binding.keys else { return true };
+        let Some(key) = bound_key(chord.key()) else { return true };
+        let action = binding.action.as_str();
+        self.0.entry((key, modifiers(chord))).or_insert_with(|| action.to_owned()).as_str()
+            == action
     }
 }
 
@@ -284,6 +311,36 @@ mod tests {
         assert_eq!(mac.lookup(&alt_space), None, "docs/09 §1.1: Windows/Linux only");
         let quick = press(Key::Char('p'), Modifiers::CTRL);
         assert_eq!(other.lookup(&quick), Some(Command::QuickSwitch), "FR-PROJ-006: Ctrl/Cmd+P");
+    }
+
+    #[test]
+    fn a_chord_has_one_action() {
+        let binding = |action: &str, keys: &str| {
+            UserBinding::new(ActionName::try_from(action.to_owned()).unwrap(), Chord::parse(keys))
+        };
+        let mut user = Keybindings::default();
+        user.bindings = vec![binding("zoom_pane", "Ctrl+Alt+Z")];
+        let mut chords = Chords::new(Platform::Other, &user);
+        assert!(!chords.claim(&binding("copy", "Alt+Ctrl+z")), "the user's, however written");
+        assert!(!chords.claim(&binding("copy", "Ctrl+Shift+T")), "a default");
+        assert!(chords.claim(&binding("new_session", "Ctrl+Shift+T")), "its own");
+        assert!(chords.claim(&binding("copy", "Ctrl+Alt+Return")));
+        assert!(!chords.claim(&binding("paste", "Ctrl+Alt+Enter")), "one that was just added");
+        assert!(chords.claim(&binding("paste", "")), "unbound");
+    }
+
+    /// Every action's default, so an import leaves out a binding that would take one of them.
+    #[test]
+    fn every_default_chord_is_taken() {
+        for platform in [Platform::Other, Platform::Mac] {
+            let mut chords = Chords::new(platform, &Keybindings::default());
+            for info in COMMANDS {
+                let chord = if platform == Platform::Mac { info.chord_mac } else { info.chord };
+                let action = ActionName::try_from("another_action".to_owned()).unwrap();
+                let is_free = chords.claim(&UserBinding::new(action, Chord::parse(chord)));
+                assert_eq!(is_free, chord.is_empty(), "{platform:?} {}", info.name);
+            }
+        }
     }
 
     #[test]

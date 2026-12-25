@@ -71,7 +71,7 @@ impl WindowView {
         }
     }
 
-    fn close_overlay(&mut self) {
+    pub(super) fn close_overlay(&mut self) {
         if self.layers.overlay.take().is_some() {
             self.layers.repaint_all = true;
         }
@@ -219,7 +219,7 @@ impl WindowView {
         self.open_menu(index, anchor);
     }
 
-    /// The folder picker answered for `purpose` (empty: cancelled).
+    /// The folder or archive picker answered for `purpose` (empty: cancelled).
     pub fn folders_picked(
         &mut self,
         purpose: PickPurpose,

@@ -4,7 +4,7 @@
 terminal pane, input mapping and theme application (`docs/02` §7).
 
 **Status:** WP-08 core, WP-09 projects and sidebar, WP-10 splits, WP-11 selection, clipboard,
-drops and links, WP-12 search, scrollbar and prompt navigation. Settings panels and the palette arrive with WP-13.
+drops and links, WP-12 search, scrollbar and prompt navigation, WP-14 the export and import dialogs. Settings panels and the palette arrive with WP-13.
 
 | | |
 |---|---|
@@ -147,6 +147,15 @@ pattern) and gives `WindowView::paint` the window buffer.
   a path field, color, icon, recipe presets and sessions) and the add-directory dialog, and the
   quick switch (`fuzzy` subsequence matching over projects and sessions). The empty state's card
   shows while there is no project. The overlays emit `Action`s carrying the `edit` values.
+- **Export and import** (WP-14, `overlay::export`, `overlay::import`, on `overlay::page`: rows of
+  text, fields and buttons walked with Tab, that scroll when they do not fit, by wheel, focus or Page Up and Page Down; `docs/09` §8):
+  *Export to a file* asks for the file and the contents, without terminal history unless chosen,
+  and says which; *Import from a file* opens the archive, shows what it holds and what of it can run
+  something or loosen a protection (`import/contents.rs`), asks where the folders that are not
+  here are, and merges, or replaces after a confirmation that names what is
+  lost. They emit `Action::Transfer`; `WindowView::transfer_finished` takes the outcome, a
+  status-bar notice when the dialog was closed; both say what applies when. `Chords` tells an
+  import which chords are taken here.
 - **Panes** (WP-10, `layout::panes`, `panes`, `window/pane_*.rs`, `docs/09` §4): the shown
   project's split tree (`Model::layout`; without one the focused session alone) as one
   `TerminalView` per pane, laid out by a pure geometry (`layout::panes`: ratio per mille of the

@@ -179,6 +179,23 @@ a person at a real desktop can see, with the system clipboard, a file manager an
 | MV-12-5 | `FR-SESS-005` with shells the maintainer's Mac does not have: bash 4.4 or later (with a list `PROMPT_COMMAND` on 5.1), fish 4.x, `pwsh` 7 and Windows PowerShell 5.1: the user's prompt (starship, oh-my-posh), key bindings and `$?` are as without Ferrum; `Enter` on an empty line adds no exit status; the startup files are unchanged. `tests/shell_integration/` covers bash, zsh with powerlevel10k, fish and `pwsh` 7 in CI | pending | pending | pending |
 | MV-12-6 | `docs/11` §2 cwd fallback: with integration off, change to `/tmp` in a shell that sends no OSC 7, then focus another session and come back: the status bar shows `/tmp`, and after a daemon restart the session starts there | pending | n/a | n/a |
 
+## Export and import (WP-14)
+
+Tested without a window: `ferrum-app` `transfer/tests.rs` (`AC-DATA-01` between two temporary homes
+on one system, with real daemons), `ferrum-daemon` `tests/transfer.rs`, `ferrum-ui`
+`overlay/export.rs`, `overlay/import/tests.rs`. Use a test account, or `FERRUM_CONFIG_DIR`,
+`FERRUM_DATA_DIR`, `FERRUM_STATE_DIR` and `FERRUM_RUNTIME_DIR` set to empty directories.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-14-1 | `AC-DATA-01`: change a setting, a keybinding and a theme, make two projects with a split layout, *Export to a file* (`Ctrl+Shift+X` / `Cmd+Shift+E`) with every content but the history; copy the `.ferrum` file to another OS and *Import from a file* (`Ctrl+Shift+I` / `Cmd+Shift+I`) there with *Replace*: after the folders are said, the projects appear with their names, colors, order, layouts and sessions, and after a restart the settings, keybindings and theme are the exported ones. Each column is the OS that imports | pending | pending | pending |
+| MV-14-2 | Path remapping (`FR-DATA-003`): the import asks for each project folder that is not on this computer (a `C:\...` one on Unix, a `/home/...` one on Windows); *Browse...* opens the native folder dialog; the sessions start in the folders given | pending | pending | pending |
+| MV-14-3 | Terminal history (`FR-DATA-002`, `docs/10` §4): the export dialog says the archive holds none until it is chosen, then warns that it can hold secrets; with it, the imported sessions show the old output above a new prompt, colors included (Windows: ConPTY repaints the screen at start, check that the history is above it and not lost) | pending | pending | pending |
+| MV-14-4 | *Merge* and *Replace*: a merge keeps the settings and projects here and adds the missing ones; a replace with open sessions names the projects and the sessions it closes, with *Cancel* focused, and the dialog then names the backup directories, which hold the old files | pending | pending | pending |
+| MV-14-5 | Native archive picker: *Browse...* in the import dialog opens the system's file dialog showing `.ferrum` files only; cancelling it leaves the dialog as it was | pending | pending | pending |
+| MV-14-6 | Responsiveness: while a large export with history and a large import run, typing in a pane and `htop` stay smooth; `Esc` during an export stops it and leaves no file; quitting during an import leaves, at the next start, either everything imported or nothing; ending `ferrumd` during an import with the window open does so at once, the dialog says which, and a `settings.toml` edited meanwhile is in place or in `changed-...` | pending | pending | pending |
+| MV-14-7 | The review (`docs/10` §1): import an archive with a profile, an editor command, `osc52 = "ask"` and a project recipe with a command: each is listed with its value above *Import*, also when the list is longer than the window (`Page Down` reaches all of it without the mouse); *Merge* and *Replace* list what each brings; afterwards the imported sessions run the imported profile's program and the dialog says what applies when | pending | pending | pending |
+
 ## Later work packages
 
 Rows for IME, compositor behavior, installers and signing are added with the later work packages

@@ -76,7 +76,7 @@ impl ReleaseTimer {
     }
 
     /// Whether memory is to be given back at `now`. Until [`finish`](Self::finish) says that it
-    /// was, it is due again after [`CLOSE_QUIET`].
+    /// was, it is due again after `CLOSE_QUIET`.
     pub fn start(&mut self, now: Instant) -> bool {
         if std::mem::take(&mut self.has_worked) {
             self.worked(now);

@@ -150,7 +150,7 @@ impl App {
 
     /// Types one key, or turns the wheel by one notch, at a time; each is timed until the frame
     /// that shows its echo, or the rows it brought, is presented.
-    fn latency(&mut self, step: &Step) -> bool {
+    pub(super) fn latency(&mut self, step: &Step) -> bool {
         let (Step::Latency { count, path } | Step::Scroll { count, path }) = step else {
             return true;
         };
@@ -167,6 +167,8 @@ impl App {
             script.resume_at = Some(Instant::now() + script::SCROLL_START);
             return false;
         }
+        // Its time has come: left armed, the loop would not sleep until the frame is there.
+        script.resume_at = None;
         script.keystroke = Some((Instant::now(), false));
         let Some(window) = &mut self.window else { return false };
         let event = if scrolls {

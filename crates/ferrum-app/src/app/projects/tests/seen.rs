@@ -580,3 +580,17 @@ fn a_frame_without_rows_goes_with_the_next_rows() {
     h.daemon(&[screen(1)]);
     assert_eq!(deadline(&h), None, "painted with the rows");
 }
+
+/// The loop sleeps while a timed key waits for its frame, as it does for a key of the user.
+#[test]
+fn a_timed_key_leaves_no_deadline_that_has_passed() {
+    let (mut h, _asked) = two(Settings::default());
+    let mut script = crate::script::Script::new("latency 2 times");
+    let step = script.current().unwrap().clone();
+    script.resume_at = Some(Instant::now());
+    h.app.script = Some(script);
+    assert!(!h.app.latency(&step), "it waits for the frame");
+    assert!(h.app.script.as_ref().unwrap().keystroke.is_some());
+    let now = Instant::now();
+    assert!(h.app.timers().all(|at| at > now));
+}

@@ -241,9 +241,13 @@ impl Import {
         let order = read_order(&self.staging().join(READY_DIR).join(ORDER_FILE))
             .map_err(|_| ImportError::Refused)?;
         let mut sorted: Vec<Project> = order.iter().filter_map(|id| projects.remove(id)).collect();
-        let mut rest: Vec<Project> = projects.into_values().collect();
-        rest.sort_by(|a, b| a.name().cmp(b.name()));
-        sorted.append(&mut rest);
+        // The others by name, each at its place: a sort is 5 KB of code for this list only.
+        let ordered = sorted.len();
+        for project in projects.into_values() {
+            let rest = sorted.get(ordered..).unwrap_or_default();
+            let at = rest.partition_point(|other| other.name() <= project.name());
+            sorted.insert(ordered + at, project);
+        }
         let numbered = numbered(sorted, &self.job)?;
         fs::create_dir_all(self.swap.new_dir().join(PROJECTS_DIR))?;
         Ok(Step::Write { numbered, next: 0 })

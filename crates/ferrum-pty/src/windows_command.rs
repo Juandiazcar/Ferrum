@@ -161,10 +161,15 @@ pub(crate) fn lookup<'a>(variables: &'a [Variable], name: &str) -> Option<&'a [u
 }
 
 /// The environment block: `name=value\0` for each variable sorted by name, then a final `\0`.
-pub(crate) fn environment_block(mut variables: Vec<Variable>) -> Vec<u16> {
-    variables.sort_by(|(left, _), (right, _)| compare_names(left, right));
+pub(crate) fn environment_block(variables: Vec<Variable>) -> Vec<u16> {
+    // Each at its place: a sort is 5 KB of code for this list only.
+    let mut sorted: Vec<Variable> = Vec::with_capacity(variables.len());
+    for variable in variables {
+        let at = sorted.partition_point(|(other, _)| compare_names(other, &variable.0).is_le());
+        sorted.insert(at, variable);
+    }
     let mut block = Vec::new();
-    for (name, value) in variables {
+    for (name, value) in sorted {
         block.extend(name);
         block.push(EQUALS);
         block.extend(value);

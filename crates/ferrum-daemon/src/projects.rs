@@ -84,10 +84,13 @@ impl Projects {
             used(saved, &order_path, &mut set_aside).map(|file| file.order).unwrap_or_default();
         let mut order: Vec<ProjectId> =
             saved.into_iter().filter(|id| items.contains_key(id)).collect();
-        let mut rest: Vec<ProjectId> =
-            items.keys().filter(|id| !order.contains(id)).copied().collect();
-        rest.sort_unstable_by_key(|id| items.get(id).map(|project| project.name().to_owned()));
-        order.append(&mut rest);
+        // The others by name, each at its place: a sort is 5 KB of code for each type of list.
+        let mut rest: Vec<&Project> = Vec::new();
+        for project in items.values().filter(|project| !order.contains(&project.id())) {
+            let at = rest.partition_point(|other| other.name() <= project.name());
+            rest.insert(at, project);
+        }
+        order.extend(rest.into_iter().map(Project::id));
         Ok(Self { dir, order_path, order, items, set_aside })
     }
 
@@ -240,12 +243,14 @@ pub(crate) fn project_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(ConfigError::Io { path: dir.to_path_buf(), source: error }),
     };
-    let mut files: Vec<PathBuf> = entries
+    let paths = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == PROJECT_EXTENSION))
-        .collect();
-    files.sort_unstable();
+        .filter(|path| path.extension().is_some_and(|ext| ext == PROJECT_EXTENSION));
+    let mut files: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        files.insert(files.partition_point(|other| *other <= path), path);
+    }
     Ok(files)
 }
 

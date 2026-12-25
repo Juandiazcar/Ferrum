@@ -2,6 +2,75 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## Scrolling, the flood and the stall (branch `smooth`)
+
+Traced stage by stage with a build that is not committed (each stage's time, processor time and core). Maintainer's Mac (Apple M2, 60 Hz,
+mains power), release, the versions in turns.
+
+**Scrolling (`docs/03` §4, `Q-58`).** Where the time of a notch went: the round trip for the rows 0.2 to 0.3 ms, no wait for a surface, and
+the paint nearly all the rest. In a quiet state macOS runs the window's thread on the slow cores, although it asks for the class of
+interactive work: there a paint took 1.89 ms (median) against 0.41. That state comes and goes, which is why runs differ so much. Causes, all fixed:
+
+- Every notch painted every row. Now the rows that stay are moved in the surface (216 µs against 755 in the bench of the dense screen).
+- 14 to 31 % of the frames got a surface 4 to 13 frames old, and the painter remembered 3, so it painted all of the window. Now 16.
+- The bar that appears at the first notch repainted all of the window. Now only its pane.
+- 30.1 s after the start `AppKit` saved the windows for its own restoration, which Ferrum does not use, and held the thread up to 24 ms
+  while it asked the window server for every window: in 6 of 6 traces, and in 2 of them a notch fell on it (23.7 and 25.3 ms). The
+  earlier frames of 18 and 26 ms fit that, though those runs were not traced. `ferrum_platform::restoration` turns it off.
+
+| 3 334 notches, in turns | p50 | p99 | slowest | over 4 ms |
+|---|---|---|---|---|
+| `int-28`, slow cores, two runs | 2.83, 2.73 | 4.85, 4.87 | 8.47, 9.85 | 311, 279 |
+| **now**, slow cores, three runs | 2.02, 1.78, 1.91 | 3.39, 3.38, 3.29 | 5.70, 9.04, 9.77 | **9, 11, 9** |
+| `int-28`, mostly fast cores | 0.76 | 3.50 | 5.25 | at least 8 |
+| **now**, fast cores | 0.57 | 1.01 | 3.60 | **0** |
+
+What is left over 4 ms, on the slow cores only: the first notch after a rest (3 rows painted, cold), notches 77, 99 and 494 in every run (6 to 9
+rows; probably glyphs drawn for the first time), and threads that macOS wakes 2 to 7 ms late. The class of interactive work for the `ipc`
+thread, measured again in that state, gained nothing (p99 3.19 and 3.34 ms with it, 3.19 and 3.18 without) and is left out. Builds beside the
+measurement matter more than any of this: with compilers running, runs had 3, 37 and 95 frames over, whichever of two late builds was measured;
+without them, 4 and 5.
+
+**Flood (`NFR-PERF-04`, `Q-57`).** The three surfaces were held because the window painted 77 to 83 frames a second on a display of 60. Each
+title of the flood, about 50 a second, had a frame of its own between two of the daemon's, and 14 to 31 a second were refused. `docs/02` §4
+allows one frame per refresh. Now a frame that brings no rows waits for its turn, or goes with the next rows: 60.00 painted and 0.04 refused.
+
+| Frames a second, three rounds in turns | | | |
+|---|---|---|---|
+| `int-22` | 60.00 | 57.80 | 60.00 |
+| `int-26` | 53.24 | 59.89 | 59.66 |
+| `int-28` | 51.43 | 60.00 | 60.00 |
+| `int-28` without *keep half an interval between two frames* | 54.68 | 53.59 | 53.90 |
+| `int-28` with `gates-2-retry` | 60.00 | 60.00 | 60.00 |
+| **now** | **60.00** | **60.00** | **60.00** |
+
+Nothing between `int-26` and `int-28` made it worse: every older version falls below 60 in some runs. `gates-2-retry` is not needed.
+
+**The stall of `latency`.** Most likely a covered window. That happened once by itself in a trace: macOS said the window was covered 6 ms after a notch, nothing
+was painted for 39.4 s, and the frame came 0.1 ms after macOS said it was in view again. With another window put over it on purpose the same
+happens (4.7 s, then painted 3 ms after). For the run of 8 878 ms itself there is no trace. No lost wake-up or request was
+found by reading the code. Three runs of `scroll` never ended. In the one looked into, the Terminal lay in front of all of the
+window. Now `latency`, `scroll` and `flood` stop at once and fail with "nothing was measured: the window was covered", also when it stays
+covered (6 to 7 s, not 300). App Nap was not tested.
+
+The test script kept the time of the key before armed, so the measured app turned without a pause until each frame was there. It sleeps now, as
+it does for a user's key.
+
+Gates on the code of this branch rebased onto `stack` (209afc27), with builds of others beside most of them:
+
+| Gate | Limit | Now |
+|---|---|---|
+| `xtask scroll` | every frame within 4 ms | **fails**: 1 and 2 of 3 334 over on the fast cores (p99 0.87 and 0.98, slowest 4.15 and 9.19 ms); before the rebase 6 and 12 on the slow ones |
+| `xtask flood`, window | 60 | 60.001, 60.003 |
+| `xtask latency` | p50 4, p99 10 ms | 0.23 and 4.38 ms, 0.18 and 1.85 ms; in five rounds in turns with `int-28` the p99 was 7.3 to 7.6 ms, and 7.1 to 7.6 there |
+| `xtask startup` | cold 250, warm 120 ms | slowest of 10: 180 and 98 ms |
+| `xtask idle` | no wake-ups | 0, in every state |
+| `xtask memcheck` | combined 50 MB | 32.5 MB |
+| `xtask memcheck --idle` | window 22, daemon 8 MB | 19.97 and 2.90 MB |
+
+Not measured: Linux and Windows, where the painter's change also applies, and the size of `ferrum` on Linux x86_64 (its code and constants
+grew by 6 086 bytes on macOS).
+
 ## What the logs of the soak showed (branch `late-rows`)
 
 - **"row cells take more than the 50 columns of the row" was a defect of the daemon.** A reflow of over 1000 lines that
@@ -307,21 +376,8 @@ Choices where the spec is open (PROVISIONAL):
   from closing and opening the pull request. **The label does not exist on GitHub yet.**
 - `UI-BASE` of `memcheck`: `before_window` is read on another thread while macOS makes the menu, so it moves between runs. No limit.
 
-**Frame rate, open (`Q-57` of `docs/14`).** When the compositor holds all three surfaces, the texts ask for the frame again one display
-interval later, and by then the next one is there: a frame is lost. How often depends on where the daemon's frames fall between two
-refreshes, so the same programs give 60.00 or 50.6. With the first 8 retries spread over one interval, 6 of 6 runs gave 60.002 to
-60.004; the same `ferrumd` without that, in turns with it, gave 60.003 once in 5 (59.6, 51.5, 51.2, 50.8). It is against the letter of Q-49, `docs/03` §2 and `docs/11` §3 ("one display interval later"), so it is not in the code. Options: (A) take the branch
-`gates-2-retry` and change those three texts; (B) leave it, and the gate fails on this Mac in some runs.
-
-**Scrolling, open (`Q-58` of `docs/14`).** Fixed: each notch painted two frames, one with blank rows before the answer, and the second often had no free
-surface (17 ms); the memory figure's own frame did the same every 2 s; the first character that the font lacks made the
-main thread read all of the system's fonts (31 ms), which the scan now does on its own thread. Left: 8 frames of 3 334 take 4.0 to 5.5 ms.
-Eight runs of the same scene had a p50 of 0.8 to 2.6 ms and a slowest frame of 5.5 to 22 ms; none was within 4. A ninth, on
-battery right after builds, had a p50 of 2.90 ms, 338 frames over and the slowest at 8.02: the state of the computer moves this a lot,
-and whether a change of `gates-3` does too is not known. The cause of what is
-left is not proven: the clock of an idle processor on battery is likely, and the whole pane is painted at each notch. Options: measure
-on mains power first; move the rows that stay instead of painting them again. Asking macOS to run the threads of `ferrumd` and of
-`ipc` in its class for interactive work gave 6.5, 19 and 22 ms, no clear gain, and is left out.
+**Frame rate (`Q-57`) and scrolling (`Q-58`).** Both were open here. The causes and the numbers on mains power are in *Scrolling, the flood and the
+stall* above.
 
 **To be measured again on mains power**, on a quiet computer; these numbers were taken on battery and are not final:
 

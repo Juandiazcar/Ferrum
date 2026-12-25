@@ -28,12 +28,16 @@ impl Backlog {
         self.jobs.is_empty()
     }
 
+    pub(super) fn len(&self) -> usize {
+        self.jobs.len()
+    }
+
     pub(super) fn pop(&mut self) -> Option<Job> {
         self.jobs.pop_front()
     }
 
     /// Keeps `job`, merging it with a job it supersedes.
-    fn push(&mut self, job: Job) {
+    pub(super) fn push(&mut self, job: Job) {
         match job {
             Job::Write(write) => {
                 let older = self.jobs.iter_mut().find_map(|queued| match queued {
@@ -66,6 +70,7 @@ impl Backlog {
 impl Daemon {
     /// Sends a job to the worker, or keeps it, in order, for the next turn.
     pub(super) fn submit(&mut self, job: Job) {
+        let Some(job) = self.hold_for_import(job) else { return };
         if !self.backlog.is_empty() {
             return self.backlog.push(job);
         }
@@ -74,9 +79,9 @@ impl Daemon {
         }
     }
 
-    /// Whether mutations must wait (`MAX_BACKLOG_JOBS`).
+    /// Whether mutations must wait (`MAX_BACKLOG_JOBS`), what an import holds back included.
     pub(super) fn is_backlog_full(&self) -> bool {
-        self.backlog.jobs.len() >= MAX_BACKLOG_JOBS
+        self.backlog.len().saturating_add(self.transfer.held()) >= MAX_BACKLOG_JOBS
     }
 
     pub(super) fn send_backlog(&mut self) {

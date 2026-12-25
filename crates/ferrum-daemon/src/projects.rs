@@ -18,8 +18,8 @@ use ferrum_config::{ConfigError, Schema};
 use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
-/// File of the sidebar order.
-const ORDER_FILE: &str = "project-order.toml";
+pub(crate) use ferrum_project::ORDER_FILE;
+
 /// Extension of project files.
 const PROJECT_EXTENSION: &str = "toml";
 /// Schema of the order file.
@@ -136,6 +136,23 @@ impl Projects {
         self.ordered().find(|p| p.kind() == ProjectKind::Scratch).map(Project::id)
     }
 
+    /// The ids of the projects, in sidebar order.
+    pub(crate) fn order(&self) -> &[ProjectId] {
+        &self.order
+    }
+
+    /// Adds a project whose file and place in the order are on disk already (an import).
+    pub(crate) fn adopt(&mut self, project: Project) {
+        self.order.push(project.id());
+        self.items.insert(project.id(), project);
+    }
+
+    /// Forgets every project without touching the disk (an import replaced the files).
+    pub(crate) fn clear(&mut self) {
+        self.items.clear();
+        self.order.clear();
+    }
+
     /// Forgets a project; `None` when it is unknown.
     pub(crate) fn remove(&mut self, id: ProjectId) -> Option<Removal> {
         self.items.remove(&id)?;
@@ -151,7 +168,7 @@ impl Projects {
         Some(self.order_file())
     }
 
-    fn file_of(&self, id: ProjectId) -> Option<Write> {
+    pub(crate) fn file_of(&self, id: ProjectId) -> Option<Write> {
         let project = self.items.get(&id)?;
         let path = self.path_of(id);
         match store::to_toml_string(project, &PROJECT_SCHEMA) {
@@ -167,11 +184,8 @@ impl Projects {
         self.dir.join(id.file_name())
     }
 
-    fn order_file(&self) -> Write {
-        let order = OrderFile { order: self.order.clone() };
-        // A list of UUIDs always serializes.
-        let text = store::to_toml_string(&order, &ORDER_SCHEMA).unwrap_or_default();
-        Write { path: self.order_path.clone(), text }
+    pub(crate) fn order_file(&self) -> Write {
+        Write { path: self.order_path.clone(), text: order_text(self.order.clone()) }
     }
 }
 
@@ -196,8 +210,25 @@ fn load<T: serde::de::DeserializeOwned + Default>(
     }
 }
 
+/// The text of the order file for `order`.
+pub(crate) fn order_text(order: Vec<ProjectId>) -> String {
+    // A list of UUIDs always serializes.
+    store::to_toml_string(&OrderFile { order }, &ORDER_SCHEMA).unwrap_or_default()
+}
+
+/// The order an order file holds; empty when it is missing.
+///
+/// # Errors
+/// [`ConfigError`] when it cannot be used.
+pub(crate) fn read_order(path: &Path) -> Result<Vec<ProjectId>, ConfigError> {
+    match store::read_capped(path)? {
+        Some(text) => Ok(store::parse::<OrderFile>(&text, &ORDER_SCHEMA)?.0.order),
+        None => Ok(Vec::new()),
+    }
+}
+
 /// The project files in `dir` (a missing directory holds none).
-fn project_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
+pub(crate) fn project_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),

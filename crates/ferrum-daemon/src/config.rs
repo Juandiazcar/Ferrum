@@ -32,6 +32,8 @@ pub struct DaemonConfig {
     pub default_shell: OsString,
     /// The user's settings.
     pub settings: Settings,
+    /// The file they are in, read again when an import replaced it (`FR-DATA-003`).
+    pub settings_file: PathBuf,
 }
 
 impl DaemonConfig {

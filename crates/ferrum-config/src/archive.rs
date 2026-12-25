@@ -22,8 +22,8 @@
 //! file, on the total and on the compressed stream; it bounds the `zstd` window; and it extracts
 //! into a fresh staging directory created through [`StagingFs`] (owner-only on Unix when the
 //! composition root passes `ferrum-platform`'s functions), removed again if anything fails.
-//! Merging or replacing the live files and remapping project roots is the import dialog's job
-//! (WP-14).
+//! Merging with the files here ([`crate::incoming_settings`], [`crate::incoming_keybindings`]) and putting them in place
+//! ([`crate::swap`]) is for the import's helper process (`ferrum-app`) and the daemon.
 
 mod export;
 mod import;

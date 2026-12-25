@@ -356,9 +356,18 @@ impl Client {
     }
 
     pub fn send(&mut self, message: &ClientMessage) {
-        let mut frame = Vec::new();
-        encode_frame(message, &mut frame).unwrap();
-        self.writer.write_all(&frame).unwrap();
+        self.send_together(&[message]);
+    }
+
+    /// Sends `messages` in one write, so that the daemon handles them in one turn.
+    pub fn send_together(&mut self, messages: &[&ClientMessage]) {
+        let mut frames = Vec::new();
+        for message in messages {
+            let mut frame = Vec::new();
+            encode_frame(message, &mut frame).unwrap();
+            frames.append(&mut frame);
+        }
+        self.writer.write_all(&frames).unwrap();
         self.writer.flush().unwrap();
     }
 

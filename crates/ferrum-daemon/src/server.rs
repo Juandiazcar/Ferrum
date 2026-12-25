@@ -23,6 +23,7 @@ mod output;
 mod requests;
 mod select;
 mod state;
+mod transfer;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -47,6 +48,7 @@ use crate::projects::Projects;
 use crate::session::{READ_CHUNK_BYTES, Session};
 use crate::worker::Worker;
 use backlog::Backlog;
+use transfer::Transfers;
 
 /// Token of the IPC endpoint.
 const LISTENER: Token = Token(0);
@@ -72,8 +74,9 @@ const MEMORY_RELEASE_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Creates the spill store of a session (`docs/03` §3 rule 11), owner-only in the run directory.
 pub trait SpillFactory: Send {
-    /// The store for session `session`; `None` keeps that session's history in RAM only.
-    fn create(&self, session: u64) -> Option<Box<dyn SpillStore>>;
+    /// The store for session `session` of at most `cap` bytes; `None` keeps that session's history
+    /// in RAM only.
+    fn create(&self, session: u64, cap: u64) -> Option<Box<dyn SpillStore>>;
 }
 
 /// What the composition root injects (ADR 0023: real implementations only in `ferrumd`'s
@@ -115,6 +118,8 @@ pub struct Daemon {
     replies: Vec<(u64, DaemonMessage)>,
     worker: Worker,
     backlog: Backlog,
+    /// The export or import under way (`transfer.rs`).
+    transfer: Transfers,
     bus: EventBus,
     read_buf: Vec<u8>,
     encoder: FrameEncoder,
@@ -151,6 +156,7 @@ impl Daemon {
             let _woken = wake.wake();
         }))
         .map_err(DaemonError::Worker)?;
+        crate::transfer::recover(&config.data_dir);
         let projects = Projects::load(&config.data_dir).map_err(DaemonError::Projects)?;
         let set_aside = set_aside_messages(&projects);
         let encoder = FrameEncoder::new(default_cursor(&config.settings));
@@ -160,7 +166,6 @@ impl Daemon {
             clips_due: Some(ports.clock.wall()),
             clip_timer_at: None,
             ports,
-            config,
             sessions: BTreeMap::new(),
             clients: HashMap::new(),
             next_client: 0,
@@ -170,6 +175,8 @@ impl Daemon {
             replies: Vec::new(),
             worker,
             backlog: Backlog::default(),
+            transfer: Transfers::new(&config.data_dir),
+            config,
             bus: EventBus::default(),
             read_buf: vec![0; READ_CHUNK_BYTES],
             encoder,
@@ -262,6 +269,7 @@ impl Daemon {
     fn turn(&mut self) {
         self.accept_clients();
         self.drain_worker();
+        self.advance_transfer();
         self.handle_exits();
         self.pump_sessions();
         self.serve_clients();
@@ -288,7 +296,8 @@ impl Daemon {
             self.sessions.values().any(|s| s.readable && s.term.is_some() && s.pty.is_some())
                 || self.sessions.values().any(|s| s.writable)
                 || self.clients.values().any(|client| client.readable)
-                || !self.backlog.is_empty();
+                || !self.backlog.is_empty()
+                || self.transfer.has_sessions_to_start();
         if busy {
             return Some(self.ports.clock.now());
         }
@@ -309,7 +318,9 @@ impl Daemon {
     }
 
     fn update_idle(&mut self) {
-        let is_idle = self.sessions.is_empty() && self.clients.is_empty();
+        // An import whose client is gone ends first: what it held back is still written.
+        let is_idle =
+            self.sessions.is_empty() && self.clients.is_empty() && !self.transfer.is_importing();
         self.idle_since = match (is_idle, self.idle_since) {
             (true, None) => Some(self.ports.clock.now()),
             (true, since) => since,

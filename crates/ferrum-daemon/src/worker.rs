@@ -17,6 +17,8 @@
 //! - **Sweep**: removes the pasted images that are a day old (it reads a directory).
 //! - **Close**: ends a session's processes (`PtyChild::close` can take a moment on old `ConPTY`
 //!   builds).
+//! - **Stage**, **Dump**, **Import**, **Replay**: the daemon's files of an export or import
+//!   (`crate::transfer`, `crate::history`); all but the first go in slices.
 //! - **Write**: atomic writes of project files (`docs/02` §8).
 //!
 //! Reflow and search run under `catch_unwind`, so a bug fails that session only. Results come
@@ -38,9 +40,11 @@ use ferrum_vt::{Reflowed, Size};
 
 use crate::clip_sweep::ClipSweep;
 use crate::encode::Term;
+use crate::history::{Dump, Replay};
 use crate::projects::Write;
 use crate::prompts::{PromptAsk, PromptJob, PromptList};
 use crate::search::Found;
+use crate::transfer::{self, Import, ImportError, Imported};
 
 mod searching;
 
@@ -138,6 +142,17 @@ pub(crate) enum Job {
     /// Remove the pasted images that are a day old.
     Sweep(Arc<dyn ClipSweep>, SystemTime),
     Close(Box<dyn PtyChild>),
+    /// Copy the projects for an export into a staging directory.
+    Stage {
+        files: Vec<Write>,
+        dir: std::path::PathBuf,
+    },
+    /// Write a slice of a history for an export.
+    Dump(Box<Dump>),
+    /// Do a slice of putting the projects of an import in place.
+    Import(Box<Import>),
+    /// Read a slice of an imported history into a lent terminal.
+    Replay(Box<Replay>),
     Write(Write),
     /// Delete a project file (the project was removed).
     Remove(std::path::PathBuf),
@@ -194,6 +209,16 @@ pub(crate) enum Done {
     },
     /// The sweep ran: how long until the oldest clip left is due, if any is.
     Swept(Option<SystemTime>),
+    /// The projects are copied, or could not be.
+    Staged(std::io::Result<()>),
+    /// A history was written up to here; `Ok(None)`: to its end.
+    Dumped(std::io::Result<Option<Box<Dump>>>),
+    /// An import goes on after this slice; its end is `Imported`.
+    Importing(Box<Import>),
+    /// An import ended.
+    Imported(Result<Box<Imported>, ImportError>),
+    /// An imported history goes on after this slice; its end is `Returned`.
+    Replaying(Box<Replay>),
     Announced(Box<DaemonMessage>),
     Replied {
         client: u64,
@@ -282,6 +307,10 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
         Job::Copy(job) => Some(copy(*job)),
         Job::Walk(job) => Some(walk(*job)),
         Job::Sweep(sweep, now) => Some(run_sweep(&*sweep, now)),
+        Job::Stage { files, dir } => Some(Done::Staged(transfer::stage(&files, &dir))),
+        Job::Dump(dump) => Some(Done::Dumped(advance_dump(dump))),
+        Job::Import(import) => Some(advance_import(import)),
+        Job::Replay(replay) => Some(advance_replay(replay, sealer)),
         Job::Announce(message) => Some(Done::Announced(message)),
         Job::Reply { client, message } => Some(Done::Replied { client, message }),
         Job::Close(child) => {
@@ -331,6 +360,46 @@ fn run_sweep(sweep: &dyn ClipSweep, now: SystemTime) -> Done {
     Done::Swept(next.unwrap_or_default())
 }
 
+fn advance_dump(mut dump: Box<Dump>) -> std::io::Result<Option<Box<Dump>>> {
+    let ended = catch_unwind(AssertUnwindSafe(|| dump.advance())).unwrap_or_else(|_| {
+        tracing::error!("writing a history panicked");
+        Err(std::io::ErrorKind::Other.into())
+    })?;
+    Ok((!ended).then_some(dump))
+}
+
+fn advance_import(mut import: Box<Import>) -> Done {
+    let _span = tracing::info_span!("import").entered();
+    // A panic in the middle leaves the plan of the moves: the next start undoes them.
+    let advanced = catch_unwind(AssertUnwindSafe(|| import.advance())).unwrap_or_else(|_| {
+        tracing::error!("an import panicked");
+        Err(ImportError::Io(std::io::ErrorKind::Other.into()))
+    });
+    match advanced {
+        Ok(None) => Done::Importing(import),
+        Ok(Some(imported)) => Done::Imported(Ok(Box::new(imported))),
+        Err(error) => Done::Imported(Err(error)),
+    }
+}
+
+fn advance_replay(mut replay: Box<Replay>, sealer: &mut ChunkSealer) -> Done {
+    let ended = catch_unwind(AssertUnwindSafe(|| replay.advance(sealer)));
+    if matches!(ended, Ok(Ok(false))) {
+        return Done::Replaying(replay);
+    }
+    let Replay { session, term, path, .. } = *replay;
+    transfer::remove_history(&path);
+    match ended {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => tracing::error!(kind = ?error.kind(), "an imported history was cut"),
+        Err(_) => {
+            tracing::error!(session = session.0, "an imported history panicked");
+            return Done::Returned { session, term: None, reflowed: Reflowed::Complete };
+        }
+    }
+    Done::Returned { session, term: Some(term), reflowed: Reflowed::Complete }
+}
+
 fn save(write: &Write) {
     if let Err(error) = ferrum_config::store::write_atomic(&write.path, write.text.as_bytes()) {
         tracing::error!(kind = error.kind(), "a project file could not be saved");
@@ -378,4 +447,4 @@ pub(crate) fn close(child: Box<dyn PtyChild>) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

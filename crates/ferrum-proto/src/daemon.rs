@@ -25,6 +25,7 @@ use crate::client::ProjectChange;
 use crate::handshake::Refusal;
 use crate::list::List;
 use crate::redact::{Bytes, Text};
+use crate::transfer::TransferResult;
 use crate::types::{
     ClipboardRequest, Cursor, Layout, Percent, Point, ProgressState, ProjectId, Rgb, RowRegion,
     SelectionSpan, SessionId, SessionKind, SessionStatus, TerminalModes, Viewport,
@@ -199,6 +200,14 @@ pub enum DaemonMessage {
         /// The prompts, oldest first; when there are more than
         /// [`MAX_LIST_ITEMS`](crate::MAX_LIST_ITEMS), an even sample of them.
         lines: List<u64>,
+    },
+    /// The end of the client's `StageProjects` or `ImportProjects` (protocol 1.5). Sent to that
+    /// client only.
+    Transferred {
+        /// The client's number for the request.
+        request: u64,
+        /// How it ended.
+        result: TransferResult,
     },
 }
 

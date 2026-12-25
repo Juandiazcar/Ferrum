@@ -24,6 +24,7 @@ mod cwd;
 mod finding;
 mod osc52;
 mod selecting;
+mod transfers;
 mod wrapping;
 
 const NONCE: [u8; 32] = [7; 32];
@@ -72,7 +73,7 @@ impl Listener for TestListener {
 struct NoSpill;
 
 impl SpillFactory for NoSpill {
-    fn create(&self, _: u64) -> Option<Box<dyn SpillStore>> {
+    fn create(&self, _: u64, _: u64) -> Option<Box<dyn SpillStore>> {
         None
     }
 }
@@ -134,13 +135,18 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
-        let dir = TempDir::new("rig").unwrap();
+        Self::of(TempDir::new("rig").unwrap())
+    }
+
+    /// A daemon on what `dir` holds.
+    fn of(dir: TempDir) -> Self {
         let config = DaemonConfig {
             data_dir: dir.join("data"),
             runtime_dir: dir.join("run"),
             nonce: NONCE,
             default_shell: "echo".into(),
             settings: Settings::default(),
+            settings_file: dir.join("settings.toml"),
         };
         let clock = TestClock(Arc::new(Mutex::new((Instant::now(), SystemTime::now()))));
         let listener = TestListener::default();

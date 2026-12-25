@@ -14,7 +14,8 @@
 //!
 //! - [`archive`] exports the config and data directories (and optionally scrollback) as one
 //!   `.ferrum` file (`tar` + `zstd`) and imports such a file into a staging directory with path,
-//!   entry-type and size checks.
+//!   entry-type and size checks; [`incoming_settings`] merges an imported file with the one here, and
+//!   [`swap`] puts the imported files in place, all or nothing, keeping a backup.
 //!
 //! Paths are always arguments: the per-user directories come from `ferrum-platform` and are
 //! wired by the composition roots.
@@ -26,15 +27,18 @@
 
 pub mod archive;
 mod error;
+mod incoming;
 mod keybindings;
 mod schema;
 mod settings;
 pub mod store;
+pub mod swap;
 mod theme;
 mod value;
 mod window_state;
 
 pub use error::{ArchiveError, ConfigError};
+pub use incoming::{incoming_keybindings, incoming_settings};
 pub use keybindings::{
     ActionName, Binding, Chord, KEYBINDINGS_FILE, KEYBINDINGS_SCHEMA, Keybindings,
 };

@@ -55,6 +55,13 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   anything git would not write (including `ref: refs/heads/` with no branch) is
   `GitError::Malformed`. Called on demand (focus or cwd change); there is no polling.
 
+- **`transfer`** (WP-14, `FR-DATA-002`/`003`): the jobs, previews and outcomes of an export or
+  import, shared by the UI, its helper process and the daemon, with the names of the staging
+  files; and `remap`, which moves a project's roots, working directories and recipe
+  sub-directories, written on Windows or Unix, to the directories of this computer.
+  A preview names what an import brings that can run something or loosen a protection (`Concern`).
+  Anti-hostile caps of one import: 1 024 projects, 512 sessions, 1 024 directories.
+
 ## Persistence
 
 The daemon (WP-06) stores each project as `<data_dir>/ferrum/projects/<uuid>.toml` (`docs/02`

@@ -3,7 +3,7 @@
 **Responsibility:** settings model, TOML persistence, schema versions, migrations and export/import archive.
 
 **Status:** implemented (WP-04): settings model, versioned TOML store, migration framework,
-export/import archive.
+export/import archive, merge and all-or-nothing replacement of imported files (WP-14).
 
 | | |
 |---|---|
@@ -69,8 +69,21 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   settings (defaults 10 000 entries, 5 184 MiB in total) and the per-session spill cap (largest
   file); export applies the same caps. Import extracts into a fresh staging directory created
   through `StagingFs` (the product passes `ferrum-platform`'s owner-only 0700/0600 functions) and
-  removes it on any error; merging or replacing the live files and remapping project roots is the
-  import dialog's job (WP-14).
+  removes it on any error.
+- **`incoming_settings`**, **`incoming_keybindings`** (WP-14): the text an import stores for one file, from
+  the archive's version and, to merge, the one here. Both are migrated and validated first. A
+  merge keeps every key and named item (`name`, `action`) that is here and adds the missing
+  ones; directories that are not absolute on this system are left out of the settings.
+  A binding whose chord the caller says is taken is left out of a merge and counted.
+- **`swap::Swap`** (WP-14, `FR-DATA-003`): replaces several entries of one directory all or
+  nothing. The new files are prepared in the hidden `.import-<part>-<id>/new`; applying renames
+  the old versions out and the new ones in; one rename to `backup-<id>-<part>` commits and keeps
+  the backup. `Swap::pending` finds what a crash left half done and `roll_back` undoes it, or
+  finishes one that was committed. An undo never deletes what is not as the swap put it there (the
+  plan notes length, time and inode of each new file) nor what was made in a place it empties: it
+  goes to `changed-<id>-<part>`. `apply` does it all at once; `start`, `step`, `sync` and
+  `step_back`, `end_undo` do it an entry at a time. `swap::lock` (an owner-only file) keeps other
+  processes from doing so meanwhile.
 
 Paths are always arguments; the per-user directories come from `ferrum-platform`. The current time
 for backup names is an argument too, so tests use fixed times.

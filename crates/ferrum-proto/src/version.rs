@@ -26,7 +26,8 @@ pub struct ProtocolVersion {
 /// selection and the clipboard (`ScreenTop`, `SelectStable`, `Selection`, `CopySelection` and
 /// `SelectionText`, the soft-wrapped mark of a row (`RowBlock`), OSC 52's `Clipboard` and
 /// `ClipboardReply`); 1.5 adds the search by stable lines and the prompt marks (`Find` and
-/// `Matches`, `ListPrompts` and `Prompts`) and `RefreshCwd`.
+/// `Matches`, `ListPrompts` and `Prompts`), `RefreshCwd` and the daemon's part of an export or
+/// import (`StageProjects`, `ImportProjects`, `Transferred`).
 pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 5 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
@@ -42,9 +43,14 @@ pub const PROJECTS_MINOR: u16 = 3;
 /// its rows by); OSC 52 requests are dropped as before.
 pub const CLIPBOARD_MINOR: u16 = 4;
 
-/// The first minor version with the messages 1.5 adds (see [`PROTOCOL_VERSION`]). Before it the UI
-/// neither searches nor jumps to prompts, and the daemon ignores the requests.
+/// The first minor version with the search, prompt and `RefreshCwd` messages (see
+/// [`PROTOCOL_VERSION`]). Before it the UI neither searches nor jumps to prompts, and the daemon
+/// ignores the requests.
 pub const SEARCH_MINOR: u16 = 5;
+
+/// The first minor version with the export and import messages (see [`PROTOCOL_VERSION`]). An
+/// older daemon closes the connection on them, so the UI does not offer an export or import.
+pub const TRANSFER_MINOR: u16 = 5;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

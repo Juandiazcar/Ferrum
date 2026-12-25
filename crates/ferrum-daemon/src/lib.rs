@@ -34,6 +34,7 @@ pub mod echo_pty;
 mod encode;
 mod error;
 pub mod frame;
+mod history;
 pub mod layout;
 pub mod logging;
 mod os_source;
@@ -45,6 +46,7 @@ mod server;
 mod session;
 #[cfg(test)]
 mod test_wire;
+mod transfer;
 mod view;
 mod worker;
 

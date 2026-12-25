@@ -39,3 +39,11 @@ clipboard_request_load 010300
 find_outcome_complete 00
 find_outcome_truncated 01
 find_outcome_invalid_pattern 02
+stage_scope_projects 00
+stage_scope_projects_and_history 01
+import_mode_merge 00
+import_mode_replace 01
+transfer_result_done 00
+transfer_result_refused 01
+transfer_result_busy 02
+transfer_result_failed 03

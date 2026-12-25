@@ -475,28 +475,7 @@ back 1 s after the first one closes, at the next moment the daemon's loop would 
 prints. With 20 loaded sessions, one of them flooding, ten closed ones each came back 1.0 s later; a release took 0.04 to 0.09 ms,
 and the echo's p99 stayed at 0.4 ms (release build, one run).
 
-**Open: `AC-MEM-03` on Linux (`Q-56` of `docs/14`).** Rule 7 of `docs/03` §3 allows `malloc_trim` once in 30 s, without exception. A session closed
-within 30 s of a release therefore waits for the next one, past the 10 s of the acceptance line. `memcheck --release` closes the nine
-sessions just after a release, so it **is expected to fail on Linux** until this is decided; not run there. Both rules stay as written.
-
-1. First option: a fixed `mallopt(M_MMAP_THRESHOLD, …)`, set once by `ferrumd`. glibc then maps large blocks apart, and `free` returns
-   those without a trim; fixing it also stops glibc from raising the limit by itself. Read in the spec, it meets both rules: rule 7
-   limits only `malloc_trim`, `docs/07` names `mallopt`, and `docs/03` §7 decides against `M_ARENA_MAX`, which is another setting. The
-   soak on Linux (`AC-MEM-05`) has the same candidate at 65536, **but that value cannot pass this gate**: sealed chunks are about
-   38 KB. Share of a loaded session in blocks of at least that size (requested bytes, counted on macOS, reference fixture, 3 seeds):
-
-   | Threshold | Share of the session | |
-   |---|---|---|
-   | 65536 | 24 % | two buffers of about 80 and 90 KB |
-   | 32768 | 71 % | the sealed chunks too; just over the 70 % |
-   | 16384 | 74 % | |
-
-   So one series of runs decides both questions only if it also has 32768 or 16384. What CI must measure for each: the memory
-   returned within 10 s (`memcheck --release`), the slope of the soak, the memory of the scenario (each mapping rounds up to a page),
-   and parse, reflow, flood and latency, none more than 10 % slower. The commit *fix(daemon): give a closed session's
-   memory back at once on Linux* had it at 16384, with a test for Linux; it is reverted, and nothing is set now.
-2. Larger blocks for the rows of the screen (about 185 KB a session in small ones), beside 1, if its share is too small.
-3. A decision of the maintainer on `AC-MEM-03` or rule 7, if neither works.
+`AC-MEM-03` on Linux (`Q-56` of `docs/14`) passes too: *Memory of the daemon on Linux*, next.
 
 `AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the gate passes with ADR 0031**, accepted by the maintainer on 2026-12-25 (*The empty window below its limit*,
 above). What follows was measured before it.
@@ -523,6 +502,53 @@ stacks 80, page table 64. Nothing in it reaches 22 MB: without any of it an acti
 - a limit for macOS that excludes the window's surface, as `AC-MEM-04` does (Ferrum: 20.6 active, 18.1 behind), or one above the floor;
 - the system's allocator in the window process: at most 0.8 MB, against ADR 0016, and not enough alone;
 - a window without the native titlebar: about 5.4 MB in a bare AppKit program, against `docs/11` §4.1 (native traffic lights).
+
+## Memory of the daemon on Linux (branch `linux-memory`, on `stack` b399a5f3)
+
+Two gates failed on Linux: `AC-MEM-03` always (17 to 34 % returned, 70 % asked) and the soak, `AC-MEM-05`, now and then. All numbers are
+from GitHub's `ubuntu-latest` (x86-64, PSS). Limits, duration, warm-up, workload and seed are unchanged.
+
+What changed:
+
+1. A reflow frees the buffers it grew (`2f9ff394`, already on `stack`).
+2. The cells of a screen are one block (ADR 0032, `docs/02` §3.1, maintainer decision 2026-12-25).
+3. `ferrumd` sets glibc's `M_MMAP_THRESHOLD` to 32 768 (ADR 0016). 65 536 failed `AC-MEM-03` in two of three runs with the block.
+4. The soak takes a sample every 10 s, not every minute: the window's surface has a random size, which moved the slope by up to 0.4 MB/h.
+5. The soak sends a command and its title as one input. A key of the UI between them made it wait for a title nobody set: 14 of 111
+   short runs on `stack` (51828047054), one of six of an hour (51819171364), none of 214 since (51833868422). The daemon was idle and
+   answered the next line: the test was wrong, not the daemon.
+
+| Gate | Before | After |
+|---|---|---|
+| `AC-MEM-03`, returned | 25 to 34 % (4 runs) | 88, 90, 90 % (51815518203), 87 % with the final code (51827967588) |
+| Daemon in the reference scenario (18 MB allowed) | 9.89 to 9.95 MB | 10.09 to 10.14 MB, **about 0.2 MB more**; 9.98 MB in the run with the final code |
+| Both programs in it | 21.19 to 21.36 MB | 21.32 to 21.39 MB; 21.28 MB |
+| Idle daemon | 3.45 to 3.49 MB | 3.43 to 3.51 MB; 3.29 MB |
+| `ferrumd`, bytes (3 000 000 allowed) | about 2 944 600 | 2 945 688 (51846594712) |
+
+The soak, slope after 10 minutes of warm-up, limit 1 MB/h:
+
+| Runs of 60 minutes | The test, MB/h | Daemon's anonymous memory, KiB/h |
+|---|---|---|
+| Before (51315091760) | 0.51, 0.39, **1.33 failed** | 444, 390, 730 |
+| With change 1 (51316379908) | 0.85, **1.18 failed**, 0.97 | 555, 1 004, 681 |
+| With 1 to 4 (51819171364) | 0.51, 0.26, 0.34 | 199, 129, 242 |
+| The same at 16 384 (51819171364) | 0.26, 0.30, **one failed by the wait of change 5** | 97, 156 |
+| Final code (51839124097) | 0.41, 0.40, 0.13, 0.51 | 204, 271, 28, 212 |
+| Final code with a leak of 1 MB/h | **1.63 failed, as it must** (51846545831) | 1 373 |
+
+A run of 180 minutes with the final code passed with -0.08 MB/h (warm-up 30 minutes, 51839124097). By hour, the first from minute 10,
+both programs had 0.36, 0.09 and -0.01 MB/h: the daemon fills in the first hour and then stays.
+
+A first run with a leak passed with 0.56 MB/h (51839124097), because there was none: the compiler removes an allocation that is only
+forgotten. A first search for the wait of change 5 (51822371515) ran no soak at all, as its code did not compile; it does not count.
+
+The cost, against the code before both changes: `ascii_8mib` 7.1 % slower, the other parse benches from 2.1 % faster to 1.7 % slower,
+reflow 2.6 % faster (medians of 4 in turns, 51846594712). The echo beside a flood 1.2 % slower at p50, a key to its frame 22 % faster at
+p50 and 1.7 % slower at p99, scrolling the same at p50 and 2.3 % slower at p99, the window at 60 frames a second (51827967588).
+
+Open: some of these soaks logged in the window `a row from the daemon did not decode`, with `row cells take more than the 50 columns of
+the row`. Not looked into here.
 
 ## Memory of the two processes (branch `memory`, on tag `int-12`)
 
@@ -1748,8 +1774,7 @@ With the UI's shared window buffer (0.19 MB/h, its size is random) the sum is 0.
 On x86-64 in CI the test passed with 0.67 MB/h over its 60 minutes (nightly run 51232409177, every
 job green, on a4fbe4ee: before the audit's fixes to the renewal's failure and hidden-window cases).
 
-Open: the daemon's 0.43 MB/h was not traced to one store (`heaptrack` shows only the sessions'
-bounded histories and grids growing); `softbuffer`'s leak is not reported upstream.
+The daemon's 0.43 MB/h was traced later: *Memory of the daemon on Linux*. `softbuffer`'s leak is not reported upstream.
 
 ## Memory work item (Q-38, Q-47, Q-48, Q-42; stacked PRs #144 → #145 → #146 and this record)
 

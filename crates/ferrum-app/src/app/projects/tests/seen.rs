@@ -3,6 +3,7 @@
 
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use ferrum_config::{Change, KeepSessions, SettingValue};
 use ferrum_proto::{
@@ -564,4 +565,18 @@ fn a_scrolled_view_does_not_wait_for_rows_that_never_come() {
     assert_eq!(deadline(&h), None, "the live screen is already here");
     assert_eq!(h.app.dispatch(Action::Scroll { session, offset: 3 }), None);
     assert!(deadline(&h).is_some(), "a frame, unless the rows bring one before");
+}
+
+/// `docs/02` §4, `NFR-PERF-04`: the frame of a title that comes between two frames of output
+/// waits, and the next rows show it; rows never wait.
+#[test]
+fn a_frame_without_rows_goes_with_the_next_rows() {
+    let (mut h, _asked) = two(Settings::default());
+    let shown = Instant::now() + Duration::from_secs(3_600); // the test takes less
+    h.app.window.as_mut().unwrap().retry.shown(shown);
+    let deadline = |h: &Harness| h.app.window.as_ref().unwrap().retry.deadline();
+    h.app.own_event(&WindowEvent::RedrawRequested);
+    assert!(deadline(&h).is_some_and(|at| at > shown), "not in the interval of the last frame");
+    h.daemon(&[screen(1)]);
+    assert_eq!(deadline(&h), None, "painted with the rows");
 }

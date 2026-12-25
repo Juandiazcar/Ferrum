@@ -220,7 +220,10 @@ impl App {
         let restored = window.find_restored(event, &self.glyphs, &mut self.actions);
         if let WindowEvent::RedrawRequested = event {
             self.window_changed(restored);
-            return self.paint();
+            if self.window.as_mut().is_some_and(AppWindow::has_turn) {
+                self.paint();
+            }
+            return;
         }
         let change = window.event(event, &self.glyphs, &mut self.actions);
         self.window_changed(restored);

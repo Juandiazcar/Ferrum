@@ -148,6 +148,7 @@ impl AppWindow {
         self.visibility = Visibility::Visible;
         self.is_quietly_minimized = false;
         self.presenter.resize((size.width, size.height));
+        self.retry.forget_shown();
         let scale_factor = self.window.scale_factor();
         self.view.handle(&UiEvent::Resized { size: (size.width, size.height), scale_factor }, out);
         self.view.handle(&UiEvent::State(state_of(&*self.window)), out);
@@ -167,8 +168,11 @@ impl AppWindow {
             // interval later (the loop's deadline), the view keeping its changes.
             Presented::Busy => self.retry.busy(Instant::now(), self.presenter.refresh_interval()),
             // Spare buffers the compositor still reads are checked again (`check_release`).
-            Presented::Shown | Presented::Unchanged => {
-                self.retry.clear();
+            presented @ (Presented::Shown | Presented::Unchanged) => {
+                match presented {
+                    Presented::Shown => self.retry.shown(Instant::now()),
+                    _ => self.retry.clear(),
+                }
                 self.release.clear();
                 self.check_release();
             }
@@ -184,6 +188,12 @@ impl AppWindow {
             let position = PhysicalPosition::new(area.x, area.y);
             self.window.set_ime_cursor_area(position, PhysicalSize::new(area.width, area.height));
         }
+    }
+
+    /// Whether a frame that brings no rows of the daemon may be painted now; else its deadline is
+    /// set ([`FrameRetry::has_turn`]).
+    pub(crate) fn has_turn(&mut self) -> bool {
+        self.retry.has_turn(Instant::now(), self.presenter.refresh_interval())
     }
 
     /// Lets the system discard the spare buffers the compositor let go; one still read is

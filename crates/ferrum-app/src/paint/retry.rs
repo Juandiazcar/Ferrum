@@ -3,6 +3,10 @@
 //! loop's own deadline (`ControlFlow::WaitUntil`): no thread, no timer of its own, and no
 //! deadline at all unless a frame waits (`AC-PERF-06`).
 //!
+//! A frame that brings no rows (a title, the pointer, a blink) waits for its turn the same way:
+//! the window paints once per display interval (`docs/02` §4), and beside output the daemon's next
+//! frame shows it. One more frame between two of a flood took the buffer the next one needed.
+//!
 //! A spare buffer the compositor still read after a frame is not yet discardable: it is asked
 //! about again the same way ([`ReleaseCheck`]), a short tail after the frame, never at rest.
 //!
@@ -20,9 +24,20 @@ pub(crate) const FALLBACK_INTERVAL: Duration = Duration::from_micros(16_667);
 /// painted at the next event: output, input, focus, the window shown again.
 pub(crate) const MAX_RETRIES: u32 = 120;
 
+/// What the last frame shown brought.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Brought {
+    /// Rows of the daemon: more may follow one interval later.
+    Rows,
+    /// Something else.
+    Other,
+}
+
 /// The deadline of a waiting frame.
 #[derive(Debug, Default)]
 pub(crate) struct FrameRetry {
+    /// When the last frame was shown.
+    shown: Option<(Instant, Brought)>,
     deadline: Option<Instant>,
     retries: u32,
     /// The retries ran out: the frame waits for the next event.
@@ -42,6 +57,41 @@ impl FrameRetry {
         }
         self.retries = self.retries.saturating_add(1);
         self.deadline = now.checked_add(interval.unwrap_or(FALLBACK_INTERVAL));
+    }
+
+    /// A frame was shown at `now`: none waits any more.
+    pub(crate) fn shown(&mut self, now: Instant) {
+        self.clear();
+        self.shown = Some((now, Brought::Other));
+    }
+
+    /// The frame just shown brought rows of the daemon.
+    pub(crate) fn brought_rows(&mut self) {
+        if let Some((_, brought)) = &mut self.shown {
+            *brought = Brought::Rows;
+        }
+    }
+
+    /// The window shows nothing yet, or its size changed: the next frame does not wait.
+    pub(crate) fn forget_shown(&mut self) {
+        self.shown = None;
+    }
+
+    /// Whether a frame without rows may be painted at `now`. Else it is painted with the one that
+    /// waits for a buffer, or one display `interval` after the last one; after rows half an
+    /// interval more, so that those of the next interval come first and show it.
+    pub(crate) fn has_turn(&mut self, now: Instant, interval: Option<Duration>) -> bool {
+        if self.retries > 0 && self.deadline.is_some() {
+            return false;
+        }
+        let interval = interval.unwrap_or(FALLBACK_INTERVAL);
+        let turn = self.shown.and_then(|(at, brought)| match brought {
+            Brought::Rows => at.checked_add(interval + interval / 2),
+            Brought::Other => at.checked_add(interval),
+        });
+        let Some(turn) = turn.filter(|turn| *turn > now) else { return true };
+        self.deadline = Some(self.deadline.map_or(turn, |at| at.min(turn)));
+        false
     }
 
     /// A frame that is in no hurry: any frame before `at` takes its place.
@@ -149,6 +199,30 @@ mod tests {
         assert_eq!(retry.deadline(), Some(now + INTERVAL), "news does not put it off");
         retry.clear();
         assert_eq!(retry.deadline(), None, "another frame was painted");
+    }
+
+    #[test]
+    fn a_frame_without_rows_waits_for_its_turn() {
+        let (mut retry, start) = (FrameRetry::default(), Instant::now());
+        let at = |parts: u32| start + INTERVAL * parts / 4;
+        assert!(retry.has_turn(start, Some(INTERVAL)), "the first one");
+        retry.shown(start);
+        retry.later(at(40));
+        assert!(!retry.has_turn(at(1), Some(INTERVAL)), "a second one in the interval");
+        assert_eq!(retry.deadline(), Some(at(4)), "before one that is in no hurry");
+        assert!(retry.has_turn(at(4), Some(INTERVAL)));
+        retry.shown(at(4));
+        retry.brought_rows();
+        assert!(!retry.has_turn(at(8), Some(INTERVAL)), "the next rows come now");
+        assert_eq!(retry.deadline(), Some(at(10)), "or it is painted without them");
+        retry.shown(at(8));
+        assert_eq!(retry.deadline(), None, "they came, and showed it");
+        retry.busy(at(9), Some(INTERVAL));
+        assert!(!retry.has_turn(at(12), Some(INTERVAL)), "with the one that waits for a buffer");
+        assert_eq!(retry.deadline(), Some(at(13)), "which is not put off");
+        retry.shown(at(13));
+        retry.forget_shown();
+        assert!(retry.has_turn(at(13), Some(INTERVAL)), "a new size is painted at once");
     }
 
     #[test]

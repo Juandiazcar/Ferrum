@@ -81,6 +81,9 @@ impl App {
                 // interval): paint now rather than wait for the platform's next redraw cycle.
                 self.script_echo();
                 self.paint();
+                if let Some(window) = &mut self.window {
+                    window.retry.brought_rows();
+                }
             }
             Ok(false) => {}
             Err(error) => tracing::warn!(%error, "a row from the daemon did not decode"),

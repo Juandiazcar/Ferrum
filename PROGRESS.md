@@ -17,7 +17,7 @@ From the CI runs 51805518265 and 51810824200. No limit changed. Fixed; the three
 - PROVISIONAL: a session shown by two Ferrums has the size of the window that got the keyboard last; the spec says nothing of it.
 - Wayland tells nobody that a window is minimized: the cursor of one that keeps the keyboard goes on blinking there.
 
-**Still red: `AC-PERF-06` in view on Windows.** The wake-ups are the system's. A kernel trace (context switches with stacks) from
+**`AC-PERF-06` in view on Windows: the wake-ups were the system's.** A kernel trace (context switches with stacks) from
 before the start to the end: from second 20 to 363 none of the seven threads of Ferrum (`main`, `ipc`, `softbuffer`'s; `main`,
 `pty-io`, `pty-exit`, `daemon-worker`) ran once. What ran, inside both processes, were threads that Windows makes:
 
@@ -29,11 +29,15 @@ before the start to the end: from second 20 to 363 none of the seven threads of 
 | 203 | the same threads | the pool ends them after 111 s |
 | 302 | `ntdll` thread pool | timers; whose was not found out |
 
-The 30 s of `AC-PERF-06` were met for both processes with these counted (125 to 203); the 120 s that the test asks for in view, to
-see slower timers of ours, were not. For the maintainer: (a) on Windows count the threads of Ferrum only, for the whole 120 s,
-which sees our timers better than today (recommended); (b) ask for the 30 s of the spec there; (c) leave it red.
+The gate asks for both now (decided by the coordinator; the spec and its 30 s are as they were): no wake-up of any thread for 30 s,
+on every system; and in view for 120 s, on Windows of the threads of Ferrum, elsewhere of all. A thread is the system's only if it
+started in `ntdll` or `combase`; any other is ours, also an unknown one. The wake-ups of all threads are printed.
 
-Not verified: a minimized window on KDE, GNOME or Wayland; two Ferrums on one session by hand.
+- On windows-latest it passed 3 of 3 times in view, and once in each other state. With a timer of 60 s put into a thread of
+  `ferrum` it failed: the 30 s did not see it, the 120 s did.
+- What it cannot see: a timer of over 30 s that Ferrum sets in the thread pool of Windows, which looks like the system's. It sets none.
+
+Not verified: a minimized window on KDE, GNOME or Wayland (MV-16-15 and 16); two Ferrums on one session by hand.
 
 ## Exits of programs on Windows (branch `win-exits`)
 

@@ -230,7 +230,11 @@ fn the_wheel_scrolls_history_or_reports_to_the_program() {
     view.handle(&UiEvent::PointerMoved(Point::new(700, 400)), &mut out);
     out.clear();
     view.handle(&UiEvent::Wheel(WheelDelta::Lines(1.0)), &mut out);
-    assert!(out.contains(&Action::Scroll { session: SessionId(1), offset: 3 }));
+    assert_eq!(
+        out,
+        [Action::Scroll { session: SessionId(1), offset: 3 }],
+        "the rows the daemon answers with bring the frame"
+    );
     out.clear();
     view.handle(&UiEvent::Key(KeyEvent::typed("x", Modifiers::NONE)), &mut out);
     assert_eq!(

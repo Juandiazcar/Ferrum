@@ -66,7 +66,24 @@ pub enum UiEvent<'a> {
 
 impl WindowView {
     /// Handles `event`, pushing the actions for `ferrum-app` into `out`.
+    ///
+    /// An event that scrolls to rows of the history asks for no frame: they are blank until the
+    /// daemon's answer, which brings one. Painting both frames showed the blank rows, and left the
+    /// second one without a free buffer.
     pub fn handle(&mut self, event: &UiEvent<'_>, out: &mut Vec<Action>) {
+        let before = out.len();
+        self.dispatch(event, out);
+        let new = out.get(before..).unwrap_or_default();
+        if new.iter().any(|action| matches!(action, Action::Scroll { offset: 1.., .. })) {
+            let mut index = 0;
+            out.retain(|action| {
+                index += 1;
+                index <= before || *action != Action::Redraw
+            });
+        }
+    }
+
+    fn dispatch(&mut self, event: &UiEvent<'_>, out: &mut Vec<Action>) {
         match *event {
             UiEvent::Resized { size, scale_factor } => {
                 self.spec.size = size;

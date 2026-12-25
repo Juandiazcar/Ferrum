@@ -37,9 +37,8 @@ pub struct Click {
     pub at: Instant,
 }
 
-/// Frames of history kept per chrome region: as many as the window buffers a platform rotates
-/// through (`ferrum-render`'s painter keeps 3, `MAX_BUFFER_AGE`).
-const REGION_HISTORY: usize = 3;
+/// Frames of history kept per chrome region: as many as the painter of the rows keeps.
+const REGION_HISTORY: usize = ferrum_render::MAX_BUFFER_AGE as usize;
 
 /// What a chrome region looked like in the last frames, to repaint it only when the buffer
 /// being painted holds an older look (`softbuffer`'s buffer age).
@@ -94,7 +93,7 @@ mod tests {
         assert!(history.record(3, 2), "the dropped frame is not counted: three ago it was 1");
         assert!(history.record(1, 3));
         assert!(history.record(2, 2), "the buffer has it, the screen shows another look");
-        assert!(history.record(4, 2), "older than the history");
+        assert!(history.record(ferrum_render::MAX_BUFFER_AGE + 1, 2), "older than the history");
         history.clear();
         assert!(history.record(1, 2));
     }

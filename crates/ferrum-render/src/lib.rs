@@ -30,7 +30,8 @@ pub use error::RenderError;
 pub use glyph::{Antialias, Backdrop, Glyphs, TextRun};
 pub use paint::{
     Cell, CellText, CellWidth, Cursor, CursorShape, Fade, Frame, Grid, Highlight, ImageLayer,
-    ImageStrip, Overlay, Painter, Picture, Row, Rows, Selection, SelectionKind, Strokes,
+    ImageStrip, MAX_BUFFER_AGE, Overlay, Painter, Picture, Row, Rows, Selection, SelectionKind,
+    Strokes,
 };
 pub use synth::Underline;
 pub use target::{Rect, Target};

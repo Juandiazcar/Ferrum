@@ -155,7 +155,7 @@ fn an_older_buffer_also_repaints_what_changed_in_the_frames_it_missed() {
 #[test]
 fn a_scrolled_buffer_shows_what_a_whole_repaint_shows() {
     let lines: Vec<_> = (0..40).map(|n| text(&format!("g\u{2588}j{n}"))).collect();
-    for buffers in 1..=MAX_BUFFER_AGE {
+    for buffers in 1..=6 {
         let (mut moved, mut whole) = (Screen::new(6, 8), Screen::new(6, 8));
         let mut others = vec![moved.pixels.clone(); usize::from(buffers) - 1];
         for (frame, first) in [9, 10, 11, 14, 14, 13, 12, 5, 4, 30, 29, 31].into_iter().enumerate()

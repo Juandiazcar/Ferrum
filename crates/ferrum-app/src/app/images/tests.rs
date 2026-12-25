@@ -57,7 +57,7 @@ fn piece(request: &ClientMessage) -> DaemonMessage {
 #[test]
 fn two_windows_ask_for_each_piece_once() {
     let glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 1 << 20);
-    let mut windows = [window(1, &glyphs), window(2, &glyphs)];
+    let mut windows: Vec<_> = (1..=2).map(|number| window(number, &glyphs)).collect();
     let mut requests = Requests::default();
     let (mut under_way, mut sent, mut complete) = (None, 0, 0);
     let mut out = Vec::new();

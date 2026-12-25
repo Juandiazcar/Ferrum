@@ -2,10 +2,10 @@
 //! frame painted `n` frames ago, `softbuffer`'s `Buffer::age`) is brought up to date by
 //! repainting only the rows that frame has nowhere (ADR 0025 consequences).
 
-/// Frames remembered. `softbuffer` reported ages 0, 1 and 2 on the four backends measured in
-/// spike S3 (ADR 0025); one more keeps a triple-buffered backend incremental. An older buffer is
-/// repainted in full.
-pub(crate) const MAX_BUFFER_AGE: u8 = 3;
+/// Frames remembered; an older buffer is repainted in full. Two buffers taken in turn are 2
+/// frames old, but the third one on macOS (ADR 0029) waits until the compositor holds both
+/// others: it came back 4 to 13 frames old in 14 to 31 % of the frames of a scroll on an M2.
+pub const MAX_BUFFER_AGE: u8 = 16;
 
 const FRAMES: usize = MAX_BUFFER_AGE as usize;
 
@@ -158,7 +158,8 @@ mod tests {
         let mut history = History::default();
         history.reset(1);
         assert_eq!(history.frame(1), None, "nothing painted yet");
-        for hash in 1..=5 {
+        let last = u64::from(MAX_BUFFER_AGE) + 2;
+        for hash in 1..=last {
             history.record(0, hash);
             history.commit();
         }
@@ -166,14 +167,18 @@ mod tests {
             history.record(0, hash);
             history.pixels(age, 0, 0)
         };
-        assert_eq!(pixels(Some(1), 5), Pixels::Shown, "same as one frame back");
-        assert_eq!(pixels(Some(2), 4), Pixels::Held, "the buffer has it, the screen shows another");
-        assert_eq!(pixels(Some(2), 5), Pixels::Nowhere, "differs from two frames back");
-        assert_eq!(pixels(None, 5), Pixels::Nowhere, "nothing is known of the buffer");
-        assert_eq!(history.frame(1), Some(&[5][..]));
-        assert_eq!(history.frame(2), Some(&[4][..]));
-        assert_eq!(history.frame(3), Some(&[3][..]));
-        assert_eq!(history.frame(4), None, "older than the ring");
+        assert_eq!(pixels(Some(1), last), Pixels::Shown, "same as one frame back");
+        assert_eq!(
+            pixels(Some(2), last - 1),
+            Pixels::Held,
+            "the buffer has it, the screen shows another"
+        );
+        assert_eq!(pixels(Some(2), last), Pixels::Nowhere, "differs from two frames back");
+        assert_eq!(pixels(None, last), Pixels::Nowhere, "nothing is known of the buffer");
+        assert_eq!(history.frame(1), Some(&[last][..]));
+        assert_eq!(history.frame(2), Some(&[last - 1][..]));
+        assert_eq!(history.frame(MAX_BUFFER_AGE), Some(&[3][..]));
+        assert_eq!(history.frame(MAX_BUFFER_AGE + 1), None, "older than the ring");
         assert_eq!(history.frame(0), None, "age 0: contents undefined");
         history.reset(1);
         assert_eq!(history.frame(1), None);

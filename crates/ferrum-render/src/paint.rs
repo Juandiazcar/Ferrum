@@ -21,6 +21,7 @@ mod row;
 use std::hash::{Hash, Hasher};
 
 pub use cell::{Cell, CellText, CellWidth, Highlight, Row, Rows, Strokes};
+pub use history::MAX_BUFFER_AGE;
 pub use image::{Fade, ImageLayer, ImageStrip, Picture};
 pub use overlay::{Cursor, CursorShape, Overlay, Selection, SelectionKind};
 use rustc_hash::FxHasher;

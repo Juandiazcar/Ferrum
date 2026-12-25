@@ -144,6 +144,27 @@ fn a_replace_takes_the_archive_and_keeps_a_backup() {
     assert_eq!(old.len(), 1);
 }
 
+/// Those the archive's order does not name come after the others, by name and, of one name, by id.
+#[test]
+fn staged_projects_without_a_place_are_imported_by_name() {
+    let stage = Stage::new("import-order");
+    let names = ["b", "a", "b", "c", "b", "a", "z", "b", "y"];
+    let mut staged = names.map(|name| project(name, &[], |_| {}));
+    for project in &staged {
+        stage.add(project);
+    }
+    let order = [staged[6].id(), staged[8].id()];
+    fs::write(stage.ready().join(ORDER_FILE), order_text(order.to_vec())).unwrap();
+    staged.sort_by_key(|project| {
+        let place = order.iter().position(|&id| id == project.id()).unwrap_or(order.len());
+        (place, project.name().to_owned(), project.id())
+    });
+    let imported = import(stage.job(ImportMode::Replace)).unwrap();
+    let ids = |projects: &[Project]| projects.iter().map(Project::id).collect::<Vec<_>>();
+    assert_eq!(ids(&imported.projects), ids(&staged));
+    assert_eq!(Projects::load(stage.data.path()).unwrap().order(), ids(&staged), "and on disk");
+}
+
 #[test]
 fn a_merge_adds_the_projects_that_are_not_here() {
     let stage = Stage::new("import-merge");

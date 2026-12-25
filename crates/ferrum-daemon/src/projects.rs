@@ -88,10 +88,11 @@ impl Projects {
             used(saved, &order_path, &mut set_aside).map(|file| file.order).unwrap_or_default();
         let mut order: Vec<ProjectId> =
             saved.into_iter().filter(|id| items.contains_key(id)).collect();
-        // The others by name, each at its place: a sort is 5 KB of code for each type of list.
+        // The others by name, then id, each at its place: a sort is 5 KB of code for each type
+        // of list.
         let mut rest: Vec<&Project> = Vec::new();
         for project in items.values().filter(|project| !order.contains(&project.id())) {
-            let at = rest.partition_point(|other| other.name() <= project.name());
+            let at = rest.partition_point(|other| by_name(other) < by_name(project));
             rest.insert(at, project);
         }
         order.extend(rest.into_iter().map(Project::id));
@@ -221,6 +222,11 @@ fn used<T>(
             None
         }
     }
+}
+
+/// What projects without a place in the order file are ordered by.
+pub(crate) fn by_name(project: &Project) -> (&str, ProjectId) {
+    (project.name(), project.id())
 }
 
 /// The text of the order file for `order`.

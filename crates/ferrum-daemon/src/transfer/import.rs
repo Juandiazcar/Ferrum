@@ -27,7 +27,7 @@ use ferrum_proto::ImportMode;
 use super::{ImportError, history_path};
 use crate::history::SLICE;
 use crate::layout;
-use crate::projects::{ORDER_FILE, order_text, project_files, read_order};
+use crate::projects::{ORDER_FILE, by_name, order_text, project_files, read_order};
 
 /// What an import is asked to do, and what it must know of the daemon.
 pub(crate) struct ImportJob {
@@ -243,11 +243,11 @@ impl Import {
         let order = read_order(&self.staging().join(READY_DIR).join(ORDER_FILE))
             .map_err(|_| ImportError::Refused)?;
         let mut sorted: Vec<Project> = order.iter().filter_map(|id| projects.remove(id)).collect();
-        // The others by name, each at its place: a sort is 5 KB of code for this list only.
+        // The others by name, then id, each at its place: a sort is 5 KB of code for this list only.
         let ordered = sorted.len();
         for project in projects.into_values() {
             let rest = sorted.get(ordered..).unwrap_or_default();
-            let at = rest.partition_point(|other| other.name() <= project.name());
+            let at = rest.partition_point(|other| by_name(other) < by_name(&project));
             sorted.insert(ordered + at, project);
         }
         let numbered = numbered(sorted, &self.job)?;

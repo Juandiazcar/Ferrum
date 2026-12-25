@@ -192,7 +192,13 @@ fn main() -> ExitCode {
         Some(Helper::Version) => print_version(),
         None => {
             #[cfg(target_os = "macos")]
-            ferrum_platform::memory::use_compact_system_heap(HEAP_OPTION, options.is_heap_tried);
+            {
+                ferrum_platform::memory::use_compact_system_heap(
+                    HEAP_OPTION,
+                    options.is_heap_tried,
+                );
+                ferrum_platform::restoration::turn_off();
+            }
             if options.update.is_none() {
                 hand_over();
             }

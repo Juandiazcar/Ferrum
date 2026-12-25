@@ -27,7 +27,7 @@ impl ApplicationHandler<UserEvent> for App {
         if self.release.take_due(now) {
             SystemMemory.release();
         }
-        if self.has_actions() {
+        if self.has_actions() || self.has_left() {
             self.run_actions(event_loop); // a blink alone is a frame
         }
         self.run_script(event_loop);

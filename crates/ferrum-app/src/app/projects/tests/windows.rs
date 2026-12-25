@@ -6,7 +6,10 @@ use std::sync::atomic::Ordering;
 
 use ferrum_config::{KeepSessions, OpenProjectIn};
 use ferrum_project::transfer::{ImportMode, Preview, TransferOutcome};
-use ferrum_proto::{CLIPBOARD_MINOR, ClipboardTarget, SETTINGS_MINOR, SearchOptions, SelectAction};
+use ferrum_proto::{
+    CLIPBOARD_MINOR, ClipboardTarget, END_SESSIONS_MINOR, SETTINGS_MINOR, SearchOptions,
+    SelectAction,
+};
 use ferrum_ui::Command;
 use ferrum_ui::edit::TransferRequest;
 
@@ -19,7 +22,11 @@ pub(super) fn id(project: u128) -> ProjectId {
 
 /// An app that shows project 1 of three, each with the session of its number.
 pub(super) fn three(settings: Settings) -> Harness {
-    let mut h = harness_with(SETTINGS_MINOR, settings);
+    three_at(SETTINGS_MINOR, settings)
+}
+
+fn three_at(minor: u16, settings: Settings) -> Harness {
+    let mut h = harness_with(minor, settings);
     h.daemon(&[project(1, "one"), project(2, "two"), project(3, "three")]);
     h.daemon(&[session(1, 1), session(2, 2), session(3, 3), DaemonMessage::Synced]);
     assert_eq!(windows(&h), [(Some(1), Some(1))]);
@@ -494,20 +501,27 @@ fn a_window_that_closes_after_a_cancelled_quit_goes_alone() {
 /// keep is saved, and sessions that shall not go on are told to end before the thread stops.
 #[test]
 fn an_app_that_the_system_ends_does_what_closing_does() {
-    for keep in [KeepSessions::Always, KeepSessions::Ask, KeepSessions::Never] {
+    let older = [KeepSessions::Always, KeepSessions::Ask, KeepSessions::Never];
+    let all = older.map(|keep| (SETTINGS_MINOR, keep, 3));
+    // One request ends them all since 1.9.
+    let newest = [(END_SESSIONS_MINOR, KeepSessions::Never, 1)];
+    for (minor, keep, asked) in all.into_iter().chain(newest) {
         let mut settings = Settings::default();
         settings.window.keep_sessions_on_close = keep;
-        let mut h = three(settings);
+        let mut h = three_at(minor, settings);
         let mark = h.wire.written_until(&[]).len();
         h.app.wrap_up();
         assert!(h.dir.join("state").join("window.toml").is_file());
-        let ended = if keep == KeepSessions::Never { 3 } else { 0 };
+        let ended = if keep == KeepSessions::Never { asked } else { 0 };
         let mut frames = 0;
         let written = h.wire.written_until(&[]);
         let mut rest = written.get(mark..).unwrap();
         while let Some(frame) = split_frame(rest).unwrap() {
             let message = ferrum_proto::decode_message::<ClientMessage>(frame.payload).unwrap();
-            frames += usize::from(matches!(message, ClientMessage::CloseSession { .. }));
+            frames += usize::from(matches!(
+                message,
+                ClientMessage::CloseSession { .. } | ClientMessage::EndSessions { .. }
+            ));
             rest = rest.get(frame.consumed..).unwrap();
         }
         assert_eq!(frames, ended, "{keep:?}");

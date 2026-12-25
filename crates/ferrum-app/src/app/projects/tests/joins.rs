@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use ferrum_config::KeepSessions;
-use ferrum_proto::{PROTOCOL_VERSION, SESSION_STATE_MINOR};
+use ferrum_proto::{END_SESSIONS_MINOR, PROTOCOL_VERSION, SESSION_STATE_MINOR};
 use ferrum_ui::Command;
 use winit::event::WindowEvent;
 
@@ -112,13 +112,13 @@ fn closing_while_away_moves_no_focus_after_the_recovery() {
     assert_eq!(wrong, [], "every session came back");
 }
 
-/// *End sessions* asks for each at once, and again for those that are left: a daemon of before
-/// `waiting.rs` ends 32 and says nothing of the others, and an import starts some meanwhile.
+/// *End sessions* asks an older daemon for each at once, and again for those that are left: one
+/// of before `waiting.rs` ends 32 and says nothing of the others, and an import starts some.
 #[test]
 fn ending_sessions_goes_on_until_none_is_left() {
     let mut settings = Settings::default();
     settings.window.keep_sessions_on_close = KeepSessions::Never;
-    let mut h = harness_with(PROTOCOL_VERSION.minor, settings);
+    let mut h = harness_with(END_SESSIONS_MINOR - 1, settings);
     let _asked = open(&mut h.app);
     h.daemon(&[project(1, "one")]);
     for session_id in 1..=40 {
@@ -146,4 +146,30 @@ fn ending_sessions_goes_on_until_none_is_left() {
     h.app.disconnected();
     h.app.end_the_rest(Instant::now() + 2 * ASK_AGAIN);
     assert_eq!(h.app.ending.again_at, None, "the next connection's list asks for them");
+}
+
+/// A daemon of protocol 1.9 says when nothing starts any more: the window goes then, not when it
+/// sees no session, for an import or a *New session* that waits brings one.
+#[test]
+fn the_window_goes_when_the_daemon_says_that_all_ended() {
+    let mut settings = Settings::default();
+    settings.window.keep_sessions_on_close = KeepSessions::Never;
+    let mut h = harness_with(END_SESSIONS_MINOR, settings);
+    h.daemon(&[project(1, "one"), session(1, 1), DaemonMessage::Synced]);
+    let _earlier = h.sent();
+    assert!(!h.app.close(), "it waits");
+    let sent = h.sent();
+    let [ClientMessage::EndSessions { request }] = *sent.as_slice() else { panic!("{sent:?}") };
+    h.daemon(&[closed(1)]);
+    assert!(!h.app.has_left(), "none is left, but one may start");
+    h.daemon(&[session(2, 1), closed(2)]);
+    let answer = |request| DaemonMessage::Answered { request, session: None };
+    h.daemon(&[answer(request + 1)]);
+    assert!(!h.app.has_left(), "the answer of something else");
+    let again = h.app.ending.again_at.unwrap();
+    h.app.end_the_rest(again);
+    let sent = h.sent();
+    let [ClientMessage::EndSessions { request }] = *sent.as_slice() else { panic!("{sent:?}") };
+    h.daemon(&[answer(request)]);
+    assert!(h.app.has_left());
 }

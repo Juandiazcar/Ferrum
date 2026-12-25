@@ -8,14 +8,14 @@
 use std::time::{Duration, Instant};
 
 use ferrum_config::{KeepSessions, WindowState};
-use ferrum_proto::{ClientMessage, DaemonMessage};
+use ferrum_proto::{ClientMessage, DaemonMessage, END_SESSIONS_MINOR, SessionEvent};
 use ferrum_ui::{Leaving, Notice};
 
 use super::App;
 
-/// While the window waits for its sessions to end, the time after which it asks again for those
-/// that are left: an import may have started them meanwhile, and a daemon older than this rule
-/// drops what comes faster than 32 at once and 20 a second.
+/// While the window waits for its sessions to end, the time after which it asks again. A daemon
+/// before protocol 1.9 drops what comes faster than 32 at once and 20 a second, and says of no
+/// session that it is the last: the window goes there after this long without one.
 pub(super) const ASK_AGAIN: Duration = Duration::from_secs(1);
 
 /// How the app ends.
@@ -25,6 +25,10 @@ pub(super) struct Ending {
     pub(super) is_leaving: bool,
     /// When it asks again for the sessions that are left.
     pub(super) again_at: Option<Instant>,
+    /// The number of the last `EndSessions`.
+    asked: Option<u64>,
+    /// No session starts any more that something asked for before.
+    is_over: bool,
     /// The number of the window that closes for *Quit*.
     quitting: Option<u32>,
     /// Sessions that should have ended with the last launch go on.
@@ -161,28 +165,58 @@ impl App {
 
     /// The daemon listed its sessions: those that shall end do so now.
     pub(super) fn keep_leaving(&mut self, message: &DaemonMessage) {
-        if self.ending.is_leaving && *message == DaemonMessage::Synced {
-            self.end_sessions();
+        if !self.ending.is_leaving {
+            return;
+        }
+        match message {
+            DaemonMessage::Synced => self.end_sessions(),
+            DaemonMessage::Answered { request, .. } => {
+                self.ending.is_over |= self.ending.asked == Some(*request);
+            }
+            DaemonMessage::SessionEvent { event: SessionEvent::Closed, .. }
+                if self.state.session_count() == 0 =>
+            {
+                self.ending.again_at = Some(Instant::now() + ASK_AGAIN); // what waited starts now
+            }
+            _ => {}
         }
     }
 
+    /// Whether the daemon ends all sessions with one request, and tells when none starts any more.
+    fn is_ending_daemon(&self) -> bool {
+        self.protocol_minor.is_some_and(|minor| minor >= END_SESSIONS_MINOR)
+    }
+
     fn end_sessions(&mut self) {
-        for session_id in self.state.session_ids() {
-            self.send(&ClientMessage::CloseSession { session_id });
+        (self.ending.asked, self.ending.is_over) = (None, false);
+        if self.is_ending_daemon() {
+            let request = self.next_id();
+            self.ending.asked = Some(request);
+            self.send(&ClientMessage::EndSessions { request });
+        } else {
+            for session_id in self.state.session_ids() {
+                self.send(&ClientMessage::CloseSession { session_id });
+            }
         }
         self.ending.again_at = Some(Instant::now() + ASK_AGAIN);
     }
 
-    /// Asks again for the sessions that are left, when that is due at `now`.
+    /// Asks again for the sessions that are left, when that is due at `now`. An older daemon that
+    /// has none left is done.
     pub(super) fn end_the_rest(&mut self, now: Instant) {
         // Without a connection the next one's list asks for them.
-        if self.ending.again_at.take_if(|at| *at <= now).is_some() && self.is_known() {
+        if self.ending.again_at.take_if(|at| *at <= now).is_none() || !self.is_known() {
+            return;
+        }
+        if self.state.session_count() == 0 && !self.is_ending_daemon() {
+            self.ending.is_over = true;
+        } else {
             self.end_sessions();
         }
     }
 
-    /// Whether the window waited for its sessions to end and they did.
+    /// Whether the window waited for its sessions to end, they did and no other starts.
     pub(super) fn has_left(&self) -> bool {
-        self.ending.is_leaving && self.is_known() && self.state.session_count() == 0
+        self.ending.is_over && self.is_known() && self.state.session_count() == 0
     }
 }

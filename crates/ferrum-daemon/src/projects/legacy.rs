@@ -7,8 +7,8 @@ use std::io::Read as _;
 use std::path::Path;
 use std::time::SystemTime;
 
-use ferrum_config::store::MAX_FILE_BYTES;
-use ferrum_project::Project;
+use ferrum_config::store::{self, MAX_FILE_BYTES};
+use ferrum_project::{PROJECT_SCHEMA, Project};
 
 /// The doubled extension of the earlier file names.
 const LEGACY_SUFFIX: &str = ".toml.toml";
@@ -48,7 +48,7 @@ fn valid_since(path: &Path) -> Option<SystemTime> {
     let modified = file.metadata().ok()?.modified().ok()?;
     let mut text = String::new();
     let _read = file.take(MAX_FILE_BYTES).read_to_string(&mut text).ok()?;
-    Project::from_toml(&text).ok().map(|_| modified)
+    store::parse::<Project>(&text, &PROJECT_SCHEMA).ok().map(|_| modified)
 }
 
 #[cfg(test)]
@@ -56,8 +56,7 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use ferrum_config::store;
-    use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, ProjectId};
+    use ferrum_project::{PROJECTS_DIR, ProjectId};
     use ferrum_testkit::temp::TempDir;
 
     /// A project file as the earlier build wrote it (`main`: `<id>.toml.toml`).

@@ -15,7 +15,7 @@ use std::time::SystemTime;
 
 use ferrum_config::store::{self, Loaded, Source};
 use ferrum_config::{ConfigError, Schema};
-use ferrum_project::{PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
+use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use ferrum_project::ORDER_FILE;
@@ -73,8 +73,12 @@ impl Projects {
         let mut items = HashMap::new();
         let mut set_aside = Vec::new();
         for path in project_files(&dir)? {
-            let loaded = used(Project::load(&path, SystemTime::now()), &path, &mut set_aside);
-            if let Some(project) = loaded.flatten() {
+            let loaded = store::load_or_recover::<Option<Project>>(
+                &path,
+                &PROJECT_SCHEMA,
+                SystemTime::now(),
+            );
+            if let Some(project) = used(loaded, &path, &mut set_aside).flatten() {
                 items.insert(project.id(), project);
             }
         }
@@ -179,7 +183,7 @@ impl Projects {
     pub(crate) fn file_of(&self, id: ProjectId) -> Option<Write> {
         let project = self.items.get(&id)?;
         let path = self.path_of(id);
-        match project.to_toml() {
+        match store::to_toml_string(project, &PROJECT_SCHEMA) {
             Ok(text) => Some(Write { path, text }),
             Err(error) => {
                 tracing::error!(kind = error.kind(), "a project could not be serialized");

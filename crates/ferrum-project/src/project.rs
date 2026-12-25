@@ -9,10 +9,8 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
-use ferrum_config::store::{self, Loaded};
-use ferrum_config::{ConfigError, MaxNameChars, MaxRoots, MaxSessions, ProjectLimits, Rgb, Schema};
+use ferrum_config::{MaxNameChars, MaxRoots, MaxSessions, ProjectLimits, Rgb, Schema};
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 use uuid::Uuid;
@@ -230,30 +228,6 @@ impl Project {
     /// Root for a new session when none is chosen (`FR-PROJ-003`: the first root).
     pub fn default_root(&self) -> &Path {
         self.0.roots.first().map_or_else(|| Path::new(""), PathBuf::as_path)
-    }
-
-    /// The project in the text of its file.
-    ///
-    /// # Errors
-    /// As [`store::parse`].
-    pub fn from_toml(text: &str) -> Result<Self, ConfigError> {
-        store::parse(text, &PROJECT_SCHEMA).map(|(project, _)| project)
-    }
-
-    /// The text of its file.
-    ///
-    /// # Errors
-    /// As [`store::to_toml_string`].
-    pub fn to_toml(&self) -> Result<String, ConfigError> {
-        store::to_toml_string(self, &PROJECT_SCHEMA)
-    }
-
-    /// Reads the file `path`; `None` when it is missing or was set aside as unusable.
-    ///
-    /// # Errors
-    /// As [`store::load_or_recover`].
-    pub fn load(path: &Path, now: SystemTime) -> Result<Loaded<Option<Self>>, ConfigError> {
-        store::load_or_recover(path, &PROJECT_SCHEMA, now)
     }
 
     /// The editable parts, to change the project and build it again with `Project::try_from`.

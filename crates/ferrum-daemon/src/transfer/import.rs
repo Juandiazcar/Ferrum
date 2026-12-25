@@ -19,7 +19,9 @@ use ferrum_project::transfer::{
     DATA_PART, HISTORY_DIR, MAX_IMPORT_PROJECTS, MAX_IMPORT_SESSIONS, READY_DIR, history_file,
     staging_dir,
 };
-use ferrum_project::{PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts, SessionKey};
+use ferrum_project::{
+    PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts, SessionKey,
+};
 use ferrum_proto::ImportMode;
 
 use super::{ImportError, history_path};
@@ -254,7 +256,7 @@ impl Import {
     }
 
     fn write(&self, project: &Project) -> io::Result<()> {
-        let text = project.to_toml().map_err(io::Error::other)?;
+        let text = store::to_toml_string(project, &PROJECT_SCHEMA).map_err(io::Error::other)?;
         let path = self.swap.new_dir().join(entry_of(project));
         store::write_atomic(&path, text.as_bytes()).map_err(io::Error::other)
     }
@@ -311,7 +313,8 @@ fn files_in(dir: &PathBuf) -> Vec<PathBuf> {
 /// The staged project of `path`, checked.
 fn read(path: &Path) -> Result<Project, ImportError> {
     let text = store::read_capped(path).map_err(|_| ImportError::Refused)?.unwrap_or_default();
-    Project::from_toml(&text).map_err(|_| ImportError::Refused)
+    let (project, _) = store::parse(&text, &PROJECT_SCHEMA).map_err(|_| ImportError::Refused)?;
+    Ok(project)
 }
 
 fn numbered(staged: Vec<Project>, job: &ImportJob) -> Result<Numbered, ImportError> {

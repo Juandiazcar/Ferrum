@@ -206,3 +206,38 @@ fn a_large_recipe_waits_for_an_import() {
     let project = rig.daemon.projects.ordered().next().unwrap();
     assert_eq!(project.sessions()[0].name.as_deref(), Some("after"));
 }
+
+/// A divider was moved and then a pane closed: the close goes first, and the move is kept.
+#[test]
+fn a_layout_that_waited_keeps_what_did_not_close() {
+    use ferrum_proto::{Axis, Layout, LayoutNode, PerMille};
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let first = rig.session(&mut client);
+    let project_id = rig.daemon.sessions[&first].project;
+    let kind = SessionKind::Terminal;
+    let [second, third] = [2, 3].map(|count| {
+        rig.send(&client, &ClientMessage::CreateSession { project_id, kind, root: 0 });
+        rig.until("a session", |rig| rig.daemon.sessions.len() == count);
+        *rig.daemon.sessions.keys().last().unwrap()
+    });
+    let split = |ratio: u16| {
+        let ratio = PerMille::try_from(ratio).unwrap();
+        LayoutNode::Split { axis: Axis::Horizontal, ratio }
+    };
+    let [a, b, c] = [first, second, third].map(LayoutNode::Pane);
+    let save = |nodes: Vec<LayoutNode>| {
+        let layout = Layout(List::new(nodes).unwrap());
+        ClientMessage::SaveLayout { project_id, layout }
+    };
+    rig.send(&client, &save(vec![split(500), a, split(500), b, c]));
+    rig.daemon.serve_clients();
+    spend(&mut rig, &client);
+    rig.send(&client, &save(vec![split(300), a, split(500), b, c]));
+    rig.send(&client, &ClientMessage::CloseSession { session_id: third });
+    rig.daemon.serve_clients();
+    assert!(!rig.daemon.waiting.is_empty() && rig.daemon.sessions.len() == 2);
+    rig.until("the layout", |rig| rig.daemon.waiting.is_empty());
+    let layout = crate::layout::to_proto(rig.daemon.projects.ordered().next().unwrap().layout());
+    assert_eq!(layout, Layout(List::new(vec![split(300), a, b]).unwrap()));
+}

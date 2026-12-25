@@ -14,6 +14,7 @@ use ferrum_proto::{ClientMessage, encode_frame};
 
 use super::Daemon;
 use crate::client::{Phase, take_message};
+use crate::layout;
 use crate::session::guarded;
 
 /// Mutations a client may send in a burst, and the interval in which one more is allowed. A person
@@ -188,6 +189,7 @@ impl Daemon {
             }
             let Some(message) = self.waiting.pop(client) else { return false };
             session = message.session_id();
+            let message = self.without_gone_panes(message);
             self.handle_mutation(client, message);
             true
         });
@@ -195,6 +197,15 @@ impl Daemon {
             self.request_failed(client, session);
         }
         done.unwrap_or(false)
+    }
+
+    /// A layout that waited, without the sessions that closed meanwhile: it would be refused.
+    fn without_gone_panes(&self, message: ClientMessage) -> ClientMessage {
+        let ClientMessage::SaveLayout { project_id, layout } = message else { return message };
+        let project = self.projects.get(ferrum_project::ProjectId(project_id.0));
+        let listed = project.map_or(&[][..], |project| project.sessions());
+        let is_gone = |key| !listed.iter().any(|entry| entry.key == key);
+        ClientMessage::SaveLayout { project_id, layout: layout::without(layout, is_gone) }
     }
 
     /// When a mutation that waits can run. The end of an import and room in the backlog wake the

@@ -91,5 +91,9 @@ windows-sys = { workspace = true, features = [
 x11rb = { workspace = true }
 
 [[test]]
+name = "compact_heap"
+harness = false
+
+[[test]]
 name = "present"
 harness = false

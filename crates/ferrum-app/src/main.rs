@@ -14,7 +14,8 @@
 //! each with a token that names the request, run a helper instead of the UI (ADR 0025; the UI
 //! starts them, `ipc::HelperPicker`). The `FERRUM_*_DIR` variables move the per-user directories
 //! (`docs/11` §1). `--version` prints the version; `--updated` and `--not-updated` come from
-//! `ferrum-update`, which a start hands over to when an update is staged (ADR 0030).
+//! `ferrum-update`, which a start hands over to when an update is staged (ADR 0030). On
+//! macOS a start gives itself `--heap-tried` when it starts over for its heap (ADR 0031).
 
 #![forbid(unsafe_code)]
 // No console opens beside the window on Windows. The helpers write to the pipes they are given.
@@ -49,6 +50,10 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 #[global_allocator]
 static GLOBAL: dhat::Alloc = dhat::Alloc;
 
+/// This process has started over for its heap (ADR 0031) and does not do it again. For itself alone:
+/// a `ferrum` that comes after it must start over too ([`args_to_pass_on`]).
+const HEAP_OPTION: &str = "--heap-tried";
+
 /// Command-line options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Options {
@@ -60,6 +65,8 @@ pub(crate) struct Options {
     pub(crate) update: Option<Update>,
     /// `--restarted`.
     pub(crate) is_restarted: bool,
+    /// [`HEAP_OPTION`].
+    pub(crate) is_heap_tried: bool,
 }
 
 /// How the update went that this start comes from.
@@ -115,6 +122,7 @@ fn parse_options() -> anyhow::Result<Options> {
             lexopt::Arg::Long("half-updated") => options.update = Some(Update::Halfway),
             lexopt::Arg::Long("restarted") => options.is_restarted = true,
             lexopt::Arg::Long("update-waits") => options.update = Some(Update::Waits),
+            lexopt::Arg::Long("heap-tried") => options.is_heap_tried = true,
             lexopt::Arg::Long(name) if helper(name).is_some() => {
                 options.helper = helper(name);
                 let _token: u64 = parser.value()?.parse()?;
@@ -131,6 +139,11 @@ fn print_version() -> anyhow::Result<()> {
         .context("the version could not be printed")
 }
 
+/// The arguments of this start for the `ferrum` that comes after it.
+fn args_to_pass_on() -> impl Iterator<Item = std::ffi::OsString> {
+    std::env::args_os().skip(1).filter(|arg| arg != HEAP_OPTION)
+}
+
 /// When an update is staged for this installation, goes on as the program that puts it in place
 /// and starts `ferrum` again; returns when there is none, or that program does not start.
 fn hand_over() {
@@ -141,7 +154,7 @@ fn hand_over() {
     let Some(here) = Installation::find() else { return };
     let mut command = std::process::Command::new(updater);
     command.arg(APPLY_OPTION).arg(&dirs.state).arg(here.program());
-    command.args(std::env::args_os().skip(1));
+    command.args(args_to_pass_on());
     let error = ferrum_platform::launch::become_program(command);
     logging::init(&dirs.state);
     tracing::warn!(kind = ?error.kind(), "the staged update could not be put in place");
@@ -160,7 +173,7 @@ fn declare_running(state: &std::path::Path, options: &mut Options) -> Option<std
     match (next, ours) {
         (Next::StartOver, Some((here, _))) => {
             let mut command = std::process::Command::new(here.program());
-            command.arg(RESTARTED_OPTION).args(std::env::args_os().skip(1));
+            command.arg(RESTARTED_OPTION).args(args_to_pass_on());
             let error = ferrum_platform::launch::become_program(command);
             tracing::warn!(kind = ?error.kind(), "the version in place could not be started");
         }
@@ -178,7 +191,7 @@ fn main() -> ExitCode {
         Some(Helper::Version) => print_version(),
         None => {
             #[cfg(target_os = "macos")]
-            ferrum_platform::memory::use_compact_system_heap();
+            ferrum_platform::memory::use_compact_system_heap(HEAP_OPTION, options.is_heap_tried);
             if options.update.is_none() {
                 hand_over();
             }

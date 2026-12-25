@@ -7,6 +7,7 @@
 //! Each OS uses its allocator's own call (ADR 0016): `malloc_trim(0)` for glibc on Linux,
 //! `mi_collect(true)` for `mimalloc` on macOS, and `HeapCompact` for the process heap the system
 //! allocator uses on Windows. [`ReleaseTimer`] tells the caller's event loop when.
+//! `use_compact_system_heap` sets how the system's own allocator does it on macOS (ADR 0031).
 
 #![allow(unsafe_code, reason = "docs/05 §4: allocator and process-memory calls, each with SAFETY")]
 
@@ -127,27 +128,52 @@ fn release_free_memory() {
     unsafe { libmimalloc_sys::mi_collect(true) };
 }
 
-/// Has macOS's allocator, which `AppKit` uses (the Rust code has its own, ADR 0016), give back the
-/// pages it frees: without it an active window keeps 4 to 5 MB of free memory (ADR 0031).
+/// Has macOS's allocator, which `AppKit` uses (the Rust code has its own, ADR 0016), offer the
+/// pages it frees to the system: without it an active window counts 4 to 5 MB of free memory
+/// (ADR 0031).
 ///
-/// The allocator reads its settings only when a process starts, so this process starts over once,
-/// as the same program with the same id. For the start of `main`, before any thread runs.
+/// The allocator reads its settings only when a process starts, so this process starts over, as the
+/// same program with the same id and environment, and `mark` before its own arguments. The caller
+/// gives in `is_marked` whether `mark` was there: such a start never starts over, whatever became
+/// of the setting. `mark` must not reach another program that calls this.
+///
+/// A process that ever had a second thread is left as it is, with its environment: changing that is
+/// safe on one thread only. For the start of `main`, whose process then has just one.
 #[cfg(target_os = "macos")]
-pub fn use_compact_system_heap() {
+pub fn use_compact_system_heap(mark: &str, is_marked: bool) {
     use std::os::unix::process::CommandExt as _;
     const SETTING: &str = "MallocSpaceEfficient";
-    if std::env::var_os(SETTING).is_some() {
-        // SAFETY: the caller runs this before any other thread that could read the environment.
-        // The setting is for this process alone: the programs it starts must not inherit it.
-        unsafe { std::env::remove_var(SETTING) };
+    unsafe extern "C" {
+        /// `pthread.h`: not 0 once the process has made a thread, one of `libdispatch` included.
+        safe fn pthread_is_threaded_np() -> std::ffi::c_int;
+    }
+    if pthread_is_threaded_np() != 0 {
         return;
     }
+    // The setting is for this process alone: the programs it starts must not inherit it.
+    let remove = || {
+        // SAFETY: nothing else reads or writes the environment meanwhile: this thread is the only
+        // one (checked above), and nothing between the check and here makes another.
+        unsafe { std::env::remove_var(SETTING) };
+    };
+    let is_set = std::env::var_os(SETTING).is_some();
+    if is_set {
+        remove();
+    }
+    if is_set || is_marked {
+        return;
+    }
+    // Without the path of the program there is nothing to start: only the memory stays higher.
     let Ok(program) = std::env::current_exe() else { return };
     let mut args = std::env::args_os();
     let mut command = std::process::Command::new(program);
-    command.arg0(args.next().unwrap_or_default()).args(args).env(SETTING, "1");
+    command.arg0(args.next().unwrap_or_default()).arg(mark).args(args);
+    // Set here and not on `command`, which would drop repeated and malformed variables.
+    // SAFETY: as in `remove`.
+    unsafe { std::env::set_var(SETTING, "1") };
     // Returns only when it could not start over: the window then only takes more memory.
     let _error = crate::launch::become_program(command);
+    remove();
 }
 
 #[cfg(windows)]
@@ -393,30 +419,6 @@ mod pdh {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Prints at each start, and once more past the call.
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "the program that starts over, started by the test below"]
-    #[allow(clippy::print_stdout, reason = "the test below reads it")]
-    fn a_program_with_a_compact_heap() {
-        println!("start {}", std::process::id());
-        use_compact_system_heap();
-        println!("past {:?}", std::env::var_os("MallocSpaceEfficient"));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn a_program_starts_over_once_and_its_children_do_not_inherit_the_setting() {
-        let name = "memory::tests::a_program_with_a_compact_heap";
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command.args(["--exact", name, "--ignored", "--nocapture"]);
-        command.env_remove("MallocSpaceEfficient");
-        let output = String::from_utf8(command.output().unwrap().stdout).unwrap();
-        let starts: Vec<&str> = output.lines().filter(|line| line.contains("start ")).collect();
-        assert!(matches!(starts[..], [first, second] if first == second), "one id: {output}");
-        assert_eq!(output.matches("past None").count(), 1, "{output}");
-    }
 
     #[test]
     fn this_process_has_memory_and_a_missing_one_has_none() {

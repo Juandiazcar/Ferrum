@@ -177,6 +177,8 @@ fn main() -> ExitCode {
         Some(Helper::Installed) => installed::run(),
         Some(Helper::Version) => print_version(),
         None => {
+            #[cfg(target_os = "macos")]
+            ferrum_platform::memory::use_compact_system_heap();
             if options.update.is_none() {
                 hand_over();
             }

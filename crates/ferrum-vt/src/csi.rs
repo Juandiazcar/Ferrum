@@ -106,6 +106,7 @@ impl<S: EventSink> Core<S> {
         match action {
             'n' => self.report_status(args.mode(0), Scope::Private),
             'u' => self.keyboard_query(),
+            'S' => self.report_graphics(args),
             'h' => self.set_modes(args, Scope::Private, Switch::Set),
             'l' => self.set_modes(args, Scope::Private, Switch::Reset),
             _ => {}

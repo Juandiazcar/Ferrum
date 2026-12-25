@@ -6,7 +6,7 @@
 //! NFR-REL-01: nothing may panic, hang or grow without bound whatever the bytes.
 
 use ferrum_scrollback::{Scrollback, ScrollbackConfig};
-use ferrum_vt::{NullSink, Point, Size, Terminal};
+use ferrum_vt::{ImageRoom, NullSink, Point, Size, Terminal};
 
 /// Header bytes: columns, rows, read size, columns after the resize, rows after the resize.
 const HEADER_LEN: usize = 5;
@@ -26,6 +26,8 @@ pub(crate) fn run(input: &[u8]) {
     let after = Size::new(dimension(header.get(3)), dimension(header.get(4)));
     let config = ScrollbackConfig::new(HISTORY_LINES, SPILL_THRESHOLD_LINES).unwrap_or_default();
     let mut term = Terminal::new(size, Scrollback::new(config), NullSink);
+    // A small room: the images of the input are scaled too.
+    term.set_image_room(&ImageRoom::new(256 * 1_024));
     let (first, second) = rest.split_at(rest.len() / 2);
     for chunk in first.chunks(read) {
         term.parse(chunk);

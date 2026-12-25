@@ -27,15 +27,19 @@ impl<S: EventSink> Core<S> {
         if old == size {
             return Ok(Reflowed::Complete);
         }
+        if size.cols() != old.cols() {
+            // A reflow rewrites the history: rows held for a repaint go to it first.
+            self.settle_repaint();
+        }
+        let before = self.scrollback.pushed_lines();
         let result = if size.cols() == old.cols() {
             self.resize_lines(size);
             Ok(Reflowed::Complete)
         } else {
-            // A reflow rewrites the history: rows held for a repaint go to it first.
-            self.settle_repaint();
             self.reflow_primary(size, stop)
         };
         self.resize_alt(size);
+        self.move_alt_images(before);
         self.settle_after_resize(size);
         result
     }

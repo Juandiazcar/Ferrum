@@ -49,6 +49,8 @@ bitflags! {
         const ALLOW_COLUMN_SWITCH = 1 << 19;
         /// DECCOLM (3): 132-column mode.
         const COLUMN_132 = 1 << 20;
+        /// DECSDM (80): sixel images start at the top left corner and never scroll the screen.
+        const SIXEL_DISPLAY = 1 << 21;
     }
 }
 

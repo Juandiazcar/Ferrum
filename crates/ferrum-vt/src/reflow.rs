@@ -15,6 +15,7 @@ use crate::events::EventSink;
 use crate::fill::fill_row;
 use crate::grid::Grid;
 use crate::history_extras::HistoryExtras;
+use crate::images::{Anchors, cut_image};
 use crate::rewrap::{Feed, OutRow, Rewrapper, Rows};
 use crate::size::Size;
 
@@ -48,10 +49,13 @@ struct Reflow {
     cursor: Option<(usize, usize)>,
     /// A logical line has been started and not finished.
     open: bool,
+    /// The number of the line at the start of the output.
+    base: u64,
+    anchors: Anchors,
 }
 
 impl Reflow {
-    fn new(size: Size, cursor_row: usize) -> Self {
+    fn new(size: Size, cursor_row: usize, base: u64, anchors: Anchors) -> Self {
         Self {
             lines: size.rows(),
             cursor_row,
@@ -61,12 +65,21 @@ impl Reflow {
             produced: 0,
             cursor: None,
             open: false,
+            base,
+            anchors,
         }
+    }
+
+    /// The number of the line where the next row read starts.
+    fn next_line(&self) -> u64 {
+        let row = self.produced + self.rewrapper.emitted();
+        self.base.saturating_add(u64::try_from(row).unwrap_or(u64::MAX))
     }
 
     fn feed(&mut self, out: &mut History<'_>, row: &Feed<'_>) {
         self.open = true;
-        self.rewrapper.feed(row, &mut self.rows);
+        let text = cut_image(row, self.rewrapper.cols());
+        self.rewrapper.feed(&Feed { text, ..*row }, &mut self.rows);
         self.flush(out);
         if !row.flags.contains(LineFlags::WRAPPED) {
             self.finish_line(out);
@@ -178,13 +191,15 @@ impl<S: EventSink> Core<S> {
         size: Size,
         stop: &mut dyn FnMut() -> bool,
     ) -> Result<Reflowed, VtError> {
-        let mut state = Reflow::new(size, self.primary.cursor.y);
+        let base = self.scrollback.pushed_lines();
+        let mut state = Reflow::new(size, self.primary.cursor.y, base, self.image_anchors());
         let (history, reflowed) = self.reflow_history(&mut state, stop);
-        self.reflow_screen(&mut state);
+        self.reflow_screen(&mut state, base);
         if state.open {
             state.finish_line(&mut self.history_out());
         }
         self.install_reflowed(&state, size);
+        self.anchor_images(&state.anchors);
         history.map(|()| reflowed)
     }
 
@@ -223,6 +238,7 @@ impl<S: EventSink> Core<S> {
 
     /// Rewraps the oldest row of the history into `state`; false when the history is empty.
     fn rewrap_front(&mut self, state: &mut Reflow, pass: &mut Pass) -> bool {
+        state.anchors.row_moves(self.scrollback.dropped_lines(), state.next_line());
         let line = match self.scrollback.pop_front(&mut pass.cursor) {
             Ok(Some(line)) => line,
             Ok(None) => return false,
@@ -255,7 +271,10 @@ impl<S: EventSink> Core<S> {
             state.finish_line(&mut self.history_out());
         }
         state.flush_all(&mut self.history_out(), last);
+        let first_copy = self.scrollback.pushed_lines();
         while self.scrollback.dropped_lines() < pass.boundary {
+            let new = self.scrollback.pushed_lines();
+            state.anchors.row_moves(self.scrollback.dropped_lines(), new);
             let line = match self.scrollback.pop_front(&mut pass.cursor) {
                 Ok(Some(line)) => line,
                 Ok(None) => break,
@@ -272,10 +291,12 @@ impl<S: EventSink> Core<S> {
                 tracing::warn!(%error, "scrollback stored a moved row clipped");
             }
         }
+        state.base = state.base.saturating_add(self.scrollback.pushed_lines() - first_copy);
     }
 
-    /// Feeds the rows of the old screen up to the last one with content or the cursor.
-    fn reflow_screen(&mut self, state: &mut Reflow) {
+    /// Feeds the rows of the old screen, whose first line was `first`, up to the last one with
+    /// content or the cursor.
+    fn reflow_screen(&mut self, state: &mut Reflow, first: u64) {
         let screen = &self.primary;
         let last = (0..screen.grid.lines())
             .rev()
@@ -288,6 +309,8 @@ impl<S: EventSink> Core<S> {
             .map_or(screen.cursor.y, |y| y.max(screen.cursor.y));
         for y in 0..=last {
             let Some(row) = screen.grid.row(y) else { break };
+            let old = first.saturating_add(u64::try_from(y).unwrap_or(u64::MAX));
+            state.anchors.row_moves(old, state.next_line());
             // Blanks after the last character are not content, except in a wrapped row.
             let width = if row.is_wrapped() { row.len() } else { row.used_len() };
             let cells = row.cells().get(..width).unwrap_or_default();
@@ -304,6 +327,8 @@ impl<S: EventSink> Core<S> {
                 History { scrollback: &mut self.scrollback, extras: &mut self.extras.history };
             state.feed(&mut out, &input);
         }
+        let below = first.saturating_add(u64::try_from(last).unwrap_or(u64::MAX)).saturating_add(1);
+        state.anchors.rest_moves(below, state.next_line().saturating_add(u64::from(state.open)));
     }
 
     /// Builds the new primary grid from the pending rows.

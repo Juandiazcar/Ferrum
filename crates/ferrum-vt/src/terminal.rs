@@ -34,12 +34,16 @@ impl<S: EventSink> Terminal<S> {
         Self { input: Input::new(), core: Core::new(size, scrollback, sink) }
     }
 
-    /// Feeds bytes from the program. Never panics and never fails: malformed input is dropped
-    /// (`docs/10` §3 item 9).
+    /// Feeds bytes from the program, images included: they are decoded here and their pixels
+    /// dropped (tests and benches; an owner that shows them uses [`Self::parse_step`]). Never
+    /// panics and never fails: malformed input is dropped (`docs/10` §3 item 9).
     pub fn parse(&mut self, bytes: &[u8]) {
         let mut rest = bytes;
         while !rest.is_empty() {
-            let (used, _) = self.parse_step(rest);
+            let (used, pause) = self.parse_step(rest);
+            if pause == Some(Pause::Image) {
+                self.decode_image();
+            }
             rest = rest.get(used..).unwrap_or_default();
         }
     }
@@ -47,7 +51,9 @@ impl<S: EventSink> Terminal<S> {
     /// Like [`parse`](Self::parse), but stops where the owner has something to do first
     /// ([`Pause`]). Returns the bytes consumed and why it stopped; `None`: at the end.
     pub fn parse_step(&mut self, bytes: &[u8]) -> (usize, Option<Pause>) {
+        self.core.image_work = 0;
         let used = self.input.advance(&mut self.core, bytes);
+        self.core.settle_images();
         (used, self.core.pause.take())
     }
 

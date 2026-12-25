@@ -59,6 +59,16 @@ impl Rewrapper {
         }
     }
 
+    /// The width of the rows.
+    pub(crate) fn cols(&self) -> usize {
+        self.cols
+    }
+
+    /// Rows of the open line handed out so far.
+    pub(crate) fn emitted(&self) -> usize {
+        self.emitted
+    }
+
     /// Feeds the next old row of the line; finished output rows go to `rows`.
     pub(crate) fn feed(&mut self, input: &Feed<'_>, rows: &mut Rows) {
         let marks = LineFlags::from_bits(input.flags.bits() & !LineFlags::WRAPPED.bits());

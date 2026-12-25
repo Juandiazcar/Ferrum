@@ -17,7 +17,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ferrum_scrollback::{Scrollback, ScrollbackConfig};
-use ferrum_vt::{Event, EventSink, Size, Terminal};
+use ferrum_vt::{DEFAULT_IMAGE_BYTES, Event, EventSink, ImageRoom, Size, Terminal};
 
 const DEFAULT_COLS: u16 = 20;
 const DEFAULT_ROWS: u16 = 6;
@@ -71,6 +71,7 @@ fn render(case: &Path) -> String {
     let config = ScrollbackConfig::new(HISTORY_LINES, SPILL_THRESHOLD_LINES).expect("config");
     let mut terminal =
         Terminal::new(size_of_case(case), Scrollback::new(config), Recorder::default());
+    terminal.set_image_room(&ImageRoom::new(DEFAULT_IMAGE_BYTES));
     terminal.parse(&input);
     let mut out = terminal.dump();
     let events = &terminal.sink().0;

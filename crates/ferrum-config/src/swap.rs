@@ -41,16 +41,27 @@ const UNDONE_FILE: &str = "undone";
 /// Time between two tries of a lock another process holds: short for a person, and no busy loop.
 const LOCK_RETRY: Duration = Duration::from_millis(10);
 
+/// A lock held until this is dropped, or its process ends.
+#[derive(Debug)]
+pub struct Lock(File);
+
+impl Drop for Lock {
+    /// Closing the file is not enough: a child that another thread starts has a copy of it until
+    /// its program runs, and the system keeps the lock for as long.
+    fn drop(&mut self) {
+        let _closing_does_it = self.0.unlock();
+    }
+}
+
 /// Takes the lock of the swaps of `part` below `root` (which exists), waiting up to `wait` for
-/// the process that holds it; `None` when it still does. Dropping the file releases it, as the
-/// end of its process does.
+/// the process that holds it; `None` when it still does.
 ///
 /// # Errors
 /// The I/O error of the lock file.
-pub fn lock(root: &Path, part: &str, wait: Duration) -> io::Result<Option<File>> {
+pub fn lock(root: &Path, part: &str, wait: Duration) -> io::Result<Option<Lock>> {
     let path = root.join(format!("{WORK_PREFIX}{part}.lock"));
     let file = lock_file(&path)?;
-    Ok(wait_for(wait, || file.try_lock())?.then_some(file))
+    Ok(wait_for(wait, || file.try_lock())?.then(|| Lock(file)))
 }
 
 /// Tries `lock` for up to `wait`; whether it was taken.

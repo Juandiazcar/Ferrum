@@ -151,7 +151,7 @@ fn font_size(size: i64) -> SettingsChore {
 }
 
 /// Every kind of chore that writes, while another process has the files.
-fn busy(name: &str) -> (TempDir, std::fs::File, Queue, Instant) {
+fn busy(name: &str) -> (TempDir, ferrum_config::swap::Lock, Queue, Instant) {
     let dir = TempDir::new(name).unwrap();
     let held = ferrum_config::lock_config(dir.path()).unwrap();
     let (mine, keys) = (dir.join("Mine.toml"), dir.join("wanted.toml"));

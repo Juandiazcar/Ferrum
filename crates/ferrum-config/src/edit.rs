@@ -8,7 +8,6 @@
 //! ([`ConfigError::Changed`]), never applied to whatever is there. Reading, comparing and writing
 //! are one step for every writer: they hold [`lock_config`], as an import does.
 
-use std::fs::File;
 use std::io;
 use std::path::Path;
 use std::time::Duration;
@@ -156,12 +155,12 @@ impl Keybindings {
 }
 
 /// Takes the lock of whoever changes the files of the directory `config`, which is made if it is
-/// missing: another Ferrum, or an import. Dropping the file releases it.
+/// missing: another Ferrum, or an import. Dropping it releases it.
 ///
 /// # Errors
 /// [`ConfigError::Io`]: of the lock file, or `WouldBlock` ([`ConfigError::is_busy`]) at once when
 /// it is held: who may wait tries again, up to [`CONFIG_WAIT`].
-pub fn lock_config(config: &Path) -> Result<File, ConfigError> {
+pub fn lock_config(config: &Path) -> Result<swap::Lock, ConfigError> {
     let failed = |error| ConfigError::io(config, error);
     std::fs::create_dir_all(config).map_err(failed)?;
     let lock = swap::lock(config, CONFIG_PART, Duration::ZERO).map_err(failed)?;

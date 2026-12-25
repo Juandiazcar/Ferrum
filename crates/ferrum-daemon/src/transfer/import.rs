@@ -7,7 +7,7 @@
 //! gone knows how the import ended (`ferrum_config::swap`).
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -61,7 +61,7 @@ pub(crate) struct Import {
     job: ImportJob,
     swap: Swap,
     /// Held from the first slice on.
-    lock: Option<File>,
+    lock: Option<swap::Lock>,
     step: Step,
     /// What the swap replaces, from its start on.
     entries: Vec<String>,

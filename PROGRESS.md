@@ -17,21 +17,48 @@ A review of the joined tree found ten clashes, J1 to J10. Each fix has a test th
 | J8 | A change of the titlebar lost the rail, the pass-through mode, the notice and the search | the new window takes them over | `window/joins_tests.rs` |
 | J9, J10 | The guide, this file and Q-30 did not tell what the code does | corrected; Q-30 has the constants of WP-18 | Q-30 and the wake-up table were read against the code |
 
-The protocol did not change: older clients and daemons of 1.x work with the new ones.
+The verification of these fixes ran the real `ferrum` and `ferrumd` together and found five more defects in the new code
+(N1 to N5, fixed on branch `joins-fix2`, on `int-20`). Each fix has a test that fails without it.
+
+| | Defect | Now | Covered by |
+|---|---|---|---|
+| N1 | *End sessions* during an import, or with a *New session* that waits, left programs running: the window saw no session and went before the daemon started them | Protocol 1.9 adds `EndSessions` (`server/ending.rs`): what its client asked for before is done and ends too, an import starts nothing, and the window goes with the answer, which comes after all that. It holds also for a window that does not wait (*Quit* in the Dock, a logout, a second *Close*). What was imported stays listed with its history, and starts when a window connects or opens a project | `server/tests/ending.rs`; the real daemon: `an_import_starts_nothing_after_the_end_of_all_and_is_there_later`; `the_window_goes_when_the_daemon_says_that_all_ended`, `an_app_that_the_system_ends_does_what_closing_does` |
+| N2 | A *Remove project* that waited deleted the project an import with *Replace* had just brought back | what waits about a project or session is forgotten then and answered with what is there; a new project is still made | `what_waited_is_not_done_to_a_project_that_an_import_replaced` |
+| N3 | A layout that waited was refused when one of its panes closed meanwhile | it is stored without that pane | `a_layout_that_waited_keeps_what_did_not_close` |
+| N4 | A recipe over 64 KiB that had to wait cost the connection; a process that reconnected took the room of all | a change is kept whatever its size until the bound is reached; what gone clients left has a room of its own | `a_large_recipe_waits_for_an_import`, `a_client_that_reconnects_costs_no_other_its_changes` |
+| N5 | The table of wake-ups was here twice | once | by reading |
+
+The real `ferrum` and `ferrumd`, debug build, macOS, 2026-12-24, with the verifier's driver (a window
+closes with *Never* while a test client imports 10 sessions; imports of 57 to 154 ms). No program was left in any run:
+
+| Run | Result |
+|---|---|
+| The window closes during the import, 6 runs | none of the 10 started, the daemon ended after its second of grace where no other client came (2 of 2), and the next daemon had all 10 |
+| *New session*, then it closes during the import, 3 runs | the new session ended, then the window went |
+| The same with the 10 sessions, and it goes without waiting (closed twice), 3 runs | the new session ended, the next daemon had the 10 |
+| *End sessions* with 40 sessions, 1 run | 40 of 40 closed in 81 ms, window and daemon ended |
+| This window with the `ferrumd` of `int-20`, 5 runs of the first two and the last | none left; but the 10 had started, so they were closed and are not listed later |
 
 PROVISIONAL (the spec does not say):
-- 64 KiB of waiting changes a client and 256 KiB in all, then the client is disconnected; it connects again and is told
-  what is true.
+- 4 000 changes or 512 KiB that wait a client, one frame over that at most, then it is disconnected; it connects again and
+  is told what is true. All that are gone share as much again, the smaller queues first.
 - Closing a session is not under the rate limit: each ends once, so the sessions there are bound it.
-- The app asks again every second while it ends the sessions, without an end.
+- The app asks again every second while it ends the sessions, without an end. A daemon before protocol 1.9 cannot say that
+  nothing starts any more: the window goes after one second without a session, also when there was none.
+- *End sessions* ends also what another client starts until it is answered.
 
 Open items / not verified:
 - With a daemon from before this change, *Close all sessions* of a project with more than 32 leaves the rest, listed as
-  running; only leaving the app asks again.
-- One change of more than 64 KiB (a recipe with very long commands) that has to wait costs the connection and is lost.
+  running; only leaving the app asks again. There an import that takes over a second to start a session, and a window that
+  the system ends, can still leave programs running; the next start tells of them. The imported sessions it did start are
+  closed like all others, so their projects list none.
+- Imported sessions that *End sessions* held back start for any client that connects while the daemon still runs.
+- After *Quit* in the Dock during an import, the next start can tell that sessions were kept, though they are only the
+  imported ones that start then.
 - What waits is in memory: a daemon that is killed forgets it, as it does what was not written yet.
 - The question about a daemon that was refused still covers a notice.
-- Not tried with the real `ferrum` window. Nothing ran on Linux or Windows.
+- *Quit* in the Dock and a logout were not tried with the real app, only a window that goes without waiting. An update
+  has no such case: it is put in place by the next start, before any window. Nothing ran on Linux or Windows.
 
 ## WP-19 Documentation (branch `wp19-final`, on `int-11`)
 
@@ -335,6 +362,11 @@ Why each thread wakes up (read in the code, not measured):
 | `daemon-worker` | a job (blocks in `recv`) |
 | Exit watchers, ConPTY driver | the system's event, no timeout |
 | UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, sessions left to end while the app leaves (1 s). The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
+
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s), and one memory release 1 s after large work |
+| `daemon-worker` | a job (blocks in `recv`) |
+| Exit watchers, ConPTY driver | the system's event, no timeout |
+| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, sessions left to end while the app leaves (1 s), one memory release 1 s after the daemon's last message. The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
 | UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer; a setting that waits for the lock of its file (every 10 ms, at most 500 ms) |
 
 Fuzz, 2026-12-24, the maintainer's Mac (Apple M2, load 35 to 68, so the runs per second say little), 60 s each, no crash, hang or

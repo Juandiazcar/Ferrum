@@ -59,6 +59,33 @@ fn a_folder_of_a_full_project_is_no_other_one() {
     let mut h = full(SETTINGS_MINOR);
     h.act(Action::EditProject(work(), ProjectEdit::AddRoots(vec!["/w".into()])));
     assert_eq!((h.sent().len(), notice(&h)), (1, None));
+
+    // Nor in a project that is over the limit, which was lowered.
+    let texts = vec![Text::new("/w"), Text::new("/b")];
+    let change = ProjectChange::SetRoots(List::new(texts).unwrap());
+    let project_id = work();
+    h.daemon(&[DaemonMessage::ProjectEvent(ProjectEvent::Updated { project_id, change })]);
+    h.act(Action::EditProject(work(), ProjectEdit::AddRoots(vec!["/b".into()])));
+    assert_eq!((h.sent().len(), notice(&h)), (1, None));
+}
+
+/// Only the answer to what this window asked, about a project that is still there.
+#[test]
+fn another_answer_is_not_told() {
+    let answer = |request| DaemonMessage::Answered { request, session: None };
+    let mut h = full(SETTINGS_MINOR);
+    h.act(Action::QuickTerminal);
+    h.daemon(&[answer(7)]);
+    assert_eq!(notice(&h), None);
+    h.daemon(&[answer(1)]);
+    assert!(notice(&h).is_some());
+
+    let mut h = full(SETTINGS_MINOR);
+    let project_id = ProjectId(Uuid::from_u128(2));
+    h.daemon(&[project(2, "empty")]);
+    h.app.show_project(project_id);
+    h.daemon(&[DaemonMessage::ProjectEvent(ProjectEvent::Removed { project_id }), answer(1)]);
+    assert_eq!(notice(&h), None);
 }
 
 #[test]

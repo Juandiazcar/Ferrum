@@ -185,6 +185,7 @@ mod tests {
     /// The shells of this computer give back what was quoted for them, the POSIX form in fish too.
     #[cfg(unix)]
     #[test]
+    #[cfg_attr(miri, ignore = "it starts the shells of the system, which Miri cannot")]
     fn real_shells_read_the_names_unchanged() {
         let crafted = r"a\'; echo ran #\\'$(echo ran)`echo ran`\";
         let plain = r"/tmp/a b\c-1.png";

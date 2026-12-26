@@ -59,7 +59,7 @@ pub(crate) enum WindowChange {
 
 /// The display interval when nothing tells it: one frame of a 60 Hz display, the slowest common
 /// refresh rate.
-const FALLBACK_INTERVAL: Duration = Duration::from_micros(16_667);
+const FALLBACK_INTERVAL: Duration = Duration::from_micros(16_666);
 /// The slowest rate taken for one of a display, in thousandths of a hertz: Windows tells 0 or 1 Hz
 /// for "the default of the hardware".
 const SLOWEST_RATE: u32 = 10_000;
@@ -230,7 +230,10 @@ impl AppWindow {
             Some(Duration::from_secs(1_000) / rate)
         };
         let told = self.presenter.refresh_interval().or_else(of_monitor);
-        let interval = told.unwrap_or(FALLBACK_INTERVAL);
+        // Whole microseconds, as the daemon counts its frames: with a longer interval the rows get
+        // ahead of their turns, until one is lost.
+        let whole = |told: Duration| Duration::new(told.as_secs(), told.subsec_micros() * 1_000);
+        let interval = told.map_or(FALLBACK_INTERVAL, whole);
         self.interval = Some((interval, now));
         interval
     }

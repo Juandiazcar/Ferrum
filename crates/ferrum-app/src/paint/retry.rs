@@ -284,7 +284,7 @@ mod tests {
     /// When the frames of `rows`, one every 16.666 ms as the daemon sends them, are shown, with
     /// `extra` ones between them and every wake-up up to 1 ms late. In microseconds.
     fn flood(rows: Brings, extra: &[(u64, Brings)]) -> Vec<u64> {
-        let (start, interval) = (Instant::now(), Duration::from_micros(16_667));
+        let (start, interval) = (Instant::now(), Duration::from_micros(16_666));
         let mut asked: Vec<_> = (1..=1_800).map(|n| (n * 16_666, rows)).collect();
         asked.extend_from_slice(extra);
         asked.sort_unstable();

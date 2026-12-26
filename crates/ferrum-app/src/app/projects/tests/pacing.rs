@@ -138,8 +138,12 @@ fn the_interval_is_that_of_the_monitor() {
     assert_eq!(moved_to(None, Some(59_940)), 16_683);
     assert_eq!(moved_to(Some(HOUR / 3_600), Some(144_000)), 1_000_000, "the presenter knows it");
     for unknown in [None, Some(0), Some(1_000)] {
-        assert_eq!(moved_to(None, unknown), 16_667, "{unknown:?}");
+        assert_eq!(moved_to(None, unknown), 16_666, "{unknown:?}");
     }
+    moved_to(Some(Duration::from_secs(1) / 60), None);
+    let daemon = Duration::from_micros(16_666); // `FRAME_60_HZ` of `ferrum-daemon`
+    assert_eq!(window(&mut h).interval(), daemon, "one pace, or the rows get ahead of it");
+    asked.interval.set(None);
     asked.millihertz.set(Some(144_000));
     let size = window(&mut h).window.inner_size();
     h.app.own_event(&WindowEvent::Resized(size));

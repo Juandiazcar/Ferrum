@@ -37,8 +37,10 @@ pub const REGULAR_WEIGHT: u16 = 400;
 /// CSS `bold` weight.
 pub const BOLD_WEIGHT: u16 = 700;
 
-/// Generic monospace families tried before any other system face (`docs/11` §2).
-const GENERIC_FALLBACKS: [&str; 3] = ["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono"];
+/// Generic monospace families tried before any other system face (`docs/11` §2); Menlo is that of
+/// macOS.
+const GENERIC_FALLBACKS: [&str; 4] =
+    ["DejaVu Sans Mono", "Noto Sans Mono", "Liberation Mono", "Menlo"];
 
 /// System color emoji families (`docs/07` §5).
 const EMOJI_FAMILIES: [&str; 3] = ["Noto Color Emoji", "Apple Color Emoji", "Segoe UI Emoji"];

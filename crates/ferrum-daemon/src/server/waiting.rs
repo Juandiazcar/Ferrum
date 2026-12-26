@@ -6,6 +6,9 @@
 //! true. What those that are gone left is bounded in all, apart from the others, so that a process
 //! that connects again and again costs no other client its room. Closing a session never waits:
 //! each ends once, so what that costs is bounded by the sessions there are.
+//!
+//! A signal that ends the daemon does not wait for them: they are dropped, with a warning. None was
+//! done, stored or answered.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};

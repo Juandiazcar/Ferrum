@@ -186,7 +186,7 @@ impl Menu {
             _ => None,
         };
         if let Some(step) = step {
-            self.controls.ui.step(&self.controls.elements, step);
+            self.controls.step(step);
             return Reply::Keep;
         }
         match self.controls.key(event, |_| false) {

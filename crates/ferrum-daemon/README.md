@@ -70,7 +70,7 @@ without the keyboard and minimized (`cargo xtask idle`, `AC-PERF-06`); `scroll.r
 (`cargo xtask scroll`, `docs/03` §4); `cat.rs`: `cat` of 100 MB beside Alacritty (`cargo xtask alacritty`); `views.rs`: reflow on the worker that yields (output read meanwhile) and gives way to a newer size,
 search across rewrapped rows, and the `ConPTY` resize repaint kept out of the history (ADR 0026
 W6); `transfer.rs`: exports, replaces and merges with live sessions, a refused import, a crash in the middle, a 1.4 client; `alloc_frame.rs`: damage frames and the screen's top number allocate nothing (`dhat`);
-`clipboard.rs`: selections, copies, OSC 52 and the removal of clips at the start and the exit; `memcheck.rs`: the reference
+`clipboard.rs`: selections, copies, OSC 52 and the removal of clips at the start and the exit, also one by a signal; `memcheck.rs`: the reference
 scenario run by `cargo xtask memcheck --daemon-only`; `memcheck_ui.rs`: the same scenario with the
 real `ferrum` showing a session, on the three OS with their own metric (`cargo xtask memcheck`,
 `AC-MEM-01`; `--hidpi`, `AC-MEM-04`; `--idle`, `AC-MEM-02`; `--release`, `AC-MEM-03`), and the UI's process base without the window surface and the glyph cache

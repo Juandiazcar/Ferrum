@@ -114,3 +114,24 @@ fn shortcuts_are_reset_or_replaced_only_at_a_second_press() {
         assert_eq!(user.requests(), [request]);
     }
 }
+
+/// Enter in the path field presses the button of its row: it asks too, and again once the path is
+/// another one.
+#[test]
+fn enter_in_the_path_field_asks_before_it_replaces_the_shortcuts() {
+    let (file, more) = (if cfg!(windows) { r"C:\t\k" } else { "/t/k" }, ".toml");
+    let mut user = User::new(&Settings::default());
+    user.section(Section::Keybindings);
+    let _keep = user.act(Id::Field(button(Act::ImportKeys)));
+    user.typed(file);
+    let _keep = user.press(ENTER);
+    assert_eq!(user.requests(), [], "asks first");
+    assert!(user.says(text::IMPORT_SURE));
+    let _keep = user.press(Key::Named(NamedKey::End));
+    user.typed(more);
+    let _keep = user.press(ENTER);
+    assert_eq!(user.requests(), [], "another path: asks again");
+    let _keep = user.press(ENTER);
+    let path = PathBuf::from(format!("{file}{more}"));
+    assert_eq!(user.requests(), [SettingsRequest::ImportKeys(path)]);
+}

@@ -199,6 +199,14 @@ impl Cells {
         cell
     }
 
+    /// `count` cells of `width` each, or of an equal share of the room left when that is less.
+    pub fn split(mut self, count: usize, width: u32) -> impl Iterator<Item = Rect> {
+        let cells = u32::try_from(count).unwrap_or(u32::MAX).max(1);
+        let gaps = self.gap.saturating_mul(cells - 1);
+        let width = width.min(self.rest.width.saturating_sub(gaps) / cells);
+        std::iter::repeat_with(move || self.take(width)).take(count)
+    }
+
     /// The room left.
     pub fn rest(&self) -> Rect {
         self.rest
@@ -260,22 +268,20 @@ impl<Id: Copy + PartialEq> Interaction<Id> {
         if self.focused == Some(id) { Focus::Focused } else { Focus::Blurred }
     }
 
-    /// Moves the keyboard one control along `elements` (wrapping); the first or last when none
-    /// has it.
-    pub fn step(&mut self, elements: &[Element<Id>], step: Step) {
-        let ids = || elements.iter().filter_map(Element::id);
-        let count = ids().count();
+    /// Moves the keyboard one control along `ids` (wrapping); the first or last when none has it.
+    pub fn step(&mut self, mut ids: impl Iterator<Item = Id> + Clone, step: Step) {
+        let count = ids.clone().count();
         if count == 0 {
             return;
         }
-        let at = self.focused.and_then(|focused| ids().position(|id| id == focused));
+        let at = self.focused.and_then(|focused| ids.clone().position(|id| id == focused));
         let next = match (at, step) {
             (None, Step::Forward) => 0,
             (None, Step::Backward) => count - 1,
             (Some(at), Step::Forward) => (at + 1) % count,
             (Some(at), Step::Backward) => (at + count - 1) % count,
         };
-        self.focused = ids().nth(next);
+        self.focused = ids.nth(next);
     }
 
     /// Paints the focus ring around the focused control of `elements`, unless it is a text

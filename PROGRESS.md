@@ -2,6 +2,54 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## What the first run of the manual checks found (branch `rc-fixes`)
+
+The findings R1-1 to R1-8 of run R1 on the maintainer's Mac (`docs/manual-verification.md`). Each has a test in the suite.
+The audit of the branch found six more points (B1 to B6), in the second table.
+
+| Finding | Cause | Now |
+|---|---|---|
+| R1-1 Pasted images stay after a signal | SIGTERM, SIGINT and SIGHUP ended `ferrumd` at once | the loop waits for the signals too and leaves as when idle; clips and spill files a SIGKILL leaves go at the next start |
+| R1-2 No ring after Enter in *Import theme* | the field stopped being edited but kept the keyboard | it stays edited; so do the fields of the shortcuts' import and export, and the lists of folders after their last *Remove* |
+| R1-3 `Tab` skips what is out of view | the dialogs keep only what is in view, and `Tab` walked that | one function takes the elements of import, export, new project and add directory, and remembers all |
+| R1-4 `compat.md` was not complete | nothing compared it with the terminal | `ferrum-vt` `tests/ignored.rs` sends each sequence of the page; the comparison with xterm's list had gaps, see B1 |
+| R1-5 The 12th color is not visible | the label took part of the swatches' row | cells share the room when they do not fit; also the presets of the recipe in the narrowest dialog |
+| R1-6 A session of a second folder cannot move | it kept the number of its folder | the same folder of the other project, else its first |
+| R1-7 No pane has the focus after a move | the window kept the focus on the session that left | another session of the project it shows |
+| R1-8 *not a folder* is cut away | the note was drawn after the path | the note takes its room first, the path at least a third of the row |
+
+| Audit | Cause | Now |
+|---|---|---|
+| B1 `compat.md` still lacked sequences, 8 of them requests | the list was compared by hand once | compared again with `ctlseqs` of xterm patch 413, name by name, VT52 and Tektronix modes included. `CSI ... T` with five parameters no longer scrolls |
+| B2 the page cited a test that did not send all it was cited for | the names were looked for anywhere in the page | the page and the test hold the same names, row by row, and the test compares all the state of the terminal; another test proves it sees each kind of change |
+| B3 a signal could hang `ferrumd` for good | with 64 jobs queued behind one in progress the worker waited for room for its results and the daemon for the worker | the channel of the results closes first; the jobs left follow in order, and are done also after an error of the event loop |
+| B4 a daemon deleted the new clips of another | it wiped `terminal.clips_dir`, which its lock does not cover | it wipes only the clips in its runtime directory |
+| B5 the text on a second signal was not true | | corrected here and in `end_signal.rs` |
+| B6 five behaviors had no test | | each has one |
+
+Found next to them: Enter in the field of *Import shortcuts* replaced the user's shortcuts without the second press its button asks for.
+
+`PROVISIONAL`, where the spec is silent:
+
+- A session moved to a project that has not its folder belongs to the first one (the default of `FR-PROJ-003`) and still starts again in the
+  folder it was in.
+- The window keeps the project it shows when the focused session moves to another one. When it was the last, the project stays with none, as
+  when it is closed.
+- The same signal again while the daemon is ending kills it, so its files may stay until the next start. Another of the three does not.
+- Pasted images in a folder the user chose (`terminal.clips_dir`) go when they are a day old, not when the daemon starts or ends: nothing tells
+  whose they are. If no daemon runs then, they go at the next start.
+
+Open: a move that the limit of sessions per project refuses is still only a line in the daemon's log, for the protocol has no answer to a
+refused change. The session stays where it was.
+Also open, from the audit:
+
+- A signal drops the changes that still waited for their turn (over 32 in a burst, or during an import), with a line in the log. None had been
+  done, stored or answered.
+- A long job in progress when the signal comes is finished first, so the end can take a moment.
+- A move writes two files. A SIGKILL between them leaves the session in both projects, as before.
+
+To see again by a person: MV-09-1 (moves), and the steps of R1-1 to R1-8.
+
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 
 Traced stage by stage with a build that is not committed (each stage's time, processor time and core). Maintainer's Mac (Apple M2, 60 Hz,

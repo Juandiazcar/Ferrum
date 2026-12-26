@@ -136,7 +136,7 @@ impl App {
     /// session.
     pub(super) fn first_shown(&self, project: ProjectId) -> Option<SessionId> {
         let pane = self.layout_of(project).map(|layout| SessionId(layout.first_pane().0));
-        pane.filter(|id| self.state.has_session(*id))
+        pane.filter(|id| self.state.project_of(*id) == Some(project))
             .or_else(|| self.state.sessions_of(project).first().copied())
     }
 

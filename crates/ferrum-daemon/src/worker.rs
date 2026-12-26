@@ -25,7 +25,8 @@
 //! Every job runs under `catch_unwind`: a bug fails its session or is logged, and the worker goes on
 //! (`NFR-REL-01`). Results come back on a bounded channel and wake the I/O thread through its
 //! `mio::Waker`. The worker may block on that channel; the I/O thread never blocks on the worker (it
-//! uses `try_send` and keeps what did not fit), so they cannot deadlock.
+//! uses `try_send` and keeps what did not fit) but in [`Worker::stop`], which closes the channel
+//! first, so they cannot deadlock.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -269,11 +270,17 @@ impl Worker {
         Ok(())
     }
 
-    /// Finishes the queued jobs (saves, closes) and stops the thread.
-    pub(crate) fn stop(&mut self) {
-        self.jobs = None;
-        // Results are no longer wanted; dropping them lets a worker waiting on the channel go on.
-        while self.done.try_recv().is_ok() {}
+    /// Finishes the queued jobs (saves, closes) and then those of `left`, and stops the thread.
+    pub(crate) fn stop(&mut self, left: impl IntoIterator<Item = Job>) {
+        // Results are no longer wanted. Without this end of the channel the worker never waits to
+        // hand one over, so waiting for it below is safe.
+        self.done = sync_channel(0).1;
+        if let Some(jobs) = self.jobs.take() {
+            let is_done = left.into_iter().try_for_each(|job| jobs.send(job)).is_ok();
+            if !is_done {
+                tracing::error!("the worker is gone; the last changes are not stored");
+            }
+        }
         if let Some(thread) = self.thread.take() {
             let _joined = thread.join(); // a panic was already isolated per job
         }

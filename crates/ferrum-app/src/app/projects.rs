@@ -238,13 +238,14 @@ impl App {
 
     /// Keeps a shown project and a focused session that exist: a session that went away gives
     /// way to another of the project, else the project stays shown with none (the user closed
-    /// them: nothing starts, `docs/09` §2 *Close all sessions*). A session that moved to the
-    /// project of another window is that one's. With no project, the empty state. At startup with
+    /// them: nothing starts, `docs/09` §2 *Close all sessions*). So does one that moved to another
+    /// project: the window keeps showing its own. With no project, the empty state. At startup with
     /// no session at all, the first project opens (`FR-PROJ-007`).
     pub(super) fn ensure_session(&mut self) {
         let is_here = |session| {
-            self.state.project_of(session).is_some_and(|project| {
-                self.shown == Some(project) || self.parked_with(project).is_none()
+            self.state.project_of(session).is_some_and(|project| match self.shown {
+                Some(shown) => shown == project,
+                None => self.parked_with(project).is_none(),
             })
         };
         if self.focused.is_some_and(is_here) {

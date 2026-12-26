@@ -5,6 +5,7 @@
 
 use ferrum_render::Rect;
 
+use super::sheet::Sheet;
 use crate::draw::Canvas;
 use crate::geometry::Point;
 use crate::input::{Key, KeyEvent, KeyState, NamedKey};
@@ -26,17 +27,47 @@ pub(super) enum KeyUse {
 /// The elements of an overlay and how the pointer and the keyboard are on them.
 #[derive(Debug)]
 pub(super) struct Controls<Id> {
+    /// What is in view.
     pub(super) elements: Vec<Element<Id>>,
+    /// Every control in layout order, when the body scrolls: also those out of view.
+    order: Vec<Id>,
     pub(super) ui: Interaction<Id>,
 }
 
 impl<Id> Default for Controls<Id> {
     fn default() -> Self {
-        Self { elements: Vec::new(), ui: Interaction::default() }
+        Self { elements: Vec::new(), order: Vec::new(), ui: Interaction::default() }
     }
 }
 
 impl<Id: Copy + PartialEq> Controls<Id> {
+    /// Takes the elements of a dialog: `title` above, `footer` below, and between them what
+    /// `scroll` shows of `body` (laid out unscrolled).
+    pub(super) fn place(
+        &mut self,
+        (scroll, sheet): (&mut Scroll, &Sheet),
+        title: Element<Id>,
+        (mut body, footer): (Vec<Element<Id>>, Vec<Element<Id>>),
+    ) {
+        self.order = body.iter().chain(&footer).filter_map(Element::id).collect();
+        let focused =
+            body.iter().find(|element| element.id().is_some_and(|id| self.ui.focused == Some(id)));
+        let focused = focused.map(Element::rect);
+        scroll.apply(&mut body, (sheet.body, sheet.content), focused);
+        self.elements = vec![title];
+        self.elements.extend(body);
+        self.elements.extend(footer);
+    }
+
+    /// Moves the keyboard to the next or previous control, wherever the body is scrolled.
+    pub(super) fn step(&mut self, step: Step) {
+        if self.order.is_empty() {
+            self.ui.step(self.elements.iter().filter_map(Element::id), step);
+        } else {
+            self.ui.step(self.order.iter().copied(), step);
+        }
+    }
+
     /// The control at `point`.
     pub(super) fn hit(&self, point: Point) -> Option<Id> {
         Element::hit(&self.elements, point)
@@ -74,7 +105,7 @@ impl<Id: Copy + PartialEq> Controls<Id> {
         match event.key {
             Key::Named(NamedKey::Escape) => KeyUse::Close,
             Key::Named(NamedKey::Tab) => {
-                self.ui.step(&self.elements, form::step_of(event.modifiers));
+                self.step(form::step_of(event.modifiers));
                 KeyUse::Moved
             }
             Key::Named(NamedKey::Enter) | Key::Char(' ')
@@ -203,7 +234,7 @@ mod tests {
 
     fn controls() -> Controls<u8> {
         let control = |id, x| Element::Control { rect: Rect::new(x, 0, 10, 10), id };
-        Controls { elements: vec![control(1, 0), control(2, 20)], ui: Interaction::default() }
+        Controls { elements: vec![control(1, 0), control(2, 20)], ..Controls::default() }
     }
 
     #[test]

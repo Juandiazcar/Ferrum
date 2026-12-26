@@ -154,16 +154,9 @@ impl NewProjectDialog {
         self.rect = sheet.rect;
         let mut body = Vec::new();
         self.layout_body(frame, &mut sheet.rows(), &mut body);
-        let focused = self
-            .controls
-            .ui
-            .focused
-            .and_then(|id| body.iter().find(|e| e.id() == Some(id)).map(Element::rect));
-        self.scroll.apply(&mut body, (sheet.body, sheet.content), focused);
-        let mut elements = vec![sheet.title(strings::DIALOG_NEW_PROJECT)];
-        elements.extend(body);
-        elements.extend(sheet.buttons(frame, (Id::Cancel, Id::Create), strings::CREATE));
-        self.controls.elements = elements;
+        let title = sheet.title(strings::DIALOG_NEW_PROJECT);
+        let footer = sheet.buttons(frame, (Id::Cancel, Id::Create), strings::CREATE).into();
+        self.controls.place((&mut self.scroll, &sheet), title, (body, footer));
     }
 
     fn layout_body(&mut self, frame: &Frame<'_>, rows: &mut Rows, body: &mut Vec<Element<Id>>) {
@@ -174,10 +167,8 @@ impl NewProjectDialog {
         self.dirs.layout(frame, rows, (body, Id::Dir));
         let mut cells = Cells::new(rows.next_row(), frame.step(1));
         label_in(body, cells.take(label), strings::FIELD_COLOR);
-        body.extend(
-            (0..SWATCHES)
-                .map(|i| Element::Control { rect: cells.take(frame.row), id: Id::Swatch(i) }),
-        );
+        let swatches = cells.split(SWATCHES, frame.row).enumerate();
+        body.extend(swatches.map(|(at, rect)| Element::Control { rect, id: Id::Swatch(at) }));
         labeled(body, rows.next_row(), ("", label), Id::Hex);
         labeled(body, rows.next_row(), (strings::FIELD_ICON, label), Id::Icon);
         let recipe_label = self.recipe.layout((frame, label), rows, (body, Id::Recipe));

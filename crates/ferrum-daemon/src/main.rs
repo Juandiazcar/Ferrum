@@ -23,6 +23,7 @@ use ferrum_config::{SETTINGS_FILE, Settings};
 use ferrum_daemon::echo_pty::{ECHO_PTY_VAR, EchoBackend};
 use ferrum_daemon::logging::RotatingFile;
 use ferrum_daemon::{ClipSweep, Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
+use ferrum_platform::end_signal::EndSignals;
 use ferrum_platform::instance::{self, InstanceLock, LockError};
 use ferrum_platform::memory::SystemMemory;
 use ferrum_platform::{Dirs, clips, ipc, wake_timer};
@@ -60,9 +61,11 @@ fn run() -> anyhow::Result<()> {
         Err(LockError::Held) => return Ok(()),
         Err(error) => return Err(error).context("the instance lock failed"),
     };
+    let (settings, set_aside) = load_settings(&dirs);
+    let clips = Arc::new(OldClips::new(&dirs, &settings));
+    wipe(&dirs.runtime); // what a killed daemon left, before a UI can save a clip
     let nonce = instance::write_nonce(&dirs.runtime).context("the nonce could not be written")?;
     let listener = ipc::listen(&dirs.runtime).context("the IPC endpoint could not be opened")?;
-    let (settings, set_aside) = load_settings(&dirs);
     let config = DaemonConfig {
         data_dir: dirs.data.clone(),
         runtime_dir: dirs.runtime.clone(),
@@ -72,24 +75,33 @@ fn run() -> anyhow::Result<()> {
         settings_file: dirs.config.join(SETTINGS_FILE),
         set_aside,
     };
-    let spill = RunDirSpill { dir: dirs.runtime.clone() };
-    spill.remove_leftovers();
-    let clips = Arc::new(OldClips::new(&dirs, &config.settings));
     let ports = Ports {
         pty: pty_backend(),
         exits: ferrum_pty::native_exit_watch().context("the exit watcher could not start")?,
         listener,
-        spill: Box::new(spill),
+        spill: Box::new(RunDirSpill { dir: dirs.runtime.clone() }),
         memory: Box::new(SystemMemory),
         clips: Arc::clone(&clips) as Arc<dyn ClipSweep>,
         clock: Box::new(SystemClock),
         timer: wake_timer::wake_timer().context("the timer could not be created")?,
     };
-    let result = Daemon::new(config, ports).context("the daemon could not start")?.run();
+    let daemon = Daemon::new(config, ports).context("the daemon could not start")?;
+    let signals = EndSignals::watch().context("the signals could not be watched")?;
+    daemon.end_on(&signals).context("the signals could not be watched")?;
+    let result = daemon.run();
     remove_run_files(&dirs);
-    // `docs/09` §5: pasted images are removed on daemon exit (`docs/10` §4: best effort).
-    clips.remove_all();
+    wipe(&dirs.runtime);
     result.context("the event loop failed")
+}
+
+/// Removes the spill files and pasted images of `runtime`, which do not outlive the daemon
+/// (`docs/10` §4: best effort). It holds the lock of that directory, so they are no other
+/// daemon's. Those in `terminal.clips_dir` may be, as others can use it too: they go when they are
+/// old ([`OldClips`]).
+fn wipe(runtime: &Path) {
+    remove_spills(runtime);
+    let dir = runtime.join(clips::CLIPS_DIR);
+    let _none_left = clips::remove_old(&dir, SystemTime::now(), Duration::ZERO);
 }
 
 /// The OS backend; the fake PTY echo when the latency test asks for it (read once, here).
@@ -109,18 +121,17 @@ impl RunDirSpill {
     fn path(&self, session: u64) -> PathBuf {
         self.dir.join(format!("{SPILL_PREFIX}{session}.{SPILL_EXTENSION}"))
     }
+}
 
-    /// Removes spill files a crashed daemon left behind (this daemon holds the instance lock, so
-    /// they are nobody's).
-    fn remove_leftovers(&self) {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
-        for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
-            let is_spill = path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-                name.starts_with(SPILL_PREFIX) && name.ends_with(SPILL_EXTENSION)
-            });
-            if is_spill {
-                let _removed = std::fs::remove_file(&path); // a leftover only costs disk space
-            }
+fn remove_spills(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let is_spill = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(SPILL_PREFIX) && name.ends_with(SPILL_EXTENSION));
+        if is_spill {
+            let _removed = std::fs::remove_file(&path); // a leftover only costs disk space
         }
     }
 }
@@ -144,19 +155,10 @@ impl OldClips {
     fn new(dirs: &Dirs, settings: &Settings) -> Self {
         let default_dir = dirs.runtime.join(clips::CLIPS_DIR);
         let dir = clips_dir(settings, &default_dir);
+        let mut all = vec![default_dir.clone()]; // the settings may have been others before
+        all.extend((dir != default_dir).then_some(dir));
         let settings = dirs.config.join(SETTINGS_FILE);
-        Self { settings, default_dir, dirs: Mutex::new(vec![dir]) }
-    }
-
-    /// Removes the clips `max_age` old at `now`; when to look again, if any is left.
-    fn remove(&self, now: SystemTime, max_age: Duration) -> Option<SystemTime> {
-        let dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
-        dirs.iter().filter_map(|dir| clips::remove_old(dir, now, max_age)).min()
-    }
-
-    /// Removes every clip (best effort).
-    fn remove_all(&self) {
-        let _none_left = self.remove(SystemTime::now(), Duration::ZERO);
+        Self { settings, default_dir, dirs: Mutex::new(all) }
     }
 }
 
@@ -164,14 +166,14 @@ impl ClipSweep for OldClips {
     fn sweep(&self, now: SystemTime) -> Option<SystemTime> {
         // Only read: an unusable file is set aside where the settings are used, not here.
         let read = Settings::read(&self.settings);
+        let mut dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
         if let Ok(settings) = read {
             let dir = clips_dir(&settings.value, &self.default_dir);
-            let mut dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
             if !dirs.contains(&dir) {
                 dirs.push(dir);
             }
         }
-        self.remove(now, clips::CLIP_MAX_AGE)
+        dirs.iter().filter_map(|dir| clips::remove_old(dir, now, clips::CLIP_MAX_AGE)).min()
     }
 }
 

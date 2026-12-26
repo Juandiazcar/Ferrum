@@ -14,7 +14,7 @@ use crate::text_input::{TextInput, TextOutcome};
 use crate::widgets::form::{self, ButtonLook, Element};
 
 use super::controls::{Controls, KeyUse, Scroll};
-use super::dirs::{CONTROL_ROWS, DirId, DirList};
+use super::dirs::{CONTROL_ROWS, DirClick, DirId, DirList};
 use super::sheet::Sheet;
 use super::{Ctx, Frame, Reply};
 
@@ -64,16 +64,9 @@ impl AddDirectory {
         self.rect = sheet.rect;
         let mut body = Vec::new();
         self.dirs.layout(frame, &mut sheet.rows(), (&mut body, Id::Dir));
-        let focused = self
-            .controls
-            .ui
-            .focused
-            .and_then(|id| body.iter().find(|e| e.id() == Some(id)).map(Element::rect));
-        self.scroll.apply(&mut body, (sheet.body, sheet.content), focused);
-        let mut elements = vec![sheet.title(strings::DIALOG_ADD_DIRECTORY)];
-        elements.extend(body);
-        elements.extend(sheet.buttons(frame, (Id::Cancel, Id::Add), strings::ADD));
-        self.controls.elements = elements;
+        let title = sheet.title(strings::DIALOG_ADD_DIRECTORY);
+        let footer = sheet.buttons(frame, (Id::Cancel, Id::Add), strings::ADD).into();
+        self.controls.place((&mut self.scroll, &sheet), title, (body, footer));
     }
 
     pub(super) fn hover(&mut self, point: Point) -> bool {
@@ -98,7 +91,9 @@ impl AddDirectory {
     fn activate(&mut self, id: Id, ctx: &mut Ctx<'_>) -> Reply {
         match id {
             Id::Dir(dir) => {
-                let _click = self.dirs.click(dir, ctx);
+                if self.dirs.click(dir, ctx) == DirClick::FocusPath {
+                    self.controls.ui.focused = Some(Id::Dir(DirId::Path));
+                }
                 Reply::Keep
             }
             Id::Cancel => Reply::Close,

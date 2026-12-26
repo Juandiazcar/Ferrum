@@ -103,14 +103,8 @@ impl<Id: Copy + PartialEq> Page<Id> {
         for row in rows {
             self.place(frame, (at.next_row(), sheet.gap), (row, &mut body));
         }
-        let focused = self.controls.ui.focused;
-        let rect = focused.and_then(|id| body.iter().find(|e| e.id() == Some(id)));
-        let rect = rect.map(Element::rect);
-        self.scroll.apply(&mut body, (sheet.body, sheet.content), rect);
-        let mut elements = vec![sheet.title(title)];
-        elements.extend(body);
-        elements.extend(self.footer(frame, &sheet, footer));
-        self.controls.elements = elements;
+        let footer = self.footer(frame, &sheet, footer);
+        self.controls.place((&mut self.scroll, &sheet), sheet.title(title), (body, footer));
     }
 
     fn place(
@@ -134,12 +128,9 @@ impl<Id: Copy + PartialEq> Page<Id> {
                 self.buttons.push(button);
             }
             Row::Buttons(buttons) => {
-                let count = u32::try_from(buttons.len()).unwrap_or(u32::MAX).max(1);
-                let gaps = gap.saturating_mul(count.saturating_sub(1));
-                let width = rect.width.saturating_sub(gaps) / count;
-                let mut cells = Cells::new(rect, gap);
-                for button in buttons {
-                    body.push(Element::Control { rect: cells.take(width), id: button.id });
+                let cells = Cells::new(rect, gap).split(buttons.len(), rect.width);
+                for (button, rect) in buttons.into_iter().zip(cells) {
+                    body.push(Element::Control { rect, id: button.id });
                     self.buttons.push(button);
                 }
             }

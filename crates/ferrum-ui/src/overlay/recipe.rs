@@ -157,8 +157,16 @@ impl RecipeEditor {
             (Preset::One, strings::PRESET_ONE),
             (Preset::FrontBack, strings::PRESET_FRONT_BACK),
         ];
-        for (preset, text) in presets {
-            let rect = cells.take(frame.button_width(text));
+        let widths = presets.map(|(_, text)| frame.button_width(text));
+        let used = widths.iter().fold(0_u32, |sum, width| sum.saturating_add(*width + gap));
+        // Too narrow for their labels: they share the row, so none is left out.
+        let most = if used > cells.rest().width.saturating_add(gap) {
+            cells.split(presets.len(), u32::MAX).next().map_or(0, |cell| cell.width)
+        } else {
+            u32::MAX
+        };
+        for ((preset, _), width) in presets.into_iter().zip(widths) {
+            let rect = cells.take(width.min(most));
             elements.push(Element::Control { rect, id: wrap(RecipeId::Preset(preset)) });
         }
         let remove = frame.button_width(strings::REMOVE);

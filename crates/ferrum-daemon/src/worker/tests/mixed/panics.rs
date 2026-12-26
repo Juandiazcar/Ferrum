@@ -75,5 +75,5 @@ fn a_job_whose_work_panics_answers_that_nothing_came_of_it() {
         let done = worker.done.recv_timeout(DEADLINE).unwrap();
         assert!(crate::injected::has_struck() && is_nothing(&done), "{file}");
     }
-    worker.stop();
+    worker.stop([]);
 }

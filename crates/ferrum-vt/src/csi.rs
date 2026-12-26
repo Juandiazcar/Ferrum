@@ -10,6 +10,8 @@ use crate::reports::AttributeLevel;
 const TBC_CURRENT: u16 = 0;
 /// TBC parameter that clears every tab stop.
 const TBC_ALL: u16 = 3;
+/// Index of the last parameter of XTHIMOUSE, which shares its final byte with SD.
+const HIGHLIGHT_LAST: usize = 4;
 
 impl<S: EventSink> Core<S> {
     /// Routes a CSI sequence. Unknown sequences are ignored (and never reported back).
@@ -95,7 +97,8 @@ impl<S: EventSink> Core<S> {
             'L' => self.insert_lines(n),
             'M' => self.delete_lines(n),
             'S' => self.scroll_up(n),
-            'T' => self.scroll_down(n),
+            // With five parameters it starts xterm's highlight tracking (mode 1001), not a scroll.
+            'T' if args.raw(HIGHLIGHT_LAST).is_none() => self.scroll_down(n),
             'b' => self.repeat_last(n),
             _ => return false,
         }

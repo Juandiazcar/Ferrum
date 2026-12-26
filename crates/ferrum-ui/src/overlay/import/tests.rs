@@ -27,19 +27,20 @@ const FOREIGN: &str = if cfg!(windows) { "/home/a/web" } else { r"C:\work\web" }
 struct Window {
     dialog: Import,
     model: Model,
+    height: u32,
 }
 
 impl Window {
     fn new(protocol: Protocol) -> Self {
         let projects = vec![crate::overlay::tests::project("Mine", 2)];
         let model = Model { projects, ..Model::default() };
-        let mut window = Self { dialog: Import::new(protocol), model };
+        let mut window = Self { dialog: Import::new(protocol), model, height: 900 };
         window.layout();
         window
     }
 
     fn layout(&mut self) {
-        self.dialog.layout(&frame(900), &self.model);
+        self.dialog.layout(&frame(self.height), &self.model);
     }
 
     fn event(&mut self, event: &KeyEvent<'_>) -> (Reply, Vec<Action>) {
@@ -353,4 +354,32 @@ fn an_archive_picked_for_a_dialog_closed_before_is_not_taken() {
     assert_eq!(window.dialog.path.text(), "");
     window.dialog.picked(window.dialog.path.id(), &["/new.ferrum".into()], ctx);
     assert_eq!(window.dialog.path.text(), "/new.ferrum");
+}
+
+/// `docs/09` §10: everything is within the keyboard's reach, in a window too low for it too.
+#[test]
+fn tab_reaches_what_is_scrolled_out_of_view_both_ways() {
+    let mut window = Window::new(Protocol::Transfers);
+    window.open(&[&here("gone"), FOREIGN]);
+    window.height = 420;
+    window.layout();
+    let mut reached = Vec::new();
+    for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+        let mut stops = Vec::new();
+        for _ in 0..8 {
+            let _moved = window.event(&KeyEvent::press(TAB, modifiers));
+            let id = window.dialog.page.controls.ui.focused.unwrap();
+            assert!(window.dialog.page.controls.rect_of(id).is_some(), "{id:?} is not in view");
+            stops.push(id);
+        }
+        reached.push(stops);
+    }
+    let [forward, mut back] = <[_; 2]>::try_from(reached).unwrap();
+    let roots = [Id::Root(0), Id::BrowseRoot(0), Id::Root(1), Id::BrowseRoot(1)];
+    let modes = [Id::Mode(ImportMode::Merge), Id::Mode(ImportMode::Replace)];
+    let stops = [&modes[1..], &roots, &[Id::Cancel, Id::Main], &modes[..1]].concat();
+    assert_eq!(forward, stops);
+    back.reverse();
+    back.rotate_left(1);
+    assert_eq!(back, stops);
 }

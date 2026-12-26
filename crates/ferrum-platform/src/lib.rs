@@ -7,7 +7,8 @@
 //! presenter behind the [`present::WindowPresenter`] trait (`softbuffer` on Linux and Windows,
 //! `IOSurface`s on macOS, `docs/11` §3); [`clipboard`] (`arboard`; on Linux
 //! X11 and Wayland connections served by events), [`clips`] (pasted images
-//! saved as PNG files), [`wake_timer`] (one wake-up at a wall-clock time, sleep included), [`launch`] (URLs and the editor opened as argv arrays) and the X11 pointer
+//! saved as PNG files), [`wake_timer`] (one wake-up at a wall-clock time, sleep included), [`end_signal`] (the signals that
+//! end the daemon), [`launch`] (URLs and the editor opened as argv arrays) and the X11 pointer
 //! at a drop ([`pointer::pointer_in_window`]) (WP-11); [`bell`], the system's alert sound (WP-13). The rest arrives with the
 //! work packages that need it (see `docs/spec/docs/12-build-order.md`).
 //!
@@ -22,6 +23,7 @@ pub mod child_output;
 pub mod clipboard;
 pub mod clips;
 mod dirs;
+pub mod end_signal;
 pub mod instance;
 pub mod ipc;
 pub mod launch;

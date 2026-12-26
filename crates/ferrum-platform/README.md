@@ -99,6 +99,8 @@
   `Empty` only when the content asked for is not there; any other error is `Failed`, which the UI
   shows. `tests/clipboard.rs` copies and pastes between two real connections (`DISPLAY` or
   `WAYLAND_DISPLAY`; skipped without).
+- `end_signal`: `SIGTERM`, `SIGINT` and `SIGHUP` as a descriptor the daemon's loop waits for, so it
+  wipes the clips and spill files before it ends (`docs/10` §4). Nothing on Windows.
 - `clips` (WP-11): a pasted image saved as `<clips dir>/<milliseconds>.png`, owner-only
   (`docs/10` §4) and marked as Ferrum's (a PNG text chunk right after the header; `save_png` puts
   it into the PNG another program gave without decoding it, its chunks and its size checked), at

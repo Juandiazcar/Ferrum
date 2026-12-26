@@ -187,3 +187,35 @@ fn the_menu_of_a_session_goes_with_the_connection() {
     pane.view.disconnected();
     assert!(pane.view.layers.overlay.is_some(), "a project keeps its id");
 }
+
+/// Another window can change the layout, which ends a zoom, while the menu is open.
+#[test]
+fn show_all_panes_never_zooms_and_zoom_pane_never_ends_a_zoom() {
+    let mut pane = pane();
+    let _zoomed = pane.command(Command::ZoomPane);
+    let _opened = pane.command(Command::SessionMenu);
+    let mut three = side_by_side();
+    assert!(three.split(SessionKey(2), SessionKey(3), Axis::Vertical, Side::After));
+    pane.view.set_model(Model { layout: Some(three), ..pane.view.model().clone() });
+    assert_eq!(pane.view.panes.zoomed(), None);
+    let _shown = choose(&mut pane, ZOOM);
+    assert_eq!(pane.view.panes.zoomed(), None);
+
+    let _opened = pane.command(Command::SessionMenu);
+    pane.view.panes.toggle_zoom(SessionId(1));
+    let _still = choose(&mut pane, ZOOM);
+    assert_eq!(pane.view.panes.zoomed(), Some(SessionId(1)));
+}
+
+/// Its `…` stays on screen, so the way back must work there too; it is still the last pane.
+#[test]
+fn a_zoomed_pane_that_is_alone_shows_all_panes_and_does_not_hide() {
+    let mut pane = Pane::new(SIZE, None);
+    let _zoomed = pane.command(Command::ZoomPane);
+    let _opened = pane.command(Command::SessionMenu);
+    let out = choose(&mut pane, HIDE); // Close session, for Hide pane is disabled
+    assert!(out.contains(&Action::CloseSession(SessionId(1))), "{out:?}");
+    let _opened = pane.command(Command::SessionMenu);
+    let _shown = choose(&mut pane, ZOOM);
+    assert_eq!(pane.view.panes.zoomed(), None);
+}

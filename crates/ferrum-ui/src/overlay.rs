@@ -105,6 +105,8 @@ pub(crate) enum Reply {
     RenameProject(ferrum_proto::ProjectId),
     /// Close it and run this command on the session (a session's menu).
     OnSession(crate::action::Command, ferrum_proto::SessionId),
+    /// Close it and end the zoom (*Show all panes*).
+    EndZoom,
     /// Close it and show this session in a new split.
     ShowBeside(ferrum_proto::SessionId),
 }

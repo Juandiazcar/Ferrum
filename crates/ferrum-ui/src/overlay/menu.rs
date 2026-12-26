@@ -50,6 +50,8 @@ pub(crate) enum MenuPane {
     Shown,
     /// It fills the area over the others.
     Zoomed,
+    /// The only one, zoomed.
+    ZoomedAlone,
     /// The only one.
     Alone,
     /// None, while its project is shown.
@@ -145,12 +147,19 @@ impl Menu {
         self.session.map(|(session, _)| session)
     }
 
+    /// Whether its session is zoomed: *Zoom pane* is *Show all panes* then.
+    fn is_zoomed(&self) -> bool {
+        let pane = self.session.map(|(_, pane)| pane);
+        matches!(pane, Some(MenuPane::Zoomed | MenuPane::ZoomedAlone))
+    }
+
     /// Whether `item` can be done: by the daemon (the 1.3 messages, `docs/02` §4), or with the pane.
     fn is_available(&self, item: Item) -> bool {
         let pane = self.session.map_or(MenuPane::Elsewhere, |(_, pane)| pane);
         match item {
             Item::AddDirectory | Item::Duplicate | Item::Remove => self.protocol != Protocol::Older,
-            Item::Session(Command::ZoomPane | Command::HidePane) => {
+            Item::Session(Command::ZoomPane) => pane == MenuPane::Shown || self.is_zoomed(),
+            Item::Session(Command::HidePane) => {
                 matches!(pane, MenuPane::Shown | MenuPane::Zoomed)
             }
             Item::Session(Command::SplitRight | Command::SplitDown | Command::Find) => {
@@ -190,9 +199,7 @@ impl Menu {
             Item::Cancel => strings::CANCEL.clone_into(&mut text),
             Item::ShowBeside => strings::MENU_SHOW_BESIDE.clone_into(&mut text),
             Item::Session(Command::Find) => strings::MENU_FIND.clone_into(&mut text),
-            Item::Session(Command::ZoomPane)
-                if self.session.is_some_and(|(_, pane)| pane == MenuPane::Zoomed) =>
-            {
+            Item::Session(Command::ZoomPane) if self.is_zoomed() => {
                 strings::MENU_SHOW_ALL_PANES.clone_into(&mut text);
             }
             Item::Session(command) => {
@@ -333,6 +340,7 @@ impl Menu {
             Item::Cancel => Reply::Close,
             Item::New => edit(ProjectEdit::NewSession),
             Item::ShowBeside => self.session().map_or(Reply::Close, Reply::ShowBeside),
+            Item::Session(Command::ZoomPane) if self.is_zoomed() => Reply::EndZoom,
             Item::Session(command) => {
                 self.session().map_or(Reply::Close, |session| Reply::OnSession(command, session))
             }

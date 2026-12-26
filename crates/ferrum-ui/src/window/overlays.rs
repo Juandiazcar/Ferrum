@@ -118,6 +118,10 @@ impl WindowView {
                 self.close_overlay();
                 self.session_command(command, session, out);
             }
+            Reply::EndZoom => {
+                self.close_overlay();
+                self.end_zoom(out);
+            }
             Reply::ShowBeside(session) => {
                 self.close_overlay();
                 self.show_beside(session, out);

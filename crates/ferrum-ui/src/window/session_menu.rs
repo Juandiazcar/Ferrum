@@ -19,14 +19,16 @@ impl WindowView {
 
     /// The pane of `session`, for its menu.
     pub(super) fn menu_pane(&self, session: SessionId) -> MenuPane {
+        let is_zoomed = self.panes.zoomed() == Some(session);
         match self.panes_with(session) {
             0 => {
                 let project = self.model.shown_project();
                 let is_shown = project.is_some_and(|p| p.sessions.iter().any(|s| s.id == session));
                 if is_shown { MenuPane::Hidden } else { MenuPane::Elsewhere }
             }
+            1 if is_zoomed => MenuPane::ZoomedAlone,
             1 => MenuPane::Alone,
-            _ if self.panes.zoomed() == Some(session) => MenuPane::Zoomed,
+            _ if is_zoomed => MenuPane::Zoomed,
             _ => MenuPane::Shown,
         }
     }
@@ -49,6 +51,8 @@ impl WindowView {
             Command::HidePane => self.hide_pane(session, out),
             Command::SplitRight => self.split_pane(session, Axis::Horizontal, out),
             Command::SplitDown => self.split_pane(session, Axis::Vertical, out),
+            // It only starts a zoom: the menu has another item to end one.
+            Command::ZoomPane if self.panes.zoomed() == Some(session) => {}
             Command::ZoomPane | Command::Find => {
                 if self.panes.zoomed() != Some(session) {
                     self.end_zoom(out); // that of another pane

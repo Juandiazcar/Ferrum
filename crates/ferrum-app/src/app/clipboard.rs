@@ -13,7 +13,7 @@ use ferrum_platform::clipboard::Board;
 use ferrum_proto::{
     CLIPBOARD_MINOR, ClientMessage, ClipboardTarget, DaemonMessage, SessionId, Text,
 };
-use ferrum_ui::quote::{ShellKind, quote_paths};
+use ferrum_ui::quote::{ShellKind, quote_for_any, quote_paths};
 use ferrum_ui::{Action, InputId};
 
 use super::App;
@@ -226,21 +226,15 @@ impl App {
 
     /// Dropped paths, quoted for `session`'s shell and separated by spaces, pasted into it.
     fn drop_on(&mut self, session: SessionId, paths: &[PathBuf]) {
-        let Some(text) = quoted(self.shell_of(session), paths) else {
-            return self.notify(&ferrum_ui::Notice::PathNotText);
+        // The program that started, never the profile of its name: that may be another by now.
+        let shell = self.state.program_of(session).map(ShellKind::of_program);
+        let text = match quoted(shell, paths) {
+            Ok(text) => text,
+            Err(notice) => return self.notify(&notice),
         };
         if let Some(window) = &mut self.window {
             window.view.paste(session, &text, &mut self.actions);
         }
-    }
-
-    /// The shell of `session`: its profile's program, else the default profile's, else the
-    /// login shell (`FR-SESS-004`).
-    pub(super) fn shell_of(&self, session: SessionId) -> ShellKind {
-        let shells = &self.settings.shells;
-        let name = self.state.profile_of(session).or(shells.default_profile.as_deref());
-        let profile = name.and_then(|name| shells.profiles.iter().find(|p| p.name == name));
-        ShellKind::of_program(profile.map_or(self.default_shell.as_str(), |p| p.command.as_str()))
     }
 
     pub(super) fn notify(&mut self, notice: &ferrum_ui::Notice) {
@@ -266,11 +260,16 @@ impl App {
     }
 }
 
-/// `paths` quoted for `shell` and separated by spaces; `None` when one is not valid text, which
-/// is refused rather than changed (`docs/11` §4: never a lossy string).
-fn quoted(shell: ShellKind, paths: &[PathBuf]) -> Option<String> {
+/// `paths` quoted for `shell` and separated by spaces, or what to say instead: one that is not
+/// valid text is refused rather than changed (`docs/11` §4: never a lossy string), and so is one
+/// that a shell the daemon did not tell (before protocol 1.10) could run a part of.
+fn quoted(shell: Option<ShellKind>, paths: &[PathBuf]) -> Result<String, ferrum_ui::Notice> {
     let texts: Option<Vec<&str>> = paths.iter().map(|path| path.to_str()).collect();
-    Some(quote_paths(shell, texts?))
+    let texts = texts.ok_or(ferrum_ui::Notice::PathNotText)?;
+    match shell {
+        Some(shell) => Ok(quote_paths(shell, texts)),
+        None => quote_for_any(&texts).ok_or(ferrum_ui::Notice::ShellNotKnown),
+    }
 }
 
 fn board_of(target: ClipboardTarget) -> Board {
@@ -300,7 +299,10 @@ mod tests {
     #[test]
     fn a_path_that_is_not_text_is_refused_not_changed() {
         let good = [PathBuf::from("/tmp/a b"), PathBuf::from("/tmp/c")];
-        assert_eq!(quoted(ShellKind::Posix, &good).as_deref(), Some("'/tmp/a b' '/tmp/c'"));
+        let shell = Some(ShellKind::Posix);
+        assert_eq!(quoted(shell, &good).as_deref(), Ok("'/tmp/a b' '/tmp/c'"));
+        let crafted = [PathBuf::from("/tmp/$(touch y)")];
+        assert_eq!(quoted(None, &crafted), Err(ferrum_ui::Notice::ShellNotKnown));
         #[cfg(unix)]
         let bad = {
             use std::os::unix::ffi::OsStrExt as _;
@@ -311,7 +313,7 @@ mod tests {
             use std::os::windows::ffi::OsStringExt as _;
             PathBuf::from(std::ffi::OsString::from_wide(&[0x43, 0x3a, 0x5c, 0xd800]))
         };
-        assert_eq!(quoted(ShellKind::Posix, &[good[0].clone(), bad]), None);
+        assert_eq!(quoted(shell, &[good[0].clone(), bad]), Err(ferrum_ui::Notice::PathNotText));
     }
 
     /// A copy the daemon refuses says so, as a cut one does; one whose selection ended does not.

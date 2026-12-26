@@ -28,6 +28,8 @@ use serde::de::DeserializeOwned;
 mod clipboard_1_4;
 #[path = "support/images_1_6.rs"]
 mod images_1_6;
+#[path = "support/program_1_10.rs"]
+mod program_1_10;
 #[path = "support/projects_1_3.rs"]
 mod projects_1_3;
 #[path = "support/sample.rs"]
@@ -166,6 +168,7 @@ fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
         images_1_6::daemon(),
         settings_1_7::daemon(),
         session_state_1_8::daemon(),
+        program_1_10::daemon(),
     ]
     .concat()
 }

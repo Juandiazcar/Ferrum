@@ -82,6 +82,10 @@ pub const LIMIT: &str = "{limit}";
 /// Status bar: a dropped or pasted path is not valid text in this system's encoding, so it
 /// cannot be quoted for the shell without changing it (`docs/11` §4: never lossy).
 pub const PATH_NOT_TEXT: &str = "Not pasted: a file name is not valid text and cannot be quoted.";
+/// Status bar: the daemon did not tell what shell the session runs (an older one), and a dropped or
+/// pasted path has characters that a shell could run (`docs/10` §3 item 5).
+pub const SHELL_NOT_KNOWN: &str =
+    "Not pasted: this session's shell is not known, so the file name cannot be quoted safely.";
 /// Status bar: a paste that asks for a confirmation came while a dialog, a menu, a rename or the
 /// picking of a link had the keyboard.
 pub const PASTE_BUSY: &str =

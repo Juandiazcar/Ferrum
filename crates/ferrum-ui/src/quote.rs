@@ -6,8 +6,9 @@
 //! caret-escaped (`"a"^%"PATH"^%".txt"`), and backslashes before a quote are doubled: the program
 //! that gets the line reads `\"` as a quote of the text and `\\"` as a backslash and the closing
 //! quote (Microsoft, "Parsing C command-line arguments"). fish reads backslashes inside single quotes
-//! (`\\` and `\'`), so its paths are single-quoted with those two escaped; POSIX quoting would let
-//! a crafted name close the quote there.
+//! (`\\` and `\'`), so its paths are single-quoted with those two escaped. The POSIX form writes both
+//! outside the quotes (`'a'\\'b'\''c'`), where fish reads them the same: a program that is no known
+//! shell gets this form, and it may run fish (`env fish`, `wsl.exe`).
 
 use std::fmt::Write as _;
 
@@ -53,13 +54,32 @@ pub fn quote_paths<'a>(shell: ShellKind, paths: impl IntoIterator<Item = &'a str
     out
 }
 
+/// `paths` for a shell that is not known, in double quotes and separated by spaces: every
+/// [`ShellKind`] reads these the same. `None` when a path has a character that one of them could take
+/// for more than itself.
+pub fn quote_for_any(paths: &[&str]) -> Option<String> {
+    let is_plain = |ch: char| ch.is_alphanumeric() || " /\\:._-".contains(ch);
+    // A backslash at the end would escape the closing quote; of two together a POSIX shell keeps
+    // one, `cmd` both.
+    let is_whole = |path: &str| !path.ends_with('\\') && !path.contains(r"\\");
+    let is_safe = |path: &&str| path.chars().all(is_plain) && is_whole(path);
+    let quoted = || paths.iter().map(|path| format!("\"{path}\"")).collect::<Vec<_>>().join(" ");
+    paths.iter().all(is_safe).then(quoted)
+}
+
 /// Appends `path` quoted for `shell` to `out`.
 pub fn quote(shell: ShellKind, path: &str, out: &mut String) {
     let path = percent_escape_controls(path, shell);
     match shell {
         ShellKind::Posix => {
             out.push('\'');
-            out.push_str(&path.replace('\'', r"'\''"));
+            for ch in path.chars() {
+                match ch {
+                    '\'' => out.push_str(r"'\''"),
+                    '\\' => out.push_str(r"'\\'"),
+                    _ => out.push(ch),
+                }
+            }
             out.push('\'');
         }
         ShellKind::Fish => {
@@ -146,6 +166,37 @@ mod tests {
         // fish: under POSIX quoting `\'` would close nothing and the rest would run.
         assert_eq!(quoted(ShellKind::Fish, r"x\'; rm -rf ~ #"), r"'x\\\'; rm -rf ~ #'");
         assert_eq!(quoted(ShellKind::Cmd, "a\"&calc"), r#""a"^%"22&calc""#);
+        // The POSIX form too, for a program that may run fish: no backslash is inside its quotes.
+        assert_eq!(quoted(ShellKind::Posix, r"x\'; rm -rf ~ #"), r"'x'\\''\''; rm -rf ~ #'");
+    }
+
+    /// Of a shell that is not known only names that no shell reads anything in are quoted.
+    #[test]
+    fn an_unknown_shell_gets_plain_names_only() {
+        let plain = ["/tmp/a b-1.png", r"C:\Users\né_e"];
+        assert_eq!(quote_for_any(&plain).as_deref(), Some(r#""/tmp/a b-1.png" "C:\Users\né_e""#));
+        for ch in "'\"$`%!;&|<>()[]{}*?#~^=,@+\n\u{201C}\u{2019}".chars() {
+            assert_eq!(quote_for_any(&["/plain", &format!("a{ch}b")]), None, "{ch:?}");
+        }
+        assert_eq!(quote_for_any(&["C:\\"]), None, "it would escape the closing quote");
+        assert_eq!(quote_for_any(&[r"\\server\share\x"]), None, "sh reads one backslash less");
+    }
+
+    /// The shells of this computer give back what was quoted for them, the POSIX form in fish too.
+    #[cfg(unix)]
+    #[test]
+    fn real_shells_read_the_names_unchanged() {
+        let crafted = r"a\'; echo ran #\\'$(echo ran)`echo ran`\";
+        let plain = r"/tmp/a b\c-1.png";
+        for shell in ["sh", "bash", "zsh", "fish"] {
+            for line in [quoted(ShellKind::Posix, crafted), quote_for_any(&[plain]).unwrap()] {
+                let expected = if line.starts_with('"') { plain } else { crafted };
+                let script = format!("printf %s {line}");
+                let run = std::process::Command::new(shell).args(["-c", &script]).output();
+                let Ok(output) = run else { continue }; // not installed
+                assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{shell}");
+            }
+        }
     }
 
     /// cmd expands `%VAR%` and `!VAR!` inside double quotes: they go outside, caret-escaped.

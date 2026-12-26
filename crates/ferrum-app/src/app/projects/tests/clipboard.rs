@@ -2,14 +2,14 @@
 //! daemon for the text and puts its answer on the clipboard through the IPC thread; an allowed
 //! OSC 52 read answers the program with the clipboard; a 1.3 daemon is asked for no copy and
 //! sent no clipboard reply, and a reconnection drops the answers still being read; an
-//! auto-scroll arms one wake-up; a session's shell comes from its profile.
+//! auto-scroll arms one wake-up; dropped paths are quoted for the program a session runs.
 
 use std::time::Instant;
 
 use ferrum_platform::clipboard::Board;
 use ferrum_proto::{ClipboardTarget, SelectAction, SelectionKind, StablePoint};
-use ferrum_ui::quote::ShellKind;
 
+use super::seen::{screen, settle, two, typed};
 use super::*;
 
 fn written(h: &Harness, count: usize) -> Vec<(Board, String)> {
@@ -121,17 +121,61 @@ fn an_allowed_clipboard_read_answers_the_program() {
 }
 
 #[test]
-fn auto_scroll_arms_one_wake_up_and_shells_come_from_profiles() {
-    let mut settings = Settings::default();
-    let fish = ferrum_config::Profile::new("fish", "/usr/bin/fish");
-    settings.shells.profiles = vec![fish];
-    let mut h = harness_with(4, settings);
+fn auto_scroll_arms_one_wake_up() {
+    let mut h = harness(4);
     let delay = std::time::Duration::from_millis(50);
     assert_eq!(h.app.dispatch(Action::AutoScroll(delay)), None);
     assert!(h.app.pending.auto_scroll_at.is_some());
-    assert_eq!(h.app.shell_of(SessionId(7)), ShellKind::Posix, "the login shell, /bin/sh");
-    h.app.settings.shells.default_profile = Some("fish".into());
-    assert_eq!(h.app.shell_of(SessionId(7)), ShellKind::Fish, "the default profile");
+}
+
+/// What session 1 of the window in hand gets for `name` dropped on it.
+fn dropped(h: &mut Harness, name: &str) -> String {
+    h.app.clip.drop_path(name.into(), || Some(ferrum_ui::Point::new(700, 400)));
+    h.app.take_all_drops();
+    settle(h);
+    typed(h, 1)
+}
+
+fn told(event: SessionEvent) -> DaemonMessage {
+    DaemonMessage::SessionEvent { session_id: SessionId(1), event }
+}
+
+/// `FR-UI-010`, `docs/10` §3 item 5: a dropped path is quoted for the program that started,
+/// whatever became of the profile with its name.
+#[test]
+fn a_drop_is_quoted_for_the_program_that_runs_not_for_its_profile() {
+    let mut settings = Settings::default();
+    settings.shells.profiles = vec![ferrum_config::Profile::new("mine", "zsh")];
+    settings.shells.default_profile = Some("mine".into());
+    let (mut h, _windows) = two(settings);
+    let profile = Some(Text::new("mine"));
+    h.daemon(&[screen(1), told(SessionEvent::Started { pid: 7, started_at: 1, profile })]);
+    let name = r"x\'; touch y #";
+    let quoted = [
+        ("fish", r"'x\\\'; touch y #'"),
+        ("zsh", r"'x'\\''\''; touch y #'"),
+        ("pwsh.exe", r"'x\''; touch y #'"),
+        ("cmd.exe", r#""x\'; touch y #""#),
+    ];
+    for (program, expected) in quoted {
+        h.daemon(&[told(SessionEvent::Program(Text::new(program)))]);
+        let another = ferrum_config::Profile::new("mine", "sh");
+        for (profiles, what) in [(vec![another], "its name is another's"), (vec![], "removed")] {
+            h.app.settings.shells.profiles = profiles;
+            assert_eq!(dropped(&mut h, name), expected, "{program}: {what}");
+        }
+    }
+}
+
+/// A daemon older than 1.10 does not tell the program: nothing is guessed from the settings.
+#[test]
+fn a_drop_on_an_unknown_shell_takes_plain_names_only() {
+    let (mut h, _windows) = two(Settings::default());
+    h.daemon(&[screen(1)]);
+    assert_eq!(dropped(&mut h, r"x\'; touch y #"), "");
+    let notice = h.app.window.as_ref().unwrap().view.notice();
+    assert_eq!(notice, Some(strings::SHELL_NOT_KNOWN));
+    assert_eq!(dropped(&mut h, "/tmp/a b.png"), r#""/tmp/a b.png""#);
 }
 
 fn reply(text: &str) -> ClientMessage {

@@ -3,14 +3,14 @@
 
 use std::sync::MutexGuard;
 
-use ferrum_proto::{ProgressState, SessionStatus};
+use ferrum_proto::{PROGRAM_MINOR, ProgressState, SessionStatus};
 use ferrum_pty::{
     ExitSource, ExitStatus, ExitWatch, Notify, PtyBackend, PtyChild, PtyError, PtyKiller,
     PtyReader, PtySession, Readiness, SpawnSpec,
 };
 
 use super::lifecycle::Start;
-use super::restarting::events;
+use super::restarting::{events, restart};
 use super::*;
 use crate::echo_pty::EchoBackend;
 
@@ -366,6 +366,7 @@ fn a_program_whose_exit_cannot_be_watched_does_not_start() {
 fn a_failed_start_has_the_reason_of_the_system_and_its_profile() {
     let (mut rig, _client, session, program) = running();
     program.state().fault = Some(Fault::Start);
+    rig.daemon.config.settings.shells.profiles = vec![ferrum_config::Profile::new("work", "none")];
     let start = Start {
         id: SessionId(77),
         project: rig.daemon.sessions[&session].project,
@@ -374,7 +375,85 @@ fn a_failed_start_has_the_reason_of_the_system_and_its_profile() {
         cwd: "/".into(),
         size: ferrum_vt::Size::default(),
     };
-    let failure = rig.daemon.start_session(&start).start_failure.unwrap();
+    let session = rig.daemon.start_session(&start);
+    assert_eq!(session.profile.as_str(), "work");
+    assert_eq!(session.program.as_str(), "none", "its own program, not the default one's");
+    let failure = session.start_failure.unwrap();
     assert_eq!(failure.reason.as_str(), "open a terminal failed: no terminal left");
-    assert_eq!(failure.profile.as_ref().map(Text::as_str), Some("work"));
+}
+
+/// The profile a new client is told `session` started with.
+fn profile_told(rig: &mut Rig, session: SessionId) -> Option<String> {
+    let client = rig.connect(PROTOCOL_VERSION); // with the whole state
+    client.got.iter().find_map(|message| match message {
+        DaemonMessage::SessionEvent {
+            session_id,
+            event: SessionEvent::Started { profile, .. } | SessionEvent::StartFailed { profile, .. },
+        } if *session_id == session => profile.as_ref().map(|name| name.as_str().to_owned()),
+        _ => None,
+    })
+}
+
+/// The programs `client` was told of.
+fn programs(client: &TestClient) -> Vec<String> {
+    events(client, |event| match event {
+        SessionEvent::Program(name) => Some(name.as_str().to_owned()),
+        _ => None,
+    })
+}
+
+/// What a new client of protocol 1.`minor` is told: the programs, and whether a process runs.
+fn told_of_programs(rig: &mut Rig, minor: u16) -> (Vec<String>, bool) {
+    let client = rig.connect(ProtocolVersion { minor, ..PROTOCOL_VERSION });
+    let started = events(&client, |e| matches!(e, SessionEvent::Started { .. }).then_some(()));
+    (programs(&client), !started.is_empty())
+}
+
+/// `FR-UI-010`: paths are quoted for the program that runs, whatever its profile is called or
+/// starts by now. An older client is told no program, nor the process of a session that is over.
+#[test]
+fn a_session_keeps_the_program_it_started_with() {
+    let (mut rig, mut client, session, _program) = running();
+    let set = |rig: &mut Rig, command: &str| {
+        let shells = &mut rig.daemon.config.settings.shells;
+        shells.profiles = vec![ferrum_config::Profile::new("mine", command)];
+        shells.default_profile = Some("mine".to_owned());
+    };
+    let (now, old) = (PROTOCOL_VERSION.minor, PROGRAM_MINOR - 1);
+    set(&mut rig, "/opt/bin/fish");
+    assert_eq!(told_of_programs(&mut rig, now), (vec!["echo".to_owned()], true));
+    restart(&mut rig, &mut client, session);
+    assert_eq!(programs(&client).last().map(String::as_str), Some("fish"), "who was there too");
+    set(&mut rig, "zsh");
+    assert_eq!(told_of_programs(&mut rig, now), (vec!["fish".to_owned()], true), "same name");
+    assert_eq!(told_of_programs(&mut rig, old), (vec![], true));
+    rig.daemon.end_pty(session);
+    assert_eq!(told_of_programs(&mut rig, now), (vec!["fish".to_owned()], true), "over");
+    assert_eq!(told_of_programs(&mut rig, old), (vec![], false), "over");
+}
+
+/// `docs/09` §2 names a session after its profile: the one of the program it runs, or ran, whatever
+/// the settings say since.
+#[test]
+fn a_session_keeps_the_profile_it_started_with() {
+    let (mut rig, mut client, session, _program) = running();
+    let told = |rig: &mut Rig| profile_told(rig, session);
+    let set = |rig: &mut Rig, name: &str| {
+        let shells = &mut rig.daemon.config.settings.shells;
+        shells.profiles = vec![ferrum_config::Profile::new(name, "echo")];
+        shells.default_profile = Some(name.to_owned());
+    };
+    assert_eq!(told(&mut rig).as_deref(), Some("echo"), "the login shell");
+    set(&mut rig, "mine");
+    assert_eq!(told(&mut rig).as_deref(), Some("echo"), "another default for the next ones");
+    restart(&mut rig, &mut client, session);
+    assert_eq!(told(&mut rig).as_deref(), Some("mine"), "it runs the default of now");
+    set(&mut rig, "other");
+    assert_eq!(told(&mut rig).as_deref(), Some("mine"), "removed or renamed");
+    rig.daemon.end_pty(session);
+    rig.daemon.sessions.get_mut(&session).unwrap().status = SessionStatus::Exited { code: Some(0) };
+    assert_eq!(told(&mut rig).as_deref(), Some("mine"), "it has exited");
+    rig.daemon.config.settings.shells.default_profile = Some("gone".into());
+    restart(&mut rig, &mut client, session);
+    assert_eq!(told(&mut rig).as_deref(), Some("echo"), "without that profile: the login shell");
 }

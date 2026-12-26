@@ -31,8 +31,9 @@ pub struct ProtocolVersion {
 /// `GetImage` and `ImageData`, `CellSize`, [`Attrs::IMAGE`](crate::Attrs)); 1.7 adds
 /// `ReloadSettings` and the startup recipes in the settings (`GetRecipe`, `SetRecipe` and
 /// `Recipe`); 1.8 adds why a session could not start (`SessionEvent::StartFailed`) and whether its
-/// shell runs a command (`SessionEvent::Command`); 1.9 adds `EndSessions`.
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 9 };
+/// shell runs a command (`SessionEvent::Command`); 1.9 adds `EndSessions`; 1.10 adds which program a
+/// session runs (`SessionEvent::Program`).
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 10 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
@@ -71,6 +72,10 @@ pub const SESSION_STATE_MINOR: u16 = 8;
 /// The first minor version with `EndSessions`. An older daemon closes the connection on it, so
 /// the UI closes session after session there and looks for a moment whether another one starts.
 pub const END_SESSIONS_MINOR: u16 = 9;
+
+/// The first minor version with `SessionEvent::Program`. Before it the UI does not know what shell
+/// a session runs, and pastes only paths that every shell reads the same.
+pub const PROGRAM_MINOR: u16 = 10;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

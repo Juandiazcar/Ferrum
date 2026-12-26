@@ -279,3 +279,26 @@ fn a_start_that_failed_is_kept_and_its_profile_names_the_session() {
     state.apply(&session(1, None, ""));
     assert_eq!(first(&state).details.start_failure, None);
 }
+
+/// `docs/09` §2: the profile it started with names it, whatever the default is by now.
+#[test]
+fn another_default_profile_renames_no_session() {
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    let started = |profile: Option<&str>| SessionEvent::Started {
+        pid: 7,
+        started_at: 1,
+        profile: profile.map(Text::new),
+    };
+    for message in [project(&[]), session(1, None, ""), event(1, started(Some("zsh")))] {
+        state.apply(&message);
+    }
+    state.set_naming(Naming { profile: "mine".into(), program_title: ProgramTitle::Use });
+    let entry = first(&state);
+    assert_eq!((entry.name.as_str(), entry.details.process), ("zsh · work", Some((7, 1))));
+    let exited = event(1, SessionEvent::Exited { code: Some(0) });
+    for message in [exited, event(1, started(Some("zsh")))] {
+        state.apply(&message);
+        let entry = first(&state);
+        assert_eq!((entry.name.as_str(), entry.details.process), ("zsh · work", None), "over");
+    }
+}

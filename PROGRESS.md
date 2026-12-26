@@ -43,9 +43,11 @@ A move to another project wrote both files whatever became of the first, so with
 
 - The file of the other project is stored with the session first. Until the worker says so the session stays where it is, in memory too, and
   every version of that file has it. Then the move is made and its own project is stored without it. No other request waits.
-- If the first file cannot be stored, nothing is moved. Closing the session, removing one of the projects or a second move ends the first move.
+- If the first file cannot be stored, nothing is moved. Closing the session, removing the new project or a second move ends the first
+  move; removing the old project makes it.
 - If the second file cannot be stored, or the daemon ends between the two, both files have the session. The next start keeps it in the project that
-  is first in the sidebar and stores that. This can be the old one although the window had shown the move; nothing is lost.
+  is first in the sidebar and stores that. This can be the old one although the window had shown the move; the session
+  is not lost, but its name, folder and pane can be those from before the move.
 
 Open:
 

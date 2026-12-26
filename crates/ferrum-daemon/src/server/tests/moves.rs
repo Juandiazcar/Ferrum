@@ -319,8 +319,9 @@ fn a_project_removed_during_a_move() {
     m.go(m.id, m.to);
     m.ask(ClientMessage::RemoveProject { project_id: m.from });
     m.settle();
-    assert_eq!((m.stored(m.to), m.rig.listed(m.to)), (vec![m.there], vec![m.there]));
-    assert!(!m.file(m.from).exists() && !m.rig.daemon.sessions.contains_key(&m.id));
+    let both = vec![m.id, m.there];
+    assert_eq!((m.stored(m.to), m.rig.listed(m.to)), (both.clone(), both));
+    assert!(!m.file(m.from).exists() && m.rig.daemon.sessions.contains_key(&m.id));
 }
 
 /// One that replaces the projects takes both; one that adds leaves the move.

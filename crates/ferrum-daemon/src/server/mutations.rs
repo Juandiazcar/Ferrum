@@ -233,7 +233,13 @@ impl Daemon {
         let sessions: Vec<SessionId> =
             project.sessions().iter().map(|entry| SessionId(entry.key.0)).collect();
         for session in sessions {
-            self.close_session(session);
+            // One that was already told to move goes on in its new project.
+            if let Some(arrival) = self.projects.depart(|_, a| a.session.0 == session.0) {
+                self.end_move(&arrival, true);
+            }
+            if self.sessions.get(&session).is_none_or(|known| known.project == project_id) {
+                self.close_session(session);
+            }
         }
         let Some(removal) = self.projects.remove(key(project_id)) else { return };
         self.submit(Job::Write(removal.order));
@@ -327,16 +333,22 @@ impl Daemon {
     /// every version of it has them, so that of their own project can go without them.
     pub(super) fn moves_stored(&mut self, (to, last): Arrivals, is_stored: bool) {
         while let Some(arrival) = self.projects.depart(|n, a| a.to == to && n <= last) {
-            let joined = if is_stored { self.joined(&arrival) } else { None };
-            let is_moved = joined.is_some();
-            self.projects.put(joined);
-            self.write_project(to);
-            let (id, project) = (SessionId(arrival.session.0), ProjectId(to.0));
-            let Some(session) = self.sessions.get_mut(&id).filter(|_| is_moved) else { continue };
-            let from = std::mem::replace(&mut session.project, project);
-            self.forget_session(from, id);
-            self.announce_move(id, project, u32::try_from(arrival.index).unwrap_or(u32::MAX));
+            self.end_move(&arrival, is_stored);
         }
+    }
+
+    /// Makes the move of `arrival`, unless its project could not be stored; then nothing moved.
+    fn end_move(&mut self, arrival: &Arrival, is_stored: bool) {
+        let to = arrival.to;
+        let joined = if is_stored { self.joined(arrival) } else { None };
+        let is_moved = joined.is_some();
+        self.projects.put(joined);
+        self.write_project(to);
+        let (id, project) = (SessionId(arrival.session.0), ProjectId(to.0));
+        let Some(session) = self.sessions.get_mut(&id).filter(|_| is_moved) else { return };
+        let from = std::mem::replace(&mut session.project, project);
+        self.forget_session(from, id);
+        self.announce_move(id, project, u32::try_from(arrival.index).unwrap_or(u32::MAX));
     }
 
     /// Session `id` stays where it is.

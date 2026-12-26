@@ -27,6 +27,7 @@ mod finding;
 mod images;
 mod isolation;
 mod joins;
+mod moving;
 mod osc52;
 mod recipes;
 mod releasing;

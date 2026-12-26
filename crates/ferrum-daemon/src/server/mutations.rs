@@ -25,6 +25,14 @@ fn key(id: ProjectId) -> ProjectKey {
     ProjectKey(id.0)
 }
 
+/// Makes `entry`, whose folder was `root`, one of a project with `roots`: it belongs to the same
+/// folder there, else to the first (`FR-PROJ-003`: the default), and starts again where it was.
+fn settle(entry: &mut SessionEntry, root: Option<PathBuf>, roots: &[PathBuf]) {
+    let same = roots.iter().position(|known| Some(known) == root.as_ref());
+    entry.root = same.and_then(|at| u16::try_from(at).ok()).unwrap_or_default();
+    entry.cwd = entry.cwd.take().or(root);
+}
+
 impl Daemon {
     /// Handles a mutation request.
     pub(super) fn handle_mutation(&mut self, client: u64, message: ClientMessage) {
@@ -282,17 +290,17 @@ impl Daemon {
 
     fn move_session(&mut self, id: SessionId, to: ProjectId, index: u32) {
         let Some(from) = self.sessions.get(&id).map(|session| session.project) else { return };
-        let Some(entry) = self
-            .projects
-            .get(key(from))
-            .and_then(|p| p.sessions().iter().find(|e| e.key.0 == id.0).cloned())
-        else {
-            return;
-        };
+        let Some(project) = self.projects.get(key(from)) else { return };
+        let entry = project.sessions().iter().find(|e| e.key.0 == id.0).cloned();
+        let Some(mut entry) = entry else { return };
+        let root = project.roots().get(usize::from(entry.root)).cloned();
         let index = usize::try_from(index).unwrap_or(usize::MAX);
         let inserted = self.change_project(to, |parts| {
             parts.sessions.retain(|known| known.key.0 != id.0);
             let at = index.min(parts.sessions.len());
+            if from != to {
+                settle(&mut entry, root, &parts.roots);
+            }
             parts.sessions.insert(at, entry);
             Ok(())
         });

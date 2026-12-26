@@ -2,6 +2,80 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## The size of `ferrumd` (branch `last-1`)
+
+`ferrumd` went over the 3 000 000 bytes of `NFR-SIZE-01` with #201 and further with the moves; the job that measures it (`packaging`) is not one
+of the required checks, so #201 was merged over the limit. From CI:
+
+| Commit | Linux x86_64 | Windows |
+|---|---|---|
+| #201 | 3 005 040 | 3 003 392 |
+| with the moves | 3 016 488 | 3 014 656 |
+
+- What every change of a project shares is in the program once (`keep_change`), not once for each of the eight changes.
+- `regex-syntax` and `regex-automata` are built at `"z"`. Search bench on Apple M2, in turns, 3 rounds: 5.80 to 5.90 ms by expression, 6.71 ms by
+  text in both.
+- Linux x86_64 is linked with `--icf=all`: functions that are the same are there once, as in every release for Windows. `--icf=safe`, tried
+  before, folds next to nothing, since `rustc` does not say which addresses matter.
+- Tried and not kept: `ferrum-config` and `ferrum-project` at `"z"`, 27 KB smaller on macOS arm64 and 10 KB larger on Windows.
+
+`cargo xtask dist` on the runners without `regex-automata` at `"z"`: `ferrumd` 2 973 704 bytes on Linux (3 004 312 without the folding) and
+2 998 784 on Windows. In a plain build `regex-automata` took 13 824 bytes more off on Windows. The final sizes are those of `packaging`.
+
+## A line without an answer in Windows PowerShell, and the stack of `pty-io` (branch `pwsh-prompt`)
+
+`powershell_reports_cwd_and_marks_prompts` failed once on Windows (run 51997417533): `cmd /c exit 3`, the second line it types, got no byte back
+in 30 s. A stress (branch `pwsh-stress`, not merged; run 52002385190) typed six lines in each start, each at once after the prompt:
+
+| Job | Starts | Lines | Without an answer | How it ended |
+|---|---|---|---|---|
+| 3 shells | 2 053 | 12 290 | 10 | after 410 s, at the limit of ten |
+| 8 shells, 2 busy threads | not told | not told | 1 | the stack of `pty-io` overflowed |
+| 12 shells, 6 busy threads | not told | not told | 0 until then | the stack of `pty-io` overflowed |
+
+- **The line (R-18): Windows, not Ferrum.** In all 11 the whole line was in the input of the console and the shell waited on it; one more key ran
+  it, and that key was at the next prompt. All were in Windows PowerShell without PSReadLine (*Cannot load PSReadline module*).
+  Ferrum sent nothing between two lines: no resize, no focus event, no key in the form of `?9001h`, no answer to a query. A second stress
+  with 8 and 12 shells and 4 busy threads (run 52004440517) had none in 24 894 lines; its logs do not say whether
+  PSReadLine was there. The test now looks at the console's input when a line has no echo for 10 s in a shell without PSReadLine, and types a
+  space only if the line is whole there. If the look itself takes over 30 s, the test fails and says so.
+- **Why PSReadLine was missing.** Shown: the tests ran from PowerShell 7 and set the policy *Restricted*; run from `bash` with the same policy
+  (run 52005324371), Windows PowerShell loaded its PSReadLine 2.0.0, so the policy alone is not the cause. Likely, not shown: `PSModulePath`,
+  inherited from PowerShell 7, leads to the PSReadLine 2.4.5 of that one, and *Restricted* refuses it.
+- **With PSReadLine** (that run, 12 shells and 4 busy threads, 64 KiB): 124 starts, 710 lines, 52 over 3 s, and ten over the limit of 15 s. All ten
+  went on by themselves before the extra key: seven were still being painted and three were running their command. None is the case of R-18,
+  in few lines.
+- **The stack: Ferrum, larger now.** `pty-io` had 64 KiB, of which `std` keeps 20 for its overflow handler. Known, from the assembly for Windows
+  in the profile that overflowed: when the thread drops the last session it drops `mio`'s poller, whose drop takes 32 928 bytes; every other
+  function of `mio` and of ours on that thread takes at most 416. So about 8 KiB were left for the start of the thread and for Windows. Known, by
+  reading: nothing there calls itself. Completions, notifications and drops go through loops, and a notification of the daemon only sets a flag and
+  wakes its loop. The poller goes only with the last session *and* the backend, for `ferrumd` at its exit.
+  Measured on Windows (run 52005324371): the thread uses 36 or 40 KiB to its end, a page more or less from run to run, with 1 session and with
+  100, in 200 runs; with the 20 of `std` and the guard page that is all of 64, so it overflowed or not by a page. The same test with 64 KiB
+  overflows, and so did the stress with 8 shells in that run. A stress of ten minutes for each (run 52004440517): with 64 KiB one of two jobs
+  overflowed, with 256 KiB none (2 871 starts).
+  The thread has 256 KiB, the least that `docs/03` rule 9 allows, and the test holds it to half of that, and to no more for 100 sessions than for
+  1, give or take 8 KiB. The threads of `pty-exit` and of the X11 window manager have 256 KiB too.
+
+## A move that loses no session (branch `move-safe`)
+
+A move to another project wrote both files whatever became of the first, so with a full disk the session could be in neither after a restart.
+
+- The file of the other project is stored with the session first. Until the worker says so the session stays where it is, in memory too, and
+  every version of that file has it. Then the move is made and its own project is stored without it. No other request waits.
+- If the first file cannot be stored, nothing is moved. Closing the session, removing the new project or a second move ends the first
+  move; removing the old project makes it.
+- If the second file cannot be stored, or the daemon ends between the two, both files have the session. The next start keeps it in the project that
+  is first in the sidebar and stores that. This can be the old one although the window had shown the move; the session
+  is not lost, but its name, folder and pane can be those from before the move.
+
+Open:
+
+- The window is not told that nothing was moved: the protocol has no answer to a move. The session stays where it was, and the log has the reason.
+- A SIGKILL just after a session that was moving is closed can bring it back, as with any close whose file was not written yet.
+- A client that asks for a layout with the session in its new project before it is told of the move is refused, and gets the stored layout. The
+  window waits for it.
+
 ## Before the daily use (branch `ready-1`)
 
 - *New project* in a narrow window: the recipe presets that do not fit beside each other get a row each, with their whole label. Where they
@@ -24,8 +98,6 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
 Open:
 
 - A daemon before protocol 1.7 keeps the limits it started with, and what it refuses without an answer is still only in its log.
-- A move to another project whose file cannot be written, while that of the session's own project can (a full disk), loses the session: after a
-  restart of the daemon it is in neither. The daemon only logs it. It was so before this branch; the fix is to come on its own.
 - The window counts what it was told: of two requests sent at once, or from two windows, the daemon can refuse the second with a line in its log only (N2).
 - Only the last request that starts something is remembered, so the refusal of the one before it is not told (N3).
 - *Duplicate layout* is judged by the number of projects: if another window adds or removes one at that moment, the notice can be missing or wrong (N1).
@@ -60,7 +132,7 @@ Open:
   rename of that profile it opens the list of profiles.
 - With a daemon of an older version the name still follows the default.
 
-To see again by a person: R2-1, with *zsh · home* running and another default profile chosen.
+Seen fixed by script in run R3.
 
 ## What the first run of the manual checks found (branch `rc-fixes`)
 
@@ -106,7 +178,7 @@ Also open, from the audit:
 - A signal drops the changes that still waited for their turn (over 32 in a burst, or during an import), with a line in the log. None had been
   done, stored or answered.
 - A long job in progress when the signal comes is finished first, so the end can take a moment.
-- A move writes two files. A SIGKILL between them leaves the session in both projects, as before.
+- A move writes two files. A SIGKILL between them left the session in both projects; since `move-safe` the next start keeps it in one.
 
 To see again by a person: MV-09-1 (moves), and the steps of R1-1 to R1-8.
 
@@ -138,11 +210,14 @@ build of each commit in turns, four rounds, show no difference, and Unicode text
 
 Every macOS row of `docs/manual-verification.md` was gone through once on `a8d9caec`, on the maintainer's Mac, without a person: 22 passed,
 48 partial, 5 failed, 31 pending. The nine findings (R1-1 to R1-9) are in that file, *Run R1*, with the way to see each; none was fixed then.
-Still without a person: the hour of fuzzing per target (MV-GATE-3), started that day. The rest needs a person, a second display, other
+The hour of fuzzing per target (MV-GATE-3) is in run R3. The rest needs a person, a second display, other
 systems or a published version.
 
 Run R2, the same day on `deecc36c`: R1-1 to R1-8 are fixed, R1-9 (scrolling) stays. One new small finding, R2-1. Now 23 passed, 52 partial,
 1 failed (MV-GATE-2) and 30 pending. R2-1 is fixed since (above); the rest needs a person.
+
+Run R3, the same day on `44156ed1`: R2-1 is fixed, and a pasted path is quoted for the program that runs. An hour of fuzzing of each of
+the six targets (MV-GATE-3) found nothing. Now 24 passed, 53 partial, 1 failed (MV-GATE-2) and 28 pending.
 
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 

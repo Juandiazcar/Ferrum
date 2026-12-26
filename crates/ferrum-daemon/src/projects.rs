@@ -7,6 +7,7 @@
 //! write. A session's key in its project file is its daemon session id, so ids are stable across
 //! daemon restarts (FR-SESS-008).
 
+mod arriving;
 mod legacy;
 
 use std::collections::HashMap;
@@ -15,9 +16,12 @@ use std::time::SystemTime;
 
 use ferrum_config::store::{self, Loaded, Source};
 use ferrum_config::{ConfigError, Schema};
-use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
+use ferrum_project::{
+    PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectError, ProjectId, ProjectKind, ProjectParts,
+};
 use serde::{Deserialize, Serialize};
 
+pub(crate) use arriving::{Arrival, Arrivals};
 pub(crate) use ferrum_project::ORDER_FILE;
 
 /// Extension of project files.
@@ -40,6 +44,9 @@ pub(crate) struct Projects {
     order_path: PathBuf,
     order: Vec<ProjectId>,
     items: HashMap<ProjectId, Project>,
+    /// The sessions on their way to another project, numbered.
+    arriving: Vec<(u64, Arrival)>,
+    last_arrival: u64,
     /// Files found unusable at start and set aside: `(file, backup)`, for the UI to show
     /// (`docs/02` §8 and §10).
     pub(crate) set_aside: Vec<(PathBuf, PathBuf)>,
@@ -49,6 +56,8 @@ pub(crate) struct Projects {
 pub(crate) struct Write {
     pub(crate) path: PathBuf,
     pub(crate) text: String,
+    /// To tell what became of it: sessions move with it.
+    pub(crate) arrivals: Option<Arrivals>,
 }
 
 /// What removing a project does on disk: its file goes, the order file is written again.
@@ -96,7 +105,9 @@ impl Projects {
             rest.insert(at, project);
         }
         order.extend(rest.into_iter().map(Project::id));
-        Ok(Self { dir, order_path, order, items, set_aside })
+        let mut projects = Self { dir, order_path, order, items, set_aside, ..Self::default() };
+        projects.keep_one_of_each();
+        Ok(projects)
     }
 
     /// The projects in sidebar order.
@@ -131,7 +142,7 @@ impl Projects {
     ///
     /// # Errors
     /// The error `change` returns, or the validation error of the changed parts.
-    pub(crate) fn update<E: From<ferrum_project::ProjectError>>(
+    pub(crate) fn update<E: From<ProjectError>>(
         &mut self,
         id: ProjectId,
         change: impl FnOnce(&mut ProjectParts) -> Result<(), E>,
@@ -141,7 +152,7 @@ impl Projects {
         change(&mut parts)?;
         let updated = Project::try_from(parts)?;
         self.items.insert(id, updated);
-        Ok(self.file_of(id))
+        Ok(self.stored_file(id))
     }
 
     /// The synthetic project of quick terminals, if there is one (`docs/09` §2).
@@ -182,10 +193,13 @@ impl Projects {
     }
 
     pub(crate) fn file_of(&self, id: ProjectId) -> Option<Write> {
-        let project = self.items.get(&id)?;
-        let path = self.path_of(id);
+        self.write_of(self.items.get(&id)?)
+    }
+
+    fn write_of(&self, project: &Project) -> Option<Write> {
+        let path = self.path_of(project.id());
         match store::to_toml_string(project, &PROJECT_SCHEMA) {
-            Ok(text) => Some(Write { path, text }),
+            Ok(text) => Some(Write { path, text, arrivals: None }),
             Err(error) => {
                 tracing::error!(kind = error.kind(), "a project could not be serialized");
                 None
@@ -198,7 +212,11 @@ impl Projects {
     }
 
     pub(crate) fn order_file(&self) -> Write {
-        Write { path: self.order_path.clone(), text: order_text(self.order.clone()) }
+        Write {
+            path: self.order_path.clone(),
+            text: order_text(self.order.clone()),
+            arrivals: None,
+        }
     }
 }
 

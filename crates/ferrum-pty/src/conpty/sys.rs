@@ -25,6 +25,8 @@ use windows_sys::Win32::System::Threading::{
 use crate::PtySize;
 
 mod security;
+#[cfg(test)]
+pub(super) mod stack;
 
 /// Pseudoconsole flags: `PSEUDOCONSOLE_INHERIT_CURSOR`, the configuration measured by spike S4
 /// (`docs/11` §4: the only startup output is the cursor query, then no repaint).

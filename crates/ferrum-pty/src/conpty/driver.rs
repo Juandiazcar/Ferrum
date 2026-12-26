@@ -22,8 +22,11 @@ use crate::{Notify, PtyError, PtyReader, Readiness};
 const STOP: Token = Token(0);
 /// Name of the I/O thread.
 const THREAD_NAME: &str = "pty-io";
-/// Stack of the I/O thread: it only waits and dispatches events (no buffers on its stack).
-const THREAD_STACK_BYTES: usize = 64 * 1024;
+/// Stack of the I/O thread (`docs/03` §3 rule 9). It waits and dispatches events in frames of at
+/// most a few hundred bytes, but when it drops the last session it drops mio's poller too, which
+/// has a table of 32 KiB on the stack: 36 to 40 KiB in all, measured. With 64 KiB, of which `std`
+/// keeps 20 for its handler, the thread overflowed.
+const THREAD_STACK_BYTES: usize = 256 * 1024;
 /// Events taken from the completion port per wait; more simply wait for the next turn.
 const EVENTS_PER_WAIT: usize = 64;
 
@@ -260,5 +263,74 @@ impl PtyReader for ConptyReader {
         if ready {
             self.0.driver.renotify(self.0.token);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+    use std::time::Duration;
+
+    use super::*;
+    use crate::conpty::sys;
+
+    /// Tells the stack its thread used, once the thread has done everything else.
+    struct AtEnd(Sender<usize>);
+
+    impl Drop for AtEnd {
+        fn drop(&mut self) {
+            let _told = self.0.send(sys::stack::most_used());
+        }
+    }
+
+    thread_local! {
+        static AT_END: RefCell<Option<AtEnd>> = const { RefCell::new(None) };
+    }
+
+    /// Drops readers on the I/O thread, once told to.
+    struct Last {
+        readers: Mutex<Vec<ConptyReader>>,
+        go: Mutex<Receiver<Sender<usize>>>,
+    }
+
+    impl Endpoint for Last {
+        fn mark_ready(&self) {
+            let tell = lock(&self.go).recv().unwrap();
+            AT_END.with(|at_end| *at_end.borrow_mut() = Some(AtEnd(tell)));
+            lock(&self.readers).clear();
+        }
+    }
+
+    /// The stack used by an I/O thread that drops the last `sessions` sessions at once, and so the
+    /// driver and the poller.
+    fn stack_to_drop(sessions: usize) -> usize {
+        let driver = Driver::start().unwrap();
+        let (readers, _consoles): (Vec<_>, Vec<_>) = (0..sessions)
+            .map(|_| {
+                let (pipe, console) = sys::output_pipe().unwrap();
+                (driver.reader(pipe).unwrap(), console)
+            })
+            .unzip();
+        let (go, wait) = channel();
+        let last: Arc<dyn Endpoint> =
+            Arc::new(Last { readers: Mutex::new(readers), go: Mutex::new(wait) });
+        let token = driver.token();
+        lock(&driver.sessions).insert(token, Arc::downgrade(&last));
+        driver.renotify(token);
+        drop(driver);
+        let (tell, used) = channel();
+        go.send(tell).unwrap();
+        used.recv_timeout(Duration::from_secs(10)).unwrap()
+    }
+
+    /// Half of the stack stays free, and the use does not grow with the sessions.
+    #[test]
+    #[allow(clippy::print_stderr, reason = "a measurement, for the log of a run")]
+    fn the_io_thread_can_hold_the_last_sessions() {
+        let (one, many) = (stack_to_drop(1), stack_to_drop(100));
+        eprintln!("stack of {THREAD_NAME}: {one} bytes with 1 session, {many} with 100");
+        assert!(one.max(many) <= THREAD_STACK_BYTES / 2);
+        assert!(many <= one + 8 * 1024);
     }
 }

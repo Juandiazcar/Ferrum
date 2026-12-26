@@ -61,10 +61,13 @@ pub(super) fn advance_replay(mut replay: Box<Replay>, sealer: &mut ChunkSealer) 
     Done::Returned { session, loan, term: Some(term), reflowed: Reflowed::Complete }
 }
 
-pub(super) fn save(write: &Write) {
-    if let Err(error) = ferrum_config::store::write_atomic(&write.path, write.text.as_bytes()) {
+/// Whether it is stored; a failure is logged.
+pub(crate) fn save(write: &Write) -> bool {
+    let saved = ferrum_config::store::write_atomic(&write.path, write.text.as_bytes());
+    if let Err(error) = &saved {
         tracing::error!(kind = error.kind(), "a project file could not be saved");
     }
+    saved.is_ok()
 }
 
 pub(super) fn remove(path: &std::path::Path) {

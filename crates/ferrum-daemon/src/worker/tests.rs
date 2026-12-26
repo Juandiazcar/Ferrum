@@ -116,7 +116,7 @@ fn a_worker_with_a_full_queue_stops_and_stores_what_it_was_told_to() {
         assert!(worker.try_send(small()).is_ok());
     }
     let mut left: Vec<Job> = (0..RESULT_QUEUE).map(|_| small()).collect();
-    left.push(Job::Write(Write { path: file.clone(), text: "stored".into() }));
+    left.push(Job::Write(Write { path: file.clone(), text: "stored".into(), arrivals: None }));
     let (stopped, has_stopped) = sync_channel(1);
     std::thread::spawn(move || {
         worker.stop(left);

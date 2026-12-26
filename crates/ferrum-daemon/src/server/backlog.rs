@@ -46,7 +46,7 @@ impl Backlog {
                     _ => None,
                 });
                 match older {
-                    Some(older) => older.text = write.text,
+                    Some(older) => older.replace(write),
                     None => self.jobs.push_back(Job::Write(write)),
                 }
             }

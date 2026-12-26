@@ -26,8 +26,8 @@ use crate::{ExitSource, Notify, PtyError, Readiness};
 const HANDLES_PER_THREAD: usize = 63;
 /// Changes waiting for one thread: a burst of watches and unwatches of its 63 children.
 const CHANGES_QUEUE: usize = 128;
-/// Stack of a `pty-exit` thread: it only waits and copies 64 handles.
-const STACK_BYTES: usize = 64 * 1_024;
+/// Stack of a `pty-exit` thread, which only waits and copies 64 handles (`docs/03` §3 rule 9).
+const STACK_BYTES: usize = 256 * 1_024;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)

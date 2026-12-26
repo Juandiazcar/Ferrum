@@ -17,8 +17,8 @@ mod x11;
 /// How long the server has to answer. One on this machine needs about a millisecond, and the first
 /// window waits for it.
 const DEADLINE: Duration = Duration::from_millis(500);
-/// The stack of the threads that ask and wait.
-const STACK: usize = 128 * 1_024;
+/// The stack of the threads that ask and wait (`docs/03` §3 rule 9).
+const STACK: usize = 256 * 1_024;
 
 /// Whether `display` has a window manager to [`ask`]: only X11 does.
 pub fn can_ask(display: RawDisplayHandle) -> bool {

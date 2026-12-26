@@ -10,6 +10,7 @@ use ferrum_proto::{ClipboardRequest, ClipboardTarget, Modes, SessionId};
 
 use super::WindowView;
 use crate::action::Action;
+use crate::edit::settings::UpdateNews;
 use crate::input::{Key, KeyEvent, KeyState, Modifiers};
 use crate::overlay::{Confirm, Confirmed, Overlay};
 use crate::paste::{self, BracketedSetting, Bracketing, Check, Confirmation};
@@ -68,6 +69,8 @@ pub enum Notice {
     SettingsChangedElsewhere,
     /// The window waits for the daemon to end the sessions and closes then.
     EndsLater,
+    /// Sessions that the last launch should have ended go on.
+    SessionsKept,
     /// *Open link* with no link in the pane.
     NoLink,
     /// *Find* with a daemon that cannot search for this window (before protocol 1.5).
@@ -84,6 +87,16 @@ pub enum Notice {
     Imported(Vec<Part>),
     /// An export or import did not happen.
     TransferFailed(TransferFailure),
+    /// A version newer than this one was found (`FR-DIST-002`).
+    Update(UpdateNews),
+    /// This start put this version in place.
+    Updated(String),
+    /// This start could not put the staged version in place.
+    NotUpdated,
+    /// It could not, and files of both versions are in place.
+    HalfUpdated,
+    /// Another process is putting it in place and does not end.
+    UpdateStuck,
 }
 
 impl WindowView {
@@ -98,6 +111,7 @@ impl WindowView {
             Notice::SettingsNotSaved => strings::settings::NOT_SAVED.to_owned(),
             Notice::SettingsChangedElsewhere => strings::settings::CHANGED_ELSEWHERE.to_owned(),
             Notice::EndsLater => strings::close::ENDS_LATER.to_owned(),
+            Notice::SessionsKept => strings::close::SESSIONS_KEPT.to_owned(),
             Notice::CopyTruncated => strings::COPY_TRUNCATED.to_owned(),
             Notice::ClipboardFailed => strings::CLIPBOARD_FAILED.to_owned(),
             Notice::AnswerTooLarge => strings::ANSWER_TOO_LARGE.to_owned(),
@@ -114,7 +128,19 @@ impl WindowView {
             Notice::Exported(files) => filled(strings::transfer::EXPORTED, files),
             Notice::Imported(parts) => strings::transfer::imported(parts),
             Notice::TransferFailed(why) => strings::transfer::failure(*why).to_owned(),
+            Notice::Update(news) => strings::settings::update_text(news).0,
+            Notice::Updated(version) => {
+                strings::settings::UPDATED.replace(strings::settings::A, version)
+            }
+            Notice::NotUpdated => strings::settings::NOT_UPDATED.to_owned(),
+            Notice::HalfUpdated => strings::settings::HALF_UPDATED.to_owned(),
+            Notice::UpdateStuck => strings::settings::UPDATE_STUCK.to_owned(),
         });
+    }
+
+    /// The notice the status bar shows.
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
     }
 
     /// The next key or click ends the notice.
@@ -297,9 +323,11 @@ impl WindowView {
                     let (board, request) = (*target, *request);
                     return out.push(Action::AnswerClipboardRead { session, board, request });
                 }
-                if let Some(Overlay::Confirm(dialog)) = &mut self.layers.overlay
-                    && dialog.renew_read((session, *target), *request)
-                {
+                let renews = |overlay: &mut Overlay| match overlay {
+                    Overlay::Confirm(dialog) => dialog.renew_read((session, *target), *request),
+                    _ => false,
+                };
+                if self.overlays().any(renews) {
                     return; // the question is the same: its answer goes to the read now waiting
                 }
                 if self.is_busy() {

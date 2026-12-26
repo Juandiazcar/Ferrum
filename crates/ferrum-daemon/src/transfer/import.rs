@@ -7,7 +7,7 @@
 //! gone knows how the import ended (`ferrum_config::swap`).
 
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -27,7 +27,7 @@ use ferrum_proto::ImportMode;
 use super::{ImportError, history_path};
 use crate::history::SLICE;
 use crate::layout;
-use crate::projects::{ORDER_FILE, order_text, project_files, read_order};
+use crate::projects::{ORDER_FILE, by_name, order_text, project_files, read_order};
 
 /// What an import is asked to do, and what it must know of the daemon.
 pub(crate) struct ImportJob {
@@ -61,7 +61,7 @@ pub(crate) struct Import {
     job: ImportJob,
     swap: Swap,
     /// Held from the first slice on.
-    lock: Option<File>,
+    lock: Option<swap::Lock>,
     step: Step,
     /// What the swap replaces, from its start on.
     entries: Vec<String>,
@@ -243,9 +243,13 @@ impl Import {
         let order = read_order(&self.staging().join(READY_DIR).join(ORDER_FILE))
             .map_err(|_| ImportError::Refused)?;
         let mut sorted: Vec<Project> = order.iter().filter_map(|id| projects.remove(id)).collect();
-        let mut rest: Vec<Project> = projects.into_values().collect();
-        rest.sort_by(|a, b| a.name().cmp(b.name()));
-        sorted.append(&mut rest);
+        // The others by name, then id, each at its place: a sort is 5 KB of code for this list only.
+        let ordered = sorted.len();
+        for project in projects.into_values() {
+            let rest = sorted.get(ordered..).unwrap_or_default();
+            let at = rest.partition_point(|other| by_name(other) < by_name(&project));
+            sorted.insert(ordered + at, project);
+        }
         let numbered = numbered(sorted, &self.job)?;
         fs::create_dir_all(self.swap.new_dir().join(PROJECTS_DIR))?;
         Ok(Step::Write { numbered, next: 0 })
@@ -309,8 +313,8 @@ fn files_in(dir: &PathBuf) -> Vec<PathBuf> {
 /// The staged project of `path`, checked.
 fn read(path: &Path) -> Result<Project, ImportError> {
     let text = store::read_capped(path).map_err(|_| ImportError::Refused)?.unwrap_or_default();
-    let parsed = store::parse(&text, &PROJECT_SCHEMA).map_err(|_| ImportError::Refused)?;
-    Ok(parsed.0)
+    let (project, _) = store::parse(&text, &PROJECT_SCHEMA).map_err(|_| ImportError::Refused)?;
+    Ok(project)
 }
 
 fn numbered(staged: Vec<Project>, job: &ImportJob) -> Result<Numbered, ImportError> {

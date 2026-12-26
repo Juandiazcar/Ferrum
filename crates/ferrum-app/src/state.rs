@@ -7,11 +7,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use ferrum_proto::{
-    DaemonMessage, ProjectChange, ProjectEvent, ProjectId, ProjectInfo, SessionEvent, SessionId,
-    SessionStatus,
+    DaemonMessage, Percent, ProgressState, ProjectChange, ProjectEvent, ProjectId, ProjectInfo,
+    SessionEvent, SessionId, SessionInfo, SessionStatus,
 };
 use ferrum_render::Rgb;
-use ferrum_ui::model::SessionState;
+use ferrum_ui::model::{SessionState, StartFailure};
 
 /// A session as the UI shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,9 +29,42 @@ struct Session {
     profile: Option<String>,
     /// How its program exited, once it has.
     exit_code: Option<i32>,
+    /// Why its program did not start, when it did not (protocol 1.8).
+    start_failure: Option<StartFailure>,
+    /// Its shell runs a command (protocol 1.8).
+    is_busy: bool,
+    /// The progress its program reports, in percent (`OSC 9;4`).
+    progress: Option<u8>,
 }
 
 impl Session {
+    /// A session the daemon announced; one started again keeps the directory it is known to
+    /// work in, which the daemon does not repeat.
+    fn new(info: &SessionInfo, before: Option<Self>) -> Self {
+        Self {
+            project: info.project_id,
+            name: info.name.as_ref().map(|name| name.as_str().to_owned()),
+            title: info.title.as_str().to_owned(),
+            cwd: before.and_then(|session| session.cwd),
+            state: state_of(&info.status),
+            process: None,
+            profile: None,
+            exit_code: match info.status {
+                SessionStatus::Exited { code } => code,
+                _ => None,
+            },
+            start_failure: None,
+            is_busy: false,
+            progress: None,
+        }
+    }
+
+    /// Its program is over: nothing of it runs or progresses.
+    fn end(&mut self, state: SessionState, exit_code: Option<i32>) {
+        (self.state, self.exit_code) = (state, exit_code);
+        (self.is_busy, self.progress) = (false, None);
+    }
+
     /// OSC 7 reports `file://host/path`: the path is shown and read.
     fn moved_to(&mut self, uri: &str) {
         self.cwd = ferrum_daemon::cwd::from_uri(uri).or_else(|| self.cwd.take());
@@ -88,6 +121,8 @@ pub(crate) struct ClientState {
     naming: Naming,
     /// The daemon sent its whole state (`Synced`).
     pub(crate) is_synced: bool,
+    /// The connection ended and the next one has not told its whole state yet.
+    pub(crate) is_frozen: bool,
     /// The branches of the directories sessions work in (`chips.rs`).
     branches: chips::Branches,
     /// Each project's layout (`layouts.rs`).
@@ -102,9 +137,16 @@ impl ClientState {
         Self { naming, ..Self::default() }
     }
 
-    /// Forgets everything (the daemon went away).
-    pub(crate) fn clear(&mut self) {
-        *self = Self::new(std::mem::take(&mut self.naming));
+    /// The daemon went away: what is known stays, to be shown frozen (`docs/09` §12), until it
+    /// or another one welcomes this UI.
+    pub(crate) fn freeze(&mut self) {
+        (self.is_synced, self.is_frozen) = (false, true);
+    }
+
+    /// Forgets everything.
+    fn clear(&mut self) {
+        let is_frozen = self.is_frozen;
+        *self = Self { is_frozen, ..Self::new(std::mem::take(&mut self.naming)) };
     }
 
     /// Sessions are named with `naming` from now on.
@@ -124,15 +166,15 @@ impl ClientState {
 
     /// How many sessions have a program running.
     pub(crate) fn running_count(&self) -> usize {
-        let is_over =
-            |state: SessionState| matches!(state, SessionState::Exited | SessionState::Failed);
-        self.sessions.values().filter(|session| !is_over(session.state)).count()
+        self.sessions.values().filter(|session| !session.state.is_over()).count()
     }
 
     /// Applies a daemon message.
     pub(crate) fn apply(&mut self, message: &DaemonMessage) {
         match message {
-            DaemonMessage::Synced => self.is_synced = true,
+            // The state of this connection follows: that of the one before is over.
+            DaemonMessage::Welcome { .. } => self.clear(),
+            DaemonMessage::Synced => (self.is_synced, self.is_frozen) = (true, false),
             DaemonMessage::ProjectEvent(event) => self.project_event(event),
             DaemonMessage::LayoutEvent { project_id, layout } => {
                 self.set_wire_layout(*project_id, layout);
@@ -194,19 +236,7 @@ impl ClientState {
 
     fn session_event(&mut self, id: SessionId, event: &SessionEvent) {
         if let SessionEvent::Created(info) = event {
-            let session = Session {
-                project: info.project_id,
-                name: info.name.as_ref().map(|name| name.as_str().to_owned()),
-                title: info.title.as_str().to_owned(),
-                cwd: None,
-                state: state_of(&info.status),
-                process: None,
-                profile: None,
-                exit_code: match info.status {
-                    SessionStatus::Exited { code } => code,
-                    _ => None,
-                },
-            };
+            let session = Session::new(info, self.sessions.remove(&id));
             self.sessions.insert(id, session);
             if let Some(project) = self.projects.iter_mut().find(|p| p.id == info.project_id)
                 && !project.sessions.contains(&id)
@@ -225,12 +255,21 @@ impl ClientState {
             SessionEvent::Renamed(name) => session.name = Some(name.as_str().to_owned()),
             SessionEvent::Title(title) => title.as_str().clone_into(&mut session.title),
             SessionEvent::CwdChanged(uri) => session.moved_to(uri.as_str()),
-            SessionEvent::Exited { code } => {
-                session.state = SessionState::Exited;
-                session.exit_code = *code;
+            SessionEvent::Exited { code } => session.end(SessionState::Exited, *code),
+            SessionEvent::Killed => session.end(SessionState::Killed, None),
+            SessionEvent::Failed { .. } => session.end(SessionState::Failed, None),
+            SessionEvent::StartFailed { reason, command, profile } => {
+                session.start_failure = Some(StartFailure {
+                    reason: reason.as_str().to_owned(),
+                    command: command.as_str().to_owned(),
+                });
+                session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
             }
-            SessionEvent::Killed => session.state = SessionState::Exited,
-            SessionEvent::Failed { .. } => session.state = SessionState::Failed,
+            // An older daemon may tell what a program printed last after its exit.
+            SessionEvent::Command { .. } | SessionEvent::Progress { .. }
+                if session.state.is_over() => {}
+            SessionEvent::Command { is_running } => session.is_busy = *is_running,
+            SessionEvent::Progress { state, value } => session.progress = percent(*state, *value),
             SessionEvent::Started { pid, started_at, profile } => {
                 session.process = Some((*pid, *started_at));
                 session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
@@ -243,11 +282,6 @@ impl ClientState {
             }
             _ => {}
         }
-    }
-
-    /// The first project, if any.
-    pub(crate) fn first_project(&self) -> Option<ProjectId> {
-        self.projects.first().map(|p| p.id)
     }
 
     /// The projects in sidebar order.
@@ -347,8 +381,15 @@ fn state_of(status: &SessionStatus) -> SessionState {
     match status {
         SessionStatus::Running => SessionState::Running,
         SessionStatus::Failed { .. } => SessionState::Failed,
+        SessionStatus::Killed => SessionState::Killed,
         _ => SessionState::Exited,
     }
+}
+
+/// The number of a progress report; none once it is removed or while it has no end.
+fn percent(state: ProgressState, value: Percent) -> Option<u8> {
+    let has_number = !matches!(state, ProgressState::Remove | ProgressState::Indeterminate);
+    has_number.then(|| value.get())
 }
 
 mod chips;

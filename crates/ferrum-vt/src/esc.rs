@@ -71,7 +71,7 @@ impl<S: EventSink> Core<S> {
         let mut fill = crate::cell::Cell::default();
         fill.set_scalar('E');
         for y in 0..screen.grid.lines() {
-            if let Some(row) = screen.grid.row_mut(y) {
+            if let Some(mut row) = screen.grid.row_mut(y) {
                 row.fill(0, usize::MAX, fill);
                 row.set_flags(ferrum_scrollback::LineFlags::NONE);
             }

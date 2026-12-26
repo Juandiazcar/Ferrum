@@ -69,7 +69,7 @@ pub(super) const WINDOW: Group = Group {
         set(
             "window.titlebar",
             "Titlebar",
-            "Ferrum's own titlebar, or the one of your system.",
+            "Ferrum's own, or your system's. On X11 a tiling window manager always gets the system's: Custom has no effect there.",
             Choice(&[("custom", "Custom"), ("native", "Native")]),
         ),
         set(
@@ -81,13 +81,13 @@ pub(super) const WINDOW: Group = Group {
         set(
             "window.open_project_in",
             "Open projects in",
-            "Kept, but this version has one window, so projects open in it.",
+            "Where a project opens when this window shows another one. A window that shows it already comes to the front.",
             Choice(&[("current_window", "This window"), ("new_window", "New window")]),
         ),
         set(
             "window.keep_sessions_on_close",
             "Keep sessions on close",
-            "Whether sessions keep running after the window closes. Ask does so while any runs.",
+            "Whether sessions keep running after the last window closes. Ask does so while any runs.",
             Choice(&[("ask", "Ask"), ("always", "Always"), ("never", "Never")]),
         ),
     ],

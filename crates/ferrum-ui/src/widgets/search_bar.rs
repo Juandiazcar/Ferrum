@@ -160,7 +160,7 @@ impl SearchBar {
 
     /// Paints it.
     pub(crate) fn paint(&self, canvas: &mut Canvas<'_, '_>) {
-        form::panel(canvas, self.rect);
+        form::panel_again(canvas, self.rect);
         let chrome = canvas.theme.chrome;
         for element in &self.elements {
             let Element::Control { rect, id } = element else { continue };

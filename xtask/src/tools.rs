@@ -1,8 +1,10 @@
 //! Running external tools and the list of tools `setup`/`check` require.
 
+use std::collections::BTreeSet;
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result};
+use cargo_metadata::MetadataCommand;
 
 /// A cargo subcommand or binary that `cargo xtask check` needs, with how to install it.
 pub(crate) struct Tool {
@@ -65,6 +67,44 @@ pub(crate) fn run(argv: &[&str], envs: &[(&str, &str)]) -> Result<bool> {
     Ok(status.success())
 }
 
+/// The oldest macOS (`docs/11` §3), also in `Info.plist`.
+pub(crate) const MIN_MACOS: &str = "12.0";
+
+/// The C runtime of the programs. Its part of the compiler is inside them: a new Windows has no
+/// `vcruntime140.dll`. The rest, the Universal CRT, is a part of Windows 10 and later, so it is
+/// taken from there instead of being in each program (`NFR-SIZE-01`).
+const WINDOWS_RUNTIME: &[&str] = &[
+    "-Ctarget-feature=+crt-static",
+    "-Clink-arg=/NODEFAULTLIB:libucrt.lib",
+    "-Clink-arg=/DEFAULTLIB:ucrt.lib",
+];
+
+/// As [`run`] for a release build, the same for the packages and for what is measured: with the
+/// flags of `RUSTFLAGS` and those of a release. The programs hold the paths of the crates' source
+/// files: here without the folder they are in on this computer, which is of no use elsewhere and
+/// makes them larger (`NFR-SIZE-01`).
+pub(crate) fn build_release(argv: &[&str]) -> Result<bool> {
+    let metadata = MetadataCommand::new()
+        .other_options(["--locked".to_owned()])
+        .exec()
+        .context("cargo metadata failed")?;
+    let downloaded = metadata.packages.iter().filter(|package| package.source.is_some());
+    let folders: BTreeSet<&str> = downloaded
+        .filter_map(|package| Some(package.manifest_path.parent()?.parent()?.as_str()))
+        .collect();
+    let flags = if cfg!(windows) { WINDOWS_RUNTIME } else { &[] };
+    let flags = release_flags(&std::env::var("RUSTFLAGS").unwrap_or_default(), flags, &folders);
+    let envs = [("CARGO_ENCODED_RUSTFLAGS", &*flags), ("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)];
+    run(argv, &envs)
+}
+
+/// The value of `CARGO_ENCODED_RUSTFLAGS`, whose separator lets a folder have a space.
+fn release_flags(environment: &str, flags: &[&str], folders: &BTreeSet<&str>) -> String {
+    let remaps = folders.iter().map(|folder| format!("--remap-path-prefix={folder}="));
+    let given = environment.split_whitespace().chain(flags.iter().copied()).map(str::to_owned);
+    given.chain(remaps).collect::<Vec<_>>().join("\x1f")
+}
+
 /// Runs `argv` and returns its stdout; an error when it cannot start or exits non-zero.
 pub(crate) fn capture(argv: &[&str]) -> Result<String> {
     let (command, rest) = argv.split_first().context("empty command")?;
@@ -74,4 +114,19 @@ pub(crate) fn capture(argv: &[&str]) -> Result<String> {
         .with_context(|| format!("failed to start `{command}`"))?;
     anyhow::ensure!(output.status.success(), "`{}` failed", argv.join(" "));
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_build_keeps_the_flags_it_was_given_and_names_no_folder() {
+        let folders = BTreeSet::from(["/home/a b/src/index"]);
+        assert_eq!(
+            release_flags("-D warnings", &["-Cx"], &folders),
+            "-D\x1fwarnings\x1f-Cx\x1f--remap-path-prefix=/home/a b/src/index="
+        );
+        assert_eq!(release_flags("", &[], &BTreeSet::new()), "");
+    }
 }

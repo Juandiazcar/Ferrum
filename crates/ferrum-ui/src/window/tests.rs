@@ -78,10 +78,12 @@ fn model() -> Model {
         },
         is_connected: true,
         refused: None,
+        set_aside: Vec::new(),
+        unspilled: Vec::new(),
     }
 }
 
-fn snapshot(session: SessionId, viewport: Viewport, modes: Modes) -> DaemonMessage {
+pub(super) fn snapshot(session: SessionId, viewport: Viewport, modes: Modes) -> DaemonMessage {
     let mut rows = RowBlock::new();
     let cell = CellRef { text: "$", width: CellWidth::Single, style: Style::default() };
     rows.push_row(0, viewport.cols, [cell]).unwrap();
@@ -112,7 +114,8 @@ fn attach(view: &mut WindowView, glyphs: &Glyphs, modes: Modes) -> Viewport {
     view.apply(&snapshot(SessionId(1), viewport, modes), &mut Vec::new()).unwrap();
     let mut out = Vec::new();
     view.prepare(glyphs, &mut out).unwrap();
-    assert!(out.is_empty(), "the snapshot has the pane's size");
+    // The snapshot has the pane's size: the window with the keyboard claims it, nothing else.
+    assert_eq!(out, [Action::ResizeSession { session: SessionId(1), viewport }]);
     viewport
 }
 
@@ -221,6 +224,23 @@ fn keys_go_to_the_keymap_then_the_terminal() {
 }
 
 #[test]
+fn the_wheel_asks_for_a_frame_while_the_daemon_is_away() {
+    let (mut view, glyphs) = window(Platform::Other);
+    attach(&mut view, &glyphs, Modes::default());
+    let mut out = Vec::new();
+    view.handle(&UiEvent::PointerMoved(Point::new(700, 400)), &mut out);
+    out.clear();
+    view.disconnected();
+    view.set_model(Model { is_connected: false, ..view.model().clone() });
+    let _drawn = view.prepare(&glyphs, &mut out);
+    out.clear();
+    view.handle(&UiEvent::Wheel(WheelDelta::Lines(1.0)), &mut out);
+    let moved = view.terminal().is_some_and(|terminal| terminal.offset() > 0);
+    let frame = out.contains(&Action::Redraw);
+    assert!(!moved || frame, "the view moved, nobody will answer, and no frame is asked: {out:?}");
+}
+
+#[test]
 fn the_wheel_scrolls_history_or_reports_to_the_program() {
     let (mut view, glyphs) = window(Platform::Other);
     attach(&mut view, &glyphs, Modes::default());
@@ -228,7 +248,11 @@ fn the_wheel_scrolls_history_or_reports_to_the_program() {
     view.handle(&UiEvent::PointerMoved(Point::new(700, 400)), &mut out);
     out.clear();
     view.handle(&UiEvent::Wheel(WheelDelta::Lines(1.0)), &mut out);
-    assert!(out.contains(&Action::Scroll { session: SessionId(1), offset: 3 }));
+    assert_eq!(
+        out,
+        [Action::Scroll { session: SessionId(1), offset: 3 }],
+        "the rows the daemon answers with bring the frame"
+    );
     out.clear();
     view.handle(&UiEvent::Key(KeyEvent::typed("x", Modifiers::NONE)), &mut out);
     assert_eq!(
@@ -332,3 +356,22 @@ fn the_negotiated_protocol_reaches_the_terminal_pane() {
 }
 
 mod focus;
+
+/// `docs/11` §4.1: in fullscreen on macOS the title is drawn where the traffic lights were.
+#[test]
+fn the_title_is_painted_at_the_edge_in_fullscreen_on_macos() {
+    let (mut view, mut glyphs) = window(Platform::Mac);
+    let mut is_drawn = |state| {
+        view.handle(&UiEvent::State(state), &mut Vec::new());
+        let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
+        let mut target = Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
+        let _damage = view.paint(&mut glyphs, &mut target, 0);
+        let row = (view.layout().titlebar.height / 2 * SIZE.0) as usize;
+        let lights = row + 4..row + tokens::TRAFFIC_LIGHTS_WIDTH as usize;
+        let empty = pixels[lights.start];
+        pixels[lights].iter().any(|pixel| *pixel != empty)
+    };
+    assert!(!is_drawn(layout::WindowState::Normal), "the lights are there");
+    assert!(!is_drawn(layout::WindowState::Maximized));
+    assert!(is_drawn(layout::WindowState::Fullscreen));
+}

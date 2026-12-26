@@ -16,6 +16,7 @@ use super::{
     Connector, Events, KEEP_OUTBOX, Link, Picker, Requests, SHORT_ID, Visibility, Wire, lock, wire,
 };
 use crate::app::UserEvent;
+use crate::pick::Task;
 use crate::script::Recorder;
 
 /// How a connection ended.
@@ -107,7 +108,19 @@ impl<E: Events> Worker<E> {
             self.pause(Some(next));
         }
         self.script_chores(); // the files of a script that ended with `quit`
-        let _exiting = self.picker.abort();
+        self.desk_chores();
+        while self.desk.owes_settings() {
+            std::thread::sleep(super::pacing::RETRY_FIRST); // no connection to serve any more
+            self.desk_chores();
+        }
+        // Asked for as the windows closed, and perhaps not seen yet by the loop.
+        let picks = std::mem::take(&mut *lock(&self.requests.pick));
+        for (token, task) in picks {
+            if matches!(task, Task::Discard { .. }) {
+                let _exiting = self.picker.start(token, &task);
+            }
+        }
+        self.picker.leave();
     }
 
     /// Runs the chores and serves the clipboard until `until` (the next connection attempt), or
@@ -132,11 +145,13 @@ impl<E: Events> Worker<E> {
         }
     }
 
-    /// What ends a wait besides the daemon and the main thread: the folder picker's helper and
+    /// What ends a wait besides the daemon and the main thread: the helpers and
     /// the clipboard, both served by [`Self::chores`].
     fn until(&self) -> Until<'_> {
         let clipboard = &self.desk.clipboard;
-        Until { watches: [self.picker.watch(), clipboard.watch()], deadline: clipboard.deadline() }
+        let [helper, updater] = self.picker.watches();
+        let watches = [helper, updater, clipboard.watch()];
+        Until { watches, deadline: self.desk.deadline() }
     }
 
     /// Connects and sends `Hello` (`docs/05` §8: a span around the IPC handshake).
@@ -157,9 +172,9 @@ impl<E: Events> Worker<E> {
         let outcome =
             if self.events.send(connected) { self.read(wire.as_ref()) } else { Outcome::Dropped };
         *lock(&self.requests.wire) = None;
-        // A picker or an export has no use now: it ends, reaped (`Failed`). An import goes on, and
+        // A picker or an export has no use now: it ends, reaped (`Failed`). The others go on, and
         // the waits between connections watch it.
-        if !self.picker.is_importing() {
+        if !self.picker.outlives_connection() {
             let aborted = self.picker.abort();
             self.report_pick(aborted);
         }
@@ -193,6 +208,11 @@ impl<E: Events> Worker<E> {
                 }
             }
         }
+        if self.stopping()
+            && let Err(error) = self.write_queued(wire)
+        {
+            tracing::debug!(kind = ?error.kind(), "the last frames could not be written");
+        }
         outcome
     }
 
@@ -203,14 +223,18 @@ impl<E: Events> Worker<E> {
     /// # Errors
     /// The write's error.
     fn service(&mut self, wire: &dyn Wire) -> io::Result<()> {
+        self.write_queued(wire)?;
+        self.chores();
+        Ok(())
+    }
+
+    fn write_queued(&mut self, wire: &dyn Wire) -> io::Result<()> {
         std::mem::swap(&mut lock(&self.requests.outbox).frames, &mut self.sending);
         self.script_chores();
         let written = if self.sending.is_empty() { Ok(()) } else { wire.write_all(&self.sending) };
         self.sending.clear();
         self.sending.shrink_to(KEEP_OUTBOX);
-        written?;
-        self.chores();
-        Ok(())
+        written
     }
 
     fn chores(&mut self) {
@@ -218,8 +242,8 @@ impl<E: Events> Worker<E> {
         if self.requests.scan_fonts.swap(false, Ordering::AcqRel) {
             let _gone = self.events.send(UserEvent::Fonts(Box::new(SystemFonts::scan())));
         }
-        let dir = lock(&self.requests.branch).take();
-        if let Some(dir) = dir {
+        let dirs = std::mem::take(&mut *lock(&self.requests.branch));
+        for dir in dirs {
             let branch = branch_of(&dir);
             let _gone = self.events.send(UserEvent::Branch { dir, branch });
         }
@@ -243,15 +267,17 @@ impl<E: Events> Worker<E> {
     }
 
     /// WP-09, WP-14: the helpers asked for start while connected (the read watches the one
-    /// running); between connections nothing would watch a helper, so a pick is answered
-    /// `Failed` at once and the dialog says to type the path (ADR 0025 decision 3). What a
+    /// running); between connections a pick is answered `Failed` at once and the dialog says to
+    /// type the path (ADR 0025 decision 3); only what a transfer left is removed, and a check for
+    /// updates, which needs no daemon, starts. What a
     /// running helper wrote is taken whenever the thread is awake. Then the paths asked about
     /// are checked and the branches asked for read.
     fn project_chores(&mut self) {
         let connected = lock(&self.requests.wire).is_some();
         let picks = std::mem::take(&mut *lock(&self.requests.pick));
         for (token, task) in picks {
-            let answers = if connected {
+            let needs_daemon = !matches!(task, Task::Update(_) | Task::Discard { .. });
+            let answers = if connected || !needs_daemon {
                 self.picker.start(token, &task)
             } else {
                 vec![(token, crate::pick::Picked::Failed)]

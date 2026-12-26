@@ -61,6 +61,26 @@ fn export_then_import_reproduces_every_file() {
     assert_eq!(loaded.unwrap().value, Settings::default());
 }
 
+/// An archive of the same files is the same, whatever order the directory lists them in.
+#[test]
+fn the_files_of_a_directory_are_archived_by_name() {
+    let home = TempDir::new("archive-order").unwrap();
+    // Not made in that order; a directory of twelve files is not listed in it by chance.
+    let mut names = [7, 2, 11, 5, 0, 9, 3, 10, 1, 8, 4, 6].map(|n| format!("config/{n:02}.toml"));
+    for name in &names {
+        write(&home.join(name), b"");
+    }
+    let (config, missing) = (home.join("config"), home.join("missing"));
+    let sources = ExportSources { config_dir: &config, data_dir: &missing, scrollback_dir: None };
+    let mut bytes = Vec::new();
+    export_archive(&sources, &mut bytes, &ArchiveLimits::default()).unwrap();
+    let mut tar = tar::Archive::new(zstd::Decoder::new(bytes.as_slice()).unwrap());
+    let entries = tar.entries().unwrap().map(|entry| entry.unwrap().path().unwrap().into_owned());
+    let archived: Vec<_> = entries.filter(|path| path.starts_with("config")).collect();
+    names.sort();
+    assert_eq!(archived, names.map(std::path::PathBuf::from));
+}
+
 #[test]
 fn scrollback_is_included_only_when_asked_and_missing_dirs_export_nothing() {
     let home = TempDir::new("archive-home").unwrap();

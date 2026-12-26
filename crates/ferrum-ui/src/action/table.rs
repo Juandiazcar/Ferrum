@@ -16,7 +16,7 @@ const fn info(
 /// Every command with its name, title and default chords (`docs/09` §7; §5 for the page scroll;
 /// §1.1 for the window menu; FR-PROJ-006 for the quick switch, `docs/01` taking precedence over
 /// `docs/09` §6–7). No two defaults of a platform are alike (a test checks it). The window
-/// commands have no default chord of their own: the window menu offers them. `focus_chrome`
+/// commands have no other default chord: the window menu offers them. `focus_chrome`
 /// (`Ctrl+Shift+F6`, `Cmd+F6`) is the maintainer's decision Q-44; on macOS *Next / previous
 /// project* is `Ctrl+Cmd+Down / Up`, so *Focus pane* keeps `Cmd+Opt+arrows` (Q-40). `docs/09` §7
 /// lists no chord for the keyboard forms of the sidebar's menu and drags or of the pane edits
@@ -35,11 +35,32 @@ const fn info(
 /// (`Ctrl+Shift+F3`/`F2`, on the key other programs find with; `Cmd+G`/`Cmd+Shift+G`), `find_case`
 /// and `find_regex` (`Ctrl+Shift+A`/`R`, `Cmd+Opt+C`/`R`), and that of the *Scroll to bottom* chip,
 /// `scroll_to_bottom` (`Ctrl+Shift+M`, `Cmd+End`), which acts only while the view is scrolled back.
+/// So is that of `new_window` (`FR-UI-018`): `Cmd+N`, the platform's chord, and `Ctrl+Shift+S`
+/// ("show another"), as `Ctrl+Shift+N` is *New project*.
+/// So is that of `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), which acts only on a session
+/// whose program ended, and that of `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`). So are those
+/// of `open_backup_folder` and `dismiss_notice` (`Ctrl+Shift+F7`/`F8`, `Cmd+Shift+F7`/`F8`),
+/// which act only while files set aside are told.
+/// So are `quit` (`Cmd+Q`) and `minimize_window` (`Cmd+M`) on macOS, the platform's chords (`docs/07`
+/// §2, `muda`); elsewhere they have none, for the window manager has its own.
 /// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
 pub const COMMANDS: &[CommandInfo] = &[
     info(Command::NewSession, "new_session", strings::NEW_SESSION, ("Ctrl+Shift+T", "Cmd+T")),
     info(Command::NewProject, "new_project", strings::NEW_PROJECT, ("Ctrl+Shift+N", "Cmd+Shift+N")),
+    info(Command::NewWindow, "new_window", strings::NEW_WINDOW, ("Ctrl+Shift+S", "Cmd+N")),
     info(Command::CloseSession, "close_session", strings::CLOSE_SESSION, ("Ctrl+Shift+W", "Cmd+W")),
+    info(
+        Command::RestartSession,
+        "restart_session",
+        strings::ended::RESTART_SESSION,
+        ("Ctrl+Shift+Enter", "Cmd+Shift+R"),
+    ),
+    info(
+        Command::EditProfile,
+        "edit_profile",
+        strings::ended::EDIT_PROFILE,
+        ("Ctrl+Shift+F9", "Cmd+Shift+O"),
+    ),
     info(Command::NextSession, "next_session", strings::NEXT_SESSION, ("Ctrl+Tab", "Ctrl+Tab")),
     info(
         Command::PreviousSession,
@@ -225,9 +246,10 @@ pub const COMMANDS: &[CommandInfo] = &[
         ("Ctrl+Shift+M", "Cmd+End"),
     ),
     info(Command::WindowMenu, "window_menu", strings::WINDOW_MENU, ("Alt+Space", "")),
-    info(Command::MinimizeWindow, "minimize_window", strings::MINIMIZE_WINDOW, ("", "")),
+    info(Command::MinimizeWindow, "minimize_window", strings::MINIMIZE_WINDOW, ("", "Cmd+M")),
     info(Command::MaximizeWindow, "maximize_window", strings::MAXIMIZE_WINDOW, ("", "")),
     info(Command::CloseWindow, "close_window", strings::CLOSE_WINDOW, ("", "")),
+    info(Command::Quit, "quit", strings::menu::QUIT, ("", "Cmd+Q")),
     info(Command::FocusChrome, "focus_chrome", strings::FOCUS_CHROME, ("Ctrl+Shift+F6", "Cmd+F6")),
     info(Command::ProjectMenu, "project_menu", strings::PROJECT_MENU, ("Shift+F10", "Shift+F10")),
     info(
@@ -267,4 +289,16 @@ pub const COMMANDS: &[CommandInfo] = &[
         ("Ctrl+Shift+I", "Cmd+Shift+I"),
     ),
     info(Command::RestartDaemon, "restart_daemon", strings::RESTART_DAEMON, ("", "")),
+    info(
+        Command::OpenBackupFolder,
+        "open_backup_folder",
+        strings::OPEN_BACKUP_FOLDER,
+        ("Ctrl+Shift+F7", "Cmd+Shift+F7"),
+    ),
+    info(
+        Command::DismissNotice,
+        "dismiss_notice",
+        strings::DISMISS_NOTICE,
+        ("Ctrl+Shift+F8", "Cmd+Shift+F8"),
+    ),
 ];

@@ -1,0 +1,35 @@
+{
+    "version": "{{version}}",
+    "description": "Terminal emulator that groups sessions by project and keeps them alive",
+    "homepage": "https://github.com/Juandiazcar/ferrum",
+    "license": "MIT|Apache-2.0",
+    "architecture": {
+        "64bit": {
+            "url": "https://github.com/Juandiazcar/ferrum/releases/download/v{{version}}/ferrum-{{version}}-windows-x86_64.zip",
+            "hash": "{{sha256 windows-x86_64.zip}}",
+            "extract_dir": "ferrum-{{version}}-windows-x86_64"
+        },
+        "arm64": {
+            "url": "https://github.com/Juandiazcar/ferrum/releases/download/v{{version}}/ferrum-{{version}}-windows-aarch64.zip",
+            "hash": "{{sha256 windows-aarch64.zip}}",
+            "extract_dir": "ferrum-{{version}}-windows-aarch64"
+        }
+    },
+    "post_install": "Remove-Item \"$dir\\ferrum-package\"",
+    "bin": "ferrum.exe",
+    "shortcuts": [["ferrum.exe", "Ferrum"]],
+    "checkver": "github",
+    "autoupdate": {
+        "architecture": {
+            "64bit": {
+                "url": "https://github.com/Juandiazcar/ferrum/releases/download/v$version/ferrum-$version-windows-x86_64.zip",
+                "extract_dir": "ferrum-$version-windows-x86_64"
+            },
+            "arm64": {
+                "url": "https://github.com/Juandiazcar/ferrum/releases/download/v$version/ferrum-$version-windows-aarch64.zip",
+                "extract_dir": "ferrum-$version-windows-aarch64"
+            }
+        },
+        "hash": { "url": "$baseurl/SHA256SUMS" }
+    }
+}

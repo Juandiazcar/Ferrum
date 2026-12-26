@@ -1,4 +1,6 @@
-//! The visible grid: a ring of rows (`docs/02` §3.1).
+//! The visible grid: a ring of rows (`docs/02` §3.1) with their cells in one block. From 32 KiB on
+//! (2 048 cells; 80×24 has 1 920) `ferrumd` has glibc map such a block apart, and so give it back
+//! as soon as a session closes (`AC-MEM-03`, ADR 0032).
 //!
 //! Scrolling the whole screen only advances the ring start, so the common case (a program
 //! printing lines at the bottom) moves no cells. Scrolling a partial region swaps row headers.
@@ -11,13 +13,15 @@ use crate::cell::{Cell, CellFlags};
 use crate::damage::Damage;
 use crate::graphemes::GraphemeTable;
 use crate::limits::MAX_UTF8_BYTES;
-use crate::row::Row;
+use crate::row::{Line, Row, RowMut};
 use crate::size::Size;
 
 /// A rectangular screen of rows with its grapheme table and damage tracker.
 #[derive(Debug)]
 pub struct Grid {
-    rows: Vec<Row>,
+    /// `cols` cells for each row, at the row's slot.
+    cells: Vec<Cell>,
+    rows: Vec<Line>,
     /// Physical index of logical row 0.
     top: usize,
     cols: usize,
@@ -38,8 +42,9 @@ const fn wrap(index: usize, len: usize) -> usize {
 impl Grid {
     /// A blank grid of `size`.
     pub fn new(size: Size) -> Self {
-        let rows = (0..size.rows()).map(|_| Row::new(size.cols(), Cell::default())).collect();
+        let rows = (0..size.rows()).map(Line::blank).collect();
         Self {
+            cells: vec![Cell::default(); size.rows() * size.cols()],
             rows,
             top: 0,
             cols: size.cols(),
@@ -78,15 +83,23 @@ impl Grid {
     }
 
     /// Row `y` (0 = top of the screen).
-    pub fn row(&self, y: usize) -> Option<&Row> {
-        self.rows.get(self.physical(y)?)
+    pub fn row(&self, y: usize) -> Option<Row<'_>> {
+        let line = self.rows.get(self.physical(y)?)?;
+        let start = line.slot * self.cols;
+        Some(Row::new(self.cells.get(start..start + self.cols)?, line))
     }
 
     /// Row `y`, mutable. The row is marked dirty.
-    pub fn row_mut(&mut self, y: usize) -> Option<&mut Row> {
+    pub fn row_mut(&mut self, y: usize) -> Option<RowMut<'_>> {
         let physical = self.physical(y)?;
         self.damage.mark(y);
-        self.rows.get_mut(physical)
+        self.physical_mut(physical)
+    }
+
+    fn physical_mut(&mut self, physical: usize) -> Option<RowMut<'_>> {
+        let line = self.rows.get_mut(physical)?;
+        let start = line.slot * self.cols;
+        Some(RowMut::new(self.cells.get_mut(start..start + self.cols)?, line))
     }
 
     /// Cluster text of a grapheme cell.
@@ -130,9 +143,18 @@ impl Grid {
     pub(crate) fn set_lines(&mut self, lines: usize) {
         self.normalize();
         self.rows.truncate(lines);
-        while self.rows.len() < lines {
-            self.rows.push(Row::new(self.cols, Cell::default()));
+        let mut cells = vec![Cell::default(); lines * self.cols];
+        for (slot, line) in self.rows.iter_mut().enumerate() {
+            let (from, to) = (line.slot * self.cols, slot * self.cols);
+            let from = self.cells.get(from..from + self.cols).unwrap_or_default();
+            // INVARIANT: every slot is inside its block, so both parts have `cols` cells.
+            if let Some(to) = cells.get_mut(to..to + from.len()) {
+                to.copy_from_slice(from);
+            }
+            line.slot = slot;
         }
+        self.cells = cells;
+        self.rows.extend((self.rows.len()..lines).map(Line::blank));
         self.damage.resize(lines);
     }
 
@@ -140,8 +162,8 @@ impl Grid {
     /// reflow). A double-width character cut by the new right edge is blanked.
     pub(crate) fn copy_clipped_from(&mut self, other: &Self) {
         for y in 0..self.rows.len().min(other.rows.len()) {
-            let (Some(from), Some(to)) = (other.row(y), self.row_mut(y)) else { continue };
-            let width = from.len().min(to.len());
+            let (Some(from), Some(mut to)) = (other.row(y), self.row_mut(y)) else { continue };
+            let width = from.len().min(to.as_row().len());
             if let (Some(src), Some(dst)) =
                 (from.cells().get(..width), to.cells_mut().get_mut(..width))
             {
@@ -164,7 +186,7 @@ impl Grid {
     }
 
     fn clear_row(&mut self, y: usize, blank: Cell) {
-        if let Some(row) = self.physical(y).and_then(|p| self.rows.get_mut(p)) {
+        if let Some(mut row) = self.physical(y).and_then(|p| self.physical_mut(p)) {
             row.clear(blank);
         }
     }
@@ -227,7 +249,7 @@ mod tests {
         let mut grid = Grid::new(Size::new(3, u16::try_from(rows).unwrap_or(1)));
         for y in 0..rows {
             let label = char::from_digit(u32::try_from(y).unwrap_or(0), 10).unwrap_or('?');
-            if let Some(cell) = grid.row_mut(y).and_then(|row| row.get_mut(0)) {
+            if let Some(cell) = grid.row_mut(y).and_then(|row| row.into_cell(0)) {
                 cell.set_scalar(label);
             }
         }
@@ -247,6 +269,17 @@ mod tests {
         assert_eq!(labels(&grid), "123 ");
         grid.scroll_down(0, 3, 2, Cell::default());
         assert_eq!(labels(&grid), "  12");
+    }
+
+    #[test]
+    fn a_new_number_of_rows_keeps_the_rows_and_has_a_block_of_its_size() {
+        for (lines, kept) in [(6, "123   "), (2, "12"), (4, "123 ")] {
+            let mut grid = grid_with_labels(4);
+            grid.scroll_up(0, 3, 1, Cell::default()); // the ring starts at another row
+            grid.set_lines(lines);
+            assert_eq!((labels(&grid).as_str(), grid.size().rows()), (kept, lines));
+            assert_eq!((grid.cells.len(), grid.cells.capacity()), (lines * 3, lines * 3));
+        }
     }
 
     #[test]

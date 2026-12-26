@@ -12,8 +12,8 @@ use ferrum_scrollback::ScrollbackConfig;
 use crate::frame::{Blink, DefaultCursor};
 
 /// Frame interval of damage at the 60 Hz default (`docs/02` §6), also used for `auto`: the daemon
-/// has no display, the UI paces its own frames.
-const FRAME_60_HZ: Duration = Duration::from_micros(16_667);
+/// has no display to ask, and the UI paints each frame as it comes. Rounded down: rounded up it is below 60 a second.
+const FRAME_60_HZ: Duration = Duration::from_micros(16_666);
 /// Frame interval at 30 Hz.
 const FRAME_30_HZ: Duration = Duration::from_micros(33_333);
 /// Frame interval at 120 Hz.
@@ -36,6 +36,9 @@ pub struct DaemonConfig {
     pub settings: Settings,
     /// The file they are in, read again when an import replaced it (`FR-DATA-003`).
     pub settings_file: PathBuf,
+    /// Files found unusable while this was put together: the file and its backup, for every
+    /// client to be told (`docs/02` §10).
+    pub set_aside: Vec<(PathBuf, PathBuf)>,
 }
 
 impl DaemonConfig {

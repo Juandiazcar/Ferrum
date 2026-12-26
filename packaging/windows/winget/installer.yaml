@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: Ferrum.Ferrum
+PackageVersion: {{version}}
+MinimumOSVersion: 10.0.17763.0
+InstallerType: wix
+UpgradeBehavior: install
+Installers:
+  - Architecture: x64
+    Scope: user
+    InstallerUrl: https://github.com/Juandiazcar/ferrum/releases/download/v{{version}}/ferrum-{{version}}-windows-x86_64.msi
+    InstallerSha256: {{sha256 windows-x86_64.msi}}
+  - Architecture: x64
+    Scope: machine
+    InstallerUrl: https://github.com/Juandiazcar/ferrum/releases/download/v{{version}}/ferrum-{{version}}-windows-x86_64.msi
+    InstallerSha256: {{sha256 windows-x86_64.msi}}
+    InstallerSwitches:
+      Custom: ALLUSERS=1 MSIINSTALLPERUSER=""
+  - Architecture: arm64
+    Scope: user
+    InstallerUrl: https://github.com/Juandiazcar/ferrum/releases/download/v{{version}}/ferrum-{{version}}-windows-aarch64.msi
+    InstallerSha256: {{sha256 windows-aarch64.msi}}
+  - Architecture: arm64
+    Scope: machine
+    InstallerUrl: https://github.com/Juandiazcar/ferrum/releases/download/v{{version}}/ferrum-{{version}}-windows-aarch64.msi
+    InstallerSha256: {{sha256 windows-aarch64.msi}}
+    InstallerSwitches:
+      Custom: ALLUSERS=1 MSIINSTALLPERUSER=""
+ManifestType: installer
+ManifestVersion: 1.10.0

@@ -21,12 +21,19 @@ use crate::test_wire::Wire;
 
 mod clips;
 mod cwd;
+mod ending;
+mod exiting;
 mod finding;
 mod images;
+mod isolation;
+mod joins;
 mod osc52;
 mod recipes;
+mod releasing;
+mod restarting;
 mod selecting;
 mod settings;
+mod sizing;
 mod syncing;
 mod transfers;
 mod wrapping;
@@ -145,6 +152,7 @@ impl Rig {
     /// A daemon on what `dir` holds.
     fn of(dir: TempDir) -> Self {
         let config = DaemonConfig {
+            set_aside: Vec::new(),
             data_dir: dir.join("data"),
             runtime_dir: dir.join("run"),
             nonce: NONCE,

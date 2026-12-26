@@ -31,7 +31,8 @@ fn answer(picker: &mut HelperPicker) -> (u64, Picked) {
         if let Some(answer) = picker.collect() {
             return answer;
         }
-        ferrum_platform::child_output::wait(picker.watch().unwrap()).unwrap();
+        ferrum_platform::child_output::wait(picker.watches().into_iter().flatten().next().unwrap())
+            .unwrap();
     }
 }
 
@@ -92,7 +93,7 @@ fn helpers_that_end_without_an_answer_are_reported() {
     let mut aborted = HelperPicker::new(PathBuf::from("/bin/cat"));
     assert_eq!(aborted.start(4, &Task::Folders), []);
     assert_eq!(aborted.abort(), Some((4, Picked::Failed)));
-    assert!(aborted.watch().is_none(), "nothing runs");
+    assert!(aborted.watches().iter().all(Option::is_none), "nothing runs");
 }
 /// The job reaches the helper's standard input and its outcome comes back; a second one is
 /// refused while it runs, and a `Discard` ends it first.
@@ -112,9 +113,18 @@ fn a_transfer_gets_its_job_and_answers_with_its_outcome() {
     assert_eq!(helper.start(1, &open), []);
     let busy = Picked::Transferred(TransferOutcome::Failed(TransferFailure::Busy));
     assert_eq!(helper.start(2, &open), [(2, busy)]);
-    let discard = Task::Transfer(TransferJob::Discard { id: 1, path: None });
-    assert_eq!(helper.start(3, &discard), [(1, Picked::Failed)]);
-    assert_eq!(answer(&mut helper), (3, Picked::Transferred(TransferOutcome::Discarded)));
+    let discard = |ends| Task::Discard { job: TransferJob::Discard { id: 1, path: None }, ends };
+    // The dialogs of two other windows are cancelled: nothing of this one ends, and they wait.
+    assert_eq!(helper.start(3, &discard(vec![9])), []);
+    assert_eq!(helper.start(4, &discard(Vec::new())), []);
+    assert_eq!(helper.start(5, &discard(vec![8, 1])), [(1, Picked::Failed)]);
+    assert!(helper.outlives_connection());
+    for token in 3..=5 {
+        assert_eq!(helper.abort(), None, "it goes on without the connection");
+        let answered = answer(&mut helper);
+        assert_eq!(answered, (token, Picked::Transferred(TransferOutcome::Discarded)));
+    }
+    assert!(helper.watches().iter().all(Option::is_none), "nothing runs");
 }
 
 /// The list of what is installed never keeps the user from a dialog, and comes after it.
@@ -156,7 +166,125 @@ fn a_discard_reports_the_picker_it_ends() {
     let mut picker = HelperPicker::new(PathBuf::from("/bin/cat"));
     assert_eq!(picker.start(4, &Task::Folders), []);
     let job = TransferJob::Discard { id: 1, path: None };
-    let told = picker.start(5, &Task::Transfer(job));
+    let told = picker.start(5, &Task::Discard { job, ends: vec![4] });
     assert_eq!(told.first(), Some(&(4, Picked::Failed)));
-    let _ended = picker.abort();
+    let _ended = answer(&mut picker);
+}
+
+/// The updater is the program beside `ferrum`. It runs beside another helper, takes what it needs
+/// as arguments, one at a time, and is not ended with the other helpers.
+#[cfg(unix)]
+#[test]
+fn an_update_check_runs_beside_the_other_helpers() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new("updater").unwrap();
+    let ferrum = dir.join("ferrum");
+    std::fs::write(&ferrum, "#!/bin/sh\nexec sleep 600\n").unwrap();
+    let body = "#!/bin/sh\n[ \"$*\" = \"--check 2 beta /the state\" ] && printf '0 ready 1.2.3'\n";
+    std::fs::write(dir.join("ferrum-update"), body).unwrap();
+    for script in [&ferrum, &dir.join("ferrum-update")] {
+        std::fs::set_permissions(script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let check = Check { channel: ferrum_config::Channel::Beta, state: "/the state".into() };
+    let task = Task::Update(check);
+    let mut picker = HelperPicker::new(ferrum);
+    assert_eq!(picker.start(1, &Task::Folders), []);
+    assert_eq!(picker.start(2, &task), []);
+    assert_eq!(picker.start(3, &task), [(3, Picked::Failed)], "one check at a time");
+    assert_eq!(picker.abort(), Some((1, Picked::Failed)));
+    let found = "0 ready 1.2.3".parse().unwrap();
+    assert_eq!(answer(&mut picker), (2, Picked::Update(found)));
+    let mut alone = HelperPicker::new(dir.join("elsewhere").join("ferrum"));
+    assert_eq!(alone.start(4, &task), [(4, Picked::NoUpdater)], "no updater there");
+}
+
+/// The settings of one window wait for the list while a picker of another is open: cancelling that
+/// one's dialog ends the picker, and the list still comes.
+#[cfg(unix)]
+#[test]
+fn a_cancelled_dialog_keeps_the_list_another_window_waits_for() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = TempDir::new("waiting-list").unwrap();
+    let script = dir.join("helper.sh");
+    let body = format!(
+        "#!/bin/sh\ncase \"$1\" in\n\
+         {INSTALLED_OPTION}) printf 'schema_version = 1\\nfonts = [[\"Mono\"]]\\n';;\n\
+         {TRANSFER_OPTION}) cat >/dev/null;;\n*) exec sleep 600;;\nesac\n"
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut picker = HelperPicker::new(script);
+    assert_eq!(picker.start(1, &Task::Archive), []);
+    assert_eq!(picker.start(2, &Task::Installed), []);
+    let job = TransferJob::Discard { id: 1, path: None };
+    assert_eq!(picker.start(3, &Task::Discard { job, ends: vec![1] }), [(1, Picked::Failed)]);
+    assert_eq!(answer(&mut picker).0, 3);
+    assert!(picker.watches().iter().any(Option::is_some), "the list was forgotten");
+    let (token, listed) = answer(&mut picker);
+    assert!(token == 2 && matches!(listed, Picked::Installed(_)), "{listed:?}");
+}
+
+/// A helper that writes the staging directory of each job it is told to discard to a file in `dir`,
+/// named after its token, and otherwise runs until it is ended.
+#[cfg(unix)]
+fn discarding_helper(dir: &TempDir) -> HelperPicker {
+    use std::os::unix::fs::PermissionsExt as _;
+    let script = dir.join("helper.sh");
+    let body = format!(
+        "#!/bin/sh\njob=$(cat)\ncase \"$job\" in\n*Discard*) : > '{}'/\"done-$2\";;\n\
+         *) exec sleep 600;;\nesac\n",
+        dir.path().display()
+    );
+    std::fs::write(&script, body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    HelperPicker::new(script)
+}
+
+#[cfg(unix)]
+fn discard(id: u64, ends: Vec<u64>) -> Task {
+    Task::Discard { job: TransferJob::Discard { id, path: None }, ends }
+}
+
+/// Waits until the helper of `token` did its job.
+#[cfg(unix)]
+fn wait_until_done(dir: &TempDir, token: u64) {
+    let until = std::time::Instant::now() + super::super::fakes::DEADLINE;
+    while !dir.join(format!("done-{token}")).exists() {
+        assert!(std::time::Instant::now() < until, "{token} was never done");
+        std::thread::yield_now();
+    }
+}
+
+/// The UI exits: every removal that waits is done though no one collects the one before it, but
+/// the one of the import that is ended, which the next start of Ferrum finishes or undoes.
+#[cfg(unix)]
+#[test]
+fn an_exit_starts_every_removal_but_that_of_the_import_it_ends() {
+    let dir = TempDir::new("leaving").unwrap();
+    let mut picker = discarding_helper(&dir);
+    let import = TransferJob::Import {
+        id: 7,
+        mode: ferrum_project::transfer::ImportMode::Merge,
+        roots: Vec::new(),
+    };
+    assert_eq!(picker.start(1, &Task::Transfer(import)), []);
+    for (token, id) in [(2, 7), (3, 8), (4, 9)] {
+        assert_eq!(picker.start(token, &discard(id, Vec::new())), []);
+    }
+    picker.leave();
+    wait_until_done(&dir, 3);
+    wait_until_done(&dir, 4);
+    assert!(picker.discards.is_empty() && picker.running.is_none(), "the import ended");
+    assert!(!dir.join("done-2").exists());
+}
+
+/// One under way is left to end by itself.
+#[cfg(unix)]
+#[test]
+fn an_exit_leaves_a_running_removal() {
+    let dir = TempDir::new("leaving-one").unwrap();
+    let mut picker = discarding_helper(&dir);
+    assert_eq!(picker.start(1, &discard(7, Vec::new())), []);
+    picker.leave();
+    wait_until_done(&dir, 1);
 }

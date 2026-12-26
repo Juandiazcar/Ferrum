@@ -3,6 +3,14 @@
 use crate::color::Rgb;
 use crate::error::RenderError;
 
+/// Pixels [`Target::fill`] writes at once: 64 bytes, four vector registers of 128 bits.
+///
+/// perf: a store of a whole block is wide at any level, while a loop over pixels is vectorized
+/// only by the link-time optimization, which runs for size in `ferrum`. The `render_repaint`
+/// benches run at the level of this crate and do not show it (`PROGRESS.md`, release profile). Of
+/// 8 and 16 pixels, 16 was the faster in `ferrum`.
+const FILL_BLOCK_PIXELS: usize = 16;
+
 /// A rectangle in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Rect {
@@ -106,7 +114,9 @@ impl<'a> Target<'a> {
         let rect = rect.intersect(&self.bounds());
         for y in rect.y..rect.bottom() {
             if let Some(span) = self.span_mut(y, rect.x, rect.width) {
-                span.fill(color.pixel());
+                let (blocks, tail) = span.as_chunks_mut::<FILL_BLOCK_PIXELS>();
+                blocks.fill([color.pixel(); FILL_BLOCK_PIXELS]);
+                tail.fill(color.pixel());
             }
         }
     }

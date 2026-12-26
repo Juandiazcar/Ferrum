@@ -322,6 +322,10 @@ pub(super) fn news_text(news: &SettingsNews) -> Option<(String, bool)> {
         SettingsNews::KeysInvalid => (text::KEYS_INVALID, true),
         SettingsNews::NotWritten => (text::NOT_WRITTEN, true),
         SettingsNews::NotOpened => (text::NOT_OPENED, true),
+        SettingsNews::Update(news, wait) => {
+            let (text, is_problem) = text::update_text(news);
+            return Some((text + &text::next_check(*wait), is_problem));
+        }
         SettingsNews::ThemeRefused(why) => {
             let why = match why {
                 Error::Unsupported => text::THEME_UNSUPPORTED,

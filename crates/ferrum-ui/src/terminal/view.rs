@@ -24,6 +24,7 @@ use crate::input::{
     Focus, KeyEvent, KittyKeyboard, MouseAction, MouseButton, MouseEvent, encode_focus, encode_key,
     encode_mouse,
 };
+use crate::widgets::RegionHistory;
 
 /// Whether the window has keyboard focus (unfocused: hollow cursor, `FR-TERM-017`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +55,8 @@ pub struct TerminalView {
     cache: Option<ViewportCache>,
     resolver: Resolver,
     painter: Painter,
+    /// The frames painted while no rows came yet.
+    blank: RegionHistory,
     pane: Rect,
     metrics: Option<CellMetrics>,
     padding: (u32, u32),
@@ -91,6 +94,8 @@ pub struct TerminalView {
     pub(crate) images: Images,
     /// View rows the search bar covers.
     covered_rows: u16,
+    /// The size of the pane that the daemon was told last, or that the session had.
+    told: Option<Viewport>,
     /// The chrome's sizes and tints.
     chrome: Chrome,
 }
@@ -103,6 +108,7 @@ impl TerminalView {
             cache: None,
             resolver,
             painter: Painter::new(),
+            blank: RegionHistory::default(),
             pane: Rect::default(),
             metrics: None,
             padding: (0, 0),
@@ -128,6 +134,7 @@ impl TerminalView {
             scrollbar: scrollbar::Scrollbar::default(),
             images: Images::default(),
             covered_rows: 0,
+            told: None,
             chrome: Chrome::default(),
         }
     }
@@ -173,7 +180,8 @@ impl TerminalView {
     }
 
     /// Sets the pane, cell metrics and padding (physical pixels); returns the new grid size
-    /// when it differs from the attached session's.
+    /// when it differs from the attached session's. Once for each size: the session can have
+    /// that of another Ferrum's window, and two that insist would resize it in turns for ever.
     pub fn set_layout(
         &mut self,
         pane: Rect,
@@ -183,8 +191,20 @@ impl TerminalView {
         (self.pane, self.metrics, self.padding) = (pane, Some(metrics), padding);
         let size = self.grid_size()?;
         let cache = self.cache.as_ref()?;
-        (cache.size() != size)
+        let before = self.told.replace(size);
+        // A size that changed is told also when the session seems to have it: an answer may be due.
+        (before != Some(size) && (before.is_some() || cache.size() != size))
             .then(|| Action::ResizeSession { session: cache.session(), viewport: size })
+    }
+
+    /// The daemon was told `size` with the attachment.
+    pub(crate) fn attached_at(&mut self, size: Viewport) {
+        self.told = Some(size);
+    }
+
+    /// Whether `size` is the last one the daemon was told.
+    pub(crate) fn has_told(&self, size: Viewport) -> bool {
+        self.told == Some(size)
     }
 
     /// Sets the window focus; returns the focus report for the program, if it asked for one.
@@ -374,6 +394,7 @@ pub(crate) mod scrollbar;
 mod select;
 
 pub use hover::LinkModifier;
+pub use paint::Held;
 pub use select::Edge;
 #[cfg(test)]
 mod hover_tests;

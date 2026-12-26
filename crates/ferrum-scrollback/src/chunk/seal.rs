@@ -105,6 +105,12 @@ impl ChunkSealer {
         Ok(blob)
     }
 
+    /// Frees the output scratch; the next seal allocates it again.
+    pub(crate) fn release(&mut self) {
+        self.index = Vec::new();
+        self.out = Vec::new();
+    }
+
     /// Capacity of the scratch buffers, for memory accounting.
     pub fn capacity_bytes(&self) -> usize {
         self.index.capacity() + self.out.capacity() + LZ4_TABLE_BYTES

@@ -4,7 +4,6 @@
 //! are resized.
 
 use std::collections::VecDeque;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::TryRecvError;
@@ -14,6 +13,7 @@ use ferrum_proto::{SearchOptions, SessionId};
 
 use super::{Desk, Done, Job, REFLOW_BUDGET};
 use crate::search::{Found, Matcher, SearchInput, search};
+use crate::session::caught;
 
 /// Time a search has the worker for itself between two looks at the other jobs: a quarter of a
 /// frame at 60 Hz, so a reflow hardly waits, and a stream of them leaves the search its part.
@@ -78,7 +78,7 @@ impl Desk<'_> {
     pub(super) fn search(&mut self, job: SearchJob) -> Done {
         let SearchJob { session, stamp, client, input, query, cancel } = job;
         let _span = tracing::debug_span!("search", session = session.0).entered();
-        let found = catch_unwind(AssertUnwindSafe(|| {
+        let found = caught(|| {
             let matcher = Matcher::new(&query.text, query.options).ok_or(InvalidPattern)?;
             let mut slice = Instant::now();
             Ok(search(&input, &matcher, &mut || {
@@ -88,7 +88,7 @@ impl Desk<'_> {
                 }
                 self.is_closed || cancel.load(Ordering::Acquire)
             }))
-        }));
+        });
         let found = found.unwrap_or_else(|_| {
             tracing::error!(session = session.0, "a search panicked");
             Ok(Found::default())
@@ -116,7 +116,11 @@ impl Desk<'_> {
     fn do_waiting_jobs(&mut self) {
         let begun = Instant::now();
         while begun.elapsed() < REFLOW_BUDGET {
-            match self.inbox.try_recv() {
+            let next = self.inbox.try_recv();
+            if next.is_ok() {
+                self.tell_room();
+            }
+            match next {
                 Ok(Job::Search(job)) => self.waiting.push(job),
                 Ok(job) => self.perform(job),
                 Err(TryRecvError::Empty) => return,

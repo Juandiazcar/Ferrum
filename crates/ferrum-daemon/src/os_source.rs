@@ -14,6 +14,7 @@ use mio::{Interest, Registry, Token};
 
 /// Where a source reports: its token and what it waits for (a descriptor only).
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(windows, allow(dead_code, reason = "nothing to register there"))]
 pub(crate) struct Slot {
     pub(crate) token: Token,
     pub(crate) interest: Interest,
@@ -25,14 +26,13 @@ pub(crate) struct Slot {
 /// # Errors
 /// [`io::ErrorKind::Unsupported`] for a source that can only block ([`Readiness::Blocking`]), or
 /// the registry's error.
+#[cfg_attr(windows, allow(unused_variables, reason = "nothing to register there"))]
 pub(crate) fn register(
     registry: &Registry,
     readiness: Readiness,
     slot: Slot,
     notify: Notify,
 ) -> io::Result<Option<Notify>> {
-    #[cfg(not(unix))]
-    let _unused = (registry, slot.token, slot.interest);
     match readiness {
         Readiness::Notify => Ok(Some(notify)),
         #[cfg(unix)]
@@ -44,6 +44,7 @@ pub(crate) fn register(
 }
 
 /// Changes what a registered descriptor waits for (a notifying source needs nothing).
+#[cfg_attr(windows, allow(unused_variables, reason = "nothing to register there"))]
 pub(crate) fn reregister(registry: &Registry, readiness: Readiness, slot: Slot) {
     #[cfg(unix)]
     if let Readiness::Fd(fd) = readiness
@@ -52,19 +53,16 @@ pub(crate) fn reregister(registry: &Registry, readiness: Readiness, slot: Slot) 
     {
         tracing::warn!(%error, "a session's descriptor could not be re-registered");
     }
-    #[cfg(not(unix))]
-    let _unused = (registry, readiness, slot.token, slot.interest);
 }
 
 /// Removes a source registered with [`register`] (a notifying source needs nothing).
+#[cfg_attr(windows, allow(unused_variables, reason = "nothing to register there"))]
 pub(crate) fn deregister(registry: &Registry, readiness: Readiness) {
     #[cfg(unix)]
     if let Readiness::Fd(fd) = readiness {
         // The descriptor is still open: it is closed after this, with its reader.
         let _gone = registry.deregister(&mut mio::unix::SourceFd(&fd));
     }
-    #[cfg(not(unix))]
-    let _unused = (registry, readiness);
 }
 
 /// Registers `timer` at `token`. On Windows nothing is: [`set_timer`] has it waited for.

@@ -16,8 +16,26 @@ pub enum SessionState {
     Bell,
     /// The program exited.
     Exited,
+    /// A signal ended the program.
+    Killed,
     /// The session failed (`docs/02` §10).
     Failed,
+}
+
+impl SessionState {
+    /// Whether it has no program any more.
+    pub fn is_over(self) -> bool {
+        matches!(self, Self::Exited | Self::Killed | Self::Failed)
+    }
+}
+
+/// Why a session's program did not start (`docs/09` §12).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StartFailure {
+    /// The reason, as the daemon told it.
+    pub reason: String,
+    /// The command that did not start.
+    pub command: String,
 }
 
 /// What a session item's tooltip shows besides its name (`docs/09` §2: "full name, cwd,
@@ -30,6 +48,8 @@ pub struct SessionDetails {
     pub profile: String,
     /// The process id and its start in seconds since the Unix epoch, when known.
     pub process: Option<(u32, u64)>,
+    /// Set when its program did not start: its pane shows it (`docs/09` §12).
+    pub start_failure: Option<StartFailure>,
 }
 
 /// The chips after a session item's name (`docs/09` §2: "git branch (if different from
@@ -42,6 +62,10 @@ pub struct SessionChips {
     pub hint: Option<String>,
     /// How its program exited, once it has.
     pub exit_code: Option<i32>,
+    /// Its shell runs a command: its dot beats (`FR-UI-015`).
+    pub is_busy: bool,
+    /// The progress its program reports (`OSC 9;4`), in percent.
+    pub progress: Option<u8>,
 }
 
 /// A session in the sidebar.
@@ -59,6 +83,13 @@ pub struct SessionEntry {
     pub chips: SessionChips,
 }
 
+impl SessionEntry {
+    /// Whether its dot beats: its shell runs a command (`FR-UI-015`).
+    pub fn is_beating(&self) -> bool {
+        self.chips.is_busy && !self.state.is_over()
+    }
+}
+
 /// A project in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ProjectEntry {
@@ -74,6 +105,15 @@ pub struct ProjectEntry {
     pub roots: Vec<String>,
     /// Its sessions, in order.
     pub sessions: Vec<SessionEntry>,
+}
+
+/// A configuration or project file that could not be used.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SetAsideFile {
+    /// Where it was.
+    pub path: String,
+    /// The name of its backup, in the same folder.
+    pub backup: String,
 }
 
 /// The status bar's items (`FR-UI-005`, `docs/09` §1).
@@ -110,6 +150,12 @@ pub struct Model {
     /// The running daemon refused this UI's protocol version: its version, shown with the offer
     /// to restart it (`docs/02` §4).
     pub refused: Option<String>,
+    /// The files that could not be used and were set aside, until the user dismisses them or
+    /// opens the folder of their backups (`docs/02` §10, `docs/09` §12).
+    pub set_aside: Vec<SetAsideFile>,
+    /// The names of the sessions whose history could not be kept on disk, until the user dismisses
+    /// them (`docs/02` §10 "user notified once").
+    pub unspilled: Vec<String>,
 }
 
 impl Model {

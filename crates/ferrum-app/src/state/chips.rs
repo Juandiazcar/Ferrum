@@ -106,6 +106,8 @@ impl ClientState {
             branch: branch.map(str::to_owned),
             hint: hint(session, &self.naming),
             exit_code: session.exit_code,
+            is_busy: session.is_busy,
+            progress: session.progress,
         }
     }
 }

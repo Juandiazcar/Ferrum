@@ -11,6 +11,9 @@
     reason = "test code: a fake window handle over an NSView made here; the libtest protocol"
 )]
 
+#[path = "support/protocol.rs"]
+mod protocol;
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::ffi::c_void;
@@ -19,7 +22,7 @@ mod mac {
     use ferrum_platform::present::macos::LayerPresenter;
     use ferrum_platform::present::{Canvas, PresentError, Presented, Region, WindowPresenter};
 
-    use super::Test;
+    use super::protocol::Test;
     use objc2::msg_send;
     use objc2::rc::Retained;
     use objc2::runtime::{AnyClass, AnyObject};
@@ -394,29 +397,8 @@ mod mac {
 #[cfg(target_os = "macos")]
 use mac::TESTS;
 #[cfg(not(target_os = "macos"))]
-const TESTS: &[Test] = &[];
+const TESTS: &[protocol::Test] = &[];
 
-/// A test: its name and its function.
-type Test = (&'static str, fn());
-
-/// Speaks the part of the libtest protocol that `cargo test` and `cargo nextest` use: `--list`,
-/// `--ignored` (nothing is ignored), and an exact name filter.
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|arg| arg == "--ignored") {
-        return;
-    }
-    if args.iter().any(|arg| arg == "--list") {
-        for (name, _) in TESTS {
-            println!("{name}: test");
-        }
-        return;
-    }
-    let filter = args.iter().find(|arg| !arg.starts_with('-'));
-    for (name, test) in TESTS {
-        if filter.is_none_or(|filter| name.contains(filter.as_str())) {
-            test();
-            println!("test {name} ... ok");
-        }
-    }
+    protocol::run(TESTS);
 }

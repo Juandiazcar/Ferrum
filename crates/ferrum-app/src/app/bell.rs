@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use ferrum_config::Bell;
-use ferrum_proto::{DaemonMessage, SessionEvent};
+use ferrum_proto::{DaemonMessage, SessionEvent, SessionId};
 use ferrum_ui::BELL_PULSE;
 
 use super::App;
@@ -23,6 +23,10 @@ impl App {
         let DaemonMessage::SessionEvent { session_id, event: SessionEvent::Bell } = message else {
             return;
         };
+        self.in_window_of(*session_id, |app| app.ring(*session_id));
+    }
+
+    fn ring(&mut self, session: SessionId) {
         let now = Instant::now();
         let pause = BELL_PULSE * 2;
         if self.pending.rang_at.is_some_and(|at| now.duration_since(at) < pause) {
@@ -30,7 +34,7 @@ impl App {
         }
         self.pending.rang_at = Some(now);
         if let Some(window) = &mut self.window {
-            window.view.ring(*session_id, &mut self.actions);
+            window.view.ring(session, &mut self.actions);
             window.ring(&self.settings.terminal);
         }
     }

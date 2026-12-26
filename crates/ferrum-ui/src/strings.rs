@@ -2,6 +2,8 @@
 //! localization; no sentence is built by concatenation).
 
 pub mod close;
+pub mod ended;
+pub mod menu;
 pub mod settings;
 pub mod transfer;
 
@@ -42,6 +44,23 @@ pub const RECONNECTING: &str = "Reconnecting...";
 /// it.
 pub const DAEMON_REFUSED: &str =
     "The running daemon speaks protocol {n}, not this version's. Click here to restart it.";
+/// Notification: files were unusable (`docs/02` §10); each one's path and backup follow.
+pub const SET_ASIDE: &str = "Files that could not be read were set aside, and Ferrum goes on \
+     without them:";
+/// Where a file of [`SET_ASIDE`] is now; [`NAME`] stands for the backup's name.
+pub const SET_ASIDE_BACKUP: &str = "kept as {name}";
+/// Notification: the history of the sessions named next is not kept on disk any more
+/// (`docs/02` §10).
+pub const UNSPILLED: &str = "The history of these sessions could not be written to disk. Only \
+     what fits in memory is kept, and older lines are dropped:";
+/// The files of [`SET_ASIDE`] or sessions of [`UNSPILLED`] not named ([`COUNT`]).
+pub const SET_ASIDE_MORE: &str = "and {n} more";
+/// Button and command title.
+pub const OPEN_BACKUP_FOLDER: &str = "Open backup folder";
+/// Button that closes a notification.
+pub const DISMISS: &str = "Dismiss";
+/// Command title of [`DISMISS`].
+pub const DISMISS_NOTICE: &str = "Dismiss the notice";
 /// Command title.
 pub const RESTART_DAEMON: &str = "Restart daemon";
 
@@ -126,6 +145,8 @@ pub const CLIPBOARD_FAILED: &str = "The clipboard is not available.";
 pub const NEW_SESSION: &str = "New session";
 /// Command title.
 pub const NEW_PROJECT: &str = "New project";
+/// Command title.
+pub const NEW_WINDOW: &str = "New window";
 /// Command title.
 pub const CLOSE_SESSION: &str = "Close session";
 /// Command title.
@@ -230,6 +251,8 @@ pub const FULLSCREEN: &str = "Fullscreen";
 pub const PROMPT_PREVIOUS: &str = "Previous prompt";
 /// Command title.
 pub const PROMPT_NEXT: &str = "Next prompt";
+/// Status bar, while the mode is on (`docs/09` §7); a click there ends it.
+pub const PASS_THROUGH_ON: &str = "Pass-through on · click to end";
 /// Command title.
 pub const PASS_THROUGH: &str = "Pass keys through to the terminal";
 /// Command title.
@@ -246,6 +269,8 @@ pub const MAXIMIZE_WINDOW: &str = "Maximize or restore window";
 pub const CLOSE_WINDOW: &str = "Close window";
 /// Command title.
 pub const FOCUS_CHROME: &str = "Focus the window controls and sidebar";
+/// Follows the number of a session's progress chip (`OSC 9;4`).
+pub const PERCENT: &str = "%";
 /// A session chip: the exit code follows (`docs/09` §2 "exit code if exited").
 pub const EXIT_CHIP: &str = "exit ";
 /// Command palette title.

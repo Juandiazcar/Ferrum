@@ -4,7 +4,7 @@
 
 use ferrum_render::{Rect, Rgb};
 
-use crate::draw::{Canvas, TextSize, TextStyleSpec};
+use crate::draw::{Canvas, TextSize, TextStyleSpec, UiText};
 use crate::geometry::Point;
 use crate::text_input::TextInput;
 use crate::tokens;
@@ -69,6 +69,13 @@ pub fn panel(canvas: &mut Canvas<'_, '_>, rect: Rect) {
     canvas.rounded(rect, tokens::RADIUS, chrome.chrome_bg, Some(chrome.border));
 }
 
+/// [`panel`] over the terminal's background: painted again over itself, or over a part of what is
+/// under it, it looks the same, for its round corners never blend with what was there.
+pub fn panel_again(canvas: &mut Canvas<'_, '_>, rect: Rect) {
+    canvas.fill(rect, canvas.theme.terminal.background);
+    panel(canvas, rect);
+}
+
 mod look;
 
 pub use look::{ButtonLook, Look, Pointer, button_colors};
@@ -76,6 +83,11 @@ pub use look::{ButtonLook, Look, Pointer, button_colors};
 /// Body text in `color`.
 pub fn body(color: Rgb) -> TextStyleSpec {
     TextStyleSpec { size: TextSize::Body, weight: tokens::WEIGHT_BODY, color }
+}
+
+/// The width of a button with `label` and `pad` at each side.
+pub(crate) fn button_width(label: &str, pad: u32, text: &UiText) -> u32 {
+    text.width(label, TextSize::Body).saturating_add(pad.saturating_mul(2))
 }
 
 /// Paints a button with `label` centered.

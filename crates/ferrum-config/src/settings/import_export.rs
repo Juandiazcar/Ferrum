@@ -4,8 +4,9 @@
 //! machine writes can be imported on another with the same settings. Defaults and bounds are
 //! recorded in `docs/14` Q-30.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+use crate::fields::read_fields;
 use crate::value::bounded;
 
 bounded!(
@@ -31,8 +32,7 @@ bounded!(
 );
 
 /// Import / Export section.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct ImportExport {
     /// Most files in one archive.
@@ -40,3 +40,5 @@ pub struct ImportExport {
     /// Largest total size in MiB.
     pub max_total_mib: ArchiveMaxTotalMib,
 }
+
+read_fields!(ImportExport { max_entries, max_total_mib });

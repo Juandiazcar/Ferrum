@@ -244,11 +244,12 @@ fn recipe() -> impl Strategy<Value = Option<StoredRecipe>> {
     prop::option::of(recipe)
 }
 
-/// The requests protocols 1.6 and 1.7 add.
+/// The requests protocols 1.6, 1.7 and 1.9 add.
 fn image_requests() -> impl Strategy<Value = ClientMessage> {
     use ClientMessage as M;
     prop_oneof![
         Just(M::ReloadSettings),
+        any::<u64>().prop_map(|request| M::EndSessions { request }),
         project().prop_map(|project_id| M::GetRecipe { project_id }),
         (project(), recipe(), recipe()).prop_map(|(project_id, was, recipe)| M::SetRecipe {
             project_id,
@@ -389,6 +390,12 @@ fn session_event() -> impl Strategy<Value = SessionEvent> {
         }),
         text().prop_map(|error| SessionEvent::Failed { error }),
         Just(SessionEvent::SpillDisabled),
+        (text(), text()).prop_map(|(reason, command)| SessionEvent::StartFailed {
+            profile: Some(command.clone()),
+            reason,
+            command
+        }),
+        any::<bool>().prop_map(|is_running| SessionEvent::Command { is_running }),
     ]
 }
 

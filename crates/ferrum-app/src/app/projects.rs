@@ -15,7 +15,6 @@ use ferrum_proto::{
 };
 use ferrum_ui::Wake;
 use ferrum_ui::edit::PickPurpose;
-use ferrum_ui::edit::settings::SettingsNews;
 
 use super::App;
 
@@ -46,14 +45,15 @@ pub(super) enum Awaiting {
 pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
     pub(super) awaiting: Option<Awaiting>,
-    /// The last request id: unique in this process (`Answered` names it).
-    last_request: u64,
+    /// [`App::choices`] when it was asked for, and at the last choice this window was part of.
+    asked_at: u64,
+    chosen_at: u64,
     /// The folder picker running and what it picks for (one at a time, `MAX_PICKERS`).
-    pick: Option<(u64, PickPurpose)>,
-    /// The last helper token: unique in this process.
-    last_token: u64,
+    pub(super) pick: Option<(u64, PickPurpose)>,
     /// The startup's opening is done (`FR-PROJ-007`: only when no session was ever started).
     opened_at_startup: bool,
+    /// The window is empty and waits for the user's choice, also once it is the only one.
+    is_choosing: bool,
     /// When the sidebar tooltip's delay ends (`Action::StartTimer`).
     pub(crate) tooltip_at: Option<Instant>,
     /// When the window's animation (the refused-split shake) takes its next step
@@ -68,6 +68,8 @@ pub(crate) struct Pending {
     pub(crate) scrollbar_at: Option<Instant>,
     /// When the scrollbars ask for their marks again.
     pub(crate) marks_at: Option<Instant>,
+    /// When the dots of sessions that run a command take their next step.
+    pub(crate) spinner_at: Option<Instant>,
     /// When the visual bell ends.
     pub(crate) bell_at: Option<Instant>,
     /// When a bell last rang.
@@ -75,20 +77,18 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
-    /// A token no other helper process of this window has.
-    pub(super) fn next_token(&mut self) -> u64 {
-        self.last_token = self.last_token.wrapping_add(1);
-        self.last_token
+    /// Of a window opened by the user: what the startup opens is done.
+    pub(super) fn of_new_window() -> Self {
+        Self { opened_at_startup: true, ..Self::default() }
     }
 
     /// The connection ended: nothing awaited stays, but a running folder picker keeps its owner
-    /// (the IPC thread ends it and reports it), ids stay unique, and the window's animation and
-    /// auto-scroll keep their next step.
+    /// (the IPC thread ends it and reports it), and the window's animation and auto-scroll keep
+    /// their next step.
     pub(crate) fn reset(&mut self) {
         *self = Self {
             pick: self.pick,
-            last_token: self.last_token,
-            last_request: self.last_request,
+            is_choosing: self.is_choosing,
             // The window's shake is the window's, not the connection's: it ends by its steps.
             animation_at: self.animation_at,
             // So is the selection drag: the view waits for the step it asked for.
@@ -98,6 +98,7 @@ impl Pending {
             scrollbar_at: self.scrollbar_at,
             marks_at: self.marks_at,
             bell_at: self.bell_at,
+            spinner_at: self.spinner_at,
             ..Self::default()
         };
     }
@@ -109,6 +110,7 @@ impl Pending {
             Wake::Scrollbar => Some(&mut self.scrollbar_at),
             Wake::Marks => Some(&mut self.marks_at),
             Wake::Bell => Some(&mut self.bell_at),
+            Wake::Spinner => Some(&mut self.spinner_at),
             _ => None,
         }
     }
@@ -120,11 +122,51 @@ impl App {
         self.protocol_minor.is_some_and(|minor| minor >= PROJECTS_MINOR)
     }
 
+    /// An id no other request, copy, clipboard read or helper of this process has: its answer
+    /// finds the window that asked.
+    pub(super) fn next_id(&mut self) -> u64 {
+        self.last_id = self.last_id.wrapping_add(1);
+        self.last_id
+    }
+
     /// A new request id; its answer is the one awaited.
     fn request(&mut self) -> u64 {
-        self.pending.last_request = self.pending.last_request.wrapping_add(1);
-        self.pending.awaiting = Some(Awaiting::Request(self.pending.last_request));
-        self.pending.last_request
+        let request = self.next_id();
+        self.wait_for(Awaiting::Request(request));
+        request
+    }
+
+    /// The window asked for `awaiting` and shows it when it arrives, unless the user chooses
+    /// something else before ([`Self::user_chose`]).
+    pub(super) fn wait_for(&mut self, awaiting: Awaiting) {
+        self.pending.awaiting = Some(awaiting);
+        self.pending.asked_at = self.choices;
+    }
+
+    /// The user chose a session or a project to show, the one that is shown included: what was
+    /// asked for before must not take the keyboard from it.
+    pub(super) fn user_chose(&mut self) {
+        self.choices += 1;
+        self.pending.chosen_at = self.choices;
+    }
+
+    /// Whether the user chose something after asking for what arrives now, in `project`: it takes
+    /// no focus then. For this window the choices it was part of count. Another window would come
+    /// to the front with it, so for that one every choice does.
+    fn is_outdated(&self, project: Option<ProjectId>) -> bool {
+        let is_here = project.is_none_or(|project| self.opens_here(project));
+        let chosen_at = if is_here { self.pending.chosen_at } else { self.choices };
+        chosen_at > self.pending.asked_at
+    }
+
+    /// The session a split or a drop waited for is in its pane: it gets the focus, unless the
+    /// user chose another one, which then needs a pane too (that of `beside`, if it has none).
+    pub(super) fn focus_arrived(&mut self, session: SessionId, beside: SessionId) {
+        if !self.is_outdated(None) {
+            self.focus(session);
+        } else if let Some(chosen) = self.focused {
+            self.show_in_pane(chosen, Some(beside));
+        }
     }
 
     /// Follows the daemon's messages about projects: the awaited session or project, and what
@@ -133,15 +175,13 @@ impl App {
         match message {
             DaemonMessage::Answered { request, session } => self.answered(*request, *session),
             DaemonMessage::Synced => self.pending.awaiting = None,
-            DaemonMessage::Recipe { project_id, recipe } => {
-                self.settings_news(SettingsNews::Recipe(*project_id, recipe.clone()));
-            }
             DaemonMessage::SessionEvent { session_id, event: SessionEvent::Created(info) }
                 if self.pending.awaiting == Some(Awaiting::SessionIn(info.project_id)) =>
             {
                 self.pending.awaiting = None;
-                self.shown = Some(info.project_id);
-                self.focus(*session_id);
+                if !self.is_outdated(Some(info.project_id)) {
+                    self.go_to_session(*session_id);
+                }
             }
             DaemonMessage::ProjectEvent(ProjectEvent::Created(info)) => {
                 let awaited = matches!(&self.pending.awaiting,
@@ -167,9 +207,12 @@ impl App {
             return; // an older request, or another window's
         }
         self.pending.awaiting = None;
-        let Some(session) = session.filter(|s| self.state.has_session(*s)) else { return };
-        self.shown = self.state.project_of(session).or(self.shown);
-        self.focus(session);
+        let is_shown = |s: &SessionId| {
+            self.state.has_session(*s) && !self.is_outdated(self.state.project_of(*s))
+        };
+        if let Some(session) = session.filter(is_shown) {
+            self.go_to_session(session);
+        }
     }
 
     /// An older daemon created the project a 1.0 `CreateProject` asked for: it gets its color
@@ -187,21 +230,35 @@ impl App {
         if let Some(icon) = icon {
             self.send(&change(ProjectChange::SetIcon(Some(Text::new(icon)))));
         }
-        self.show_project(project_id);
+        // One the user went away from opens when it is chosen: opening it here would show it.
+        if !self.is_outdated(Some(project_id)) {
+            self.go_to(project_id, |app| app.show_project(project_id));
+        }
     }
 
     /// Keeps a shown project and a focused session that exist: a session that went away gives
     /// way to another of the project, else the project stays shown with none (the user closed
-    /// them: nothing starts, `docs/09` §2 *Close all sessions*). With no project, the empty
-    /// state. At startup with no session at all, the first project opens (`FR-PROJ-007`).
+    /// them: nothing starts, `docs/09` §2 *Close all sessions*). A session that moved to the
+    /// project of another window is that one's. With no project, the empty state. At startup with
+    /// no session at all, the first project opens (`FR-PROJ-007`).
     pub(super) fn ensure_session(&mut self) {
-        if self.focused.is_some_and(|session| self.state.has_session(session)) {
+        let is_here = |session| {
+            self.state.project_of(session).is_some_and(|project| {
+                self.shown == Some(project) || self.parked_with(project).is_none()
+            })
+        };
+        if self.focused.is_some_and(is_here) {
             self.pending.opened_at_startup = true;
             return;
         }
         self.focused = None;
         let shown = self.shown.filter(|project| self.state.has_project(*project));
-        let Some(project) = shown.or_else(|| self.state.first_project()) else {
+        // One of several windows that is empty on purpose waits for the user's choice.
+        let is_choosing =
+            self.shown.is_none() && (self.pending.is_choosing || !self.others.is_empty());
+        self.pending.is_choosing = is_choosing;
+        let is_free = |project: &ProjectId| !is_choosing && self.parked_with(*project).is_none();
+        let Some(project) = shown.or_else(|| self.state.project_ids().find(is_free)) else {
             // No project at startup: the empty state; a project made later opens by its own
             // request, not as the startup's.
             self.shown = None;
@@ -211,10 +268,16 @@ impl App {
         self.shown = Some(project);
         if let Some(session) = self.first_shown(project) {
             self.focus(session);
-        } else if !self.pending.opened_at_startup && !self.state.has_any_session() {
+        } else if !self.has_opened_at_startup() && !self.state.has_any_session() {
             self.open_project(project);
         }
         self.pending.opened_at_startup = true;
+    }
+
+    /// Of several windows one opens its project, the first that gets to it.
+    fn has_opened_at_startup(&self) -> bool {
+        let others = self.others.iter().map(|other| &other.pending);
+        others.chain([&self.pending]).any(|pending| pending.opened_at_startup)
     }
 
     /// Shows `project` (the user chose it): its first session, or it opens.
@@ -240,8 +303,8 @@ impl App {
     }
 
     /// A session in root `root` of `project_id` (1.0), shown when it is created.
-    fn create_session(&mut self, project_id: ProjectId, root: u16) {
-        self.pending.awaiting = Some(Awaiting::SessionIn(project_id));
+    pub(super) fn create_session(&mut self, project_id: ProjectId, root: u16) {
+        self.wait_for(Awaiting::SessionIn(project_id));
         self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });
     }
 
@@ -255,9 +318,11 @@ impl App {
         cwd.and_then(|cwd| root_index(self.state.roots_of(project), cwd)).unwrap_or(0)
     }
 
-    /// Next or previous project (`docs/09` §7), wrapping around.
+    /// Next or previous project (`docs/09` §7) that no other window shows, wrapping around.
     pub(super) fn cycle_project(&mut self, forward: Direction) {
-        let ids: Vec<ProjectId> = self.state.project_ids().collect();
+        self.user_chose();
+        let is_free = |project: &ProjectId| self.parked_with(*project).is_none();
+        let ids: Vec<ProjectId> = self.state.project_ids().filter(is_free).collect();
         let count = ids.len().max(1);
         let current = self.shown.and_then(|id| ids.iter().position(|p| *p == id)).unwrap_or(0);
         let next = match forward {

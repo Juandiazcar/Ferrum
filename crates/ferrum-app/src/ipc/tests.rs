@@ -58,6 +58,9 @@ fn name(event: &UserEvent) -> &'static str {
         UserEvent::Pasted { .. } => "pasted",
         UserEvent::Settings(_) => "settings",
         UserEvent::ClipboardFailed | UserEvent::LaunchFailed => "clipboard failed",
+        UserEvent::Frames(_) => "frames",
+        #[cfg(target_os = "macos")]
+        UserEvent::Menu(_) => "menu",
     }
 }
 
@@ -285,7 +288,86 @@ fn the_nonce_is_read_after_connecting() {
     let runtime = dir.join("run");
     ferrum_platform::prepare_private_dir(&runtime).unwrap();
     let mut listener = ferrum_platform::ipc::listen(&runtime).unwrap();
-    let mut connector = DaemonConnector { runtime, daemon: "unused".into(), started: None };
+    let mut connector = DaemonConnector { runtime, daemon: ("unused".into(), &[]), started: None };
     assert!(connector.connect().is_err(), "there is no nonce to read");
     assert!(listener.accept().unwrap().is_some(), "it gave up before connecting");
+}
+
+/// NFR-PERF-01, 04: the frames and answers of the sessions go on while an import has the files of
+/// the settings, and a change made meanwhile is stored though the app ends.
+#[test]
+fn a_change_that_has_to_wait_holds_up_nothing() {
+    let dir = ferrum_testkit::temp::TempDir::new("busy").unwrap();
+    let held = ferrum_config::lock_config(dir.path()).unwrap();
+    let (ipc, events) = start(&[welcomed()], MeterSetting::Off);
+    assert_eq!(names(&events, 2), ["connected", "welcome"]);
+    let value = ferrum_config::SettingValue::Int(20);
+    let change = ferrum_config::Change::set("appearance.font_size", value);
+    let chore = SettingsChore::Change(vec![change]);
+    assert!(ipc.desk(DeskChore::Settings(dir.path().to_owned(), chore)));
+    while !ipc.is_desk_queue_empty() {
+        std::thread::yield_now();
+    }
+    ipc.inspect(vec!["relative".into()]);
+    assert_eq!(next(&events), "inspected", "before the change is stored or refused");
+    drop(held);
+    drop(ipc);
+    assert!(dir.join(ferrum_config::SETTINGS_FILE).exists());
+}
+
+/// What the last window unpacked is asked to go just before the thread ends, perhaps too late for
+/// its loop; any other helper would start for no one.
+#[test]
+fn a_removal_asked_for_at_the_end_still_starts() {
+    let picker = FakePicker::default();
+    let started = Arc::clone(&picker.started);
+    let requests = Arc::new(Requests::new(MeterSetting::Off).unwrap());
+    let discard =
+        Task::Discard { job: TransferJob::Discard { id: 1, path: None }, ends: Vec::new() };
+    lock(&requests.pick).extend([(1, Task::Folders), (2, discard.clone())]);
+    requests.stop.store(true, Ordering::Release);
+    let connector = FakeConnector { wires: Arc::default() };
+    let clipboard = Box::new(fakes::FakeClipboard::default());
+    let (sender, _events) = channel();
+    let services: Services = (Box::new(connector), Box::new(picker), clipboard);
+    Worker::new(services, requests, Channel(Mutex::new(sender))).run();
+    assert_eq!(*started.lock().unwrap(), [(2, discard)]);
+}
+
+/// What an archive left is removed, and an update is looked for, though no daemon answers: neither
+/// needs one.
+#[test]
+fn removals_and_updates_need_no_daemon() {
+    let picker = FakePicker::default();
+    let started = Arc::clone(&picker.started);
+    let (sender, events) = channel();
+    let connector = FakeConnector { wires: Arc::default() };
+    let clipboard = Box::new(fakes::FakeClipboard::default());
+    let services: Services = (Box::new(connector), Box::new(picker), clipboard);
+    let ipc = Ipc::start(services, MeterSetting::Off, Channel(Mutex::new(sender))).unwrap();
+    let check =
+        crate::pick::Check { channel: ferrum_config::Channel::Stable, state: "state".into() };
+    let tasks = [
+        (1, Task::Update(check)),
+        (2, Task::Discard { job: TransferJob::Discard { id: 1, path: None }, ends: Vec::new() }),
+    ];
+    for (token, task) in tasks.clone() {
+        ipc.start_helper(token, task);
+    }
+    ipc.inspect(vec!["relative".into()]);
+    assert_eq!(next(&events), "inspected", "neither was refused");
+    assert_eq!(*started.lock().unwrap(), tasks);
+    drop(ipc);
+}
+
+/// Many windows and directory changes keep a list with an end, the newest in it.
+#[test]
+fn the_branches_asked_for_are_limited() {
+    let requests = Arc::new(Requests::new(MeterSetting::Off).unwrap());
+    let ipc = Ipc { requests: Arc::clone(&requests), thread: None };
+    let dirs: Vec<PathBuf> = (0..=MAX_DESK_CHORES).map(|n| n.to_string().into()).collect();
+    for dir in &dirs {
+        ipc.read_branch(dir.clone());
+    }
+    assert_eq!(*lock(&requests.branch), dirs[1..]);
 }

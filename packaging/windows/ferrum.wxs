@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The installer of Windows, built by `cargo xtask dist` with WiX 5 (ADR 0030). It installs for
+     the user; `msiexec /i ferrum.msi ALLUSERS=1 MSIINSTALLPERUSER=""` installs for everyone. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Ferrum" Manufacturer="The Ferrum contributors" Version="$(Version)"
+           UpgradeCode="262D24C5-8068-49FF-AB6E-2D90630AF0C6" Scope="perUserOrMachine" InstallerVersion="500">
+    <!-- A pre-release and its release have the same number. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Ferrum is installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="WINDOWSBUILD">
+      <RegistrySearch Id="WindowsBuild" Root="HKLM" Type="raw" Name="CurrentBuildNumber"
+                      Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion" />
+    </Property>
+    <Launch Condition="Installed OR WINDOWSBUILD &gt;= 17763"
+            Message="Ferrum needs Windows 10 version 1809 or newer." />
+
+    <Icon Id="ferrum.ico" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="ferrum.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Juandiazcar/ferrum" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Ferrum" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Ferrum" Description="The terminal." AllowAbsent="no"
+             ConfigurableDirectory="INSTALLFOLDER" Display="expand">
+      <Component Directory="INSTALLFOLDER">
+        <File Id="ferrum.exe" Source="$(Dir)\ferrum.exe" KeyPath="yes">
+          <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Ferrum" Icon="ferrum.ico"
+                    Advertise="yes" />
+        </File>
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\ferrumd.exe" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\ferrum-update.exe" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\LICENSE-MIT" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\LICENSE-APACHE" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\THIRD_PARTY.md" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\OFL.txt" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(Dir)\LICENSES-CRATES.txt" />
+      </Component>
+      <Feature Id="Path" Title="Add to PATH" Level="2"
+               Description="Lets you start ferrum from any shell.">
+        <Component Directory="INSTALLFOLDER" Condition="MSIINSTALLPERUSER = 1" Guid="236A4ECD-E11E-4690-9722-3E8AD21DC610">
+          <RegistryValue Root="HKCU" Key="Software\Ferrum" Name="Path" Type="integer" Value="1"
+                         KeyPath="yes" />
+          <Environment Id="UserPath" Name="PATH" Value="[INSTALLFOLDER]" Part="last"
+                       Permanent="no" System="no" />
+        </Component>
+        <Component Directory="INSTALLFOLDER" Condition="NOT (MSIINSTALLPERUSER = 1)"
+                   Guid="25F7B02C-F032-4AA6-8661-D7196BE6796B">
+          <RegistryValue Root="HKLM" Key="Software\Ferrum" Name="Path" Type="integer" Value="1"
+                         KeyPath="yes" />
+          <Environment Id="MachinePath" Name="PATH" Value="[INSTALLFOLDER]" Part="last"
+                       Permanent="no" System="yes" />
+        </Component>
+      </Feature>
+    </Feature>
+
+    <WixVariable Id="WixUILicenseRtf" Value="packaging\windows\license.rtf" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
+  </Package>
+</Wix>

@@ -54,6 +54,8 @@ fn model() -> Model {
                 branch: Some("feature".into()),
                 hint: Some("cargo test".into()),
                 exit_code: Some(-2),
+                is_busy: true,
+                progress: Some(42),
             },
         })
         .collect();

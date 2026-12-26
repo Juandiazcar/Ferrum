@@ -61,8 +61,8 @@ pub(crate) trait Connector: Send {
 pub(crate) struct DaemonConnector {
     /// The run directory (endpoint, nonce).
     pub(crate) runtime: PathBuf,
-    /// The `ferrumd` executable.
-    pub(crate) daemon: PathBuf,
+    /// The `ferrumd` executable, or what runs it with these arguments.
+    pub(crate) daemon: (PathBuf, &'static [&'static str]),
     /// The daemon this UI started, reaped once it exits.
     pub(crate) started: Option<Child>,
 }
@@ -84,7 +84,7 @@ impl Connector for DaemonConnector {
         {
             return;
         }
-        match ferrum_platform::autostart::spawn_daemon(&self.daemon) {
+        match ferrum_platform::autostart::spawn_daemon(&self.daemon.0, self.daemon.1) {
             Ok(child) => self.started = Some(child),
             Err(error) => tracing::error!(kind = ?error.kind(), "ferrumd could not be started"),
         }

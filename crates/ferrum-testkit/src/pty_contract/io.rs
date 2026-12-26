@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
 use std::time::{Duration, Instant};
 
-use ferrum_pty::{PtyError, PtyReader, Readiness};
+use ferrum_pty::{PtyChild, PtyError, PtyReader, Readiness};
 
 use super::capture::Sequence;
 use super::reader::{ChunkSink, READ_BUFFER_BYTES, spawn_reader_thread};
@@ -145,7 +145,25 @@ struct FloodSink {
     check: LineCheck,
     last: Instant,
     max_gap: Duration,
-    done: SyncSender<(LineCheck, Duration)>,
+    done: SyncSender<Flood>,
+}
+
+/// What a [`FloodSink`] saw.
+struct Flood {
+    check: LineCheck,
+    max_gap: Duration,
+    /// How the reads ended, `Ok` at the end marker too.
+    end: Result<(), PtyError>,
+}
+
+impl Flood {
+    /// The end marker arrived; if not, says what ended the output instead. The end of the output
+    /// before `close` with a program that runs or failed (101) is a terminal hung up by the system.
+    fn assert_ended(&self, child: &mut dyn PtyChild) {
+        let (bytes, end) = (self.check.bytes, &self.end);
+        let is_whole = self.check.end.is_some();
+        assert!(is_whole, "end marker lost: {bytes} bytes, reads {end:?}, {:?}", child.try_wait());
+    }
 }
 
 impl ChunkSink for FloodSink {
@@ -156,14 +174,14 @@ impl ChunkSink for FloodSink {
         if self.check.end.is_some() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
     }
 
-    fn end(&mut self, _result: Result<(), PtyError>) {
-        let report = (std::mem::take(&mut self.check), self.max_gap);
+    fn end(&mut self, end: Result<(), PtyError>) {
+        let report = Flood { check: std::mem::take(&mut self.check), max_gap: self.max_gap, end };
         // The test may have timed out and left; nothing is left to report then.
         let _ignored = self.done.send(report);
     }
 }
 
-fn check_flood(reader: Box<dyn PtyReader>, sequence: Sequence) -> Receiver<(LineCheck, Duration)> {
+fn check_flood(reader: Box<dyn PtyReader>, sequence: Sequence) -> Receiver<Flood> {
     let (done, rx) = std::sync::mpsc::sync_channel(1);
     let check = LineCheck::new(sequence);
     let sink = FloodSink { check, last: Instant::now(), max_gap: Duration::ZERO, done };
@@ -174,7 +192,7 @@ fn check_flood(reader: Box<dyn PtyReader>, sequence: Sequence) -> Receiver<(Line
 /// PT-17: a 16 MB flood with a resize every 40 ms: the end marker arrives, no resize fails, and
 /// the longest gap between reads is under 1 s.
 pub fn resize_storm_during_flood(h: &Harness<'_>) {
-    let session = h.spawn(&["flood", &STORM_FLOOD_BYTES.to_string()]);
+    let mut session = h.spawn(&["flood", &STORM_FLOOD_BYTES.to_string()]);
     let report = check_flood(session.reader, Sequence::Ignored);
     let resize = session.resize;
     let (stop, stopped) = std::sync::mpsc::channel::<()>();
@@ -192,14 +210,14 @@ pub fn resize_storm_during_flood(h: &Harness<'_>) {
         }
         results
     });
-    let (check, max_gap) = report.recv_timeout(FLOOD_TIMEOUT).expect("flood did not finish");
+    let flood = report.recv_timeout(FLOOD_TIMEOUT).expect("flood did not finish");
     stop.send(()).unwrap();
     let results = storm.join().unwrap();
+    flood.assert_ended(session.child.as_mut());
     session.child.close().unwrap();
-    assert!(check.end.is_some(), "end marker lost");
     assert!(results.iter().all(Result::is_ok), "a resize failed");
     assert!(!results.is_empty(), "no resize happened during the flood");
-    assert!(max_gap < SECOND, "read gap {max_gap:?}");
+    assert!(flood.max_gap < SECOND, "read gap {:?}", flood.max_gap);
 }
 
 /// PT-18: 64 MB: the end marker arrives, lines are complete and in order, and the process memory
@@ -207,16 +225,17 @@ pub fn resize_storm_during_flood(h: &Harness<'_>) {
 pub fn large_output_integrity(h: &Harness<'_>) {
     let before = process_memory_bytes().unwrap();
     let started = Instant::now();
-    let session = h.spawn(&["flood", &LARGE_FLOOD_BYTES.to_string()]);
-    let (check, _) =
-        check_flood(session.reader, Sequence::Checked).recv_timeout(FLOOD_TIMEOUT).unwrap();
+    let mut session = h.spawn(&["flood", &LARGE_FLOOD_BYTES.to_string()]);
+    let flood = check_flood(session.reader, Sequence::Checked).recv_timeout(FLOOD_TIMEOUT).unwrap();
     let after = process_memory_bytes().unwrap();
+    flood.assert_ended(session.child.as_mut());
     session.child.close().unwrap();
+    let check = flood.check;
     let elapsed = started.elapsed();
     let rate = u128::from(check.bytes) / elapsed.as_millis().max(1);
     report_throughput(check.bytes, elapsed, rate);
     assert_eq!(check.error, None, "throughput {rate} kB/s");
-    assert_eq!(check.end, Some(check.next), "lines lost or end marker missing");
+    assert_eq!(check.end, Some(check.next), "lines lost");
     assert!(check.next * FLOOD_LINE_BYTES >= LARGE_FLOOD_BYTES, "too few lines: {}", check.next);
     let delta = after.saturating_sub(before);
     assert!(!GATES_MEMORY || delta < READER_MEMORY_BYTES, "memory grew by {delta} bytes");

@@ -11,6 +11,8 @@
 //! on the main thread, the daemon writing the fake PTY, the echo parsed and sent as damage, the
 //! IPC thread and the event-loop proxy, to the frame with the echo painted into the window
 //! buffer (frame-ready, without scan-out). Keys are typed 40 ms apart, as a person types, so each echo is its own frame.
+//! The app does not sleep while a timed key waits, as it does for a user's: the number is for
+//! comparing revisions and leaves out that wake-up (`ferrum-app` `script.rs`).
 //!
 //! The test prints the `LATENCY` line and writes `p50_us`/`p99_us` and every timed key
 //! (`samples_us`) to `FERRUM_LATENCY_REPORT`;
@@ -37,7 +39,7 @@ use std::time::Duration;
 
 use ferrum_daemon::echo_pty::ECHO_PTY_VAR;
 use harness::{Guard, Home};
-use ui_process::{start_ui, ui_executable, wait_ui_exit, write_script};
+use ui_process::{start_ui, times_in_view, ui_executable, wait_ui_exit, write_script};
 
 /// Keystrokes timed, and keystrokes typed before them (glyphs cached, buffers grown).
 const KEYS: usize = 300;
@@ -82,7 +84,7 @@ fn keystroke_to_frame_ready() {
     let mut ui = start_ui(&ui_executable(), &home, &home.run_dir(), &script);
     wait_ui_exit(&mut ui, &home, RUN_DEADLINE);
     let text = std::fs::read_to_string(&timed).unwrap();
-    let mut micros: Vec<u64> = text.lines().map(|line| line.trim().parse().unwrap()).collect();
+    let mut micros = times_in_view(&text);
     assert_eq!(micros.len(), KEYS, "every timed key was reported");
     micros.sort_unstable();
     // A keystroke timed at 0 us was closed by a frame that painted nothing (its paint time is

@@ -68,3 +68,30 @@ fn a_light_theme_is_left_out_of_the_list() {
     let names: Vec<_> = user_themes(dir.path()).into_iter().map(|theme| theme.meta.name).collect();
     assert_eq!(names, ["Dark"]);
 }
+
+#[test]
+fn themes_are_listed_by_name_whatever_their_files_are_called() {
+    let dir = TempDir::new("themes").unwrap();
+    for (name, file) in [("Zed", "1.toml"), ("alpha", "2.toml"), ("Beta", "3.toml")] {
+        add_user_theme(dir.path(), theme(name), &[]).unwrap();
+        let stored = dir.path().join(format!("imported-{}.toml", name.to_lowercase()));
+        fs::rename(stored, dir.path().join(file)).unwrap();
+    }
+    let names: Vec<_> = user_themes(dir.path()).into_iter().map(|theme| theme.meta.name).collect();
+    assert_eq!(names, ["alpha", "Beta", "Zed"]);
+}
+
+/// Names equal but for case are in the order of their files; of one name the first file counts.
+#[test]
+fn themes_of_one_name_are_in_the_order_of_their_files() {
+    let dir = TempDir::new("themes").unwrap();
+    let files = [("3", "BETA"), ("1", "beta"), ("4", "alpha"), ("2", "Beta"), ("5", "beta")];
+    for (file, name) in files {
+        let mut theme = theme(name);
+        theme.meta.author = Some(file.to_owned());
+        store::save(&dir.path().join(format!("{file}.toml")), &theme, &THEME_SCHEMA).unwrap();
+    }
+    let listed: Vec<_> =
+        user_themes(dir.path()).into_iter().filter_map(|theme| theme.meta.author).collect();
+    assert_eq!(listed, ["4", "1", "2", "3"]);
+}

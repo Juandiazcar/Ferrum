@@ -40,6 +40,7 @@ pub(crate) const CEILINGS_NS: &[(&str, f64)] = &[
     ("render_repaint/dense_200x60", 5_000_000.0),
     ("render_repaint/typical_200x60", 5_000_000.0),
     ("render_repaint/dense_ligatures_200x60", 5_000_000.0),
+    ("render_repaint/dense_ligatures_scrolled_200x60", 5_000_000.0),
 ];
 
 /// `benches/baselines/{os}.json`: median time per bench id, measured on one runner class.

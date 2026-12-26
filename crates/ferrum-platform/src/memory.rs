@@ -6,11 +6,98 @@
 //! After large operations the allocator keeps freed pages; an idle daemon gives them back.
 //! Each OS uses its allocator's own call (ADR 0016): `malloc_trim(0)` for glibc on Linux,
 //! `mi_collect(true)` for `mimalloc` on macOS, and `HeapCompact` for the process heap the system
-//! allocator uses on Windows. The caller decides when (at most once per 30 s while idle).
+//! allocator uses on Windows. [`ReleaseTimer`] tells the caller's event loop when.
+//! `use_compact_system_heap` sets how the system's own allocator does it on macOS (ADR 0031).
 
 #![allow(unsafe_code, reason = "docs/05 §4: allocator and process-memory calls, each with SAFETY")]
 
 use std::io;
+use std::time::{Duration, Instant};
+
+/// Least time between two returns of what large operations freed (`docs/03` §3 rule 7), and the
+/// most that a return waits for work that goes on: a call walks the allocator's heaps.
+const RELEASE_INTERVAL: Duration = Duration::from_secs(30);
+/// Least time between any return and the one after a session closed: rule 7 limits every
+/// `malloc_trim`, and no other call.
+const CLOSE_INTERVAL: Duration =
+    if cfg!(target_os = "linux") { RELEASE_INTERVAL } else { Duration::ZERO };
+/// How long after the last large operation, or the first closed session, memory goes back: longer
+/// than the pauses within one (a burst of output, a drag that resizes).
+const QUIET: Duration = Duration::from_secs(1);
+
+/// When an event loop gives freed memory back: once after large work, and nothing is armed until
+/// the next, so an idle process has no wake-ups (`NFR-PERF-06`).
+#[derive(Debug, Default)]
+pub struct ReleaseTimer {
+    has_worked: bool,
+    has_closed: bool,
+    /// When the first large operation since the last return ended.
+    working_since: Option<Instant>,
+    work_due: Option<Instant>,
+    close_due: Option<Instant>,
+    released: Option<Instant>,
+}
+
+impl ReleaseTimer {
+    /// A large operation ended, at the time the loop next asks [`start`](Self::start): for work
+    /// that must not stop for a clock.
+    pub fn work_ended(&mut self) {
+        self.has_worked = true;
+    }
+
+    /// A session closed, at the time the loop next asks [`start`](Self::start).
+    pub fn session_closed(&mut self) {
+        self.has_closed = true;
+    }
+
+    /// A large operation ended at `now`: what it freed goes back once the work pauses, and after
+    /// `RELEASE_INTERVAL` also when it does not.
+    pub fn worked(&mut self, now: Instant) {
+        let latest = *self.working_since.get_or_insert(now) + RELEASE_INTERVAL;
+        self.work_due = self.after(RELEASE_INTERVAL, latest.min(now + QUIET));
+    }
+
+    /// `quiet`, or later when `interval` has not passed since the last release.
+    fn after(&self, interval: Duration, quiet: Instant) -> Option<Instant> {
+        self.released.map(|at| at + interval).into_iter().chain([quiet]).max()
+    }
+
+    /// When memory is to be given back; `None` when nothing was freed since the last time.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.work_due.into_iter().chain(self.close_due).min()
+    }
+
+    /// Whether memory is to be given back at `now`, which it is then taken to be.
+    pub fn take_due(&mut self, now: Instant) -> bool {
+        let is_due = self.start(now);
+        if is_due {
+            self.finish(now);
+        }
+        is_due
+    }
+
+    /// Whether memory is to be given back at `now`. Until [`finish`](Self::finish) says that it
+    /// was, it is due again after `QUIET`.
+    pub fn start(&mut self, now: Instant) -> bool {
+        if std::mem::take(&mut self.has_worked) {
+            self.worked(now);
+        }
+        if std::mem::take(&mut self.has_closed) && self.close_due.is_none() {
+            self.close_due = self.after(CLOSE_INTERVAL, now + QUIET);
+        }
+        let is_due = self.deadline().is_some_and(|at| at <= now);
+        if is_due {
+            (self.work_due, self.close_due) = (None, Some(now + QUIET));
+        }
+        is_due
+    }
+
+    /// Memory was given back at `now`.
+    pub fn finish(&mut self, now: Instant) {
+        (self.working_since, self.work_due, self.close_due) = (None, None, None);
+        self.released = Some(now);
+    }
+}
 
 /// Gives freed heap memory back to the OS.
 pub trait MemoryRelease: Send {
@@ -41,12 +128,83 @@ fn release_free_memory() {
     unsafe { libmimalloc_sys::mi_collect(true) };
 }
 
+/// The environment variable that sets the mode of macOS's allocator (ADR 0031).
+#[cfg(target_os = "macos")]
+pub(crate) const SYSTEM_HEAP_SETTING: &str = "MallocSpaceEfficient";
+
+/// Has macOS's allocator, which `AppKit` uses (the Rust code has its own, ADR 0016), offer the
+/// pages it frees to the system: without it an active window counts 4 to 5 MB of free memory
+/// (ADR 0031).
+///
+/// The allocator reads its settings only when a process starts, so this process starts over, as the
+/// same program with the same id and environment, and `mark` before its own arguments. The caller
+/// gives in `is_marked` whether `mark` was there: such a start never starts over, whatever became
+/// of the setting. `mark` must not reach another program that calls this.
+///
+/// A process that ever had a second thread is left as it is, with its environment: changing that is
+/// safe on one thread only. For the start of `main`, whose process then has just one.
+#[cfg(target_os = "macos")]
+pub fn use_compact_system_heap(mark: &str, is_marked: bool) {
+    use std::os::unix::process::CommandExt as _;
+    const SETTING: &str = SYSTEM_HEAP_SETTING;
+    unsafe extern "C" {
+        /// `pthread.h`: not 0 once the process has made a thread, one of `libdispatch` included.
+        safe fn pthread_is_threaded_np() -> std::ffi::c_int;
+    }
+    if pthread_is_threaded_np() != 0 {
+        return;
+    }
+    // The setting is for this process alone: the programs it starts must not inherit it.
+    let remove = || {
+        // SAFETY: nothing else reads or writes the environment meanwhile: this thread is the only
+        // one (checked above), and nothing between the check and here makes another.
+        unsafe { std::env::remove_var(SETTING) };
+    };
+    let is_set = std::env::var_os(SETTING).is_some();
+    if is_set {
+        remove();
+    }
+    if is_set || is_marked {
+        return;
+    }
+    // Without the path of the program there is nothing to start: only the memory stays higher.
+    let Ok(program) = std::env::current_exe() else { return };
+    let mut args = std::env::args_os();
+    let mut command = std::process::Command::new(program);
+    command.arg0(args.next().unwrap_or_default()).arg(mark).args(args);
+    // Set here and not on `command`, which would drop repeated and malformed variables.
+    // SAFETY: as in `remove`.
+    unsafe { std::env::set_var(SETTING, "1") };
+    // Returns only when it could not start over: the window then only takes more memory.
+    let _error = crate::launch::become_program(command);
+    remove();
+}
+
 #[cfg(windows)]
 fn release_free_memory() {
     use windows_sys::Win32::System::Memory::{GetProcessHeap, HeapCompact};
     // SAFETY: the process heap handle is valid for the life of the process; compacting it only
     // coalesces and decommits free blocks. The returned size needs no handling.
     let _largest = unsafe { HeapCompact(GetProcessHeap(), 0) };
+}
+
+/// Smallest block that glibc maps apart from its heap: the largest value with which nine closed
+/// sessions give back 70 % (`AC-MEM-03`, ADR 0016). Sealed chunks of history take about 38 KB.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+const APART_BYTES: libc::c_int = 32 * 1_024;
+
+/// Has the allocator give a large block back to the OS as soon as it is freed, so that the memory
+/// of a closed session waits for no `malloc_trim` (`docs/03` §3 rule 7). glibc maps blocks from
+/// 128 KiB by default, and raises that limit by itself. The other systems need nothing: their
+/// release has no limit. For the start of a process, before it allocates much.
+pub fn map_large_blocks_apart() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: `mallopt` asks nothing of its caller (glibc 2.39, `malloc/malloc.c`): it sets the
+    // allocator up if nothing has, takes the lock of the main arena, merges the free small blocks
+    // there and stores the number. No block in use is touched.
+    if unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, APART_BYTES) } == 0 {
+        tracing::warn!("glibc refused the mmap threshold; freed memory goes back later");
+    }
 }
 
 /// The memory of process `pid` in bytes with the metric of `docs/03` §1: `Pss` of
@@ -294,6 +452,74 @@ mod tests {
         assert!(own > 0 && after > own, "{own} -> {after}");
         assert!(touched.len() > 1);
         assert!(process_memory(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn memory_goes_back_once_after_the_work_and_never_at_rest() {
+        let start = Instant::now(); // a fake clock
+        let mut timer = ReleaseTimer::default();
+        assert_eq!(timer.deadline(), None);
+        timer.worked(start);
+        timer.worked(start + QUIET / 2);
+        assert!(!timer.take_due(start + QUIET), "the work went on");
+        let first = timer.deadline().unwrap();
+        assert_eq!(first, start + QUIET / 2 + QUIET);
+        assert!(timer.take_due(first));
+        assert_eq!(timer.deadline(), None, "nothing armed at rest");
+        timer.worked(first);
+        assert_eq!(timer.deadline(), Some(first + RELEASE_INTERVAL), "not twice in an interval");
+    }
+
+    /// Whatever the pauses of work that never ends, memory goes back at about every interval.
+    #[test]
+    fn work_that_goes_on_does_not_put_the_release_off() {
+        for pause in [20, 500, 900, 5_000, 20_000] {
+            let (start, mut timer) = (Instant::now(), ReleaseTimer::default());
+            let mut releases = 0;
+            for step in 0..3_600_000 / pause {
+                let now = start + Duration::from_millis(step * pause);
+                releases += u32::from(timer.take_due(now));
+                timer.worked(now);
+            }
+            assert!((60..=120).contains(&releases), "{releases} in an hour, every {pause} ms");
+        }
+    }
+
+    #[test]
+    fn a_closed_session_waits_for_no_work_and_no_other_session() {
+        let start = Instant::now(); // a fake clock
+        let mut timer = ReleaseTimer::default();
+        timer.worked(start);
+        timer.session_closed();
+        assert!(!timer.start(start));
+        timer.worked(start + QUIET / 2);
+        timer.session_closed();
+        assert!(!timer.start(start + QUIET / 2));
+        assert!(timer.start(start + QUIET));
+        assert_eq!(timer.deadline(), Some(start + QUIET * 2), "one that failed is tried again");
+        timer.finish(start + QUIET);
+        assert_eq!(timer.deadline(), None, "one release for all");
+        timer.session_closed();
+        assert!(!timer.start(start + QUIET));
+        let next = timer.deadline().unwrap() - start;
+        assert_eq!(next, QUIET + CLOSE_INTERVAL.max(QUIET));
+    }
+
+    /// `AC-MEM-03` without `malloc_trim`: small blocks that stay between the large ones, as those
+    /// of the other sessions do, do not keep the large ones.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn freed_large_blocks_go_back_at_once() {
+        const BLOCKS: usize = 1_600; // of the size of a sealed chunk
+        map_large_blocks_apart();
+        let own = || process_memory(std::process::id()).unwrap();
+        let before = own();
+        let (large, small): (Vec<_>, Vec<_>) =
+            (0..BLOCKS).map(|_| (vec![1_u8; 38_000], vec![1_u8; 1_000])).unzip();
+        let full = own();
+        drop(large);
+        let (share, back) = (full - before, full.saturating_sub(own()));
+        assert!(back * 10 >= share * 9, "{back} of {share} bytes, {} small blocks", small.len());
     }
 
     #[test]

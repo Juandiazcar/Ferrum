@@ -1,12 +1,53 @@
-# Compatibility notes: where Ferrum differs from xterm
+# Compatibility
 
-Ferrum targets `xterm-256color` (FR-TERM-001). Every deliberate difference, every sequence that is
-not implemented and every choice that follows the reference tests of another terminal is listed
-here with the test that pins it (`docs/05` §9). Paths are relative to the repository root;
+Programs see Ferrum as `xterm-256color` with 24-bit color. They can recognize it by `TERM_PROGRAM=Ferrum`
+or `FERRUM=1`. On Windows `TERM` is not set, as programs there do not use it.
+
+## The `xterm-ferrum` entry
+
+An optional terminfo entry with only what Ferrum does. Beyond the usual, it tells programs about
+24-bit color, colored and curly underlines, strikethrough, synchronized output, bracketed paste, focus reports, the
+cursor's shape and color, and writing the clipboard (OSC 52). It leaves out what xterm has and Ferrum does
+not: blinking text, left and right margins, the title stack, printing, memory lock and the meta mode.
+Tests compare it with the terminal's answers, its modes and its keys.
+
+`TERM` stays `xterm-256color` unless you change it. To use the entry, from the repository:
+
+```bash
+tic -x assets/terminfo/xterm-ferrum.terminfo
+```
+
+Then put `TERM=xterm-ferrum` in the *Environment* of a [shell profile](settings.md#shells--profiles). Do the same on every
+computer you reach with `ssh`: without the entry, programs there do not know the terminal. The packages for Linux
+are made to install it.
+
+## Differences between systems
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| Copy and paste besides the shortcuts | a selection is pasted with the middle button | none | right-click copies or pastes; `Ctrl+V` pastes outside full-screen programs |
+| Files dropped on the window | X11 only, not on Wayland | yes | yes |
+| Titlebar | Ferrum's; the system's with tiling window managers on X11 | Ferrum's, with the system's buttons | Ferrum's; no snap menu over the maximize button |
+| Menu bar, *Secure Keyboard Entry* | none | yes | none |
+| Shortcut of *Pass keys through* | `Ctrl+Shift+Esc` | the default is the system's *Force Quit*: choose another | the default is the system's Task Manager: choose another |
+| Sound of the bell | X11 only, not on Wayland | yes | yes |
+| A project shown in another window | X11: that window comes to the front; Wayland: the desktop marks it | comes to the front | comes to the front |
+| Folder of a session without shell integration | read from the system | the last one known | the last one known |
+| Clipboard reads by programs (OSC 52, *Ask to read*) | yes | yes | no: the Windows console layer does not pass them on |
+| Size of images in pixels | told to programs | told to programs | a program has to ask for it |
+
+This table comes from the code. What a person has not yet checked on each system, most of Linux and
+Windows included, is in [manual-verification.md](../manual-verification.md).
+
+## Differences from xterm
+
+This part is for authors of terminal programs. Ferrum targets `xterm-256color` (FR-TERM-001). Every
+deliberate difference, every sequence that is not implemented and every choice that follows the
+reference tests of another terminal is listed here with the test that pins it (`docs/05` §9). Paths are relative to the repository root;
 `fixtures/vt/<topic>/<name>__<variant>` is a fixture (`.in` bytes, `.md` annotation, `.snap`
 snapshot).
 
-## Deviations
+### Deviations
 
 | Behavior | xterm | Ferrum | Test |
 |---|---|---|---|
@@ -42,7 +83,7 @@ snapshot).
 | Images on Windows | no limit | ConPTY has no place for the size in pixels, so a program has to ask for it (`CSI 14 t`, `CSI 16 t`) | none: the API has no such field |
 | Kitty keyboard: Caps Lock and Num Lock (bits 64 and 128) | the state of the lock | inferred from the keys typed since the window opened: the window system does not tell it; the Mac's keypad has no Num Lock | `ferrum-app` `src/keys/held.rs` tests |
 
-## Not implemented
+### Not implemented
 
 | Sequence or feature | Behavior | Why | Test |
 |---|---|---|---|

@@ -3,15 +3,15 @@
 
 use super::Grid;
 use crate::cell::{Cell, CellFlags};
-use crate::row::Row;
+use crate::row::RowMut;
 
 fn is_spacer(cell: Option<&Cell>) -> bool {
     cell.is_some_and(|cell| cell.flags().contains(CellFlags::SPACER))
 }
 
 /// Blanks the partner of a double-width character when `x` falls on one of its halves.
-fn break_wide_at(row: &mut Row, x: usize, blank: Cell) {
-    match row.get(x).map(Cell::flags) {
+fn break_wide_at(row: &mut RowMut<'_>, x: usize, blank: Cell) {
+    match row.as_row().get(x).map(Cell::flags) {
         Some(flags) if flags.contains(CellFlags::SPACER) => {
             if let Some(head) = x.checked_sub(1).and_then(|h| row.get_mut(h)) {
                 *head = blank;
@@ -38,40 +38,40 @@ impl Grid {
         if from >= to {
             return;
         }
-        let Some(row) = self.row_mut(y) else { return };
-        break_wide_at(row, from, blank);
-        break_wide_at(row, to - 1, blank);
+        let Some(mut row) = self.row_mut(y) else { return };
+        break_wide_at(&mut row, from, blank);
+        break_wide_at(&mut row, to - 1, blank);
     }
 
     /// Writes printable ASCII `bytes` at `(x, y)` in the style `words` (`fg`, `bg`, `attrs`),
     /// blanking the partner of any double-width character it cuts. The caller keeps the text
     /// inside the row.
     pub(crate) fn write_ascii(&mut self, y: usize, x: usize, bytes: &[u8], words: (u32, u32, u16)) {
-        let Some(row) = self.row_mut(y) else { return };
+        let Some(mut row) = self.row_mut(y) else { return };
         let end = x + bytes.len();
-        if end > row.len() || bytes.is_empty() {
+        if end > row.as_row().len() || bytes.is_empty() {
             return;
         }
         // perf: one row lookup and one pass (bench vt_parse/ascii_8mib).
         let blank = Cell::styled(' ', 0, crate::color::without_extra(words.1), 0);
-        break_wide_at(row, x, blank);
-        break_wide_at(row, end - 1, blank);
+        break_wide_at(&mut row, x, blank);
+        break_wide_at(&mut row, end - 1, blank);
         row.write_ascii(x, bytes, words);
     }
 
     /// Erases cells `from..to` of row `y` with `blank` (clamped to the row).
     pub fn erase_cells(&mut self, y: usize, from: usize, to: usize, blank: Cell) {
-        let Some(row) = self.row_mut(y) else { return };
-        let to = to.min(row.len());
+        let Some(mut row) = self.row_mut(y) else { return };
+        let to = to.min(row.as_row().len());
         if from >= to {
             return;
         }
-        break_wide_at(row, from, blank);
-        if to < row.len() && is_spacer(row.get(to)) {
-            break_wide_at(row, to, blank);
+        break_wide_at(&mut row, from, blank);
+        if to < row.as_row().len() && is_spacer(row.as_row().get(to)) {
+            break_wide_at(&mut row, to, blank);
         }
         row.fill(from, to, blank);
-        if to >= row.len() {
+        if to >= row.as_row().len() {
             // The end of the row is gone, so the row no longer continues on the next one.
             row.remove_flag(ferrum_scrollback::LineFlags::WRAPPED);
         }
@@ -80,13 +80,13 @@ impl Grid {
     /// Inserts `n` blanks at `x`, pushing the rest of the row right; cells that fall off the
     /// end are lost.
     pub fn insert_blank(&mut self, y: usize, x: usize, n: usize, blank: Cell) {
-        let Some(row) = self.row_mut(y) else { return };
-        let cols = row.len();
+        let Some(mut row) = self.row_mut(y) else { return };
+        let cols = row.as_row().len();
         if x >= cols || n == 0 {
             return;
         }
         let n = n.min(cols - x);
-        break_wide_at(row, x, blank);
+        break_wide_at(&mut row, x, blank);
         let cells = row.cells_mut();
         // INVARIANT: x < cols and n <= cols - x, so both ranges are inside the row.
         cells.copy_within(x..cols - n, x + n);
@@ -98,15 +98,15 @@ impl Grid {
 
     /// Deletes `n` cells at `x`, pulling the rest of the row left and blanking the end.
     pub fn delete_cells(&mut self, y: usize, x: usize, n: usize, blank: Cell) {
-        let Some(row) = self.row_mut(y) else { return };
-        let cols = row.len();
+        let Some(mut row) = self.row_mut(y) else { return };
+        let cols = row.as_row().len();
         if x >= cols || n == 0 {
             return;
         }
         let n = n.min(cols - x);
-        break_wide_at(row, x, blank);
-        if x + n < cols && is_spacer(row.get(x + n)) {
-            break_wide_at(row, x + n, blank);
+        break_wide_at(&mut row, x, blank);
+        if x + n < cols && is_spacer(row.as_row().get(x + n)) {
+            break_wide_at(&mut row, x + n, blank);
         }
         // INVARIANT: x < cols and n <= cols - x, so both ranges are inside the row.
         row.cells_mut().copy_within(x + n..cols, x);
@@ -122,7 +122,7 @@ mod tests {
     fn grid_of(text: &str) -> Grid {
         let mut grid = Grid::new(Size::new(u16::try_from(text.chars().count()).unwrap_or(1), 1));
         for (x, c) in text.chars().enumerate() {
-            if let Some(cell) = grid.row_mut(0).and_then(|row| row.get_mut(x)) {
+            if let Some(cell) = grid.row_mut(0).and_then(|row| row.into_cell(x)) {
                 cell.set_scalar(c);
             }
         }
@@ -134,7 +134,7 @@ mod tests {
     }
 
     fn make_wide(grid: &mut Grid, x: usize) {
-        if let Some(row) = grid.row_mut(0) {
+        if let Some(mut row) = grid.row_mut(0) {
             if let Some(head) = row.get_mut(x) {
                 head.insert_flags(CellFlags::WIDE);
             }

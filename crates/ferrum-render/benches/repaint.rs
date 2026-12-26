@@ -23,6 +23,8 @@ use screens::{BACKGROUND, COLS, Mix, ROWS};
 const FONT_PX: f32 = 13.0;
 /// The glyph cache default (`docs/02` §6).
 const CACHE_BYTES: usize = 3 << 20;
+/// Enough to fill the table of shaped runs many times.
+const EARLIER_SCREENS: u64 = 50;
 
 struct Bench {
     glyphs: Glyphs,
@@ -54,7 +56,8 @@ impl Bench {
     fn paint(&mut self, rows: &[Row<'_>], buffer_age: u8) -> usize {
         let (width, height) = (self.grid.pane.width, self.grid.pane.height);
         let mut target = Target::new(&mut self.pixels, width, height).expect("target");
-        let frame = Frame { grid: self.grid, rows, overlay: Overlay::default(), buffer_age };
+        let overlay = Overlay::default();
+        let frame = Frame { grid: self.grid, rows, overlay, buffer_age, is_covered: false };
         self.painter.paint(&mut self.glyphs, &mut target, &frame).len()
     }
 }
@@ -73,15 +76,22 @@ fn full_repaint(c: &mut Criterion) {
         let _warm = bench.paint(&rows, 0);
         group.bench_function(name, |b| b.iter(|| black_box(bench.paint(black_box(&rows), 0))));
     }
-    // `FR-TERM-019`: the dense screen with ligatures on; off is `dense_200x60`.
+    // `FR-TERM-019`: the dense screen with ligatures on; off is `dense_200x60`. In a new window,
+    // and after other screens, when the table of shaped runs is full of what scrolled away.
     let screen = screens::screen(Mix::Dense, COLS, ROWS, 0x5EED);
     let rows = screens::rows(&screen);
-    let mut bench = Bench::new(1.0);
-    bench.glyphs.set_ligatures(&[EMBEDDED_FAMILY.to_owned()]);
-    let _warm = bench.paint(&rows, 0);
-    group.bench_function("dense_ligatures_200x60", |b| {
-        b.iter(|| black_box(bench.paint(black_box(&rows), 0)));
-    });
+    for (name, earlier) in
+        [("dense_ligatures_200x60", 0), ("dense_ligatures_scrolled_200x60", EARLIER_SCREENS)]
+    {
+        let mut bench = Bench::new(1.0);
+        bench.glyphs.set_ligatures(&[EMBEDDED_FAMILY.to_owned()]);
+        for seed in 1..=earlier {
+            let screen = screens::screen(Mix::Dense, COLS, ROWS, seed);
+            let _scrolled = bench.paint(&screens::rows(&screen), 0);
+        }
+        let _warm = bench.paint(&rows, 0);
+        group.bench_function(name, |b| b.iter(|| black_box(bench.paint(black_box(&rows), 0))));
+    }
     group.finish();
 }
 
@@ -105,5 +115,22 @@ fn four_rows(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, full_repaint, four_rows);
+/// A notch of the wheel (`docs/03` §4): the text moves three rows.
+fn scrolled(c: &mut Criterion) {
+    let mut group = c.benchmark_group("render_repaint");
+    let lines = screens::screen(Mix::Dense, COLS, ROWS + 12, 0x5EED);
+    let lines = screens::rows(&lines);
+    let mut bench = Bench::new(1.0);
+    let page = usize::from(ROWS);
+    let mut pages = [0, 3, 6, 9, 12, 9, 6, 3]
+        .iter()
+        .filter_map(|&first| lines.get(first..first + page))
+        .cycle();
+    let mut paint = |age| pages.next().map(|page| bench.paint(page, age));
+    let _warm = (paint(0), paint(1));
+    group.bench_function("scrolled_3_rows", |bencher| bencher.iter(|| black_box(paint(1))));
+    group.finish();
+}
+
+criterion_group!(benches, full_repaint, four_rows, scrolled);
 criterion_main!(benches);

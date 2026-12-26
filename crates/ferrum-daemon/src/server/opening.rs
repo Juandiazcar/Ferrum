@@ -36,6 +36,7 @@ impl Daemon {
         let (request, session) = match message {
             ClientMessage::NewProject(spec) => (spec.request, self.new_project(spec)),
             ClientMessage::OpenProject { project_id, request } => {
+                self.wants_sessions(client);
                 (request, self.open_project(project_id))
             }
             ClientMessage::QuickTerminal { name, root, request } => {
@@ -146,6 +147,7 @@ impl Daemon {
                 kind: SessionKind::Terminal,
                 profile,
                 cwd,
+                size: ferrum_vt::Size::default(),
             };
             self.launch(&start, launch.command.as_deref());
         }
@@ -164,7 +166,8 @@ impl Daemon {
             self.announce(DaemonMessage::SessionEvent { session_id: start.id, event });
         }
         if let Some(command) = command {
-            self.input(start.id, format!("{command}{ENTER}").as_bytes());
+            let line = format!("{command}{ENTER}");
+            self.isolate(start.id, |daemon| daemon.input(start.id, line.as_bytes()));
         }
     }
 

@@ -82,6 +82,34 @@ impl Launcher {
     }
 }
 
+/// Goes on as `command` (an update hands over to the program that applies it, and that one to the
+/// new version). Unix: the process becomes it, with the same id. Windows: it is started and this
+/// process exits. Returns only the error of starting it.
+pub fn become_program(mut command: Command) -> io::Error {
+    #[cfg(unix)]
+    {
+        let error = std::os::unix::process::CommandExt::exec(&mut command);
+        ignore_broken_pipes();
+        error
+    }
+    #[cfg(windows)]
+    {
+        match command.spawn() {
+            Ok(_) => std::process::exit(0),
+            Err(error) => error,
+        }
+    }
+}
+
+/// Has a write to a closed pipe or socket fail again instead of ending the process: `exec` sets
+/// the signal for the new program, and leaves it so when that program does not start.
+#[cfg(unix)]
+#[allow(unsafe_code, reason = "docs/05 §4: one libc call with SAFETY")]
+fn ignore_broken_pipes() {
+    // SAFETY: `SIG_IGN` is a valid disposition of `SIGPIPE`, and no handler is installed.
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+}
+
 /// This machine's host name, for `file://` URLs (`docs/10` §3 item 6: opened only when their
 /// host is this machine).
 pub fn host_name() -> Option<String> {
@@ -143,6 +171,18 @@ mod tests {
             launcher.reap();
         }
         assert!(launcher.run(OsStr::new("ferrum-no-such-program"), &[]).is_err());
+        let error = become_program(Command::new("ferrum-no-such-program"));
+        assert_eq!(error.kind(), io::ErrorKind::NotFound, "this process goes on");
         assert!(host_name().is_some_and(|name| !name.is_empty()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_closed_socket_is_an_error_after_a_program_that_did_not_start() {
+        use std::io::Write as _;
+        become_program(Command::new("ferrum-no-such-program"));
+        let (mut ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        drop(theirs);
+        assert_eq!(ours.write(b"x").unwrap_err().kind(), io::ErrorKind::BrokenPipe);
     }
 }

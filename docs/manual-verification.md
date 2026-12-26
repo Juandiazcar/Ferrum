@@ -97,7 +97,7 @@ painting into a buffer) and the real `ferrum` driven by its test script (`FERRUM
 the latency harness, the reference scenario (`cargo xtask memcheck`) and the soak, on the three
 OS (Linux under Xvfb). A person at
 a display checks what only a window manager and a keyboard show. Start `ferrum` (it starts
-`ferrumd`); on first launch it creates a project over the home directory with one session.
+`ferrumd`); on first launch it shows *Create your first project*.
 
 | ID | Check | Linux | macOS | Windows |
 |---|---|---|---|---|
@@ -227,12 +227,122 @@ The behavior is tested without a window (`ferrum-config` `theme/import/tests.rs`
 | MV-13-4 | `FR-SESS-004`: the shells of this computer are offered as profiles; on Windows also Git Bash and each WSL distribution, and a session of each starts | pending | pending | pending |
 | MV-13-5 | `FR-TERM-018`: `printf '\a'` flashes, or flashes and sounds, as set, at most four times a second; with the window unfocused the taskbar or Dock asks for attention when the setting is on (no sound on Wayland) | pending | pending | pending |
 | MV-13-6 | Titlebar custom to native and back while the window is open: the window keeps its place, and its buttons work | pending | pending | pending |
-| MV-13-7 | Closing with sessions running, by the titlebar button and the system's shortcut: the question shows; *Keep running* finds them at the next start, *End sessions* leaves none; *Quit* in the macOS menu keeps them | pending | pending | pending |
+| MV-13-7 | Closing with sessions running, by the titlebar button and the system's shortcut: the question shows; *Keep running* finds them at the next start, *End sessions* leaves none. *Quit*: MV-16-1 | pending | pending | pending |
 | MV-13-8 | *Open config folder*, *Open log*, *Check now* and the third-party notices open in the system's file manager, viewer or browser; *Copy diagnostics* copies no name or path | pending | pending | pending |
 | MV-13-9 | `FR-TERM-019`: with a font that has ligatures (Fira Code, Cascadia Code) and *Ligatures* turned on in Appearance, `->`, `!=` and `===` are drawn joined at scale 1.0 and 2.0; the cursor over them shows each character, selecting one cell copies one character, and turned off nothing is joined | pending | pending | pending |
 | MV-13-10 | *Settings* in the sidebar opens the settings with the native titlebar and the narrow sidebar; a startup recipe changed there is what the project opens with when it has no session | pending | pending | pending |
 
+## Several windows (`FR-UI-018`)
+
+Tested without a window: `ferrum-app` `app/projects/tests/windows.rs`; with real windows, driven by a
+script: `ferrum-daemon` `tests/ui_windows.rs` (`cargo xtask memcheck`). What needs a person:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-WIN-1 | *New window* (`Ctrl+Shift+S` / `Cmd+N`) opens beside the window and has the keyboard; with *Open projects in: New window* the sidebar, the quick switch, the recent projects and *New project* open one each | pending | pending | pending |
+| MV-WIN-2 | Choosing a project that another window shows brings that window to the front with the keyboard, also when it was minimized or on another desktop; on Wayland the compositor marks it as wanting attention instead | pending | pending | pending |
+| MV-WIN-3 | Each window has its own entry in the taskbar, Dock and window list with its project's name; the bell asks for attention in the window of its project only | pending | pending | pending |
+| MV-WIN-4 | macOS: `Cmd+backquote` goes through the windows; none opens as a tab with *Prefer tabs: Always*, also in fullscreen; *Quit*: MV-16-1 | n/a | pending | n/a |
+| MV-WIN-5 | Two windows on displays of different scale: text and sizes are right in both, also after moving one across; images can be less sharp in one, as the daemon knows one cell size | pending | pending | pending |
+| MV-WIN-6 | Switching the titlebar (custom, native) with two windows: both keep their place and what is open, and the one with the keyboard keeps it | pending | pending | pending |
+| MV-WIN-7 | An archive opened for import and not imported: after closing the last window, *Quit*, and on macOS *Quit* in the Dock and a logout, the data directory has no `.transfer-*` directory a few seconds later, and the exit takes no longer than without one | pending | pending | pending |
+
+## Platform polish (WP-16)
+
+Tested without a window: `ferrum-app` `menu/tests.rs`, `keys.rs`, `window/option.rs`, `app/projects/tests/windows.rs`,
+`frames.rs` and `menus.rs` beside it, `tests/windows_manifest.rs`; `ferrum-platform` `window_manager/tests.rs`,
+`secure_input.rs`; `ferrum-ui` `window/tests.rs`, `window/menu_bar_tests.rs`. With a real window, in CI only as it opens over
+what the user does: `ferrum-app` `tests/real_window.rs`.
+What needs a person or the system:
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-16-1 | `Cmd+Q` and *Ferrum, Quit Ferrum* with two windows and sessions running: with *Ask* one question for all, with *Always* and *Never* none; *Never* leaves no session. *Quit* in the Dock and a logout: the size, place and recent projects are kept, *Never* ends the sessions and *Ask* keeps them. Elsewhere *Quit Ferrum* in the command palette does the same | pending | partial, 2026-12-24 (macOS 27, the real app driven through System Events: `Cmd+Q`, the menu, *Ask* with two windows, *Never*, and the system ending the app); logout pending | pending |
+| MV-16-2 | macOS menu: *About* shows the version; *Settings*, *Copy*, *Paste*, *Select All* (in a text input) and *Minimize* act, also after their shortcuts were changed in the settings, which the menu then shows; a shortcut being chosen can be `Cmd+C`; in the pass-through mode (from the palette: macOS takes `Cmd+Opt+Esc` for *Force Quit*) every key goes to the program (`cat -v` or a TUI), `Cmd+Q`, `Cmd+H` and `Cmd+M` too, and a clicked item still acts. The status bar says that the mode is on, and a click there ends it. With a dialog open *Minimize* and *Quit* act, and cancelling the question of *Quit* gives the dialog back. With *About* in front the items of *Edit* and *Minimize* are disabled | n/a | partial: *Settings*, *Minimize* | n/a |
+| MV-16-3 | `Ctrl+Cmd+F`: the titlebar's title is at the left edge in fullscreen and after the traffic lights once out of it, with one and two windows, also through the green button | n/a | partial: by the shortcut, one window | n/a |
+| MV-16-4 | `terminal.option_as_alt` `both` (then `left`, `right`): `cat -v` shows `^[e`, `^[n`, `^[u`, `^[i` and `` ^[` `` for Option with those keys at the first press; with `none`, Option+e then e types an accent | n/a | partial: `both` with e and n | n/a |
+| MV-16-5 | Windows: Task Manager, Details, column *DPI Awareness* says *Per-Monitor (v2)* for `ferrum.exe`; dragging the window between displays of 100% and 150% keeps the text sharp and the size right | n/a | n/a | pending |
+| MV-16-6 | Windows, with `LongPathsEnabled` = 1 in the registry (`HKLM\SYSTEM\CurrentControlSet\Control\FileSystem`): a project in a folder whose path has over 260 characters opens, shows its branch, and an export into it works | n/a | n/a | pending |
+| MV-16-7 | Windows: started from the Explorer, `ferrum.exe` opens no console window, and the folder picker, an export and an import work; the window has the system's shadow and no light line at its top; `Win+Z` and dragging to an edge snap it (the snap menu over the maximize button does not show, `docs/11` §4.1) | n/a | n/a | pending |
+| MV-16-8 | Windows: `AltGr` on German (`@ { [ ] } \ ~`), Spanish (`@ # \ [ ] { }`) and US-International layouts types the character, also in the settings' search; `Ctrl+Alt+Down` is still *Next project* | n/a | n/a | pending |
+| MV-16-9 | X11, one at a time: under i3, bspwm, awesome, xmonad (its default configuration) and, through XWayland, Hyprland the windows open with the window manager's own frame and no titlebar of Ferrum; under GNOME, KDE Plasma and Xfce with Ferrum's titlebar, whose drag, edges and window menu work. A server with no window manager keeps Ferrum's titlebar | pending | n/a | n/a |
+| MV-16-10 | Wayland (GNOME, KDE Plasma, Sway): `ferrum` is the app id (`swaymsg -t get_tree`, or `lg` on GNOME); on X11 `xprop WM_CLASS` says `"ferrum", "ferrum"`; with the `.desktop` file of WP-18 the icon shows | pending | n/a | n/a |
+| MV-16-11 | IME: MV-08-5 again, and in each text input (search, settings, quick switch); on Wayland on-screen keyboards show their terminal layout | pending | pending | pending |
+| MV-16-12 | Primary selection (MV-11-3) between Ferrum and another program, on X11 and Wayland, with two windows open | pending | n/a | n/a |
+| MV-16-13 | *Ferrum, Secure Keyboard Entry*: unchecked at launch. Checked, `ioreg -l -w 0 \| grep SecureInput` names Ferrum's process while its window has the keyboard, and not with another app or *About* in front, after unchecking it, after *Quit*, nor after `kill -9` | n/a | partial: launch, checked, another app, `kill -9` | n/a |
+| MV-16-14 | With *Never* and `ferrumd` stopped (`kill -STOP`), *Quit* in the Dock ends Ferrum within about 2 s and keeps its size and place. After `kill -CONT` the sessions end; if they could not be ended, the status bar says so at the next launch | pending | partial: all but the notice, ended with `NSRunningApplication` instead of the Dock | pending |
+| MV-16-15 | `NFR-PERF-06`, a minimized window on Wayland (GNOME, KDE Plasma, Sway's scratchpad): no compositor tells a program of it. With the default settings and nothing running, minimize Ferrum by its button and leave it for 30 s: `grep ctxt /proc/$(pgrep -x ferrum)/task/*/status` twice, 10 s apart, has the same numbers. If they grow, the window kept the keyboard and its cursor blinks unseen: note the compositor | pending | n/a | n/a |
+| MV-16-16 | The same on X11 under GNOME and KDE Plasma, and the window shows its session at once when it is restored, also by a *restore all* that leaves the keyboard elsewhere (CI has `openbox` only) | pending | n/a | n/a |
+| MV-16-17 | Two Ferrums on one session (`ferrum` started twice), windows of different sizes: the session has the size of the one clicked last; resizing the other changes nothing; closing the one clicked last gives the other its own size at once | pending | pending | pending |
+
+## Packages and updates (WP-18, ADR 0030)
+
+The updater is tested without a network, against a key made by the test (`ferrum-app` `src/update/`). `release.yml`
+has not run yet. A dry run (*Run workflow*) makes the packages these rows need. For the update rows, build two
+versions with a test key in `packaging/minisign.pub`, never committed.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-18-1 | `release.yml` by hand ends well, publishes nothing, and its artifacts `files`, `signatures` and `notes` have the 20 files of the packages, the SBOM, the sums, a signature of each and the notes | pending | pending | pending |
+| MV-18-2 | `AC-DIST-01`: each package installs on a clean system, Ferrum starts from the menu or Finder with its icon, a session works, and removing it leaves only the user's data | pending | pending | pending |
+| MV-18-3 | A downloaded, unsigned package opens after the steps of `docs/user/install.md` | n/a | pending | pending |
+| MV-18-4 | An update from one version to the next: the notice, the next start shows the new version and says so, and the sessions are still there | pending | pending | pending |
+| MV-18-5 | The same with the AppImage, on a system without `libfuse2`; the daemon still runs after the window is closed and the image replaced | pending | n/a | n/a |
+| MV-18-6 | The same in `/Applications`: macOS does not stop Ferrum from changing itself (App Management) and opens it afterwards without a warning | n/a | pending | n/a |
+| MV-18-7 | The same with the `.zip` while `ferrumd.exe` runs; the next update removes the file that was moved away | n/a | n/a | pending |
+| MV-18-8 | The `.msi`: for the user without administrator rights; for everyone with `ALLUSERS=1 MSIINSTALLPERUSER=""`; *Add to PATH*; an upgrade while the daemon runs; x86_64 and aarch64 | n/a | n/a | pending |
+| MV-18-9 | `TERM=xterm-ferrum infocmp` works after installing the `.deb`, `.rpm` | pending | n/a | n/a |
+| MV-18-10 | Homebrew, Scoop, winget and AUR accept the filled manifests (`brew audit --cask`, `winget validate`, `makepkg`); Ferrum installed by them only tells about a new version | pending | pending | pending |
+| MV-18-11 | With the accounts: the Developer ID and Authenticode steps of `docs/release/signing.md` | n/a | pending | pending |
+
+## Ended sessions, a daemon that goes away, files set aside
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-GAP-1 | `exit 3` in one of two panes: its text is dimmed and a card below it says *Process exited (code 3)*; *Restart* by mouse, by `Ctrl+Shift+Enter` (`Cmd+Shift+R`) and through the chrome's focus starts the shell with the history above it | pending | partial, 2026-12-24: the card and the restart by its keys | pending |
+| MV-GAP-2 | A profile whose command does not exist: the card shows the reason and the command, *Edit profile* opens that profile, and *Retry* works once it is corrected | pending | partial, 2026-12-24: the card | pending |
+| MV-GAP-3 | End `ferrumd` from another terminal: the windows keep their text under *Reconnecting…*, typing does nothing, and the sessions come back in their directories | pending | partial, 2026-12-24: the sessions come back | pending |
+| MV-GAP-4 | Write `x` into `settings.toml` and start: a card at the bottom right names the file and its backup, *Open backup folder* opens the folder, and *Dismiss* closes the card; `sleep 5` in a shell with integration makes its dot beat once a second, and `printf '\033]9;4;1;42\007'` shows *42%* in the sidebar | pending | partial, 2026-12-24: the dot and *42%* | pending |
+
+## User documentation (WP-19)
+
+The pictures in `docs/images/` come from the real app on macOS, in a debug build with folders of its own
+and an invented project. To take them again after a visible change:
+
+1. Build both programs and make a short folder with `c`, `d`, `s`, `r` (mode 0700) and `home`, as in
+   `CONTRIBUTING.md`. In `home` put a `.zshrc` with a prompt without user or computer name, and a small git
+   repository.
+2. Start `ferrum` with `env -i`, `HOME` at that `home`, `SHELL`, `PATH=/usr/bin:/bin`, the four
+   `FERRUM_*_DIR` variables and `FERRUM_TEST_SCRIPT` at a script with `resize 1280 760`, the steps, and
+   `snapshot <file>.bmp`. Take one more snapshot before each one you keep: it lets the window settle. Do
+   not touch the keyboard meanwhile: the window has it.
+3. Convert with `sips -s format png` (macOS) and reduce the colors (`ffmpeg` with `palettegen` and
+   `paletteuse=dither=none`). Look at each picture for names, paths and stray keys. The titlebar buttons of
+   macOS are drawn by the system and are not in them.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-19-1 | A person new to Ferrum follows `docs/user/install.md` and `quick-start.md` on a clean computer and needs nothing else | pending | pending | pending |
+| MV-19-2 | The table *Differences between systems* of `docs/user/compat.md` is what happens | pending | pending | pending |
+| MV-19-3 | The folders of `docs/user/install.md` are where the files are, and portable mode writes nowhere else | pending | pending | pending |
+
+## Release gates that no job runs (`docs/08` §5 and §6)
+
+Before a release, on the commit that is released. The other lines of `docs/08` §5 are measured in CI, or have a
+row above.
+
+| ID | Check | Linux | macOS | Windows |
+|---|---|---|---|---|
+| MV-GATE-1 | `AC-MEM-04`: `cargo xtask memcheck --hidpi` on a display at 1.5 or more, with the window in view until it ends | pending | pending | pending |
+| MV-GATE-2 | `AC-PERF-01`, `AC-PERF-04`, `AC-PERF-05` and the scrolling of `docs/03` §4 at their targets: `cargo xtask latency`, `flood`, `startup` without `--against` and `scroll` without `--against`, on a computer on mains power that does nothing else, with a load below half its number of cores and the pointer outside the window. Hosted runners hold the comparison with the base and twice the target; the 60 frames a second also there, where the base shows them | pending | pending | pending |
+| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes. `docs/08` §5 wants the line on the three systems | pending | pending | pending |
+| MV-GATE-4 | `vttest`, the menus 1, 2, 3, 6, 8 and 11 of `docs/08` §6; the result goes to the release notes | pending | pending | pending |
+| MV-GATE-5 | The application list of `docs/08` §6: each one started, used for 2 minutes, resized, scrolled and closed | pending | pending | pending |
+| MV-GATE-6 | `AC-MEM-02` where ADR 0031 was not measured: `cargo xtask memcheck --idle` on macOS 12 and on an Intel Mac, with the window in view until it ends; the `MEMCHECK` line has the window below 22 000 000 bytes | not needed | pending | not needed |
+| MV-GATE-7 | ADR 0031 in the package: install the `.dmg` of `cargo xtask dist`, open Ferrum from Finder, leave one empty session for 10 s; `footprint -p $(pgrep -x ferrum)` has *Malloc Small* with a reclaimable part of some MB, `ps -o args= -p $(pgrep -x ferrum)` has no `--heap-tried`, and `env` in the session has no `MallocSpaceEfficient` | not needed | pending | not needed |
+| MV-GATE-8 | `docs/03` §4, informational: `cargo xtask alacritty`, which builds Alacritty 0.17.0 from source in the system's temporary folder and shows ten windows for a few seconds each. The ratio goes to the release notes; the goal is 1.5 at most. It needs `cat`, so not on Windows | pending | pending | not possible yet |
+
 ## Later work packages
 
-Rows for IME, compositor behavior, installers and signing are added with the later work packages
+Rows for IME, compositor behavior and signing are added with the later work packages
 (`docs/spec/docs/12-build-order.md`); HiDPI rows are in the renderer section.

@@ -8,8 +8,8 @@
 //!   auto-reset event, waited for together; a wake cancels the read (`CancelIoEx`).
 //!
 //! The read also ends for what else the IPC thread serves ([`Until`]): the sources it watches
-//! ([`Watch`]: the folder-picker helper of ADR 0025, whose answer it collects
-//! ([`crate::child_output`]); on Linux the clipboard's connection, [`crate::clipboard`]) and a
+//! ([`Watch`]: the folder-picker helper of ADR 0025 and the updater of ADR 0030, whose answers it
+//! collects ([`crate::child_output`]); on Linux the clipboard's connection, [`crate::clipboard`]) and a
 //! deadline (a clipboard transfer's), if there is one. The connection's bytes come first, so a
 //! busy source never holds the daemon's frames back. [`wait`] is the same wait while there is no
 //! connection.
@@ -46,7 +46,7 @@ pub type Watch<'a> = std::os::windows::io::BorrowedHandle<'a>;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Until<'a> {
     /// The sources watched.
-    pub watches: [Option<Watch<'a>>; 2],
+    pub watches: [Option<Watch<'a>>; 3],
     /// When the wait ends by itself (`None`: never, no timer).
     pub deadline: Option<Instant>,
 }
@@ -177,7 +177,7 @@ mod unix {
     fn poll(stream: Option<BorrowedFd<'_>>, waker: &Waker, until: Until<'_>) -> io::Result<Ready> {
         // Only the sources there are: a descriptor listed twice is reported once on macOS.
         let wake = waker.wait.as_fd();
-        let mut sources = [wake; 4];
+        let mut sources = [wake; 5];
         let mut count = 0;
         let present = [Some(wake), stream].into_iter().chain(until.watches).flatten();
         for (slot, source) in sources.iter_mut().zip(present) {
@@ -281,7 +281,7 @@ mod tests {
         let (watched, writer) = UnixStream::pair().unwrap();
         let waker = Waker::new().unwrap();
         drop(writer); // the child exited: its pipe reads end of file
-        let until = Until { watches: [None, Some(watched.as_fd())], deadline: None };
+        let until = Until { watches: [None, None, Some(watched.as_fd())], deadline: None };
         let read = read_or_wake(ours.as_fd(), (&waker, until), &mut [0; 8]);
         assert_eq!(read.unwrap(), Readout::Watched);
         assert_eq!(wait(&waker, until).unwrap(), Readout::Watched, "without a connection too");
@@ -295,7 +295,7 @@ mod tests {
         drop(writer);
         peer.write_all(b"frame").unwrap();
         let waker = Waker::new().unwrap();
-        let until = Until { watches: [Some(watched.as_fd()), None], deadline: None };
+        let until = Until { watches: [Some(watched.as_fd()), None, None], deadline: None };
         let read = read_or_wake(ours.as_fd(), (&waker, until), &mut [0; 8]);
         assert_eq!(read.unwrap(), Readout::Bytes(5));
     }

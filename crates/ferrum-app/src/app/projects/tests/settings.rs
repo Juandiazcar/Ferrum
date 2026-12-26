@@ -230,6 +230,13 @@ fn a_bell_marks_its_session_until_the_next_input_unless_it_is_off() {
     }
 }
 
+/// A daemon before protocol 1.9 is given a moment in which another session may start.
+fn quiet(h: &mut Harness) {
+    assert!(!h.app.has_left(), "one may still start");
+    let at = h.app.ending.again_at.unwrap();
+    h.app.end_the_rest(at);
+}
+
 /// `window.keep_sessions_on_close = "never"`: the window goes once the daemon closed them, or
 /// at a second request.
 #[test]
@@ -247,7 +254,9 @@ fn sessions_that_shall_not_be_kept_end_before_the_window_goes() {
     h.daemon(&[closed(1)]);
     assert!(!h.app.has_left());
     assert_eq!(h.app.dispatch(Action::CloseWindow), Some(Action::CloseWindow), "asked again");
-    h.daemon(&[closed(2)]);
+    h.app.ending.again_at = None;
+    h.daemon(&[closed(2)]); // the moment counts from here
+    quiet(&mut h);
     assert!(h.app.has_left());
 }
 
@@ -282,6 +291,7 @@ fn a_choice_made_without_a_connection_is_kept() {
     h.daemon(&listed);
     assert_eq!(h.sent(), [ClientMessage::CloseSession { session_id: SessionId(1) }]);
     h.daemon(&[closed(1)]);
+    quiet(&mut h);
     assert!(h.app.has_left());
     assert_eq!(h.sent(), [], "no session is started for a window that goes");
     h.app.disconnected();

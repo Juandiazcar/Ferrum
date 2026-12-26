@@ -134,7 +134,8 @@ worker", decision 8). This ADR records the decisions that remain and the measure
    misc. A chunk dropped while the worker holds it keeps its buffer in the pool, reused once the
    worker lets go, so the push path never allocates a new one. A blob carries the identity of its
    scrollback and `install` refuses a foreign one; pooled buffers and the sealer scratch above
-   `POOLED_BUFFER_KEEP_BYTES` are freed after use (`docs/03` §3 rule 7). Three pending chunks
+   `POOLED_BUFFER_KEEP_BYTES` are freed after use, and a reflow ends by freeing every buffer it
+   grew that holds no line (`Scrollback::release_spare`; `docs/03` §3 rule 7). Three pending chunks
    (0.26 MB measured, 0.30 MB by allowance) were the first proposal; Q-26 first kept one, with
    which the ASCII parse bench sealed about half of its chunks inline and missed 400 MB/s on the
    M2, and then two (see Measurements). The moved work is still gated: `scrollback_seal/

@@ -58,8 +58,8 @@ impl Daemon {
         let Some(due) = self.clips_due.filter(|_| self.clip_timer_at != self.clips_due) else {
             return;
         };
-        self.clip_timer_at = Some(due);
         let set = os_source::set_timer(&mut *self.ports.timer, &mut *self.ports.exits, due);
+        self.clip_timer_at = Some(due); // after a panic it is tried again
         if let Err(error) = set {
             // The poll's timeout is still there: late only by the time the computer sleeps.
             tracing::warn!(kind = ?error.kind(), "the timer of old clips could not be set");

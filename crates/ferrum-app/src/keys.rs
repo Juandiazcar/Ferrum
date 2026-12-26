@@ -25,6 +25,15 @@ enum OptionSide {
     Right,
 }
 
+/// A system with a rule of its own for the modifiers of a key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum System {
+    Windows,
+    Other,
+}
+
+const SYSTEM: System = if cfg!(windows) { System::Windows } else { System::Other };
+
 /// The modifiers of `state`.
 pub(crate) fn modifiers(state: ModifiersState) -> Modifiers {
     [
@@ -78,15 +87,27 @@ pub(crate) fn convert<'a>(
             out.modifiers = composing(&out, shortcuts);
         }
     }
-    if cfg!(windows)
-        && out.modifiers.contains(Modifiers::CTRL.with(Modifiers::ALT))
-        && printable(out.text)
-    {
-        // AltGr arrives as Ctrl+Alt with the typed character (`docs/11` §4).
-        out.modifiers = out.modifiers.without(Modifiers::CTRL).without(Modifiers::ALT);
-    }
-    out.modifiers = with_own(&out, held);
+    out.modifiers = settled(out, held, SYSTEM);
     Some(out)
+}
+
+/// The modifiers of `event` as `system` means them, its own key included.
+fn settled(mut event: KeyEvent<'_>, held: WinitModifiers, system: System) -> Modifiers {
+    if system == System::Windows {
+        event.modifiers = without_altgr(&event);
+    }
+    with_own(&event, held)
+}
+
+/// The modifiers of `event` on Windows, where `AltGr` arrives as Ctrl+Alt with the character it
+/// typed (`docs/11` §4): with one, they are not held; without, they are Ctrl and Alt.
+fn without_altgr(event: &KeyEvent<'_>) -> Modifiers {
+    let altgr = Modifiers::CTRL.with(Modifiers::ALT);
+    if event.modifiers.contains(altgr) && printable(event.text) {
+        event.modifiers.without(altgr)
+    } else {
+        event.modifiers
+    }
 }
 
 /// The modifiers of `event`, pressed with an Option key that composes characters (macOS,
@@ -321,6 +342,33 @@ mod tests {
     use ferrum_ui::layout::Platform;
 
     use super::*;
+
+    /// `docs/11` §4: `AltGr` types `@`, `{` and the like on many layouts, and Ctrl+Alt stays a
+    /// chord where it types nothing.
+    #[test]
+    fn altgr_types_its_character_and_ctrl_alt_stays_a_chord() {
+        let altgr = Modifiers::CTRL.with(Modifiers::ALT);
+        for text in ["@", "{", "\u{20ac}"] {
+            assert_eq!(without_altgr(&KeyEvent::typed(text, altgr)), Modifiers::NONE, "{text}");
+        }
+        let shifted = altgr.with(Modifiers::SHIFT);
+        assert_eq!(without_altgr(&KeyEvent::typed("\u{1e9e}", shifted)), Modifiers::SHIFT);
+        for event in [
+            KeyEvent::press(Key::Named(NamedKey::Down), altgr),
+            KeyEvent::press(Key::Char('q'), altgr),
+            KeyEvent::typed("\u{11}", altgr),
+        ] {
+            assert_eq!(without_altgr(&event), altgr, "{event:?}");
+        }
+        assert_eq!(without_altgr(&KeyEvent::typed("a", Modifiers::ALT)), Modifiers::ALT);
+
+        // Only Windows reports it so.
+        let held = WinitModifiers::from(ModifiersState::CONTROL | ModifiersState::ALT);
+        let at = KeyEvent::typed("@", altgr);
+        assert_eq!(settled(at, held, System::Windows), Modifiers::NONE);
+        assert_eq!(settled(at, held, System::Other), altgr);
+        assert_eq!(SYSTEM == System::Windows, cfg!(windows));
+    }
 
     #[test]
     fn option_composes_text_but_mac_shortcuts_with_option_still_match() {

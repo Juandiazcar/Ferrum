@@ -9,11 +9,14 @@
 
 mod bell;
 mod clipboard;
+mod covered;
 mod empty_state;
+mod ended;
 mod events;
 mod focus;
 mod incoming;
 mod keys;
+mod menu_bar;
 mod overlays;
 mod paint;
 mod pane_divider;
@@ -22,10 +25,13 @@ mod pane_events;
 mod pane_input;
 mod pane_paint;
 mod pane_state;
+mod pass_through;
 mod scrollbars;
 mod search;
+mod set_aside;
 mod settings;
 mod sidebar_events;
+mod spinner;
 mod terminal_mouse;
 mod tooltips;
 mod transfer;
@@ -62,6 +68,7 @@ pub use bell::BELL_PULSE;
 pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
+pub use menu_bar::Edit;
 pub use settings::SettingsChange;
 use settings::{WindowSettings, first_layout, panes_of};
 
@@ -138,6 +145,12 @@ pub struct WindowView {
     minor: u16,
     /// The timer of the scrollbars' marks runs.
     marks_armed: bool,
+    /// The timer of the sidebar's running dots runs.
+    spinner_armed: bool,
+    /// The cards of the panes whose session has no program.
+    ended: ended::Ended,
+    /// The notification of files set aside.
+    set_aside: set_aside::SetAside,
     /// The user's home directory (`transfer.rs`).
     home: std::path::PathBuf,
 }
@@ -147,6 +160,8 @@ pub struct WindowView {
 struct Layers {
     /// The menu, picker, dialog or quick switch open.
     overlay: Option<Overlay>,
+    /// Dialogs under it, the last one the nearest (`covered.rs`).
+    covered: Vec<Overlay>,
     /// The session tooltip shown, and where.
     tooltip: Option<(Tooltip, Rect)>,
     /// The session item the pointer rests on, waiting for the tooltip delay.
@@ -157,6 +172,8 @@ struct Layers {
     repaint_all: bool,
     /// What is drawn over the panes, by the age of the buffer: where it was, they repaint.
     over_panes: RegionHistory,
+    /// Frames presented since `repaint_all`: a buffer older than that has unknown contents.
+    since_repaint: u8,
 }
 
 /// Which way the window is drawn.
@@ -209,6 +226,9 @@ impl WindowView {
             search: search::Search::default(),
             minor: 0,
             marks_armed: false,
+            spinner_armed: false,
+            ended: ended::Ended::default(),
+            set_aside: set_aside::SetAside::default(),
             home: std::path::PathBuf::new(),
         }
     }
@@ -278,6 +298,9 @@ impl WindowView {
         }
         self.model = model;
         if changed {
+            self.follow_ended();
+            self.follow_set_aside();
+            self.place_set_aside();
             self.tint_panes();
             self.close_orphan_dialog();
             self.layout_overlay();
@@ -293,6 +316,11 @@ impl WindowView {
     /// The terminal view of `session`'s pane, if one shows it.
     pub fn pane_view(&self, session: SessionId) -> Option<&TerminalView> {
         self.panes.view(session)
+    }
+
+    /// The terminal views of the panes on screen.
+    pub fn shown_panes(&self) -> impl Iterator<Item = &TerminalView> {
+        self.panes.shown()
     }
 
     fn focused_view(&mut self) -> Option<&mut TerminalView> {
@@ -341,12 +369,16 @@ impl WindowView {
         let cell = self.cell_layout(metrics);
         let sizes = self.pane_sizes(cell);
         self.pane_state.laid_out = Some((sizes, cell));
+        self.reserve_ended(sizes, cell.border);
         if self.panes.lay_out(self.layout.terminal, sizes, cell, out) {
             self.layers.repaint_all = true; // panes moved: every row is somewhere else
         }
+        self.place_ended();
+        self.place_set_aside();
         self.panes.sync_focus(self.model.focused, self.window_focus, out);
         self.sync_search(out);
         self.sync_scrollbars(out);
+        self.sync_spinner(out);
         Ok(())
     }
 
@@ -360,6 +392,12 @@ impl WindowView {
 #[cfg(test)]
 mod clipboard_tests;
 #[cfg(test)]
+mod ended_tests;
+#[cfg(test)]
+mod ended_text_tests;
+#[cfg(test)]
+mod joins_tests;
+#[cfg(test)]
 mod keyboard_tests;
 #[cfg(test)]
 mod pane_flow_tests;
@@ -368,12 +406,18 @@ mod pane_tests;
 #[cfg(test)]
 mod pane_zoom_tests;
 #[cfg(test)]
+mod repaint_tests;
+#[cfg(test)]
 mod scrollbar_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]
+mod set_aside_tests;
+#[cfg(test)]
 mod settings_tests;
 #[cfg(test)]
 mod sidebar_tests;
+#[cfg(test)]
+mod spinner_tests;
 #[cfg(test)]
 mod tests;

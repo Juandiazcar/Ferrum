@@ -31,7 +31,7 @@ fn finish(owner: &mut SystemClipboard, reader: &mut SystemClipboard, token: u64)
             return content;
         }
         assert!(Instant::now() < end, "the read never finished");
-        let watches = [owner.watch(), reader.watch()];
+        let watches = [owner.watch(), reader.watch(), None];
         let deadline = [owner.deadline(), reader.deadline()].into_iter().flatten().min();
         wait(&waker, Until { watches, deadline: deadline.or(Some(end)) }).unwrap();
     }

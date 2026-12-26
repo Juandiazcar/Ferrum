@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
+use ferrum_project::transfer::TransferOutcome;
 use ferrum_proto::{
     Arrangement, ClientMessage, List, NewProject, ProjectChange, ProjectId, RecipeEntry,
     RecipeSpec, Rgb, Text,
@@ -74,6 +75,10 @@ impl App {
             Action::CloseSession(session_id) => {
                 self.send(&ClientMessage::CloseSession { session_id });
             }
+            Action::RestartSession(session_id) => {
+                self.send(&ClientMessage::Restart { session_id });
+            }
+            Action::EditProfile(session) => self.edit_profile(session),
             Action::MoveSession { session, project, index } => {
                 let message =
                     ClientMessage::MoveSession { session_id: session, project_id: project, index };
@@ -107,7 +112,7 @@ impl App {
         let Some(roots) = path_texts(&draft.roots) else {
             return tracing::warn!("a new project's directory is not UTF-8; refused");
         };
-        self.pending.awaiting = Some(Awaiting::Project {
+        self.wait_for(Awaiting::Project {
             name: draft.name.clone(),
             color: Some(rgb(draft.color)),
             icon: draft.icon.clone(),
@@ -138,7 +143,9 @@ impl App {
                 }
             }
             ProjectEdit::Remove if newer => self.send(&ClientMessage::RemoveProject { project_id }),
-            ProjectEdit::Show => self.show_project(project_id),
+            ProjectEdit::Show => {
+                self.go_to_chosen(project_id, |app| app.show_project(project_id));
+            }
             _ => tracing::warn!("the running daemon is too old for this action (protocol 1.3)"),
         }
     }
@@ -180,7 +187,7 @@ impl App {
         let roots = List::new(vec![root]).unwrap_or_default();
         let awaiting =
             Awaiting::Project { name: strings::SCRATCH.to_owned(), color: None, icon: None };
-        self.pending.awaiting = Some(awaiting);
+        self.wait_for(awaiting);
         self.send(&ClientMessage::CreateProject { name, roots });
     }
 
@@ -190,7 +197,7 @@ impl App {
         if self.pending.pick.is_some() {
             return self.picker_failed(purpose);
         }
-        let token = self.pending.next_token();
+        let token = self.next_id();
         self.pending.pick = Some((token, purpose));
         let task = match purpose {
             PickPurpose::ImportArchive(_) => Task::Archive,
@@ -203,28 +210,43 @@ impl App {
 
     /// The helper answered (or could not).
     pub(in crate::app) fn picked(&mut self, token: u64, picked: Picked) {
-        if self.transfer_answered(token, &picked) {
-            return;
-        }
         if let Picked::Installed(installed) = picked {
-            return self.settings_news(SettingsNews::Installed(installed));
+            return self.settings_news(&SettingsNews::Installed(installed));
         }
-        let Some((known, purpose)) = self.pending.pick else { return };
-        if known != token {
+        if self.update_answered(token, &picked) {
             return;
         }
-        self.pending.pick = None;
+        let mut is_asked = false;
+        self.each_window(&mut |app| {
+            is_asked |= app.transfer_answered(token, &picked) || app.picked_here(token, &picked);
+        });
+        // The window that imported them is closed.
+        if !is_asked && matches!(picked, Picked::Transferred(TransferOutcome::Imported { .. })) {
+            self.reload_settings();
+        }
+    }
+
+    /// The picker of the window in hand answered; `false` when `token` is not its picker's.
+    fn picked_here(&mut self, token: u64, picked: &Picked) -> bool {
+        let Some((_, purpose)) = self.pending.pick.take_if(|(known, _)| *known == token) else {
+            return false;
+        };
         match picked {
             Picked::Paths(paths) => {
                 if let Some(window) = &mut self.window {
-                    window.view.folders_picked(purpose, &paths, &mut self.actions);
+                    window.view.folders_picked(purpose, paths, &mut self.actions);
                     window.window.request_redraw();
                 }
             }
-            Picked::Failed | Picked::Transferred(_) | Picked::Installed(_) => {
+            Picked::NoUpdater
+            | Picked::Failed
+            | Picked::Transferred(_)
+            | Picked::Installed(_)
+            | Picked::Update(_) => {
                 self.picker_failed(purpose);
             }
         }
+        true
     }
 
     fn picker_failed(&mut self, purpose: PickPurpose) {

@@ -7,6 +7,7 @@
 //! | `setup <n>` | a project with `n` sessions, each fed `lines <300 + 100 i>` | `SESSION <id> <hash> <lines>` per session, then `SETUP-DONE` |
 //! | `setup-wait <n>` | the same, then waits forever (to be killed) | the same |
 //! | `check <id>...` | checks the state after `Welcome` lists each session, attaches it and types `ping` | `LISTED <id>`, `SESSION <id> <hash> <lines>` and `ALIVE <id>` per session, then `CHECK-DONE` |
+//! | `check-wait <id>...` | the same, then waits forever (to be killed) | the same |
 //! | `close <id>...` | closes each session | nothing |
 
 #![allow(clippy::unwrap_used, clippy::panic, dead_code, unreachable_pub, reason = "test support")]
@@ -83,12 +84,13 @@ pub fn run_if_ui() {
         ["setup", count] => setup(&mut client, &data_dir, count.parse().unwrap(), &mut out),
         ["setup-wait", count] => {
             setup(&mut client, &data_dir, count.parse().unwrap(), &mut out);
-            out.flush().unwrap();
-            loop {
-                std::thread::park(); // until killed
-            }
+            wait_for_the_kill(&mut out);
         }
         ["check", ids @ ..] => check(&mut client, ids, &mut out),
+        ["check-wait", ids @ ..] => {
+            check(&mut client, ids, &mut out);
+            wait_for_the_kill(&mut out);
+        }
         ["close", ids @ ..] => close(&mut client, ids),
         ["layout"] => super::ui_layout::layout(&mut client, &data_dir, &mut out),
         ["inspect"] => super::ui_layout::inspect(&mut client, &data_dir, &mut out),
@@ -96,6 +98,13 @@ pub fn run_if_ui() {
     }
     out.flush().unwrap();
     std::process::exit(0);
+}
+
+fn wait_for_the_kill(out: &mut impl Write) -> ! {
+    out.flush().unwrap();
+    loop {
+        std::thread::park();
+    }
 }
 
 fn setup(client: &mut Client, data_dir: &Path, count: usize, out: &mut impl Write) {

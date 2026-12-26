@@ -1,0 +1,38 @@
+# A theme written for the tests of the importers, picked by an alias.
+schemes:
+  other: &other
+    primary:
+      background: '#ffffff'
+      foreground: '#000000'
+  fixture: &fixture
+    primary:
+      background: '0x14181c'  # hexadecimal, as older files write it
+      foreground: "#d0d5db"
+    cursor:
+      text: '#14181c'
+      cursor: '#e0b050'
+    selection:
+      text: '#eef1f5'
+      background: '#2f3b47'
+    normal:
+      black:   '0x1b1f23'
+      red:     '0xe0565b'
+      green:   '0x5fbf7f'
+      yellow:  '0xdcb25c'
+      blue:    '0x5a93e6'
+      magenta: '0xb87ad6'
+      cyan:    '0x4fb8c9'
+      white:   '0xc8ced6'
+    bright:
+      black:   '0x6f7883'
+      red:     '0xf27a7f'
+      green:   '0x85dba1'
+      yellow:  '0xf0cc84'
+      blue:    '0x84b2f5'
+      magenta: '0xd29dea'
+      cyan:    '0x7ed3e0'
+      white:   '0xeef1f5'
+    indexed_colors:
+      - { index: 16, color: '0xff9900' }
+
+colors: *fixture

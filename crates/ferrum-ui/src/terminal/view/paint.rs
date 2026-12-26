@@ -1,7 +1,9 @@
 //! Where the grid lies in the pane, and painting it: the rows with the composition, the hovered
 //! link, the search matches and the images over them.
 
-use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Target};
+use std::hash::{BuildHasher as _, BuildHasherDefault, DefaultHasher};
+
+use ferrum_render::{Frame, Glyphs, Grid, Overlay, Painter, Rect, Rgb, Target};
 
 use super::TerminalView;
 use super::find::{MatchRows, match_looks};
@@ -10,6 +12,15 @@ use crate::terminal::ViewportCache;
 use crate::terminal::images::ImageRows;
 use crate::terminal::link_rows::LinkRows;
 use crate::terminal::preedit::PreeditRows;
+
+/// What is known of the pixels in the window's buffer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Held {
+    /// The buffer's age (0: unknown contents).
+    pub age: u8,
+    /// Something lies over the text of a pane, so the pixels there are not only the text's.
+    pub is_covered: bool,
+}
 
 impl TerminalView {
     pub(super) fn grid(&self) -> Option<Grid> {
@@ -27,6 +38,11 @@ impl TerminalView {
         })
     }
 
+    /// The color of the padding and of the cells without their own.
+    pub(crate) fn background(&self) -> Rgb {
+        self.resolver.background()
+    }
+
     /// The cell under `point`, clamped to the grid.
     pub(super) fn cell_at(&self, point: Point) -> Option<(u16, u16)> {
         let grid = self.grid()?;
@@ -40,20 +56,27 @@ impl TerminalView {
         Some((col, row))
     }
 
-    /// Paints the pane into `target` and returns the damaged rectangles. `buffer_age` is the
-    /// window buffer's age (0: unknown contents).
+    /// Paints the pane into `target`, which holds `held`, and returns the damaged rectangles.
     pub fn paint<'p>(
         &'p mut self,
         glyphs: &mut Glyphs,
         target: &mut Target<'_>,
-        buffer_age: u8,
+        held: Held,
     ) -> &'p [Rect] {
         let Some(grid) = self.grid() else { return &[] };
         let Some(cache) = self.cache.as_ref() else {
-            target.fill(self.pane, self.resolver.background());
             self.painter = Painter::new();
+            let look = (self.pane, self.resolver.background());
+            if !self
+                .blank
+                .record(held.age, BuildHasherDefault::<DefaultHasher>::default().hash_one(look))
+            {
+                return &[];
+            }
+            target.fill(self.pane, self.resolver.background());
             return std::slice::from_ref(&self.pane);
         };
+        self.blank.clear();
         let overlay = Overlay { cursor: self.cursor(cache), selection: self.painted_selection() };
         let underlined = self.underlined();
         let looks = match_looks(&self.resolver, self.chrome.match_tint.get());
@@ -62,9 +85,17 @@ impl TerminalView {
         let rows = PreeditRows::new(cache, &self.preedit, &mut self.preedit_row);
         let rows = LinkRows::new(&rows, underlined, &mut self.link_rows);
         let rows = MatchRows { inner: &rows, marks };
-        let rows = ImageRows { inner: &rows, images: &self.images, first, cell, cols: grid.cols };
-        let frame = Frame { grid, rows: &rows, overlay, buffer_age };
+        let (images, fade) = (&self.images, self.resolver.fade());
+        let rows = ImageRows { inner: &rows, images, first, cell, cols: grid.cols, fade };
+        let (buffer_age, is_covered) = (held.age, held.is_covered);
+        let frame = Frame { grid, rows: &rows, overlay, buffer_age, is_covered };
         self.painter.paint(glyphs, target, &frame)
+    }
+
+    /// The frame just painted had no damage and was not presented: buffer ages do not count it.
+    pub fn drop_last(&mut self) {
+        self.painter.drop_last();
+        self.blank.drop_last();
     }
 }
 

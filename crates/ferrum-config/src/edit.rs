@@ -5,20 +5,31 @@
 //! and again when the file is patched ([`patch_settings`]). The patch touches only the keys it
 //! names, so unknown keys (`docs/02` §8) and what another process wrote meanwhile stay. A change
 //! made to a value that is another one in the file by now is refused
-//! ([`ConfigError::Changed`]), never applied to whatever is there.
+//! ([`ConfigError::Changed`]), never applied to whatever is there. Reading, comparing and writing
+//! are one step for every writer: they hold [`lock_config`], as an import does.
 
+use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
+use crate::decode::decode;
+use crate::encode::encode;
 use crate::error::ConfigError;
 use crate::keybindings::{ActionName, Binding, Chord, KEYBINDINGS_SCHEMA, Keybindings};
 use crate::schema::Schema;
 use crate::settings::{Profile, SETTINGS_SCHEMA, Settings};
-use crate::store;
+use crate::{store, swap};
 
 mod path;
+
+/// The part of an import ([`swap::Swap`]) that is the configuration directory's.
+pub const CONFIG_PART: &str = "config";
+/// How long a writer goes on trying while another one has the files, which takes milliseconds:
+/// past it the user is told that the change was not stored.
+pub const CONFIG_WAIT: Duration = Duration::from_millis(500);
 
 /// The list of `keybindings.toml`.
 const BINDINGS: &str = "bindings";
@@ -109,7 +120,7 @@ impl Values {
     /// # Errors
     /// [`ConfigError::Serialize`]; never for a model this crate built.
     pub fn of(settings: &Settings) -> Result<Self, ConfigError> {
-        Ok(Self(Table::try_from(settings)?))
+        Ok(Self(encode(settings)?))
     }
 
     /// The value at `key`; `None` for an optional setting that is not set and for a section.
@@ -125,7 +136,7 @@ impl Settings {
     /// [`ConfigError::Invalid`] when a value is out of its bounds or a key names nothing,
     /// [`ConfigError::Changed`] when what it changes is another value here.
     pub fn changed(&self, changes: &[Change]) -> Result<Self, ConfigError> {
-        let mut table = Table::try_from(self)?;
+        let mut table = encode(self)?;
         apply(&mut table, changes)?;
         typed(&table)
     }
@@ -137,10 +148,23 @@ impl Keybindings {
     /// # Errors
     /// [`ConfigError::Serialize`]; never for a model this crate built.
     pub fn changed(&self, changes: &[(ActionName, Rebind)]) -> Result<Self, ConfigError> {
-        let mut table = Table::try_from(self)?;
+        let mut table = encode(self)?;
         rebind(&mut table, changes)?;
         typed(&table)
     }
+}
+
+/// Takes the lock of whoever changes the files of the directory `config`, which is made if it is
+/// missing: another Ferrum, or an import. Dropping it releases it.
+///
+/// # Errors
+/// [`ConfigError::Io`]: of the lock file, or `WouldBlock` ([`ConfigError::is_busy`]) at once when
+/// it is held: who may wait tries again, up to [`CONFIG_WAIT`].
+pub fn lock_config(config: &Path) -> Result<swap::Lock, ConfigError> {
+    let failed = |error| ConfigError::io(config, error);
+    std::fs::create_dir_all(config).map_err(failed)?;
+    let lock = swap::lock(config, CONFIG_PART, Duration::ZERO).map_err(failed)?;
+    lock.ok_or_else(|| failed(io::ErrorKind::WouldBlock.into()))
 }
 
 /// Applies `changes` to the settings file `path` and returns the settings it now holds. The file
@@ -181,7 +205,8 @@ pub fn replace_keybindings(
 ) -> Result<Keybindings, ConfigError> {
     patch(path, &KEYBINDINGS_SCHEMA, |table| {
         expect_keybindings(table, was)?;
-        table.insert(BINDINGS.to_owned(), Value::try_from(&new.bindings)?);
+        let bindings = new.bindings.iter().map(|binding| encode(binding).map(Value::Table));
+        table.insert(BINDINGS.to_owned(), Value::Array(bindings.collect::<Result<_, _>>()?));
         Ok(())
     })
 }
@@ -196,6 +221,7 @@ fn patch<T: DeserializeOwned>(
     schema: &Schema,
     change: impl FnOnce(&mut Table) -> Result<(), ConfigError>,
 ) -> Result<T, ConfigError> {
+    let _lock = lock_config(path.parent().unwrap_or(Path::new("")))?;
     let table = store::read_capped(path)?.map_or_else(|| Ok(Table::new()), |text| text.parse())?;
     let is_new = table.is_empty();
     // A new file is at the current version, not at the synthetic version 0.
@@ -208,7 +234,7 @@ fn patch<T: DeserializeOwned>(
 }
 
 fn typed<T: DeserializeOwned>(table: &Table) -> Result<T, ConfigError> {
-    T::deserialize(table.clone()).map_err(|error| ConfigError::Invalid(error.to_string()))
+    decode(table.clone())
 }
 
 fn apply(table: &mut Table, changes: &[Change]) -> Result<(), ConfigError> {
@@ -226,7 +252,7 @@ fn apply(table: &mut Table, changes: &[Change]) -> Result<(), ConfigError> {
                 if now.shells.profiles.iter().any(|profile| profile.name == new.name) {
                     return Err(ConfigError::Changed);
                 }
-                profiles(table)?.push(Value::try_from(new)?);
+                profiles(table)?.push(Value::Table(encode(new)?));
             }
             Change::EditProfile { was, key, value } => {
                 let index = profile_at(table, was)?;
@@ -278,7 +304,7 @@ fn rebind(table: &mut Table, changes: &[(ActionName, Rebind)]) -> Result<(), Con
             Rebind::Unbound => None,
             Rebind::To(chord) => Some(chord.clone()),
         };
-        list.push(Value::try_from(Binding::new(action.clone(), keys))?);
+        list.push(Value::Table(encode(&Binding::new(action.clone(), keys))?));
     }
     Ok(())
 }
@@ -292,9 +318,11 @@ fn toml_of(value: &SettingValue) -> Value {
         SettingValue::List(items) => {
             Value::Array(items.iter().cloned().map(Value::String).collect())
         }
-        SettingValue::Map(items) => Value::Table(
-            items.iter().map(|(name, text)| (name.clone(), Value::String(text.clone()))).collect(),
-        ),
+        SettingValue::Map(items) => {
+            let mut table = Table::new(); // not collected, which compiles a sort for the entries
+            table.extend(items.iter().map(|(name, text)| (name.clone(), text.clone().into())));
+            Value::Table(table)
+        }
     }
 }
 

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.juandiazcar.ferrum</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT OR Apache-2.0</project_license>
+  <name>Ferrum</name>
+  <summary>Terminal emulator that groups sessions by project</summary>
+  <description>
+    <p>Ferrum is a small, fast terminal emulator. It groups your sessions by project, and a daemon keeps them running after the window is closed.</p>
+  </description>
+  <developer id="io.github.juandiazcar">
+    <name>The Ferrum contributors</name>
+  </developer>
+  <launchable type="desktop-id">ferrum.desktop</launchable>
+  <url type="homepage">https://github.com/Juandiazcar/ferrum</url>
+  <url type="bugtracker">https://github.com/Juandiazcar/ferrum/issues</url>
+  <categories>
+    <category>System</category>
+    <category>TerminalEmulator</category>
+  </categories>
+  <provides>
+    <binary>ferrum</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="{{version}}" date="{{date}}"/>
+  </releases>
+</component>

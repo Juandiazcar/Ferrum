@@ -30,8 +30,11 @@ use crate::server::listing::Listings;
 use crate::view::View;
 pub(crate) use outputs::{Outputs, Whole, refused_copy};
 
-/// Bytes read from a client per read call.
+/// Bytes read from a client per read call, once it sent more than [`FIRST_READ_BYTES`].
 const READ_BYTES: usize = 64 * 1_024;
+/// Bytes of the first read of a turn. The space is cleared before each read, also before the one
+/// that finds nothing, and a key is a few bytes: with 64 KiB it cost more than the key.
+const FIRST_READ_BYTES: usize = 1_024;
 /// Capacity an empty output buffer keeps: a typical frame of damage.
 const KEEP_OUTBOX_BYTES: usize = 64 * 1_024;
 /// Capacity an empty input buffer keeps: two reads.
@@ -48,11 +51,6 @@ pub(crate) const FRAMES_PER_TURN: usize = 64;
 /// Time a connection has to complete the handshake (`docs/10` §2): a connection that never says
 /// `Hello` cannot hold a slot, nor keep an idle daemon alive (FR-SESS-003).
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
-/// Mutations (sessions and projects created, changed, closed) a client may send in a burst, and
-/// the interval in which one more is allowed (`docs/10` §2: per-connection rate limit). A person
-/// clicking never comes near; a process creating projects in a loop is held to 20 per second.
-const MUTATION_BURST: u32 = 32;
-const MUTATION_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Where a client is in its connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,13 +70,6 @@ pub(crate) enum Received {
     Open,
     /// The peer closed or the connection failed.
     Gone,
-}
-
-/// A token bucket.
-#[derive(Debug, Clone, Copy)]
-struct Bucket {
-    tokens: u32,
-    since: Instant,
 }
 
 /// What is known about the other end.
@@ -101,13 +92,14 @@ pub(crate) struct Client {
     pub(crate) peer: Peer,
     /// Frames were skipped while the client was congested.
     pub(crate) skipped_frames: bool,
+    /// It takes output again since then: its frames are to be scheduled.
+    pub(crate) has_room: bool,
     /// The copies this client asked for and has no answer to yet.
     pub(crate) copies: Copies,
     /// The same for its listings of prompts.
     pub(crate) listings: Listings,
     /// The pixels of an image this client waits for.
     pub(crate) wanted_piece: Option<Piece>,
-    mutations: Bucket,
     inbox: Vec<u8>,
     encode: Vec<u8>,
     /// The output of all clients, and the number of this one's queue there.
@@ -126,10 +118,10 @@ impl Client {
             readable: true,
             peer: Peer::default(),
             skipped_frames: false,
+            has_room: false,
             copies: Copies::default(),
             listings: Listings::default(),
             wanted_piece: None,
-            mutations: Bucket { tokens: MUTATION_BURST, since: now },
             inbox: Vec::new(),
             encode: Vec::new(),
             outputs,
@@ -139,13 +131,15 @@ impl Client {
 
     /// Reads until the socket is empty or a whole frame is buffered.
     pub(crate) fn receive(&mut self) -> Received {
+        let mut room = FIRST_READ_BYTES;
         while !self.peer.closed && self.inbox.len() <= MAX_FRAME_LEN {
             let start = self.inbox.len();
-            self.inbox.resize(start + READ_BYTES, 0);
+            self.inbox.resize(start + room, 0);
             let read = self.conn.read(self.inbox.get_mut(start..).unwrap_or_default());
             self.inbox.truncate(start + *read.as_ref().unwrap_or(&0));
             match read {
                 Ok(0) => self.peer.closed = true,
+                Ok(read) if read == room => room = READ_BYTES,
                 Ok(_) => {}
                 Err(error) if error.kind() == ErrorKind::WouldBlock => return Received::Open,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
@@ -155,6 +149,11 @@ impl Client {
         Received::Open
     }
 
+    /// Frees the unused end of the input buffer; the next read allocates it again.
+    pub(crate) fn release_spare(&mut self) {
+        self.inbox.shrink_to_fit();
+    }
+
     /// Whether bytes arrived (the peer can be checked).
     pub(crate) fn has_input(&self) -> bool {
         !self.inbox.is_empty()
@@ -162,10 +161,7 @@ impl Client {
 
     /// The next whole frame, decoded. A malformed frame is an error: the caller drops the client.
     pub(crate) fn next_message(&mut self) -> Result<Option<ClientMessage>, ProtoError> {
-        let Some(frame) = split_frame(&self.inbox)? else { return Ok(None) };
-        let used = frame.consumed;
-        let message = decode_message(frame.payload)?;
-        self.inbox.drain(..used);
+        let Some(message) = take_message(&mut self.inbox)? else { return Ok(None) };
         if self.inbox.is_empty() && self.inbox.capacity() > KEEP_INBOX_BYTES {
             // docs/03 §3 rule 7: a large frame does not keep its buffer.
             self.inbox.shrink_to(KEEP_INBOX_BYTES);
@@ -173,22 +169,8 @@ impl Client {
         Ok(Some(message))
     }
 
-    /// Whether one more mutation is allowed at `now` (and counts it).
-    pub(crate) fn allow_mutation(&mut self, now: Instant) -> bool {
-        let interval = MUTATION_INTERVAL.as_nanos().max(1);
-        let earned = now.saturating_duration_since(self.mutations.since).as_nanos() / interval;
-        if earned > 0 {
-            let earned = u32::try_from(earned).unwrap_or(u32::MAX);
-            self.mutations.tokens =
-                self.mutations.tokens.saturating_add(earned).min(MUTATION_BURST);
-            self.mutations.since = now;
-        }
-        let allowed = self.mutations.tokens > 0;
-        self.mutations.tokens = self.mutations.tokens.saturating_sub(1);
-        allowed
-    }
-
     /// Queues `message`; a client that fell too far behind is marked closing.
+    #[inline(never)] // it is called from everywhere (NFR-SIZE-01)
     pub(crate) fn send(&mut self, message: &DaemonMessage) {
         if self.phase == Phase::Closing {
             return;
@@ -260,6 +242,15 @@ impl Client {
             _ => None,
         }
     }
+}
+
+/// Takes the first whole frame out of `frames`, decoded.
+pub(crate) fn take_message(frames: &mut Vec<u8>) -> Result<Option<ClientMessage>, ProtoError> {
+    let Some(frame) = split_frame(frames)? else { return Ok(None) };
+    let used = frame.consumed;
+    let message = decode_message(frame.payload)?;
+    frames.drain(..used);
+    Ok(Some(message))
 }
 
 impl Drop for Client {

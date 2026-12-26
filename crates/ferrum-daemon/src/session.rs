@@ -10,6 +10,7 @@
 
 pub(crate) mod pictures;
 mod pty;
+pub(crate) mod restart;
 pub(crate) mod sink;
 pub(crate) mod spawn;
 pub(crate) mod writer;
@@ -19,7 +20,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use ferrum_proto::{ProjectId, SessionEvent, SessionId, SessionStatus, Text};
+use ferrum_proto::{
+    Percent, ProgressState, ProjectId, SessionEvent, SessionId, SessionStatus, Text,
+};
 use ferrum_pty::ExitStatus;
 use ferrum_vt::{Pause, Size};
 
@@ -42,7 +45,7 @@ pub(crate) const FAIRNESS_QUANTUM_BYTES: usize = READ_CHUNK_BYTES;
 pub(crate) const FAIRNESS_READS_PER_TURN: usize = 8;
 
 /// Most events held before a session's `Created` went out: one per kind of `SessionEvent`
-/// (twelve kinds today), so a hold never has to drop one.
+/// (fifteen kinds today), so a hold never has to drop one.
 pub(crate) const MAX_HELD_EVENTS: usize = 16;
 
 /// What runs in a session (`docs/02` §9: `Terminal` now, agent sessions in Phase 2).
@@ -78,7 +81,7 @@ pub(crate) enum Pump {
     Drained,
     /// The quantum was used up; more output may be waiting.
     More,
-    /// The output ended (the session was closed).
+    /// The output ended: the terminal was closed, or (macOS) its session leader is exiting.
     Ended,
     /// Parsing panicked; the session must be failed.
     Panicked,
@@ -127,9 +130,21 @@ pub(crate) struct Session {
     pub(crate) readable: bool,
     /// The PTY reported room for input.
     pub(crate) writable: bool,
+    /// Its shell runs a command (`OSC 133`), as the clients know it.
+    pub(crate) is_busy: bool,
+    /// The progress its program reports (`OSC 9;4`), as the clients know it.
+    pub(crate) progress: Option<(ProgressState, Percent)>,
+    /// It was restarted, and its terminal has not forgotten the last program yet.
+    pub(crate) starts_program: bool,
+    /// Its history on disk was switched off when no client was there to be told of it.
+    pub(crate) is_spill_untold: bool,
+    /// Why it has no process, when that could not be started.
+    pub(crate) start_failure: Option<StartFailure>,
     pub(crate) notified: Arc<Notified>,
     /// An `Activity` event was sent since the session was last attached.
     pub(crate) activity_sent: bool,
+    /// The size asked for last.
+    pub(crate) size: Size,
     /// A resize waiting for the terminal (lent to the worker) or not applied yet.
     pub(crate) pending_size: Option<Size>,
     /// Stops the reflow running on the worker when a newer size arrives.
@@ -138,10 +153,13 @@ pub(crate) struct Session {
     pub(crate) reflow_budget: Duration,
     /// A reflow yielded at its time budget and continues with this (doubled) one.
     pub(crate) reflow_resume: Option<Duration>,
-    /// When this session's next damage frame is due, and when its last one was sent: damage is
-    /// paced per session, so a busy session never delays another one's first frame.
+    /// When this session's next damage frame is due: damage is paced per session, so a busy
+    /// session never delays another one's first frame.
     pub(crate) frame_due: Option<Instant>,
+    /// When the interval of its last frame began, from which the next one counts.
     pub(crate) last_frame: Option<Instant>,
+    /// When its last frame went out, which may be late in its interval.
+    pub(crate) frame_sent: Option<Instant>,
     /// Since when synchronized output (mode 2026) holds the damage back.
     pub(crate) sync_since: Option<Instant>,
     /// The program ended a synchronized update since the last look (it may have begun another).
@@ -167,6 +185,14 @@ pub(crate) struct Session {
     /// starts another one (`Daemon::renumbered`), so a line number of a client is never taken for
     /// one of another numbering.
     pub(crate) numbering: u32,
+}
+
+/// Why a session's process could not be started (`SessionEvent::StartFailed`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StartFailure {
+    pub(crate) reason: Text,
+    pub(crate) command: Text,
+    pub(crate) profile: Option<Text>,
 }
 
 /// An OSC 52 read of a program.
@@ -205,6 +231,7 @@ impl Session {
             id: parts.id,
             project: parts.project,
             kind: parts.kind,
+            size: parts.term.size(),
             term: Some(parts.term),
             pty,
             status,
@@ -213,6 +240,11 @@ impl Session {
             held: Vec::new(),
             readable: true,
             writable: false,
+            is_busy: false,
+            is_spill_untold: false,
+            progress: None,
+            starts_program: false,
+            start_failure: None,
             notified: Arc::new(Notified::default()),
             activity_sent: false,
             pending_size: None,
@@ -226,6 +258,7 @@ impl Session {
             pictures: Pictures::default(),
             frame_due: None,
             last_frame: None,
+            frame_sent: None,
             searching: None,
             cwd: crate::cwd::Known::default(),
             sealed_waiting: Vec::new(),
@@ -250,6 +283,13 @@ impl Session {
         self.readable && self.term.is_some() && self.pty.is_some() && !self.pictures.is_busy()
     }
 
+    /// Whether a size is to be applied, or a reflow that yielded to go on, and can be now. That one
+    /// resumes once the frame showing the output read meanwhile went out.
+    pub(crate) fn is_to_resize(&self) -> bool {
+        let resumes = self.reflow_resume.is_some() && self.frame_due.is_none();
+        self.term.is_some() && (self.pending_size.is_some() || resumes)
+    }
+
     /// Reads and parses output until nothing is ready, the quantum is used up, an image is to be
     /// decoded, images took their share of work, or a synchronized update ended and `ends` says
     /// that its frame may go now.
@@ -267,7 +307,11 @@ impl Session {
                 break;
             }
             let Some(pty) = self.pty.as_mut() else { return Pump::Drained };
-            let read = match pty.reader.try_read(buf) {
+            let Some(reader) = pty.reader.as_mut() else {
+                self.readable = false;
+                return Pump::Drained;
+            };
+            let read = match reader.try_read(buf) {
                 Ok(Some(0)) => return Pump::Ended,
                 Ok(Some(read)) => read,
                 Ok(None) => {
@@ -276,6 +320,8 @@ impl Session {
                 }
                 Err(error) => {
                     tracing::warn!(session = self.id.0, %error, "PTY read failed");
+                    // Nobody sees what the program does any more: it ends, and that is reported.
+                    let _killed = pty.child.as_mut().map(|child| child.kill());
                     return Pump::Ended;
                 }
             };
@@ -320,8 +366,14 @@ impl Session {
         self.pictures.transfer_deadline().filter(|_| self.term.is_some())
     }
 
+    /// Its program ended: it runs no command and has no progress.
+    pub(crate) fn stop_work(&mut self) {
+        (self.is_busy, self.progress) = (false, None);
+    }
+
     /// Records the exit status of the child.
     pub(crate) fn exited(&mut self, status: ExitStatus) {
+        self.stop_work();
         self.status = match status {
             // Windows codes such as 0xC000013A keep their bits, as the OS tools show them.
             ExitStatus::Exited(code) => SessionStatus::Exited { code: Some(code.cast_signed()) },
@@ -361,8 +413,23 @@ pub(crate) fn failed_status(error: &str) -> SessionStatus {
 
 /// Runs `work` on a session's state at the session boundary (`docs/02` §10): a panic is caught
 /// and reported as `None`, after which the caller fails that session only.
+#[track_caller]
 pub(crate) fn guarded<R>(work: impl FnOnce() -> R) -> Option<R> {
-    catch_unwind(AssertUnwindSafe(work)).ok()
+    caught(work).ok()
+}
+
+/// Runs `work` and catches a panic in it. Every guard goes through here, so that the tests can
+/// make each one catch something (`injected.rs`).
+#[track_caller]
+pub(crate) fn caught<R>(work: impl FnOnce() -> R) -> std::thread::Result<R> {
+    #[cfg(test)]
+    let at = std::panic::Location::caller();
+    #[cfg(test)]
+    let work = || {
+        crate::injected::strike(at);
+        work()
+    };
+    catch_unwind(AssertUnwindSafe(work))
 }
 
 #[cfg(test)]

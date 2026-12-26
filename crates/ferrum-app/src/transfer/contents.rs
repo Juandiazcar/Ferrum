@@ -1,7 +1,7 @@
 //! What a staging directory holds, checked: the settings, keybindings and themes under `config/`
 //! and the projects under `data/`. Only these files are looked at, whatever else an archive has.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -66,22 +66,21 @@ impl ConfigFile {
 }
 
 /// The TOML files right in `dir`, by name; none when it is missing. Links are not followed.
-pub(super) fn toml_files(dir: &Path) -> Step<Vec<PathBuf>> {
+pub(super) fn toml_files(dir: &Path) -> Step<BTreeSet<PathBuf>> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
         Err(error) => return Err(io_failure(&error)),
     };
-    let mut files = Vec::new();
+    let mut files = BTreeSet::new();
     for entry in entries {
         let entry = entry.map_err(|error| io_failure(&error))?;
         let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
         let path = entry.path();
         if is_file && path.extension().is_some_and(|extension| extension == EXTENSION) {
-            files.push(path);
+            files.insert(path);
         }
     }
-    files.sort();
     Ok(files)
 }
 

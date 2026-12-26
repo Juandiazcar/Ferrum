@@ -21,7 +21,9 @@ mod window;
 use std::path::Path;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+use crate::fields::read_fields;
 
 pub use appearance::{
     Appearance, CursorBlinkMs, CursorStyle, DEFAULT_FONT_FAMILY, DEFAULT_THEME, Density, DimText,
@@ -66,8 +68,7 @@ pub const SETTINGS_SCHEMA: Schema =
     Schema { name: "settings", current: 1, migrations: &[v0::to_v1] };
 
 /// All user settings.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct Settings {
     /// Appearance.
@@ -88,6 +89,17 @@ pub struct Settings {
     pub import_export: ImportExport,
 }
 
+read_fields!(Settings {
+    appearance,
+    terminal,
+    shells,
+    projects,
+    window,
+    performance,
+    updates,
+    import_export
+});
+
 impl Settings {
     /// Loads `path`, migrating old versions in memory and setting an unusable file aside
     /// ([`store::load_or_recover`]).
@@ -96,6 +108,15 @@ impl Settings {
     /// See [`store::load_or_recover`].
     pub fn load(path: &Path, now: SystemTime) -> Result<Loaded<Self>, ConfigError> {
         store::load_or_recover(path, &SETTINGS_SCHEMA, now)
+    }
+
+    /// Reads `path` like [`load`](Self::load) but leaves an unusable file where it is. Callers in
+    /// other crates use this, not [`store::load`], so the decoder is compiled once, for size, here.
+    ///
+    /// # Errors
+    /// See [`store::load`].
+    pub fn read(path: &Path) -> Result<Loaded<Self>, ConfigError> {
+        store::load(path, &SETTINGS_SCHEMA)
     }
 
     /// Writes the settings atomically to `path` at the current schema version.

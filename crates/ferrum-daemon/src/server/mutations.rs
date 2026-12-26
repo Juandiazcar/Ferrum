@@ -11,10 +11,14 @@ use ferrum_proto::{
     SessionId, SessionStatus, Text,
 };
 
+use ferrum_vt::Size;
+
 use super::Daemon;
+use super::lend::FAILED_IN_RESTART;
 use super::lifecycle::Start;
 use crate::layout;
-use crate::session::SessionKind;
+use crate::session::restart::Continued;
+use crate::session::{SessionKind, guarded};
 use crate::worker::Job;
 
 fn key(id: ProjectId) -> ProjectKey {
@@ -119,20 +123,22 @@ impl Daemon {
             return None;
         }
         self.next_session = self.next_session.saturating_add(1);
-        let start = Start { id, project: project_id, kind, profile: None, cwd };
+        let size = Size::default();
+        let start = Start { id, project: project_id, kind, profile: None, cwd, size };
         self.launch(&start, None);
         Some(id)
     }
 
     pub(super) fn close_session(&mut self, id: SessionId) {
-        let Some(mut session) = self.sessions.remove(&id) else { return };
-        self.drop_pty(&mut session);
+        self.end_pty(id); // what panicked in it is logged, and the session goes anyway
+        let Some(session) = self.sessions.remove(&id) else { return };
         for client in self.clients.values_mut() {
             client.views.remove(&id);
             client.listings.forget(id);
         }
         let project = session.project;
-        drop(session); // the terminal and its spill file go now
+        let _dropped = guarded(|| drop(session)); // the terminal and its spill file go now
+        self.release.session_closed();
         self.forget_session(project, id);
         self.announce(DaemonMessage::SessionEvent { session_id: id, event: SessionEvent::Closed });
     }
@@ -168,26 +174,27 @@ impl Daemon {
             .or(root)
             .unwrap_or_else(|| project.default_root().to_path_buf());
         let (project, kind) = (session.project, session.kind);
-        Some(Start { id, project, kind, profile: entry.profile.clone(), cwd })
+        let size = session.size;
+        Some(Start { id, project, kind, profile: entry.profile.clone(), cwd, size })
     }
 
     fn restart_session(&mut self, id: SessionId) {
         let Some(start) = self.next_start(id) else { return };
-        let Some(mut old) = self.sessions.remove(&id) else { return };
-        self.drop_pty(&mut old);
-        let mut fresh = self.start_session(&start);
-        fresh.numbering = old.numbering;
-        // A client waits for the answer.
-        (fresh.searching, fresh.pending_search) = (old.searching.take(), old.pending_search.take());
-        // The screen and history stay: the new shell continues below the old output.
-        let kept = old.term.take().filter(|_| !old.has_failed());
-        let is_new = kept.is_none();
-        fresh.term = kept.or(fresh.term);
-        fresh.pictures.adopt(old.pictures);
-        self.sessions.insert(id, fresh);
-        if is_new {
+        self.end_pty(id); // what panicked in it is logged, and the program is replaced anyway
+        let fresh = self.start_session(&start);
+        let Some(mut old) = self.sessions.insert(id, fresh) else { return };
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        let continued = session.continue_from(&mut old);
+        let _dropped = guarded(|| drop(old)); // the terminal that did not stay
+        self.release.work_ended();
+        if continued == Continued::Blank {
             self.renumbered(id);
         }
+        if self.sessions.get_mut(&id).is_some_and(|session| !session.begin_program()) {
+            self.fail_session(id, FAILED_IN_RESTART);
+        }
+        self.sync_images(id);
+        self.schedule_frame(id);
         self.start_search(id);
         if let Some(info) = self.session_info(id) {
             self.announce(DaemonMessage::SessionEvent {

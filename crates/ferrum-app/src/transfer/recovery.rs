@@ -15,11 +15,10 @@ use std::time::{Duration, SystemTime};
 
 use ferrum_config::store::{read_capped, write_atomic};
 use ferrum_config::swap::{self, Swap};
+use ferrum_config::{CONFIG_PART, CONFIG_WAIT};
 use ferrum_platform::Dirs;
 use ferrum_project::transfer::{DATA_PART, STAGING_PREFIX, staging_dir};
 
-/// Name of the swap of the config directory's files (`ferrum_config::swap`).
-pub(super) const CONFIG_PART: &str = "config";
 /// Held together by every window and helper of the data directory.
 const PRESENCE_FILE: &str = ".transfer.lock";
 /// In the staging directory of an export: the path of the file the archive is written to.
@@ -93,7 +92,7 @@ fn end_imports(dirs: &Dirs) -> io::Result<()> {
     if Swap::pending(&dirs.config, CONFIG_PART)?.is_empty() {
         return Ok(());
     }
-    match swap::lock(&dirs.config, CONFIG_PART, Duration::ZERO)? {
+    match swap::lock(&dirs.config, CONFIG_PART, CONFIG_WAIT)? {
         Some(_lock) => settle(dirs),
         None => Ok(()), // an import is running: it ends its own
     }

@@ -22,6 +22,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fields::read_fields;
 use crate::schema::Schema;
 use crate::settings::{Appearance, DEFAULT_FONT_FAMILY, FontSize};
 use crate::value::Rgb;
@@ -123,8 +124,7 @@ pub struct UiColors {
 }
 
 /// `[fonts]`: the font a theme brings, all of it optional.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct ThemeFonts {
     /// Font family.
@@ -132,6 +132,8 @@ pub struct ThemeFonts {
     /// Font size.
     pub size: Option<FontSize>,
 }
+
+read_fields!(ThemeFonts { family, size });
 
 /// A font setting the user left at its default is the theme's to choose; one the user changed
 /// is in force with every theme.

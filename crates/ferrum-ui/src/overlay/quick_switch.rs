@@ -90,6 +90,13 @@ impl Default for QuickSwitch {
     }
 }
 
+/// Puts `hit` after the hits that are as good or better. The lists are short, and a sort of its own
+/// for this type is 7 KB of code (NFR-SIZE-01).
+fn place(hits: &mut Vec<Hit>, hit: Hit) {
+    let at = hits.partition_point(|other| other.score >= hit.score);
+    hits.insert(at, hit);
+}
+
 /// Every command matching `query`, best first (a tie keeps the table's order).
 fn search_commands(commands: &[(&'static CommandInfo, String)], query: &str) -> Vec<Hit> {
     let hit = |(info, keys): &(&CommandInfo, String)| {
@@ -97,8 +104,8 @@ fn search_commands(commands: &[(&'static CommandInfo, String)], query: &str) -> 
         let (target, label) = (Target::Command(info.command), info.title.to_owned());
         Some(Hit { target, label, keys: keys.clone(), score })
     };
-    let mut hits: Vec<Hit> = commands.iter().filter_map(hit).collect();
-    hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
+    let mut hits = Vec::new();
+    commands.iter().filter_map(hit).for_each(|hit| place(&mut hits, hit));
     hits
 }
 
@@ -108,7 +115,8 @@ fn search(model: &Model, query: &str) -> Vec<Hit> {
     for project in &model.projects {
         if let Some(score) = fuzzy::score(query, &project.name) {
             let target = Target::Place(SwitchTarget::Project(project.id));
-            hits.push(Hit { target, label: project.name.clone(), keys: String::new(), score });
+            let label = project.name.clone();
+            place(&mut hits, Hit { target, label, keys: String::new(), score });
         }
         for session in &project.sessions {
             let label = strings::SWITCH_SESSION
@@ -116,11 +124,10 @@ fn search(model: &Model, query: &str) -> Vec<Hit> {
                 .replace(strings::PROJECT, &project.name);
             if let Some(score) = fuzzy::score(query, &label) {
                 let target = Target::Place(SwitchTarget::Session(session.id));
-                hits.push(Hit { target, label, keys: String::new(), score });
+                place(&mut hits, Hit { target, label, keys: String::new(), score });
             }
         }
     }
-    hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
     hits
 }
 

@@ -9,7 +9,7 @@
 //! scrolled lines finds the rows the scroll already brings, which are not sent again
 //! (`Damage.scroll_delta`).
 
-use ferrum_proto::{Cursor, TerminalModes};
+use ferrum_proto::{Cursor, TerminalModes, Viewport};
 use ferrum_vt::Damage;
 
 const WORD_BITS: usize = u64::BITS as usize;
@@ -66,6 +66,8 @@ pub struct View {
     /// What the client last got, so unchanged values are not resent.
     pub(crate) cursor: Option<Cursor>,
     pub(crate) modes: Option<TerminalModes>,
+    /// The size its last snapshot told: rows of another one do not fit what the client keeps.
+    pub(crate) told: Option<ferrum_vt::Size>,
     /// A snapshot is owed, with this many history rows.
     pub(crate) snapshot: Option<u16>,
     /// History rows still owed (0 is the row just above the screen), sent a step at a time while
@@ -84,12 +86,22 @@ pub struct View {
     pub(crate) screen_top: Option<(u32, u64)>,
     /// The numbering and the version of the images the client last got; `None`: it knows of none.
     pub(crate) images: Option<(u32, u32)>,
+    /// The size of its pane.
+    pub(crate) pane: Option<Viewport>,
+    /// Which claim of the session's size its last one was, of all; 0: none yet
+    /// (`Daemon::resize_view`).
+    pub(crate) claim: u64,
 }
 
 impl View {
     /// A view that owes a snapshot with `history` history rows.
     pub fn attached(history: u16) -> Self {
         Self { snapshot: Some(history), ..Self::default() }
+    }
+
+    /// Begins again with a snapshot owed; the pane it is for stays.
+    pub(crate) fn restart(&mut self, history: u16) {
+        *self = Self { pane: self.pane, claim: self.claim, ..Self::attached(history) };
     }
 
     /// Ends the selection: its lines were renumbered, or the client cleared it.

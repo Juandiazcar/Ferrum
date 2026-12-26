@@ -8,12 +8,13 @@ description = "cargo-fuzz targets of ferrum-vt (not part of the product workspac
 [package.metadata]
 cargo-fuzz = true
 
-# Both crates are used by `tests/support/fuzz_body.rs`, which the target includes with `#[path]`.
+# Used by the bodies in `tests/support/`, which the targets include with `#[path]`.
 [package.metadata.cargo-machete]
-ignored = ["ferrum-scrollback", "ferrum-vt"]
+ignored = ["base64", "ferrum-scrollback", "ferrum-vt"]
 
 [dependencies]
 libfuzzer-sys = { version = "0.4.13", default-features = false, features = ["link_libfuzzer"] }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 ferrum-scrollback = { path = "../../ferrum-scrollback" }
 ferrum-vt = { path = ".." }
 
@@ -24,6 +25,13 @@ ferrum-vt = { path = ".." }
 [[bin]]
 name = "parse"
 path = "fuzz_targets/parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "payload"
+path = "fuzz_targets/payload.rs"
 test = false
 doc = false
 bench = false

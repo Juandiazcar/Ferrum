@@ -1,9 +1,11 @@
-//! Runs the `parse` fuzz body on the committed corpus, on random bytes and on random control
-//! sequences, so a regression is caught by `cargo test` on every platform and not only by the
+//! Runs the `parse` and `payload` fuzz bodies on their committed corpora, on random bytes and on
+//! random control sequences, so a regression is caught by `cargo test` on every platform and not only by the
 //! nightly fuzz job. Random bytes rarely form a valid CSI; the structured strategy does.
 
 #[path = "support/fuzz_body.rs"]
 mod fuzz_body;
+#[path = "support/payload_body.rs"]
+mod payload_body;
 
 use std::fs;
 use std::path::Path;
@@ -15,13 +17,15 @@ const HEADER_LEN: usize = 5;
 
 #[test]
 fn every_corpus_file_runs_clean() {
-    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus/parse");
-    let mut ran = 0;
-    for entry in fs::read_dir(corpus).expect("corpus directory").flatten() {
-        fuzz_body::run(&fs::read(entry.path()).expect("corpus file"));
-        ran += 1;
+    for (target, run) in [("parse", fuzz_body::run as fn(&[u8])), ("payload", payload_body::run)] {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("fuzz/corpus").join(target);
+        let mut ran = 0;
+        for entry in fs::read_dir(corpus).expect("corpus directory").flatten() {
+            run(&fs::read(entry.path()).expect("corpus file"));
+            ran += 1;
+        }
+        assert!(ran > 0, "the corpus of {target} is empty");
     }
-    assert!(ran > 0, "the corpus is empty");
 }
 
 /// `ESC [ params intermediate final`, with parameters up to and beyond `u16::MAX`.
@@ -106,6 +110,7 @@ proptest! {
     #[test]
     fn random_bytes_run_clean(input in prop::collection::vec(any::<u8>(), 0..2_000)) {
         fuzz_body::run(&input);
+        payload_body::run(&input);
     }
 
     #[test]

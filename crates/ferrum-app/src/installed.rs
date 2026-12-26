@@ -4,20 +4,24 @@
 //! neither can hold the thread that carries the terminals (`NFR-PERF-01`), and what a scan
 //! needs in memory goes with the process.
 
-use std::collections::BTreeMap;
 use std::io::Write as _;
 
 use anyhow::Context as _;
 use ferrum_config::{ConfigError, Schema, store};
 use ferrum_render::font::SystemFonts;
 use ferrum_ui::edit::settings::{Installed, ShellChoice};
+use serde::{Deserialize, Serialize};
 
 /// Version of the text between the two processes, which are one program.
 const PIPE_SCHEMA: Schema = Schema { name: "installed", current: 1, migrations: &[] };
+
 /// The two lists. A font is its name; a shell its name, its program and its arguments.
-const FONTS: &str = "fonts";
-const SHELLS: &str = "shells";
-type Printed = BTreeMap<String, Vec<Vec<String>>>;
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Printed {
+    fonts: Vec<Vec<String>>,
+    shells: Vec<Vec<String>>,
+}
 
 /// Runs the helper.
 ///
@@ -43,11 +47,11 @@ fn found() -> Installed {
 }
 
 fn encode(installed: Installed) -> Result<String, ConfigError> {
-    let fonts = installed.fonts.into_iter().map(|name| vec![name]);
     let shell = |shell: ShellChoice| [vec![shell.name, shell.command], shell.args].concat();
-    let shells = installed.shells.into_iter().map(shell);
-    let printed: Printed =
-        [(FONTS.to_owned(), fonts.collect()), (SHELLS.to_owned(), shells.collect())].into();
+    let printed = Printed {
+        fonts: installed.fonts.into_iter().map(|name| vec![name]).collect(),
+        shells: installed.shells.into_iter().map(shell).collect(),
+    };
     store::to_toml_string(&printed, &PIPE_SCHEMA)
 }
 
@@ -56,14 +60,13 @@ fn encode(installed: Installed) -> Result<String, ConfigError> {
 /// # Errors
 /// [`ConfigError`] when it is something else.
 pub(crate) fn decode(text: &str) -> Result<Installed, ConfigError> {
-    let (mut printed, _) = store::parse::<Printed>(text, &PIPE_SCHEMA)?;
-    let mut list = |name| printed.remove(name).unwrap_or_default().into_iter();
+    let (printed, _) = store::parse::<Printed>(text, &PIPE_SCHEMA)?;
     let shell = |words: Vec<String>| {
         let mut words = words.into_iter();
         Some(ShellChoice { name: words.next()?, command: words.next()?, args: words.collect() })
     };
-    let fonts = list(FONTS).flatten().collect();
-    Ok(Installed { fonts, shells: list(SHELLS).filter_map(shell).collect() })
+    let shells = printed.shells.into_iter().filter_map(shell).collect();
+    Ok(Installed { fonts: printed.fonts.into_iter().flatten().collect(), shells })
 }
 
 #[cfg(test)]

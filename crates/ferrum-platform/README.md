@@ -25,6 +25,9 @@
   read while another writes.
 - `memory` (WP-06): `MemoryRelease`, freed heap memory back to the OS (`docs/03` §3 rule 7):
   `malloc_trim(0)` on glibc, `mi_collect(true)` for `mimalloc` on macOS, `HeapCompact` on Windows.
+  `use_compact_system_heap` (macOS, ADR 0031): the process starts over once, at the start of `main`,
+  so that the system's own allocator offers the pages that `AppKit` frees to the system.
+  `map_large_blocks_apart` (glibc, ADR 0016): `free` alone gives back a block of 32 KiB or more.
 - `ipc::endpoint` and `ipc::server_pid` (WP-08): the address the UI's `interprocess` client
   connects to (the socket path, or the pipe name), and the process id of the daemon serving a
   connection after checking it runs as the current user (`SO_PEERCRED`, `LOCAL_PEERPID`,
@@ -52,6 +55,17 @@
 - `bell::ring` (WP-13, `FR-TERM-018`): the system's alert sound (`NSBeep`, `MessageBeep`, `XBell`); it
   says when there is none, as on Wayland. `open_path` opens a file or folder with the system's
   program for it.
+- `window_manager::ask` (WP-16, `FR-UI-012`): whether the X11 window manager is a tiling one or cannot move
+  a window that asks (`_NET_WM_MOVERESIZE`), so that the native titlebar is used. The server is asked on a
+  thread and has 500 ms; without an answer the native titlebar is used
+  (`docs/11` §4.1). `can_ask` is `false` elsewhere.
+- `restoration::turn_off` (macOS): `AppKit` does not save the windows for its own restoration, which held the
+  main thread for up to 24 ms 30 s after the start. Ferrum restores no windows; the size and place it keeps are
+  its own (`window.toml`). The setting, `ApplePersistence`, is not documented by Apple: where it has no effect
+  such a frame is late, and nothing else changes.
+- `secure_input::SecureInput` (macOS, WP-16, `docs/11` §3): keeps the keystrokes from other apps while it is
+  held; let go when dropped, and by the system when the process ends. The two calls are behind
+  `SecureEventInput`, as their effect is shared by every process.
 - `default_shell` (WP-06): the shell used without a profile (`docs/11` §1, §4): `$SHELL`, the user
   database entry (`getpwuid_r`), the first installed shell of `/etc/shells`; on Windows `pwsh`,
   then Windows PowerShell, then `%COMSPEC%`.
@@ -97,6 +111,8 @@
 - `wake_timer` (WP-11): `WakeTimer`, one wake-up of an event loop at a wall-clock time, also when
   the computer slept past it: `timerfd` on `CLOCK_BOOTTIME`, a `kqueue` timer with
   `NOTE_MACH_CONTINUOUS_TIME`, a waitable timer at an absolute time (Windows). No thread.
+- `launch::become_program` and `private_fs::share` (WP-18): how `ferrum` and `ferrum-update` hand over to each
+  other, and the permissions of the files an update installs.
 - `launch` (WP-11): `Launcher` opens URLs with the platform's opener (`open`, `xdg-open`,
   `url.dll`) and runs the editor command template, both as argv arrays (`docs/10` §3 item 7),
   at most 16 processes not yet reaped; `host_name` for `file://` links.
@@ -107,7 +123,7 @@
 |---|---|
 | Allowed internal dependencies | none (leaf service) |
 | Must never depend on | any other ferrum crate; pure crates never import it |
-| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` and `LOCAL_PEERPID` in `src/ipc/unix.rs`, `src/shells/passwd.rs`, `src/memory.rs`, the `setsid` and `TerminateProcess` of `src/autostart.rs`, the `kevent` (macOS) and waitable timer (Windows) of `src/wake_timer.rs`, and `src/present/layer.rs` and `src/present/surface.rs` (macOS), each block with `// SAFETY:` |
+| `unsafe` | allowed only in audited modules (`#![deny(unsafe_code)]` + local `#[allow]`): `src/win32.rs`, `src/ipc/windows/sys.rs`, `src/ipc/windows/client.rs`, `getpeereid` and `LOCAL_PEERPID` in `src/ipc/unix.rs`, `src/shells/passwd.rs`, `src/memory.rs`, the `setsid` and `TerminateProcess` of `src/autostart.rs`, the `kevent` (macOS) and waitable timer (Windows) of `src/wake_timer.rs`, `src/pointer.rs`, `src/bell.rs`, `src/restoration.rs` and `src/secure_input.rs` (macOS), and `src/present/layer.rs` and `src/present/surface.rs` (macOS), each block with `// SAFETY:` |
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

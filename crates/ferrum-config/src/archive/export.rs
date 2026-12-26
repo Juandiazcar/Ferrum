@@ -1,6 +1,6 @@
 //! Writing a `.ferrum` archive (`FR-DATA-002`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -110,15 +110,14 @@ impl Walk<'_> {
     ) -> Result<(), ArchiveError> {
         let entries = fs::read_dir(dir).map_err(|e| ArchiveError::io(dir, e))?;
         let room = usize::try_from(self.limits.max_entries).unwrap_or(usize::MAX);
-        let mut children = Vec::new();
+        let mut children = BTreeSet::new();
         for entry in entries {
-            // Bounded before sorting: a directory with millions of files stops here.
+            // Bounded: a directory with millions of files stops here.
             if children.len() >= room.saturating_sub(self.items.len()).saturating_add(1) {
                 return Err(ArchiveError::TooLarge("entries"));
             }
-            children.push(entry.map_err(|e| ArchiveError::io(dir, e))?.path());
+            children.insert(entry.map_err(|e| ArchiveError::io(dir, e))?.path());
         }
-        children.sort();
         for child in children {
             self.entry(&child, section, prefix, depth)?;
         }

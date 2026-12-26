@@ -101,7 +101,7 @@ pub trait WindowPresenter {
     fn surface_bytes(&self) -> u64;
 
     /// How long after a [`Presented::Busy`] the frame may be asked again: the display's refresh
-    /// interval; `None` when the platform does not tell (the caller's fallback applies).
+    /// interval; `None` when the platform does not tell (the caller asks the window's monitor).
     fn refresh_interval(&self) -> Option<Duration> {
         None
     }

@@ -90,6 +90,11 @@ impl ConfigError {
         )
     }
 
+    /// Whether another process has the files: trying again later may do.
+    pub fn is_busy(&self) -> bool {
+        matches!(self, Self::Io { source, .. } if source.kind() == io::ErrorKind::WouldBlock)
+    }
+
     /// A short name of the error kind, safe to log: it never contains file content or paths.
     pub fn kind(&self) -> &'static str {
         match self {

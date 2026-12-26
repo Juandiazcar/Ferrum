@@ -80,7 +80,7 @@ impl Home {
 
     fn settings(&self) -> Settings {
         let path = self.dirs.config.join(SETTINGS_FILE);
-        ferrum_config::store::load(&path, &SETTINGS_SCHEMA).unwrap().value
+        Settings::read(&path).unwrap().value
     }
 
     fn keybindings(&self) -> Keybindings {
@@ -141,6 +141,7 @@ impl Home {
         let mut settings = Settings::default();
         settings.performance.daemon_exit_grace_secs = DaemonExitGraceSecs::new(1).unwrap();
         let config = DaemonConfig {
+            set_aside: Vec::new(),
             data_dir: self.dirs.data.clone(),
             runtime_dir: self.dirs.runtime.clone(),
             nonce: ferrum_platform::instance::write_nonce(&self.dirs.runtime).unwrap(),

@@ -1,11 +1,15 @@
 //! Damage frames (`docs/02` §4): at most one per frame interval and session, from the session's
-//! accumulated damage to every view that is not congested. Pacing is per session, so a busy
-//! session never delays the first frame of another one (NFR-PERF-04). Synchronized output (mode
+//! accumulated damage to every view that is not congested. The intervals follow each other without
+//! a gap while frames do, so a frame that goes out late in its interval does not put the next one
+//! off, but that one goes out half an interval later at the earliest. Pacing is per session, so a
+//! busy session never delays the first frame of another one (NFR-PERF-04). Synchronized output (mode
 //! 2026, FR-TERM-007) holds a session's damage back until the program ends the update, or at
 //! most `performance.sync_hold_ms` (a program that never ends its update cannot freeze its view);
 //! the frame goes at the next frame boundary once it ends. Each update has its own hold, and when a
 //! frame may go the output is read only up to the end of the update (`Session::pump`), so a
 //! program whose updates follow each other without a pause never shows half of one.
+
+use std::time::Instant;
 
 use ferrum_proto::{CLIPBOARD_MINOR, DaemonMessage, IMAGES_MINOR, SessionId};
 use ferrum_vt::Mode;
@@ -17,6 +21,7 @@ use crate::encode::Term;
 use crate::frame::{
     FrameEncoder, HistoryForm, HistoryReply, ImageMarks, Tail, WrapMarks, screen_top,
 };
+use crate::session::Session;
 use crate::view::View;
 
 /// History rows sent between two checks of the client's buffer: about 50 KiB of rows at 200
@@ -29,23 +34,39 @@ impl Daemon {
     /// Sends the frames that are due.
     pub(super) fn send_frames(&mut self) {
         let now = self.ports.clock.now();
-        let mut due = std::mem::take(&mut self.scratch_ids);
-        due.clear();
-        for session in self.sessions.values_mut() {
-            if session.frame_due.is_some_and(|at| at <= now) {
-                session.frame_due = None;
-                due.push(session.id);
-            }
-        }
-        for &id in &due {
-            if self.collect_damage(id) {
-                if let Some(session) = self.sessions.get_mut(&id) {
-                    session.last_frame = Some(now);
+        let interval = self.config.frame_interval();
+        let is_due = |session: &mut Session| session.frame_due.take_if(|at| *at <= now).is_some();
+        self.each_session(is_due, |daemon, id| {
+            if daemon.collect_damage(id) {
+                if let Some(session) = daemon.sessions.get_mut(&id) {
+                    // A loop that was a little late does not put the next frames off as well, or
+                    // a flood is shown below its rate (`NFR-PERF-04`).
+                    let is_now = |at: &Instant| (*at..*at + interval).contains(&now);
+                    let next = session.last_frame.map(|last| last + interval);
+                    session.last_frame = next.filter(is_now).or(Some(now));
+                    session.frame_sent = Some(now);
                 }
-                self.send_views(id);
+                daemon.send_views(id);
+            }
+        });
+    }
+
+    /// Schedules the frames of the clients that were congested and take output again, at the next
+    /// frame boundary of their sessions. They stay marked until that is done.
+    pub(super) fn resume_frames(&mut self) {
+        let mut ids = std::mem::take(&mut self.scratch_ids);
+        ids.clear();
+        let resuming = self.clients.values().filter(|client| client.has_room);
+        ids.extend(resuming.flat_map(|client| client.views.keys().copied()));
+        for &id in &ids {
+            self.schedule_frame(id);
+        }
+        self.scratch_ids = ids;
+        for client in self.clients.values_mut() {
+            if std::mem::take(&mut client.has_room) {
+                client.skipped_frames = false;
             }
         }
-        self.scratch_ids = due;
     }
 
     /// Ends a synchronized-output hold as soon as the program ends its update: the frame goes at
@@ -113,7 +134,7 @@ impl Daemon {
             // gets a fresh snapshot of the blank failed screen.
             if outcome.is_none() {
                 failed = true;
-                view = View::attached(0);
+                view.restart(0);
             }
             client.views.insert(id, view);
         }
@@ -137,6 +158,10 @@ fn send_view(
     }
     send_images(client, term, (id, numbering), view);
     let mut send = |message: &DaemonMessage| client.send(message);
+    // However the terminal got another size (a reflow that gave way, a new one after a failure).
+    if view.told.replace(term.size()) != Some(term.size()) {
+        view.snapshot.get_or_insert(0);
+    }
     if let Some(history) = view.snapshot.take() {
         encoder.snapshot(term, (id, history), view, &mut send);
     }

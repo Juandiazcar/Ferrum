@@ -1,0 +1,382 @@
+# Release (docs/06 §6 and §8, ADR 0030). A tag `v*` builds and packs, waits for the maintainer's
+# approval, then signs and publishes; a run by hand is a dry run: the same work with a key made for that run, and nothing leaves the workflow
+# but its artifacts. Signing for macOS and Windows is off until the accounts exist
+# (docs/release/signing.md). Actions are pinned by commit SHA; Dependabot keeps them current.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  check:
+    # A release is a tag of `main` (or of a release branch) with the version of Cargo.toml, and
+    # there is a key to sign it with, which only the approved job can read.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read # the rules of the environment
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      key: ${{ steps.version.outputs.key }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - id: version
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          # During a change of keys the file holds two; the first one signs.
+          echo "key=$(grep -m 1 '^RW' packaging/minisign.pub)" >> "$GITHUB_OUTPUT"
+      - name: The tag and the public key
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          test "$TAG" = "v$VERSION" || { echo "the tag is $TAG, Cargo.toml says $VERSION"; exit 1; }
+          git branch -r --contains HEAD | grep -Eq '^ *origin/(main|release/.*)$' \
+            || { echo "the tag is neither on main nor on a release branch"; exit 1; }
+          test -s packaging/minisign.pub \
+            || { echo "packaging/minisign.pub is empty (docs/release/signing.md)"; exit 1; }
+      - name: The secrets are only in the environment, and it asks for an approval
+        # This job is not in the environment: a secret it can see is one of the repository, which
+        # the workflow file of any branch can read, and which would stand in for a missing one.
+        if: github.event_name == 'push'
+        env:
+          IS_VISIBLE: ${{ secrets.MINISIGN_SECRET_KEY != '' || secrets.MINISIGN_PASSWORD != '' }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          test "$IS_VISIBLE" = false \
+            || { echo "a minisign secret is outside the environment (docs/release/signing.md)"; exit 1; }
+          rules=$(gh api "repos/$GH_REPO/environments/release" --jq '.protection_rules[].type')
+          grep -qx required_reviewers <<< "$rules" \
+            || { echo "the environment has no reviewer (docs/release/signing.md)"; exit 1; }
+
+  linux:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    # Debian 11 has glibc 2.31, the oldest one supported (docs/11 §2); `cargo xtask dist` checks it.
+    container: debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build tools
+        run: |
+          # Debian 11 is past its support: its security packages are only in the archive now.
+          sed -i -E 's#http://(deb|security)\.debian\.org#http://archive.debian.org#' /etc/apt/sources.list
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git ncurses-bin pkg-config squashfs-tools
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/packaging-tools
+      - run: cargo xtask dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-linux-${{ matrix.arch }}
+          path: dist/ferrum-*
+          if-no-files-found: error
+
+  macos:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: aarch64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      # Off until the maintainer sets the variable SIGN_MACOS and the secrets of
+      # docs/release/signing.md; without it the application is signed ad hoc.
+      - name: Developer ID certificate
+        if: github.event_name == 'push' && vars.SIGN_MACOS == 'true'
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          echo "$CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+            -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          echo "FERRUM_SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+      - run: cargo xtask dist
+      - name: Notarization
+        if: github.event_name == 'push' && vars.SIGN_MACOS == 'true'
+        env:
+          KEY: ${{ secrets.MACOS_NOTARY_KEY_P8 }}
+          KEY_ID: ${{ vars.MACOS_NOTARY_KEY_ID }}
+          ISSUER: ${{ vars.MACOS_NOTARY_ISSUER }}
+        run: |
+          echo "$KEY" > "$RUNNER_TEMP/notary.p8"
+          for dmg in dist/*.dmg; do
+            xcrun notarytool submit "$dmg" --wait \
+              --key "$RUNNER_TEMP/notary.p8" --key-id "$KEY_ID" --issuer "$ISSUER"
+            xcrun stapler staple "$dmg"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-macos-${{ matrix.arch }}
+          path: dist/ferrum-*
+          if-no-files-found: error
+
+  windows:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            arch: x86_64
+          - runner: windows-11-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/packaging-tools
+      # Off until the maintainer sets the variable SIGN_WINDOWS and the secrets of
+      # docs/release/signing.md; without it the programs are unsigned.
+      - name: Code signing certificate
+        if: github.event_name == 'push' && vars.SIGN_WINDOWS == 'true'
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP certificate.pfx
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERTIFICATE))
+          $password = ConvertTo-SecureString $env:CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          "FERRUM_SIGN_THUMBPRINT=$($certificate.Thumbprint)" >> $env:GITHUB_ENV
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\signtool.exe" | Select-Object -Last 1
+          $signtool.DirectoryName >> $env:GITHUB_PATH
+      - run: cargo xtask dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-windows-${{ matrix.arch }}
+          path: dist/ferrum-*
+          if-no-files-found: error
+
+  describe:
+    # The list of components, the manifests, the changes and the hashes of all of them.
+    needs: [check, linux, macos, windows]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rust
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: cargo-cyclonedx@0.5.10,git-cliff@2.14.2
+      - name: The list of components (CycloneDX)
+        run: |
+          cargo cyclonedx --format json --all --target all --manifest-path crates/ferrum-app/Cargo.toml
+          cp crates/ferrum-app/ferrum-app.cdx.json "dist/ferrum-$VERSION-sbom.cdx.json"
+      - run: cargo xtask dist manifest
+      - id: sums
+        run: echo "sums=$(sha256sum dist/SHA256SUMS | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: The changes
+        run: git cliff ${{ github.event_name == 'push' && '--latest' || '--unreleased' }} --strip header -o dist/NOTES.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: files
+          path: |
+            dist/ferrum-*
+            dist/update.toml
+            dist/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: dist/NOTES.md
+          if-no-files-found: error
+
+  sign:
+    # The only job that reads the key. For a tag it is in the environment `release`: it starts after
+    # the approval, and only then has the secrets. It runs no code of the repository or of others
+    # but minisign, and signs what `describe` listed, nothing else. A dry run signs with a key of
+    # its own, outside the environment.
+    needs: [check, describe]
+    runs-on: ubuntu-24.04
+    environment: ${{ github.event_name == 'push' && 'release' || '' }}
+    permissions: {}
+    defaults:
+      run:
+        shell: bash
+    env:
+      KEY_FILE: ${{ github.workspace }}/key
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: files
+          path: dist
+      - name: The files are the ones listed
+        working-directory: dist
+        env:
+          SUMS: ${{ needs.describe.outputs.sums }}
+        run: |
+          echo "$SUMS  SHA256SUMS" | sha256sum --strict -c -
+          sha256sum --strict --quiet -c SHA256SUMS
+          diff <(cut -c 67- SHA256SUMS | sort) <(find . -type f ! -name SHA256SUMS -printf '%P\n' | sort)
+      - name: minisign
+        env:
+          SHA256: a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d
+          URL: https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+        run: |
+          mkdir "$RUNNER_TEMP/minisign"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/minisign.tar.gz" "$URL"
+          echo "$SHA256  $RUNNER_TEMP/minisign.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/minisign.tar.gz" -C "$RUNNER_TEMP/minisign"
+          find "$RUNNER_TEMP/minisign" -path '*x86_64*' -name minisign -printf '%h\n' >> "$GITHUB_PATH"
+      - name: A key for this dry run
+        if: github.event_name != 'push'
+        run: |
+          minisign -G -E -W -p key.pub -s "$KEY_FILE"
+          echo "PUBLIC=$(grep -m 1 '^RW' key.pub)" >> "$GITHUB_ENV"
+      - name: The key of the project
+        if: github.event_name == 'push'
+        env:
+          KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          PUBLIC_KEY: ${{ needs.check.outputs.key }}
+        run: |
+          test -n "$KEY" || { echo "no MINISIGN_SECRET_KEY (docs/release/signing.md)"; exit 1; }
+          (umask 077 && printf '%s\n' "$KEY" > "$KEY_FILE")
+          echo "PUBLIC=$PUBLIC_KEY" >> "$GITHUB_ENV"
+      - name: Sign, and check as a user would
+        env:
+          PASSWORD: ${{ github.event_name == 'push' && secrets.MINISIGN_PASSWORD || '' }}
+        run: |
+          mkdir signatures
+          for path in dist/*; do
+            file=${path#dist/}
+            printf '%s\n' "$PASSWORD" | minisign -S -s "$KEY_FILE" -m "$path" \
+              -x "signatures/$file.minisig" -t "$file $GITHUB_SHA"
+            minisign -V -q -P "$PUBLIC" -m "$path" -x "signatures/$file.minisig"
+          done
+      - name: Remove the key
+        if: always()
+        run: rm -f "$KEY_FILE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signatures
+          path: signatures/*.minisig
+          if-no-files-found: error
+
+  publish:
+    # Only a tag: a dry run ends before. `sign` waited for the approval.
+    if: github.event_name == 'push'
+    needs: [describe, sign]
+    runs-on: ubuntu-24.04
+    # One release at a time, so that each one sees the ones before.
+    concurrency:
+      group: publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{files,signatures}"
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: notes
+      - name: The files are the ones listed
+        working-directory: dist
+        env:
+          SUMS: ${{ needs.describe.outputs.sums }}
+        run: |
+          echo "$SUMS  SHA256SUMS" | sha256sum --strict -c -
+          sha256sum --strict --quiet -c SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - name: Release
+        # A fix of an older version (docs/06 §8) is published, and the channels stay where they are.
+        run: |
+          # The newest of the versions on standard input; `~` sorts a pre-release before its version.
+          newest() { tr - '~' | sort -V | tail -n 1 | tr '~' -; }
+          published=$(gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | select(.draft | not) | .tag_name | select(startswith("v"))')
+          latest=false
+          case "$TAG" in
+            *-*) kind=--prerelease ;;
+            *)
+              kind=--prerelease=false
+              stable=$(grep -v -e - <<< "$published" || true)
+              if [ "$(printf '%s\n' "$stable" "$TAG" | newest)" = "$TAG" ]; then latest=true; fi
+              ;;
+          esac
+          # A draft until every file is there: the updater never finds half a release.
+          gh release create "$TAG" --draft --verify-tag --title "Ferrum $TAG" \
+            --notes-file notes/NOTES.md dist/*
+          gh release edit "$TAG" --draft=false "$kind" "--latest=$latest"
+          is_newest=false
+          if [ "$(printf '%s\n' "$published" "$TAG" | newest)" = "$TAG" ]; then is_newest=true; fi
+          echo "IS_NEWEST=$is_newest" >> "$GITHUB_ENV"
+      - name: The beta channel
+        # The newest version, finished or not, for those who chose that channel. The two files are
+        # replaced one after the other: a check in between refuses the update, and the next one a
+        # day later finds it.
+        if: env.IS_NEWEST == 'true'
+        run: |
+          gh release view channel-beta > /dev/null 2>&1 \
+            || gh release create channel-beta --prerelease --latest=false --title "Beta channel" \
+              --notes "What the updater of the beta channel reads. The versions are the other releases."
+          gh release upload channel-beta dist/update.toml dist/update.toml.minisig --clobber

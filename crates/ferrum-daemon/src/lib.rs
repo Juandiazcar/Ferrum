@@ -35,6 +35,8 @@ mod encode;
 mod error;
 pub mod frame;
 mod history;
+#[cfg(test)]
+mod injected;
 pub mod layout;
 pub mod logging;
 mod os_source;

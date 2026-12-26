@@ -8,6 +8,10 @@ description = "cargo-fuzz targets of ferrum-scrollback (not part of the product 
 [package.metadata]
 cargo-fuzz = true
 
+# Used by the bodies in `tests/support/`, which the targets include with `#[path]`.
+[package.metadata.cargo-machete]
+ignored = ["ferrum-scrollback"]
+
 [dependencies]
 libfuzzer-sys = { version = "0.4.13", default-features = false, features = ["link_libfuzzer"] }
 ferrum-scrollback = { path = ".." }

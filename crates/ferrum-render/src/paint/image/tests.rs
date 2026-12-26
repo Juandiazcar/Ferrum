@@ -16,6 +16,7 @@ struct Shown {
     pixels: Vec<u8>,
     size: (u32, u32),
     original: (u32, u32),
+    fade: Option<Fade>,
 }
 
 impl Shown {
@@ -32,7 +33,7 @@ impl Shown {
             layer,
         };
         let cells = vec![Cell::blank(Rgb::new(200, 200, 200), BG); 4];
-        Self { cells, strip, pixels: row.repeat(2), size: (4, 2), original: (4, 2) }
+        Self { cells, strip, pixels: row.repeat(2), size: (4, 2), original: (4, 2), fade: None }
     }
 }
 
@@ -44,7 +45,7 @@ impl Rows for Shown {
     fn images(&self, y: u16, draw: &mut dyn FnMut(&ImageStrip, Picture<'_>)) {
         if y == 0 {
             let (size, original) = (self.size, self.original);
-            draw(&self.strip, Picture { pixels: &self.pixels, size, original });
+            draw(&self.strip, Picture { pixels: &self.pixels, size, original, fade: self.fade });
         }
     }
 }
@@ -72,7 +73,7 @@ impl Screen {
     fn paint(&mut self, rows: &Shown, overlay: Overlay, age: u8) -> usize {
         let pane = self.grid.pane;
         let mut target = Target::new(&mut self.pixels, pane.width, pane.height).unwrap();
-        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age };
+        let frame = Frame { grid: self.grid, rows, overlay, buffer_age: age, is_covered: false };
         self.painter.paint(&mut self.glyphs, &mut target, &frame).len()
     }
 
@@ -215,4 +216,22 @@ fn nonsense_from_the_caller_draws_nothing_and_does_not_panic() {
         let _damage = screen.paint(&shown, Overlay::default(), 0);
         assert_eq!(screen.line(0, 4), [BG; 4]);
     }
+}
+
+/// Another fade is another look: the row is painted again, half of it the other color, also where
+/// the image lets half of what is under it show.
+#[test]
+fn a_faded_image_is_mixed_with_the_other_color() {
+    let mut screen = Screen::new();
+    let mut shown = Shown::new(ImageLayer::OverText);
+    let _damage = screen.paint(&shown, Overlay::default(), 0);
+    shown.fade = Some(Fade { toward: Rgb::new(0, 100, 200), percent: 50 });
+    assert_ne!(screen.paint(&shown, Overlay::default(), 1), 0, "painted again");
+    let [red, blue] = [Rgb::new(128, 50, 100), Rgb::new(0, 50, 228)];
+    assert_eq!(screen.line(0, 4), [red, red, blue, blue]);
+    shown.pixels = [100, 0, 0, 128].repeat(8);
+    let _damage = screen.paint(&shown, Overlay::default(), 0);
+    let half =
+        |channel: u32, under: u32| u8::try_from(channel + (under * 127 + 127) / 255).unwrap();
+    assert_eq!(screen.line(0, 1), [Rgb::new(half(50, 16), half(25, 18), half(50, 20))]);
 }

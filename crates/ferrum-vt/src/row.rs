@@ -4,10 +4,12 @@ use ferrum_scrollback::LineFlags;
 
 use crate::cell::Cell;
 
-/// A row of cells with the flags reflow and shell integration need.
-#[derive(Debug, Clone)]
-pub struct Row {
-    cells: Vec<Cell>,
+/// What a grid keeps for a row beside its cells: the flags reflow and shell integration need, and
+/// what is known of the cells.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Line {
+    /// Which row of the grid's cells it has.
+    pub(crate) slot: usize,
     flags: LineFlags,
     /// INVARIANT: every cell from `used` on is a default blank, so blanking or scanning the row
     /// only has to look at the first `used` cells. Any access that may write a cell raises it.
@@ -24,82 +26,133 @@ pub(crate) type StyleWords = (u32, u32, u16);
 /// The style words of a default blank.
 pub(crate) const DEFAULT_WORDS: StyleWords = (0, 0, 0);
 
-impl PartialEq for Row {
-    fn eq(&self, other: &Self) -> bool {
-        self.flags == other.flags && self.cells == other.cells
+impl Line {
+    /// The line of a row of default blanks.
+    pub(crate) fn blank(slot: usize) -> Self {
+        Self { slot, flags: LineFlags::NONE, used: 0, ascii_style: Some(DEFAULT_WORDS) }
+    }
+
+    /// Any cell before `end` may have been written.
+    fn wrote_to(&mut self, end: usize) {
+        self.used = self.used.max(end);
+        self.ascii_style = None;
     }
 }
 
-impl Eq for Row {}
+/// A row of a grid.
+#[derive(Debug, Clone, Copy)]
+pub struct Row<'a> {
+    cells: &'a [Cell],
+    line: &'a Line,
+}
 
-impl Row {
-    /// A row of `cols` copies of `blank`.
-    pub fn new(cols: usize, blank: Cell) -> Self {
-        let plain = blank.is_default_blank();
-        let used = if plain { 0 } else { cols };
-        let ascii_style = plain.then_some(DEFAULT_WORDS);
-        Self { cells: vec![blank; cols], flags: LineFlags::NONE, used, ascii_style }
+impl PartialEq for Row<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.line.flags == other.line.flags && self.cells == other.cells
+    }
+}
+
+impl Eq for Row<'_> {}
+
+impl<'a> Row<'a> {
+    pub(crate) fn new(cells: &'a [Cell], line: &'a Line) -> Self {
+        Self { cells, line }
     }
 
     /// The cells.
-    pub fn cells(&self) -> &[Cell] {
-        &self.cells
-    }
-
-    /// The cells, mutable.
-    pub fn cells_mut(&mut self) -> &mut [Cell] {
-        self.used = self.cells.len();
-        self.ascii_style = None;
-        &mut self.cells
+    pub fn cells(self) -> &'a [Cell] {
+        self.cells
     }
 
     /// The cell at `col`.
-    pub fn get(&self, col: usize) -> Option<&Cell> {
+    pub fn get(self, col: usize) -> Option<&'a Cell> {
         self.cells.get(col)
     }
 
-    /// The cell at `col`, mutable.
-    pub fn get_mut(&mut self, col: usize) -> Option<&mut Cell> {
-        self.used = self.used.max(col.saturating_add(1).min(self.cells.len()));
-        self.ascii_style = None;
-        self.cells.get_mut(col)
-    }
-
     /// Width in cells.
-    pub fn len(&self) -> usize {
+    pub fn len(self) -> usize {
         self.cells.len()
     }
 
     /// True for a row of no cells.
-    pub fn is_empty(&self) -> bool {
+    pub fn is_empty(self) -> bool {
         self.cells.is_empty()
     }
 
     /// The line flags.
-    pub fn flags(&self) -> LineFlags {
-        self.flags
+    pub fn flags(self) -> LineFlags {
+        self.line.flags
+    }
+
+    /// True when the row continues on the next one (soft wrap).
+    pub fn is_wrapped(self) -> bool {
+        self.line.flags.contains(LineFlags::WRAPPED)
+    }
+
+    /// The style words shared by every cell of the written part of the row when they are all
+    /// plain ASCII cells, with the length of that part.
+    pub(crate) fn ascii_style(self) -> Option<(StyleWords, usize)> {
+        self.line.ascii_style.map(|style| (style, self.line.used))
+    }
+
+    /// Number of cells up to and including the last one that is not a default blank.
+    pub fn used_len(self) -> usize {
+        let written = self.cells.get(..self.line.used).unwrap_or_default();
+        written.iter().rposition(|cell| !cell.is_default_blank()).map_or(0, |last| last + 1)
+    }
+}
+
+/// A row of a grid, mutable.
+#[derive(Debug)]
+pub struct RowMut<'a> {
+    cells: &'a mut [Cell],
+    line: &'a mut Line,
+}
+
+impl<'a> RowMut<'a> {
+    pub(crate) fn new(cells: &'a mut [Cell], line: &'a mut Line) -> Self {
+        Self { cells, line }
+    }
+
+    /// The row to read.
+    pub fn as_row(&self) -> Row<'_> {
+        Row { cells: self.cells, line: self.line }
+    }
+
+    /// The cells, mutable.
+    pub fn cells_mut(&mut self) -> &mut [Cell] {
+        self.line.used = self.cells.len();
+        self.line.ascii_style = None;
+        self.cells
+    }
+
+    /// The cell at `col`, for as long as the grid is borrowed.
+    pub fn into_cell(self, col: usize) -> Option<&'a mut Cell> {
+        self.line.wrote_to(col.saturating_add(1).min(self.cells.len()));
+        self.cells.get_mut(col)
+    }
+
+    /// The cell at `col`, mutable.
+    pub fn get_mut(&mut self, col: usize) -> Option<&mut Cell> {
+        self.line.wrote_to(col.saturating_add(1).min(self.cells.len()));
+        self.cells.get_mut(col)
     }
 
     /// Replaces the line flags.
     pub fn set_flags(&mut self, flags: LineFlags) {
-        self.flags = flags;
+        self.line.flags = flags;
     }
 
     /// Sets one flag.
     pub fn insert_flag(&mut self, flag: LineFlags) {
-        self.flags = self.flags.union(flag);
+        self.line.flags = self.line.flags.union(flag);
     }
 
     /// Clears one flag.
     pub fn remove_flag(&mut self, flag: LineFlags) {
-        let bits = self.flags.bits() & !flag.bits();
+        let bits = self.line.flags.bits() & !flag.bits();
         // INVARIANT: clearing bits of a valid flag set leaves a valid flag set.
-        self.flags = LineFlags::from_bits(bits).unwrap_or(self.flags);
-    }
-
-    /// True when the row continues on the next one (soft wrap).
-    pub fn is_wrapped(&self) -> bool {
-        self.flags.contains(LineFlags::WRAPPED)
+        self.line.flags = LineFlags::from_bits(bits).unwrap_or(self.line.flags);
     }
 
     /// Fills `from..to` (clamped to the row) with `cell`.
@@ -107,27 +160,27 @@ impl Row {
         let to = to.min(self.cells.len());
         if let Some(span) = self.cells.get_mut(from..to) {
             span.fill(cell);
-            self.ascii_style = None;
+            self.line.ascii_style = None;
             if !cell.is_default_blank() {
-                self.used = self.used.max(to);
+                self.line.used = self.line.used.max(to);
             }
         }
     }
 
     /// Blanks the whole row and clears its flags.
     pub fn clear(&mut self, blank: Cell) {
-        self.flags = LineFlags::NONE;
+        self.line.flags = LineFlags::NONE;
         if blank.is_default_blank() {
             // perf: only the cells that were written are blanked (bench vt_parse/ascii_8mib).
-            if let Some(written) = self.cells.get_mut(..self.used) {
+            if let Some(written) = self.cells.get_mut(..self.line.used) {
                 written.fill(blank);
             }
-            self.used = 0;
-            self.ascii_style = Some(DEFAULT_WORDS);
+            self.line.used = 0;
+            self.line.ascii_style = Some(DEFAULT_WORDS);
         } else {
             self.cells.fill(blank);
-            self.used = self.cells.len();
-            self.ascii_style = None;
+            self.line.used = self.cells.len();
+            self.line.ascii_style = None;
         }
     }
 
@@ -138,39 +191,16 @@ impl Row {
         let Some(span) = self.cells.get_mut(x..end) else { return };
         // Uniform stays so when the text joins the cells before it in the same style; blanks
         // left in a gap have the default style.
-        let joins = match self.ascii_style {
-            Some(_) if self.used == 0 => x == 0 || words == DEFAULT_WORDS,
-            Some(style) => style == words && (x <= self.used || words == DEFAULT_WORDS),
+        let joins = match self.line.ascii_style {
+            Some(_) if self.line.used == 0 => x == 0 || words == DEFAULT_WORDS,
+            Some(style) => style == words && (x <= self.line.used || words == DEFAULT_WORDS),
             None => false,
         };
-        self.ascii_style = joins.then_some(words);
+        self.line.ascii_style = joins.then_some(words);
         for (cell, &byte) in span.iter_mut().zip(bytes) {
             *cell = Cell::styled(char::from(byte), words.0, words.1, words.2);
         }
-        self.used = self.used.max(end);
-    }
-
-    /// Changes the width, padding with `blank` or cutting the end.
-    pub fn resize(&mut self, cols: usize, blank: Cell) {
-        self.cells.resize(cols, blank);
-        if blank.is_default_blank() {
-            self.used = self.used.min(cols);
-        } else {
-            self.used = cols;
-            self.ascii_style = None;
-        }
-    }
-
-    /// The style words shared by every cell of the written part of the row when they are all
-    /// plain ASCII cells, with the length of that part.
-    pub(crate) fn ascii_style(&self) -> Option<(StyleWords, usize)> {
-        self.ascii_style.map(|style| (style, self.used))
-    }
-
-    /// Number of cells up to and including the last one that is not a default blank.
-    pub fn used_len(&self) -> usize {
-        let written = self.cells.get(..self.used).unwrap_or_default();
-        written.iter().rposition(|cell| !cell.is_default_blank()).map_or(0, |last| last + 1)
+        self.line.used = self.line.used.max(end);
     }
 }
 
@@ -180,49 +210,59 @@ mod tests {
 
     #[test]
     fn fill_clamps_and_clear_resets_flags() {
-        let mut row = Row::new(4, Cell::default());
+        let (mut cells, mut line) = (vec![Cell::default(); 4], Line::blank(0));
+        let mut row = RowMut::new(&mut cells, &mut line);
         let mut x = Cell::default();
         x.set_scalar('x');
         row.fill(2, 99, x);
-        assert_eq!(row.used_len(), 4);
+        assert_eq!(row.as_row().used_len(), 4);
         row.insert_flag(LineFlags::WRAPPED);
-        assert!(row.is_wrapped());
+        assert!(row.as_row().is_wrapped());
         row.clear(Cell::default());
-        assert_eq!((row.used_len(), row.is_wrapped()), (0, false));
+        assert_eq!((row.as_row().used_len(), row.as_row().is_wrapped()), (0, false));
     }
 
     #[test]
     fn every_write_path_is_seen_by_clear_and_used_len() {
         let mut x = Cell::default();
         x.set_scalar('x');
-        let blank = Row::new(8, Cell::default());
-        let writes: [fn(&mut Row, Cell); 4] = [
+        let writes: [fn(&mut RowMut<'_>, Cell); 4] = [
             |row, _| row.write_ascii(5, b"ab", (0, 0, 0)),
             |row, x| row.get_mut(6).into_iter().for_each(|cell| *cell = x),
             |row, x| row.fill(2, 4, x),
             |row, x| row.cells_mut().iter_mut().last().into_iter().for_each(|cell| *cell = x),
         ];
         for write in writes {
-            let mut row = Row::new(8, Cell::default());
+            let (mut cells, mut line) = (vec![Cell::default(); 8], Line::blank(0));
+            let mut row = RowMut::new(&mut cells, &mut line);
             write(&mut row, x);
-            assert!(row.used_len() > 0);
+            assert!(row.as_row().used_len() > 0);
             row.clear(Cell::default());
-            assert_eq!(row, blank);
-            assert_eq!(row.used_len(), 0);
+            assert!(row.as_row().cells().iter().all(Cell::is_default_blank));
+            assert_eq!(row.as_row().used_len(), 0);
         }
-        let mut row = Row::new(8, Cell::default());
-        row.fill(0, 8, x);
-        row.resize(3, Cell::default());
-        row.resize(8, Cell::default());
-        assert_eq!(row.used_len(), 3);
+    }
+
+    /// Else the history gives the whole row the style of its text.
+    #[test]
+    fn a_fill_ends_the_one_style_of_a_printed_row() {
+        for filler in [Cell::default(), Cell::styled('x', 1, 0, 0)] {
+            let (mut cells, mut line) = (vec![Cell::default(); 4], Line::blank(0));
+            let mut row = RowMut::new(&mut cells, &mut line);
+            row.write_ascii(0, b"abcd", (7, 0, 0));
+            assert_eq!(row.as_row().ascii_style(), Some(((7, 0, 0), 4)));
+            row.fill(1, 2, filler);
+            assert_eq!(row.as_row().ascii_style(), None);
+        }
     }
 
     #[test]
     fn flags_are_set_and_cleared_independently() {
-        let mut row = Row::new(1, Cell::default());
+        let (mut cells, mut line) = (vec![Cell::default(); 1], Line::blank(0));
+        let mut row = RowMut::new(&mut cells, &mut line);
         row.insert_flag(LineFlags::WRAPPED);
         row.insert_flag(LineFlags::PROMPT_MARK);
         row.remove_flag(LineFlags::WRAPPED);
-        assert_eq!(row.flags(), LineFlags::PROMPT_MARK);
+        assert_eq!(row.as_row().flags(), LineFlags::PROMPT_MARK);
     }
 }

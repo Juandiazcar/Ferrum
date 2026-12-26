@@ -14,7 +14,7 @@
 #![allow(clippy::expect_used, reason = "test code: a failed expectation is a failed test")]
 
 use ferrum_scrollback::{ChunkSealer, HOT_CHUNK_LINES, PendingChunk, Scrollback, ScrollbackConfig};
-use ferrum_vt::{DEFAULT_IMAGE_BYTES, ImageRoom, NullSink, Size, Terminal};
+use ferrum_vt::{DEFAULT_IMAGE_BYTES, Grid, ImageRoom, NullSink, Size, Terminal};
 
 #[cfg(not(miri))] // dhat is not supported under Miri
 #[global_allocator]
@@ -177,6 +177,12 @@ fn run_below_an_image() -> u64 {
 
 fn parse_allocates_nothing_in_steady_state() {
     let _profiler = dhat::Profiler::builder().testing().build();
+    // The cells of a screen are one block: `free` gives a large one back (ADR 0032).
+    let before = blocks();
+    let screen = Grid::new(Size::new(COLS, ROWS));
+    let taken = blocks() - before;
+    drop(screen);
+    assert_eq!(taken, 3, "the cells, the rows and the damage");
     // No history: every allocation would be the parser's.
     let pass = run(0, SPILL_THRESHOLD_LINES, Sealing::Worker);
     assert_eq!(pass.parse_blocks, 0, "parse allocates in steady state: {pass:?}");

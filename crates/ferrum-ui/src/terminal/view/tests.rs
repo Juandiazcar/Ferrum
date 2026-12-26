@@ -14,6 +14,11 @@ use crate::input::{KeyEvent, Modifiers, ScrollDirection};
 use crate::terminal::colors::BoldIsBright;
 use ferrum_proto::HISTORY_WINDOW_MINOR;
 
+/// A buffer of this age, with nothing over the text.
+fn held(age: u8) -> Held {
+    Held { age, is_covered: false }
+}
+
 const SESSION: SessionId = SessionId(3);
 /// The stable number of the top row of [`view`].
 pub(super) const TOP: u64 = 100;
@@ -85,6 +90,9 @@ fn a_new_pane_size_asks_for_a_session_resize() {
     let resize = view.set_layout(Rect::new(0, 0, 400, 600), metrics, (8, 6));
     let Some(Action::ResizeSession { viewport, .. }) = resize else { panic!("a resize") };
     assert!(viewport.cols < size.cols && viewport.rows == size.rows);
+    // Back before the daemon's answer, whose size would else stay.
+    let back = view.set_layout(Rect::new(0, 0, 800, 600), metrics, (8, 6));
+    assert_eq!(back, Some(Action::ResizeSession { session: SESSION, viewport: size }));
 }
 
 #[test]
@@ -125,12 +133,12 @@ fn the_ime_composition_paints_and_commits() {
     let (mut view, mut glyphs) = view(Modes::default());
     let mut pixels = vec![0; 800 * 600];
     let mut target = Target::new(&mut pixels, 800, 600).unwrap();
-    assert!(!view.paint(&mut glyphs, &mut target, 0).is_empty(), "the first frame paints");
-    assert_eq!(view.paint(&mut glyphs, &mut target, 1), [], "nothing changed");
+    assert!(!view.paint(&mut glyphs, &mut target, held(0)).is_empty(), "the first frame paints");
+    assert_eq!(view.paint(&mut glyphs, &mut target, held(1)), [], "nothing changed");
     view.set_preedit("日本");
-    assert_eq!(view.paint(&mut glyphs, &mut target, 1).len(), 1, "the cursor row repaints");
+    assert_eq!(view.paint(&mut glyphs, &mut target, held(1)).len(), 1, "the cursor row repaints");
     assert_eq!(view.commit("日本"), Some(input("日本".as_bytes())));
-    assert_eq!(view.paint(&mut glyphs, &mut target, 1).len(), 1, "the composition is gone");
+    assert_eq!(view.paint(&mut glyphs, &mut target, held(1)).len(), 1, "the composition is gone");
     assert!(view.ime_area().is_some());
 }
 

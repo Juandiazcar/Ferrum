@@ -10,6 +10,9 @@
 //! [`ExitWatch::set_notify`] ([`Readiness::Notify`](crate::Readiness::Notify)). After a wake-up,
 //! [`ExitWatch::take_exited`] lists the keys of the children that exited; the caller then reads
 //! their status with [`PtyChild::try_wait`](crate::PtyChild::try_wait).
+//!
+//! On Unix a closed child stays in the process table until it is waited for. The descriptor is
+//! also ready when one died, and [`ExitWatch::take_exited`] reaps them, whoever watched them.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -45,7 +48,7 @@ pub trait ExitWatch: Send {
     fn unwatch(&mut self, key: u64);
 
     /// Appends the keys of the watched children that exited since the last call, and stops
-    /// watching them. Never blocks.
+    /// watching them. Never blocks. On Unix it reaps the closed children that died, too.
     ///
     /// # Errors
     /// The OS error of querying the watcher.

@@ -37,7 +37,15 @@ impl ClientState {
             },
             is_connected: self.is_synced,
             refused,
+            set_aside: Vec::new(), // the app knows
+            unspilled: Vec::new(), // and these
         }
+    }
+
+    /// The name of session `id`, as the sidebar shows it.
+    pub(crate) fn session_name(&self, id: SessionId) -> Option<String> {
+        let project = self.projects.iter().find(|project| project.sessions.contains(&id))?;
+        Some(name_of(project, self.sessions.get(&id)?, &self.naming))
     }
 
     fn entry(&self, project: &Project) -> ProjectEntry {
@@ -51,6 +59,7 @@ impl ClientState {
                     cwd: shown_path(session.cwd.as_deref()),
                     profile: profile.clone(),
                     process: session.process,
+                    start_failure: session.start_failure.clone(),
                 };
                 Some(SessionEntry {
                     id: *id,
@@ -88,6 +97,6 @@ fn name_of(project: &Project, session: &Session, naming: &Naming) -> String {
         .file_name()
         .map_or_else(|| directory.display().to_string(), |name| name.display().to_string());
     strings::PROFILE_AND_DIR
-        .replace(strings::PROFILE, &naming.profile)
+        .replace(strings::PROFILE, session.profile.as_ref().unwrap_or(&naming.profile))
         .replace(strings::DIR, &basename)
 }

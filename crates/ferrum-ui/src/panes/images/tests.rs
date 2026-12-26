@@ -103,6 +103,22 @@ fn pixels_are_asked_for_one_piece_at_a_time_over_all_panes() {
     assert_eq!(out, request(1, 9, 0));
 }
 
+/// A piece that nobody waits for changes nothing, and the one asked for is not asked for again.
+#[test]
+fn only_the_piece_asked_for_ends_the_wait() {
+    let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
+    for message in [images(1, &[1]), pixel(1, 1, 0)] {
+        let _frame = panes.apply(&message, &mut out).unwrap();
+    }
+    out.clear();
+    for other in [pixel(2, 1, 4), pixel(1, 2, 4), pixel(1, 1, 0), images(2, &[3])] {
+        assert!(!panes.apply(&other, &mut out).unwrap());
+        assert_eq!(out, []);
+    }
+    assert!(panes.apply(&pixel(1, 1, 4), &mut out).unwrap(), "complete");
+    assert_eq!(out, request(2, 3, 0));
+}
+
 #[test]
 fn all_panes_share_one_budget() {
     let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
@@ -145,4 +161,79 @@ fn a_pane_that_closes_leaves_its_room_to_the_others() {
     panes.show(Some(&second), Some(SessionId(2)));
     let _moved = panes.lay_out(AREA, SIZES, cell(), &mut out);
     assert!(out.contains(&request(2, 2, 0)[0]), "{out:?}");
+}
+
+#[test]
+fn all_windows_share_one_budget() {
+    let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
+    let share = 2 * (PLACE + RECORD) + 8; // the places of two images and the pixels of one
+    panes.images.room = 2 * share;
+    for message in [images(1, &[1]), images(2, &[2]), pixel(1, 1, 0), pixel(1, 1, 4)] {
+        let _frame = panes.apply(&message, &mut out).unwrap();
+    }
+    for offset in [0, 4] {
+        let _frame = panes.apply(&pixel(2, 2, offset), &mut out).unwrap();
+    }
+    let held = |panes: &Panes| panes.list.iter().map(|p| p.view.images.bytes()).sum::<usize>();
+    assert_eq!(held(&panes), share + 8);
+    out.clear();
+    panes.share_images(2, &mut out);
+    assert_eq!(held(&panes), share, "the other half is the new window's");
+    let _frame = panes.apply(&answer(&mut out), &mut out).unwrap();
+    assert_eq!(out, [], "refused, and not asked for again");
+    let mut same = Vec::new();
+    panes.share_images(2, &mut same);
+    assert_eq!(same, []);
+    // The other window closes, or shows no images any more.
+    panes.share_images(1, &mut out);
+    let mut requests = 0;
+    while !out.is_empty() {
+        requests += 1;
+        let _frame = panes.apply(&answer(&mut out), &mut out).unwrap();
+    }
+    assert_eq!((requests, held(&panes)), (2, share + 8), "each piece once, nothing else moved");
+}
+
+/// The answer to the one request in `out`, taken out of it.
+fn answer(out: &mut Vec<Action>) -> DaemonMessage {
+    let request = out.pop();
+    let Some(Action::Images(ClientMessage::GetImage { session_id, image, offset })) = request
+    else {
+        panic!("{request:?}")
+    };
+    assert_eq!(*out, [], "one request at a time");
+    pixel(session_id.0, image, offset)
+}
+
+/// The daemon sends the places of a session's images once: a window that gets less room keeps
+/// those of every pane, whatever pixels another pane has.
+#[test]
+fn a_smaller_share_takes_pixels_before_places() {
+    let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
+    let one = PLACE + RECORD + 8;
+    panes.images.room = 2 * one;
+    for message in [images(1, &[1]), pixel(1, 1, 0), pixel(1, 1, 4), images(2, &[2])] {
+        let _frame = panes.apply(&message, &mut out).unwrap();
+    }
+    panes.images.room = 2 * (2 * (PLACE + RECORD)); // half of it is for the places alone
+    let placed = |panes: &Panes| panes.list.iter().filter(|p| p.view.images.places() > 0).count();
+    assert_eq!(placed(&panes), 2);
+    panes.share_images(2, &mut out);
+    assert_eq!(placed(&panes), 2);
+    assert_eq!(panes.image_bytes(), 2 * (PLACE + RECORD));
+}
+
+/// A daemon started anew numbers the images of the same session from the start again, and tells
+/// nothing of a session that has none.
+#[test]
+fn the_images_of_the_daemon_before_are_not_taken_for_those_of_the_next() {
+    let (mut panes, mut out) = shown(IMAGES_MINOR, &ferrum_config::Settings::default());
+    for message in [images(1, &[1]), pixel(1, 1, 0), pixel(1, 1, 4), images(2, &[7])] {
+        let _frame = panes.apply(&message, &mut out).unwrap();
+    }
+    panes.reconnect();
+    assert_eq!(panes.image_bytes(), 0);
+    out.clear();
+    let _frame = panes.apply(&images(1, &[1]), &mut out).unwrap();
+    assert_eq!(out, request(1, 1, 0), "its own image, though one was asked for before");
 }

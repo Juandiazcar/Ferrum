@@ -20,7 +20,9 @@ selection model, damage tracking and the event sink (`docs/02` §3).
   `fg` and `bg` carry a 12-bit `ExtraId` (hyperlink and underline color, interned in `Extras`), so a
   scrollback `Style` of `(fg, bg, attrs)` needs no conversion. Multi-scalar clusters live in the
   per-grid `GraphemeTable` (compacted when full). Every width comes from `width.rs`.
-- `Grid` is a ring of rows sized to the screen. A whole-screen scroll advances the ring start.
+- `Grid` is a ring of rows sized to the screen, with the cells of all rows in one block (ADR 0032).
+  `Row` is a view of one row to read, `RowMut` one to write. A whole-screen scroll advances the ring
+  start.
   Rows that scroll off the top of the primary screen are encoded into `ferrum_scrollback::Scrollback`
   (`codec.rs`); trailing blanks of a soft-wrapped row are kept with the internal `WRAP_PAD` style.
 - `Terminal<S: EventSink>` owns the parser front end (`input.rs`), both screens, the scrollback and
@@ -82,5 +84,6 @@ against its insta snapshot; every sequence has a positive and a malformed case),
 `tests/alacritty_ref.rs` (43 imported Alacritty reference tests), `tests/unicode_vectors.rs`,
 `tests/reflow.rs` (AC-TERM-02 property), `tests/chunking.rs` (the state does not depend on how the
 stream is cut), `tests/alloc_parse.rs` and `tests/alloc_extras.rs` (`dhat`: zero allocations in steady state; the first use of a new grapheme cluster or hyperlink allocates once, bounded by the table caps (`MAX_GRAPHEMES`, `MAX_EXTRAS`, `MAX_LINK_TABLE_BYTES`); a full extras table under a hostile SGR 58 / OSC 8 stream allocates nothing; with the scrollback push on and the history past its limit, full chunks sealed between 64 KiB reads as the daemon worker does),
-`tests/strings.rs`, `tests/extras.rs`, `tests/fuzz_seeds.rs`. Fuzz: `crates/ferrum-vt/fuzz` (`cargo +nightly fuzz run parse`). Benches:
+`tests/strings.rs`, `tests/extras.rs`, `tests/fuzz_seeds.rs`. Fuzz: `crates/ferrum-vt/fuzz` (`cargo +nightly fuzz run parse`: whole streams; `payload`: what is inside OSC, kitty, sixel and iTerm2
+sequences, images included). `tests/fuzz_seeds.rs` replays both committed corpora in the ordinary run. Benches:
 `cargo bench -p ferrum-vt` or `cargo xtask bench`. Deviations from xterm: `docs/user/compat.md`.

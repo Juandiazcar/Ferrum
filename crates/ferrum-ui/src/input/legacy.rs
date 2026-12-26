@@ -61,6 +61,9 @@ pub(crate) fn encode(event: &KeyEvent<'_>, modes: LegacyModes, out: &mut Vec<u8>
 /// A text key: control code with Ctrl, ESC prefix with Alt.
 fn char_key(ch: char, event: &KeyEvent<'_>, out: &mut Vec<u8>) {
     let mods = event.modifiers;
+    if mods.contains(Modifiers::SUPER) {
+        return; // a shortcut (Cmd on macOS) that ran nothing: it has no encoding and is not typed
+    }
     let alt = mods.contains(Modifiers::ALT);
     if mods.contains(Modifiers::CTRL) {
         let typed = event.printable_text().and_then(|text| text.chars().next()).unwrap_or(ch);

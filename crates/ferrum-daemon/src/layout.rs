@@ -78,6 +78,19 @@ pub fn from_proto(
     Ok(Some(tree))
 }
 
+/// `layout` without the panes of the sessions that `is_gone`; one that is no tree stays as it is.
+pub(crate) fn without(
+    layout: proto::Layout,
+    is_gone: impl Fn(SessionKey) -> bool,
+) -> proto::Layout {
+    let Some(whole) = tree(layout.0.as_slice()) else { return layout };
+    let gone: Vec<SessionKey> = whole.sessions().into_iter().filter(|key| is_gone(*key)).collect();
+    if gone.is_empty() {
+        return layout;
+    }
+    to_proto(gone.into_iter().try_fold(whole, Layout::without).as_ref())
+}
+
 /// A layout list that is not a valid tree of known sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InvalidLayout;

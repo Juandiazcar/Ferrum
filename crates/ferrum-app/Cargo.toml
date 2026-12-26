@@ -1,6 +1,6 @@
 [package]
 name = "ferrum-app"
-description = "composition root of the ferrum binary: winit glue, event loop and wiring of all crates"
+description = "Terminal emulator that groups sessions by project (the ferrum binary: event loop and wiring of all crates)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,9 +11,16 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[lib]
+name = "ferrum_app"
+
 [[bin]]
 name = "ferrum"
 path = "src/main.rs"
+
+[[bin]]
+name = "ferrum-update"
+path = "src/updater/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
@@ -24,18 +31,71 @@ ferrum-project = { workspace = true }
 ferrum-proto = { workspace = true }
 ferrum-render = { workspace = true }
 ferrum-ui = { workspace = true }
+flate2 = { workspace = true }
 interprocess = { workspace = true }
 lexopt = { workspace = true }
+minisign-verify = { workspace = true }
 rfd = { workspace = true }
+rustls = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+tar = { workspace = true }
+thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+ureq = { workspace = true }
 winit = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mimalloc = { workspace = true }
+muda = { workspace = true }
 
 [dev-dependencies]
 dhat = { workspace = true }
 ferrum-pty = { workspace = true }
 ferrum-scrollback = { workspace = true }
 ferrum-testkit = { workspace = true }
+minisign = { workspace = true }
+
+# The .deb and .rpm (`cargo xtask dist`, ADR 0030). The windows need the libraries of X11 or of
+# Wayland, which are loaded when they are there.
+[package.metadata.deb]
+name = "ferrum"
+maintainer = "The Ferrum contributors"
+extended-description = "Ferrum groups your sessions by project, and a daemon keeps them running after the window is closed."
+section = "utils"
+depends = "libc6 (>= 2.31), libgcc-s1, libxkbcommon0"
+recommends = "libx11-6, libx11-xcb1, libxcursor1, libxi6, libxkbcommon-x11-0, libxrandr2, libwayland-client0, xdg-desktop-portal"
+assets = [
+  ["target/release/ferrum", "usr/bin/", "755"],
+  ["target/release/ferrumd", "usr/bin/", "755"],
+  ["target/release/ferrum-update", "usr/bin/", "755"],
+  ["../../dist/work/share/**/*", "usr/share/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "ferrum"
+summary = "Terminal emulator that groups sessions by project and keeps them alive"
+auto-req = "no"
+require-sh = false
+assets = [
+  { source = "target/release/ferrum", dest = "/usr/bin/ferrum", mode = "755" },
+  { source = "target/release/ferrumd", dest = "/usr/bin/ferrumd", mode = "755" },
+  { source = "target/release/ferrum-update", dest = "/usr/bin/ferrum-update", mode = "755" },
+  { source = "dist/work/share/**/*", dest = "/usr/share/", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+"glibc" = ">= 2.31"
+"libgcc" = "*"
+"libxkbcommon" = "*"
+
+[package.metadata.generate-rpm.recommends]
+"libX11" = "*"
+"libX11-xcb" = "*"
+"libXcursor" = "*"
+"libXi" = "*"
+"libXrandr" = "*"
+"libxkbcommon-x11" = "*"
+"libwayland-client" = "*"
+"xdg-desktop-portal" = "*"

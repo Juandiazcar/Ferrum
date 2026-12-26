@@ -1,0 +1,46 @@
+# Built from the source code of a release. `cargo xtask dist manifest` fills in the version and hash.
+pkgname=ferrum
+pkgver={{pkgver}}
+_version={{version}}
+pkgrel=1
+pkgdesc='Terminal emulator that groups sessions by project and keeps them alive'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Juandiazcar/ferrum'
+license=('MIT OR Apache-2.0')
+depends=('gcc-libs' 'glibc' 'libxkbcommon')
+makedepends=('cargo' 'ncurses')
+optdepends=('wayland: windows on Wayland'
+            'libx11: windows on X11'
+            'libxkbcommon-x11: keyboard on X11'
+            'libxcursor: pointers on X11'
+            'libxi: input on X11'
+            'libxrandr: scale on X11'
+            'xdg-desktop-portal: file dialogs')
+# makepkg's own flags would replace those of `.cargo/config.toml` and make the programs larger.
+options=('!lto' '!buildflags')
+source=("$url/releases/download/v$_version/ferrum-$_version-source.tar.gz")
+sha256sums=('{{sha256 source.tar.gz}}')
+
+prepare() {
+  cargo fetch --locked --manifest-path "$srcdir/ferrum-$_version/Cargo.toml"
+}
+
+build() {
+  cargo build --frozen --release -p ferrum-app -p ferrum-daemon \
+    --manifest-path "$srcdir/ferrum-$_version/Cargo.toml" --target-dir "$srcdir/target"
+  cargo run --frozen -p xtask --manifest-path "$srcdir/ferrum-$_version/Cargo.toml" \
+    --target-dir "$srcdir/target" -- dist licenses
+}
+
+package() {
+  local from="$srcdir/ferrum-$_version" share="$pkgdir/usr/share"
+  install -Dm755 -t "$pkgdir/usr/bin" "$srcdir"/target/release/{ferrum,ferrumd,ferrum-update}
+  install -Dm644 -t "$share/applications" "$from/packaging/linux/ferrum.desktop"
+  install -Dm644 "$from/assets/brand/ferrum-icon.svg" "$share/icons/hicolor/scalable/apps/ferrum.svg"
+  install -Dm644 "$from/assets/brand/png/ferrum-icon-256.png" \
+    "$share/icons/hicolor/256x256/apps/ferrum.png"
+  install -Dm644 -t "$share/licenses/ferrum" "$from"/LICENSE-{MIT,APACHE} "$from/THIRD_PARTY.md" \
+    "$from/assets/fonts/OFL.txt" "$from/dist/LICENSES-CRATES.txt"
+  install -d "$share/terminfo"
+  tic -x -o "$share/terminfo" "$from/assets/terminfo/xterm-ferrum.terminfo"
+}

@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::project_limits::ProjectLimits;
+use crate::fields::read_fields;
 use crate::value::bounded;
 
 /// Titlebar style (`FR-UI-012`, `docs/09` §1.1).
@@ -44,7 +45,7 @@ pub enum KeepSessions {
     Ask,
     /// Always keep them running.
     Always,
-    /// Close them with the window.
+    /// Close them with the last window.
     Never,
 }
 
@@ -68,8 +69,7 @@ pub enum OpenProjectIn {
     clippy::struct_excessive_bools,
     reason = "each bool is an independent on/off setting shown as a toggle in the UI (docs/09 §8)"
 )]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct StatusBar {
     /// Project name.
@@ -83,6 +83,8 @@ pub struct StatusBar {
     /// Ferrum's own live memory.
     pub memory: bool,
 }
+
+read_fields!(StatusBar { project, branch, cwd, session_count, memory });
 
 impl Default for StatusBar {
     fn default() -> Self {
@@ -147,8 +149,7 @@ bounded!(
 );
 
 /// Window section.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct Window {
     /// Titlebar style.
@@ -159,7 +160,7 @@ pub struct Window {
     pub status_bar: StatusBar,
     /// Multi-window behavior.
     pub open_project_in: OpenProjectIn,
-    /// Close behavior.
+    /// Close behavior, of the last window.
     pub keep_sessions_on_close: KeepSessions,
     /// Double-click time.
     pub double_click_ms: DoubleClickMs,
@@ -172,6 +173,19 @@ pub struct Window {
     /// Edge zones of a pane for a dragged session.
     pub drop_edge_percent: DropEdgePercent,
 }
+
+read_fields!(Window {
+    titlebar,
+    sidebar,
+    status_bar,
+    open_project_in,
+    keep_sessions_on_close,
+    double_click_ms,
+    tooltip_delay_ms,
+    drag_threshold,
+    pane_resize_cells,
+    drop_edge_percent
+});
 
 /// Root a new session starts in when none is chosen ("default roots behavior", `docs/09` §8).
 /// Default first root: `FR-PROJ-003`.
@@ -197,8 +211,7 @@ bounded!(
 );
 
 /// Projects section.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[non_exhaustive]
 pub struct Projects {
     /// Restore each project's last layout when it opens (`docs/09` §8, `FR-PROJ-005`: layouts
@@ -211,6 +224,8 @@ pub struct Projects {
     /// Limits on a project's size.
     pub limits: ProjectLimits,
 }
+
+read_fields!(Projects { restore_last_layout, new_session_root, recent_projects, limits });
 
 impl Default for Projects {
     fn default() -> Self {

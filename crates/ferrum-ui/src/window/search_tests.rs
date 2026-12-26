@@ -434,3 +434,17 @@ fn a_narrow_pane_keeps_the_query() {
     assert!(panel.rect().x >= pane.x && panel.rect().right() <= pane.right());
     assert!(panel.query_rect().width > 0);
 }
+
+/// `docs/09` §12: what was typed while the daemon was away is asked of the one that is back.
+#[test]
+fn a_search_without_an_answer_is_asked_again_after_a_reconnect() {
+    let mut window = Window::searching("a");
+    let _typed = window.key("b", Modifiers::NONE);
+    window.view.disconnected();
+    let out = window.daemon(&DaemonMessage::Synced);
+    let asked = |out: &[Action]| out.iter().filter(|a| matches!(a, Action::Find { .. })).count();
+    assert_eq!(asked(&out), 1);
+    assert_eq!(window.asked.as_ref().unwrap().1, "ab");
+    let _answer = window.answer(FindOutcome::Complete, &[TOP]);
+    assert_eq!(asked(&window.daemon(&DaemonMessage::Synced)), 0, "this one was answered");
+}

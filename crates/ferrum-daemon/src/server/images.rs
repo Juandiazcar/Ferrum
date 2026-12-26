@@ -20,7 +20,7 @@ use super::Daemon;
 use super::lend::pty_size;
 use crate::client::Client;
 use crate::encode::Term;
-use crate::session::guarded;
+use crate::session::{Session, guarded};
 use crate::view::View;
 use crate::worker::{DecodeJob, Job};
 
@@ -60,35 +60,30 @@ impl Daemon {
         if self.cell_size.replace(cell) == Some(cell) {
             return;
         }
-        self.fit_all_images();
-        for session in self.sessions.values() {
-            let Some(size) = session.term.as_deref().map(ferrum_vt::Terminal::size) else {
-                continue;
-            };
-            let (Some(pty), Some(size)) = (&session.pty, pty_size(size, Some(cell))) else {
-                continue;
-            };
-            // ConPTY has no pixels to tell, and would repaint.
-            if pty.resize.output_after_resize() == ResizeOutput::Nothing
-                && let Err(error) = pty.resize.resize(size)
-            {
-                tracing::debug!(%error, "a session's PTY was not told the size of the cells");
-            }
+        self.each_session(|_| true, |daemon, id| daemon.tell_cells(id, cell));
+    }
+
+    /// A terminal that is lent is told when it comes back (`fit_images`).
+    fn tell_cells(&mut self, id: SessionId, cell: (u16, u16)) {
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        if let Some(term) = session.term.as_deref_mut() {
+            term.set_image_room(&self.image_room);
+            term.set_cell_size(cell);
+        }
+        let size = session.term.as_deref().map(ferrum_vt::Terminal::size);
+        let size = size.and_then(|size| pty_size(size, Some(cell)));
+        let (Some(pty), Some(size)) = (&session.pty, size) else { return };
+        // ConPTY has no pixels to tell, and would repaint.
+        if pty.resize.output_after_resize() == ResizeOutput::Nothing
+            && let Err(error) = pty.resize.resize(size)
+        {
+            tracing::debug!(%error, "a session's PTY was not told the size of the cells");
         }
     }
 
     /// Tells a new terminal, or one that was lent, what the client can show.
     pub(super) fn fit_images(&self, term: &mut Term) {
         if let Some(cell) = self.cell_size {
-            term.set_image_room(&self.image_room);
-            term.set_cell_size(cell);
-        }
-    }
-
-    /// Does so for every terminal that is here; a lent one is told when it comes back.
-    fn fit_all_images(&mut self) {
-        let Some(cell) = self.cell_size else { return };
-        for term in self.sessions.values_mut().filter_map(|session| session.term.as_deref_mut()) {
             term.set_image_room(&self.image_room);
             term.set_cell_size(cell);
         }
@@ -106,25 +101,23 @@ impl Daemon {
         if std::mem::replace(&mut self.image_evictions, evictions) == evictions {
             return;
         }
-        let holders = self.sessions.values().filter(|session| !session.pictures.is_unused());
-        let holders: Vec<SessionId> = holders.map(|session| session.id).collect();
-        for id in holders {
-            self.sync_images(id);
-            self.schedule_frame(id);
-        }
+        let holds_images = |session: &mut Session| !session.pictures.is_unused();
+        self.each_session(holds_images, |daemon, id| {
+            daemon.sync_images(id);
+            daemon.schedule_frame(id);
+        });
     }
 
     /// Gives up the images whose next piece did not come in time.
     pub(super) fn expire_transfers(&mut self) {
         let now = self.ports.clock.now();
-        for session in self.sessions.values_mut() {
-            if session.transfer_deadline().is_some_and(|at| at <= now)
-                && let Some(term) = session.term.as_deref_mut()
-            {
-                term.abandon_image();
-                session.pictures.sent(None, now);
-            }
-        }
+        let is_late = |s: &mut Session| s.transfer_deadline().is_some_and(|at| at <= now);
+        self.each_session(is_late, |daemon, id| {
+            let now = daemon.ports.clock.now();
+            let Some(session) = daemon.sessions.get_mut(&id) else { return };
+            session.pictures.sent(None, now);
+            session.term.as_deref_mut().into_iter().for_each(Term::abandon_image);
+        });
     }
 
     /// Hands the image session `id` stopped at to the worker.

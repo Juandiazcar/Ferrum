@@ -44,7 +44,9 @@
   under the backgrounds, under the text, on marked cells or over the text (`ImageLayer`).
   Each row has a content hash (cells, cluster text, highlights, images, the cursor and the
   selection with its colors); only rows whose hash differs from the frame the buffer holds (`Frame::buffer_age`,
-  `softbuffer`'s `Buffer::age`) are repainted, and the dirty rectangles are returned for
+  `softbuffer`'s `Buffer::age`, up to 16 frames back) are repainted. When the text scrolled, the
+  rows that stay are moved in the buffer and only the new ones painted, unless something lies over
+  them (`Frame::is_covered`). The dirty rectangles are returned for
   `present_with_damage`. Age 0, an age past the remembered frames, a new layout or a new
   `Glyphs::generation` repaint everything, padding included. Steady-state painting allocates
   nothing (`tests/alloc_paint.rs`).
@@ -59,7 +61,7 @@
 System font files are memory-mapped by `fontdb` only while they are read; nothing is copied.
 A character the primary face lacks is found through the fallback chain (generic monospace
 families of `docs/11` §2, the emoji fonts, then any system face whose coverage may hold it; the
-coverage of the system faces is read the first time a fallback is needed) and memoized. Emoji
+coverage of the system faces is read by the scan, off the UI thread) and memoized. Emoji
 presentation follows Unicode `Emoji_Presentation` and VS15/VS16. At most 64 fallback faces stay
 loaded; the least recently used is dropped, with its memo entries and cached glyphs.
 Grapheme clusters of several characters (emoji sequences, combining marks) are shaped with
@@ -94,7 +96,8 @@ check every kernel against the scalar one bit for bit.
   cache cap.
 - `benches/repaint.rs`: `render_repaint/dense_200x60`, `typical_200x60` (NFR-PERF-03, 13 px at
   scale 1, gated at 5 ms by `cargo xtask bench`), `dense_ligatures_200x60` (the same with
-  ligatures on), `dense_200x60_2x` (scale 2) and `damage_4_rows` (four changed rows).
+  ligatures on), `dense_ligatures_scrolled_200x60` (after 50 other screens), `dense_200x60_2x`
+  (scale 2) and `damage_4_rows` (four changed rows).
 
 The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2, enforced by
 `cargo xtask check-deps` from `xtask/deps-rules.toml`.

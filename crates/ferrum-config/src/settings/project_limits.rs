@@ -5,8 +5,9 @@
 //! on every project file, which is untrusted input. Defaults and bounds are recorded in
 //! `docs/14` Q-30.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+use crate::fields::read_fields;
 use crate::value::bounded;
 
 bounded!(
@@ -47,8 +48,7 @@ bounded!(
 );
 
 /// Limits on a project's size.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct ProjectLimits {
     /// Most roots.
@@ -60,3 +60,5 @@ pub struct ProjectLimits {
     /// Most recipe sessions.
     pub max_recipe_sessions: MaxRecipeSessions,
 }
+
+read_fields!(ProjectLimits { max_roots, max_name_chars, max_sessions, max_recipe_sessions });

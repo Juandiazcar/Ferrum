@@ -15,6 +15,7 @@ use crate::geometry::{center_y, split_right};
 use crate::model::StatusLine;
 use crate::strings;
 use crate::tokens;
+use crate::widgets::form::{self, ButtonLook, Look, Pointer};
 
 /// Bytes in a megabyte (`docs/03` budgets are in MB, 10^6 bytes).
 const MEGABYTE: u64 = 1_000_000;
@@ -122,6 +123,17 @@ impl StatusBar {
             strings::fill(template, line.session_count, &mut self.text);
             canvas.text(&self.text, x, area, plain);
         }
+    }
+
+    /// Paints the item of the pass-through mode (`docs/09` §7), a button that fills `rect`.
+    pub fn paint_pass_through(canvas: &mut Canvas<'_, '_>, rect: Rect, pointer: Pointer) {
+        let look = Look { base: ButtonLook::Primary, pointer };
+        let (fill, color, weight) =
+            form::button_colors(&canvas.theme.chrome, &canvas.metrics, look);
+        canvas.fill(rect, fill);
+        let x = rect.x.saturating_add(canvas.scale.px(tokens::SPACING * 3));
+        let style = TextStyleSpec { size: TextSize::Small, weight, color };
+        canvas.text(strings::PASS_THROUGH_ON, x, rect, style);
     }
 
     /// Paints the refusal of a daemon of another protocol `version`, with the offer to restart

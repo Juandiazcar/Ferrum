@@ -13,6 +13,8 @@ use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use ferrum_proto::SessionId;
@@ -203,6 +205,8 @@ impl Dump {
 pub(crate) struct Replay {
     pub(crate) session: SessionId,
     pub(crate) term: Box<Term>,
+    /// Which loan of the terminal this is (`Done::Returned`).
+    pub(crate) loan: Arc<AtomicBool>,
     pub(crate) path: PathBuf,
     file: Option<File>,
     cleaner: Cleaner,
@@ -210,7 +214,7 @@ pub(crate) struct Replay {
 
 impl Replay {
     pub(crate) fn new(session: SessionId, term: Box<Term>, path: PathBuf) -> Self {
-        Self { session, term, path, file: None, cleaner: Cleaner::default() }
+        Self { session, term, loan: Arc::default(), path, file: None, cleaner: Cleaner::default() }
     }
 
     /// Reads for one [`SLICE`]; true once the file ended, with the history above an empty screen

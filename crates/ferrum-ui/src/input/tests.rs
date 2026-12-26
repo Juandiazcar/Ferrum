@@ -34,6 +34,7 @@ fn text_and_control_keys_in_the_legacy_encoding() {
     assert_eq!(legacy(&KeyEvent::typed(" ", Modifiers::CTRL)), b"\x00");
     assert_eq!(legacy(&KeyEvent::typed("x", Modifiers::ALT)), b"\x1bx");
     assert_eq!(legacy(&KeyEvent::typed("d", Modifiers::CTRL.with(Modifiers::ALT))), b"\x1b\x04");
+    assert_eq!(legacy(&KeyEvent::typed("r", Modifiers::SUPER)), b"", "Cmd+R types no r");
     assert_eq!(legacy(&named(NamedKey::Enter, Modifiers::NONE)), b"\r");
     assert_eq!(legacy(&named(NamedKey::Backspace, Modifiers::NONE)), b"\x7f");
     assert_eq!(legacy(&named(NamedKey::Backspace, Modifiers::CTRL)), b"\x08");

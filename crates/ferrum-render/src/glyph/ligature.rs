@@ -46,7 +46,11 @@ struct Run {
 
 /// The table, while ligatures are on.
 #[derive(Debug)]
-pub(crate) struct Runs(Vec<Run>);
+pub(crate) struct Runs {
+    runs: Vec<Run>,
+    /// Chooses the run to forget, as a linear congruential generator (Knuth's MMIX multiplier).
+    victim: u64,
+}
 
 impl Runs {
     /// Bytes of a table.
@@ -59,7 +63,7 @@ impl Runs {
             size_q: 0,
             cells: [ITSELF; MAX_RUN],
         };
-        Self(vec![none; RUNS])
+        Self { runs: vec![none; RUNS], victim: 0 }
     }
 
     /// The places a run can have.
@@ -73,17 +77,21 @@ impl Runs {
 
     fn get(&self, text: &Text, style: TextStyle, size_q: u32) -> Option<Cells> {
         let is_it = |run: &&Run| run.text == *text && run.style == style && run.size_q == size_q;
-        self.0.get(Self::set(text, style, size_q))?.iter().find(is_it).map(|run| run.cells)
+        self.runs.get(Self::set(text, style, size_q))?.iter().find(is_it).map(|run| run.cells)
     }
 
-    /// Remembers `run`; the oldest one of its places is forgotten.
+    /// Remembers `run` in a free place, or in any of its places. Not in that of the oldest: a screen
+    /// draws its runs in the same order every time, so with one run too many each would find its
+    /// place taken. Nor in a fixed one: two runs of the screen that share it would push each other
+    /// out while the other places keep what has scrolled away.
     fn put(&mut self, run: Run) {
-        let places = self.0.get_mut(Self::set(&run.text, run.style, run.size_q));
-        if let Some(places) = places {
-            places.rotate_right(1);
-            if let Some(first) = places.first_mut() {
-                *first = run;
-            }
+        self.victim = self.victim.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(1);
+        let any = usize::try_from((self.victim >> 40) % WAYS as u64).unwrap_or_default();
+        let places = self.runs.get_mut(Self::set(&run.text, run.style, run.size_q));
+        let places = places.unwrap_or_default();
+        let free = places.iter().position(|place| place.size_q == 0);
+        if let Some(place) = places.get_mut(free.unwrap_or(any)) {
+            *place = run;
         }
     }
 }
@@ -182,5 +190,58 @@ impl Glyphs {
     ) {
         let glyph = Glyph { id, ..self.ligature_glyph(ch, style) };
         self.draw(target, glyph, place);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(number: u32) -> Run {
+        let mut text = [0; MAX_RUN];
+        for (to, from) in text.iter_mut().zip(number.to_le_bytes()) {
+            *to = from;
+        }
+        Run { text, style: TextStyle::REGULAR, size_q: 1, cells: [ITSELF; MAX_RUN] }
+    }
+
+    /// Draws a screen of these runs and returns how many had to be shaped.
+    fn draw(runs: &mut Runs, screen: &[Run]) -> usize {
+        let mut shaped = 0;
+        for run in screen {
+            if runs.get(&run.text, run.style, run.size_q).is_none() {
+                runs.put(*run);
+                shaped += 1;
+            }
+        }
+        shaped
+    }
+
+    #[test]
+    fn one_run_too_many_does_not_push_out_the_others() {
+        let mut runs = Runs::new();
+        let is_first = |run: &Run| Runs::set(&run.text, run.style, run.size_q).start == 0;
+        let same: Vec<Run> = (0..).map(run).filter(is_first).take(WAYS + 1).collect();
+        assert_eq!(draw(&mut runs, &same), WAYS + 1);
+        assert_eq!(draw(&mut runs, &same), 2, "not every one of them");
+    }
+
+    /// Counted, not timed: a run shaped again costs a hundred times one that is found.
+    #[test]
+    fn what_scrolled_away_makes_room_for_the_screen() {
+        for (on_screen, most_again) in [(120, 0), (480, 0), (960, 150)] {
+            let mut runs = Runs::new();
+            let mut numbers = (0..).map(run);
+            let mut screen = Vec::new();
+            for _ in 0..50 {
+                screen = numbers.by_ref().take(on_screen).collect();
+                draw(&mut runs, &screen);
+            }
+            for _ in 0..30 {
+                draw(&mut runs, &screen);
+            }
+            let again = (0..100).map(|_| draw(&mut runs, &screen)).sum::<usize>() / 100;
+            assert!(again <= most_again, "{on_screen} runs: {again} shaped again");
+        }
     }
 }

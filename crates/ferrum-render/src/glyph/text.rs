@@ -13,9 +13,9 @@ const TEXT_SELECTOR: char = '\u{FE0E}';
 /// VARIATION SELECTOR-16: emoji presentation.
 const EMOJI_SELECTOR: char = '\u{FE0F}';
 
-/// The code points with `Emoji_Presentation=Yes` (Unicode 17.0 `emoji-data.txt`, ranges
+/// The code points with `Emoji_Presentation=Yes` (Unicode 18.0 `emoji-data.txt`, ranges
 /// merged, sorted); `tests` checks the table against `fixtures/unicode/emoji-data.txt`.
-const EMOJI_PRESENTATION: [(char, char); 81] = [
+const EMOJI_PRESENTATION: [(char, char); 80] = [
     ('\u{231A}', '\u{231B}'),
     ('\u{23E9}', '\u{23EC}'),
     ('\u{23F0}', '\u{23F0}'),
@@ -81,7 +81,7 @@ const EMOJI_PRESENTATION: [(char, char); 81] = [
     ('\u{1F680}', '\u{1F6C5}'),
     ('\u{1F6CC}', '\u{1F6CC}'),
     ('\u{1F6D0}', '\u{1F6D2}'),
-    ('\u{1F6D5}', '\u{1F6D8}'),
+    ('\u{1F6D5}', '\u{1F6D9}'),
     ('\u{1F6DC}', '\u{1F6DF}'),
     ('\u{1F6EB}', '\u{1F6EC}'),
     ('\u{1F6F4}', '\u{1F6FC}'),
@@ -91,12 +91,11 @@ const EMOJI_PRESENTATION: [(char, char); 81] = [
     ('\u{1F93C}', '\u{1F945}'),
     ('\u{1F947}', '\u{1F9FF}'),
     ('\u{1FA70}', '\u{1FA7C}'),
-    ('\u{1FA80}', '\u{1FA8A}'),
-    ('\u{1FA8E}', '\u{1FAC6}'),
+    ('\u{1FA80}', '\u{1FAC6}'),
     ('\u{1FAC8}', '\u{1FAC8}'),
-    ('\u{1FACD}', '\u{1FADC}'),
-    ('\u{1FADF}', '\u{1FAEA}'),
-    ('\u{1FAEF}', '\u{1FAF8}'),
+    ('\u{1FACC}', '\u{1FADD}'),
+    ('\u{1FADF}', '\u{1FAEB}'),
+    ('\u{1FAEF}', '\u{1FAFA}'),
 ];
 
 /// How `ch` is presented: VS15 or VS16 after it decide; otherwise its Unicode

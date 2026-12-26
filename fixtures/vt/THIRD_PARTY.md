@@ -30,11 +30,11 @@ DECSC memory across alternate-screen visits and the character sets are shared by
 
 ## Unicode data files (`fixtures/unicode/`)
 
-- **Source:** the Unicode Consortium, Unicode 17.0.0 (the version of the `unicode-segmentation`
-  1.13.3 tables the crate uses):
-  `https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakTest.txt`,
-  `https://www.unicode.org/Public/17.0.0/emoji/emoji-sequences.txt` and
-  `https://www.unicode.org/Public/17.0.0/emoji/emoji-zwj-sequences.txt`.
+- **Source:** the Unicode Consortium, Unicode 18.0.0 (the version of the `unicode-segmentation`
+  1.14.0 tables the crate uses):
+  `https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakTest.txt`,
+  `https://www.unicode.org/Public/18.0.0/emoji/emoji-sequences.txt` and
+  `https://www.unicode.org/Public/18.0.0/emoji/emoji-zwj-sequences.txt`.
 - **License:** Unicode License v3 (`fixtures/unicode/LICENSE-UNICODE.txt`, from
   <https://www.unicode.org/license.txt>). Copyright (c) 1991-2026 Unicode, Inc.
 - **What was changed:** nothing; the files are byte for byte as downloaded.

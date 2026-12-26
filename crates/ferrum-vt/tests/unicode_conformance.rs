@@ -1,5 +1,5 @@
 //! Conformance with the official Unicode data files (`docs/08` §4, FR-TERM-003), committed
-//! unmodified in `fixtures/unicode/` (Unicode 17.0.0, the version of the `unicode-segmentation`
+//! unmodified in `fixtures/unicode/` (Unicode 18.0.0, the version of the `unicode-segmentation`
 //! tables; attribution in `fixtures/vt/THIRD_PARTY.md`):
 //!
 //! - `GraphemeBreakTest.txt` (UAX #29): every line is the cluster split the text must have, on
@@ -68,7 +68,7 @@ fn grapheme_cases() -> Vec<(String, Vec<String>)> {
 
 #[test]
 fn the_grapheme_break_test_file_is_fully_loaded() {
-    // Unicode 17.0.0 ships 766 test lines; a short parse means the loader is wrong.
+    // Unicode 18.0.0 ships 853 test lines; a short parse means the loader is wrong.
     assert!(grapheme_cases().len() > 700);
 }
 

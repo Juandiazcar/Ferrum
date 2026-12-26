@@ -81,6 +81,8 @@ pub enum Notice {
     PromptsUnsupported,
     /// A dropped or pasted path is not valid text, so it is not pasted (`docs/11` §4).
     PathNotText,
+    /// A dropped or pasted path cannot be quoted, as the session's shell is not known.
+    ShellNotKnown,
     /// The export is done; the files in the archive.
     Exported(u32),
     /// The import is done; what was imported.
@@ -125,6 +127,7 @@ impl WindowView {
             Notice::PromptsUnsupported => strings::PROMPTS_UNSUPPORTED.to_owned(),
             Notice::NoLink => strings::NO_LINK.to_owned(),
             Notice::PathNotText => strings::PATH_NOT_TEXT.to_owned(),
+            Notice::ShellNotKnown => strings::SHELL_NOT_KNOWN.to_owned(),
             Notice::Exported(files) => filled(strings::transfer::EXPORTED, files),
             Notice::Imported(parts) => strings::transfer::imported(parts),
             Notice::TransferFailed(why) => strings::transfer::failure(*why).to_owned(),

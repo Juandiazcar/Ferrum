@@ -302,34 +302,29 @@ fn clips_are_removed_when_the_daemon_starts_and_exits() {
     assert!(foreign.exists());
 }
 
-/// Two daemons with other runtime directories may share `terminal.clips_dir`: neither removes the
-/// new images of the other, only those a day old. Each still wipes its own directory, also with
-/// what an earlier setting left there.
+/// Daemons with other runtime directories may share `terminal.clips_dir`: one does not remove the
+/// new images there, which can be another's, only those a day old. It still wipes its own
+/// directory, also with what an earlier setting left there.
 #[test]
 fn a_daemon_keeps_the_new_clips_of_another() {
-    let homes = [Home::new("clip-a"), Home::new("clip-b")];
-    let shared = homes[0].dir("shared");
-    for home in &homes {
-        home.write_settings(|settings| {
-            settings.terminal.clips_dir = Some(shared.clone());
-            let grace = ferrum_config::DaemonExitGraceSecs::new(5).unwrap();
-            settings.performance.daemon_exit_grace_secs = grace;
-        });
-    }
-    let mut first = homes[0].start_daemon();
-    let _client = homes[0].connect();
-    let own = homes[1].run_dir().join(ferrum_platform::clips::CLIPS_DIR);
+    let home = Home::new("clip-a");
+    let shared = home.dir("shared");
+    home.write_settings(|settings| {
+        settings.terminal.clips_dir = Some(shared.clone());
+        let grace = ferrum_config::DaemonExitGraceSecs::new(5).unwrap();
+        settings.performance.daemon_exit_grace_secs = grace;
+    });
+    let own = home.run_dir().join(ferrum_platform::clips::CLIPS_DIR);
     let (new, old, left) = (young_clip(&shared), old_clip(&shared), young_clip(&own));
-    let mut second = homes[1].start_daemon();
-    wait_listening(&homes[1]);
-    assert!(new.exists(), "removed by the start of the second daemon");
+    let mut daemon = home.start_daemon();
+    wait_listening(&home);
+    assert!(new.exists(), "removed by the start of the daemon");
     assert!(!left.exists(), "its own directory is wiped before it listens");
     let left = young_clip(&own);
     wait_removed(&old);
-    harness::wait_success(&mut second, "the second daemon");
-    assert!(new.exists(), "removed by the end of the second daemon");
+    harness::wait_success(&mut daemon, "the idle daemon");
+    assert!(new.exists(), "removed by the end of the daemon");
     assert!(!left.exists(), "its own directory is wiped at the end");
-    kill(&mut first);
 }
 
 #[cfg(unix)]

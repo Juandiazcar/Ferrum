@@ -15,7 +15,14 @@ Asked by the maintainer after daily use (Q-60): what could be done with a pane h
 - **Lists of macOS.** The palette and the keybindings page leave out *Window menu*, which does nothing there (winit has none on X11 either, where the
   command stays: which display it is is known only at run time). Shortcuts show as signs (`⇧⌘↩`); files and searches keep the words. The embedded font has
   none of the signs: the first one shown scans the system fonts, off the UI thread, and is an empty box for about 70 ms, once per run. Menlo is now the
-  first fallback of macOS: before, `↩` came from the emoji font and `⌘` took two cells, in the terminal too.
+  first fallback of macOS: before, `↩` came from the emoji font and `⌘` took two cells. This changes the terminal of macOS too (the audit counted it): 77
+  symbols without an emoji selector go from color to Menlo (`™ ☀ ♥ ✔ ❤ ⚠` and others) and 2 047 more characters now come from Menlo instead of another
+  font. Real emoji do not change. The lookup added about 1.2 MiB in one measurement.
+- **After the audit.** The menu of a session closes when the connection ends (another daemon numbers from 1 again); *Show all panes* only ends a zoom and
+  *Zoom pane* only starts one, also with a single pane; a rename in the rail expands the sidebar, which stays so; no `…` over the panel of an ended
+  session; the settings find a shortcut in any order of its words; a split whose pane was hidden before the daemon answered goes beside the focused pane.
+- Measured on macOS (Apple M2, mains power, scale 1): `memcheck` 31.69 MB combined, 26.50 without the surface of the window; the repaint bench shows no
+  change in its seven cases against `main` (dfeac001). None of them has something over the rows.
 - PROVISIONAL (no chord in the request): `hide_pane` is `Ctrl+Shift+F5` (no letter is left) and `Cmd+Shift+H`; `session_menu` is `Ctrl+Shift+F10` and
   `Cmd+Shift+F10`.
 - In the rail, a click on the right half of a project's chip opened its menu, as if the `…` of the wide sidebar were there. It now does what the rest of the chip does.

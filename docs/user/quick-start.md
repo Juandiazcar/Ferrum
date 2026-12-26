@@ -7,7 +7,8 @@
 4. **Split the view**: `Ctrl+Shift+D` / `Cmd+D` to the right, `Ctrl+Shift+E` / `Cmd+Shift+D` down.
    `Alt+arrows` / `Cmd+Opt+arrows` move between panes.
 5. **Go anywhere**: `Ctrl+P` / `Cmd+P`, part of a project's or session's name, `Enter`.
-6. **Run any command**: `Ctrl+Shift+P` / `Cmd+Shift+P`. The palette lists all of them.
+6. **Run any command**: `Ctrl+Shift+P` / `Cmd+Shift+P`. The palette lists all that do
+   something on your system.
 7. **Close the window**: Ferrum asks whether to keep the sessions running. With *Keep running* they
    are as you left them, history included, when you start `ferrum` again.
 

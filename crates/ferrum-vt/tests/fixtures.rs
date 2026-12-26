@@ -30,7 +30,9 @@ struct Recorder(Vec<String>);
 impl EventSink for Recorder {
     fn event(&mut self, event: Event<'_>) {
         let text = match event {
-            Event::Reply(bytes) => format!("Reply {}", bytes.escape_ascii()),
+            // XTVERSION: the snapshot must hold after a release too.
+            Event::Reply(bytes) => format!("Reply {}", bytes.escape_ascii())
+                .replace(concat!("Ferrum ", env!("CARGO_PKG_VERSION")), "Ferrum VERSION"),
             Event::ClipboardStore { selection, bytes } => {
                 format!("ClipboardStore {selection} {}", bytes.escape_ascii())
             }

@@ -73,7 +73,7 @@ bitflags          = { version = "2.13.2", default-features = false }
 flate2            = { version = "1.1.11", default-features = false, features = ["rust_backend"] }  # vt: compressed images of the kitty graphics protocol (FR-TERM-012)
 base64            = { version = "0.23.1", default-features = false, features = ["std"] }
 tar               = { version = "0.4.47", default-features = false }
-zstd              = { version = "0.14.4", default-features = false, features = ["thin"] }  # `thin`: built for size
+zstd              = { version = "0.14.5", default-features = false, features = ["thin"] }  # `thin`: built for size
 unicode-normalization = { version = "0.1.26", default-features = false }
 uuid              = { version = "1.29.3", default-features = false }
 getrandom         = { version = "0.4.3", default-features = false }

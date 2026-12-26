@@ -15,11 +15,23 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
   project: a session closed there was back after a restart, and one moved out of it was in both projects. Now a change is held to the limits only
   where it adds. A project read at the start was never held to them; a new project, a copy and an import are held to all of them, as before.
 - What a limit refuses is said in the status bar, and not asked for: a new session (keys, palette, buttons, split), a folder and a new project,
-  whose dialog stays open with what was typed. A name in a recipe takes no more characters than a name may have.
+  whose dialog stays open with what was typed. The notices begin with what happened and the limit, so a window 300 wide shows that much.
+- The name of a recipe's session is held to `max_name_chars` where it is written: *New project* takes no more characters, the *Settings* say so in
+  the field, and the daemon refuses it from any client and from an import.
+- A move to another project stores the file of that project first, and only then takes the session out of its own. With a full disk nothing is moved;
+  before, the session could be in neither after a restart. If the daemon is killed between the two files, the next start keeps the session in
+  the first of the two projects and stores that.
 - **PROVISIONAL:** the window cannot count what a quick terminal, the stored recipe of a project it opens or *Duplicate layout* start. When the
   daemon answers those without a session it says that nothing was started and that the limits may be why; the daemon's log has the reason.
 
-Open: a daemon before protocol 1.7 keeps the limits it started with, and what it refuses without an answer is still only in its log.
+Open:
+
+- A daemon before protocol 1.7 keeps the limits it started with, and what it refuses without an answer is still only in its log.
+- A move that cannot be stored is in the daemon's log only; in the window the session stays where it was.
+- The window counts what it was told: of two requests sent at once, or from two windows, the daemon can refuse the second with a line in its log only (N2).
+- Only the last request that starts something is remembered, so the refusal of the one before it is not told (N3).
+- *Duplicate layout* is judged by the number of projects: if another window adds or removes one at that moment, the notice can be missing or wrong (N1).
+- *New project* keeps the limits it was opened with, until it is opened again (N7).
 
 ## What the second run of the manual checks found (branch `session-label`)
 
@@ -96,7 +108,7 @@ Also open, from the audit:
 - A signal drops the changes that still waited for their turn (over 32 in a burst, or during an import), with a line in the log. None had been
   done, stored or answered.
 - A long job in progress when the signal comes is finished first, so the end can take a moment.
-- A move writes two files. A SIGKILL between them leaves the session in both projects, as before.
+- A move writes two files. A SIGKILL between them leaves the session in both projects; since `ready-1` the next start keeps it in one.
 
 To see again by a person: MV-09-1 (moves), and the steps of R1-1 to R1-8.
 

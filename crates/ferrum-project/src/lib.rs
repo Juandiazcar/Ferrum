@@ -7,7 +7,8 @@
 //! startup [`Recipe`]. The daemon owns projects and persists each one as
 //! `<data_dir>/ferrum/projects/<id>.toml` with `ferrum_config::store` and [`PROJECT_SCHEMA`]. A
 //! `Project` is valid by construction: files and edits go through `TryFrom<ProjectParts>`, and
-//! the user's size limits from the settings apply through [`Project::check_limits`].
+//! the user's size limits from the settings apply to a new project through
+//! [`Project::check_limits`] and to what a change adds through [`Project::check_growth`].
 //!
 //! [`read_head`] shows the branch of a root without a git library: it finds the nearest `.git`
 //! (directory, or a `gitdir:` file for linked worktrees and submodules) and parses `HEAD`, on demand

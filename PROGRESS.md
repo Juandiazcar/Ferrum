@@ -42,9 +42,9 @@ work for the `ipc` thread, measured again on the slow cores, gained nothing (p99
 title of the flood, about 50 a second, had a frame of its own between two of the daemon's, and 14 to 31 a second were refused. `docs/02` §6
 allows one frame per refresh of the display. Now a shown frame takes one interval, and what comes in it waits for the next or goes with the
 next rows: 60.00 painted and 0.04 refused. That holds for all of the window: the rows of a second pane wait too (`smooth` painted them at
-once; tested with a clock of its own, not measured on a display). Only what is typed never waits, also text being composed with an input
+once; tested with a clock of its own, and measured in the next section). Only what is typed never waits, also text being composed with an input
 method or typed into the search, a dialog or the palette. The interval is the display's: of the window's monitor where the presenter does
-not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell. Two panes: the next section.
+not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell.
 
 | Frames a second, three rounds in turns | | | |
 |---|---|---|---|
@@ -115,12 +115,14 @@ Measured the same way on both sides, the p50 is within the 10 %. The pooled rati
 | the same, with the daemon's savings below | 51872658247 | 1.054 (0.859), 1.009 (0.991), 1.047 (0.992), 1.137 (0.830) | 0.851 to 1.107 |
 | the same, the last code | 51874355899 | 1.214 (0.800), 1.051 (1.041), 1.070 (1.015), 1.250 (0.987) | 0.848 to 1.012 |
 
-The gate passes in all twelve against `main` as it is; the slowest key of any run took 2.8 ms. Where the p50 is above 1.10 the machine was
-noisy, which the wide bound shows; on the others it is 1 to 7 % slower than `main`, and that was not explained to the end.
+The gate passes in all twelve against `main` as it is; the slowest key of any run took 2.8 ms. Where the p50 is above 1.10 the bound
+is far below it, which fits a noisy machine but does not prove one (1.250 with 0.987 least of all). On the others it is 1 to 7 % slower than
+`main`, and that was not explained to the end.
 
 **So the timed key turns again, and the number is not what a user gets.** A real key finds the app asleep and pays for the wake-up too, by
-the figures above 25 µs more on one machine and 79 on the other. The gate compares two revisions; it does not tell that. `scroll` keeps
-the sleep: `main` cannot time it, so it is compared with nothing.
+the figures above 25 µs more on one machine and 79 on the other. The comparison of two revisions does not
+tell that. Without a revision `xtask latency` holds the same number against 4 and 10 ms, and the wake-up is far below what is left to either.
+`scroll` keeps the sleep: `main` cannot time it, so it is compared with nothing.
 
 **What was ours, and what was taken back.** With both asleep, our p50 was 11, 7 and 14 µs above that of `main` on three machines and 11 below on one, in
 the window and the daemon alike. Counted, a key cost the daemon 262 258 instructions, and 247 786 in `main`. It is 52 656 now (run

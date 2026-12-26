@@ -154,16 +154,9 @@ impl NewProjectDialog {
         self.rect = sheet.rect;
         let mut body = Vec::new();
         self.layout_body(frame, &mut sheet.rows(), &mut body);
-        let focused = self
-            .controls
-            .ui
-            .focused
-            .and_then(|id| body.iter().find(|e| e.id() == Some(id)).map(Element::rect));
-        self.scroll.apply(&mut body, (sheet.body, sheet.content), focused);
-        let mut elements = vec![sheet.title(strings::DIALOG_NEW_PROJECT)];
-        elements.extend(body);
-        elements.extend(sheet.buttons(frame, (Id::Cancel, Id::Create), strings::CREATE));
-        self.controls.elements = elements;
+        let title = sheet.title(strings::DIALOG_NEW_PROJECT);
+        let footer = sheet.buttons(frame, (Id::Cancel, Id::Create), strings::CREATE).into();
+        self.controls.place((&mut self.scroll, &sheet), title, (body, footer));
     }
 
     fn layout_body(&mut self, frame: &Frame<'_>, rows: &mut Rows, body: &mut Vec<Element<Id>>) {

@@ -21,6 +21,9 @@ fn typed(dialog: &mut NewProjectDialog, text: &str, out: &mut Vec<Action>) {
         .key(&KeyEvent::typed(text, Modifiers::NONE), &mut Ctx { platform: Platform::Other, out });
 }
 
+/// The window's height when a test presses `Tab`: too low for the whole dialog.
+const LOW: u32 = 400;
+
 /// A dialog with `roots` usable directories, laid out in a `height` px tall window.
 fn dialog(roots: usize, height: u32, out: &mut Vec<Action>) -> NewProjectDialog {
     let mut dialog = NewProjectDialog::new(Rgb::new(1, 2, 3), 64);
@@ -35,14 +38,16 @@ fn dialog(roots: usize, height: u32, out: &mut Vec<Action>) -> NewProjectDialog 
 
 fn tab(dialog: &mut NewProjectDialog, modifiers: Modifiers, out: &mut Vec<Action>) -> Id {
     let _keep = key(dialog, Key::Named(NamedKey::Tab), modifiers, out);
-    dialog.layout(&frame(800));
-    dialog.controls.ui.focused.unwrap()
+    dialog.layout(&frame(LOW));
+    let id = dialog.controls.ui.focused.unwrap();
+    assert!(dialog.controls.rect_of(id).is_some(), "{id:?} is in view");
+    id
 }
 
 #[test]
 fn every_control_is_reachable_by_keyboard_both_ways() {
     let mut out = Vec::new();
-    let mut dialog = dialog(1, 800, &mut out);
+    let mut dialog = dialog(1, LOW, &mut out);
     let mut forward = vec![Id::Name];
     loop {
         let id = tab(&mut dialog, Modifiers::NONE, &mut out);

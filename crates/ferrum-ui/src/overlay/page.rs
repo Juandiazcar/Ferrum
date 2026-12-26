@@ -103,14 +103,8 @@ impl<Id: Copy + PartialEq> Page<Id> {
         for row in rows {
             self.place(frame, (at.next_row(), sheet.gap), (row, &mut body));
         }
-        let focused = self.controls.ui.focused;
-        let rect = focused.and_then(|id| body.iter().find(|e| e.id() == Some(id)));
-        let rect = rect.map(Element::rect);
-        self.scroll.apply(&mut body, (sheet.body, sheet.content), rect);
-        let mut elements = vec![sheet.title(title)];
-        elements.extend(body);
-        elements.extend(self.footer(frame, &sheet, footer));
-        self.controls.elements = elements;
+        let footer = self.footer(frame, &sheet, footer);
+        self.controls.place((&mut self.scroll, &sheet), sheet.title(title), (body, footer));
     }
 
     fn place(

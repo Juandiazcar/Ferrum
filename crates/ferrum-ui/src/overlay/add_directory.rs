@@ -64,16 +64,9 @@ impl AddDirectory {
         self.rect = sheet.rect;
         let mut body = Vec::new();
         self.dirs.layout(frame, &mut sheet.rows(), (&mut body, Id::Dir));
-        let focused = self
-            .controls
-            .ui
-            .focused
-            .and_then(|id| body.iter().find(|e| e.id() == Some(id)).map(Element::rect));
-        self.scroll.apply(&mut body, (sheet.body, sheet.content), focused);
-        let mut elements = vec![sheet.title(strings::DIALOG_ADD_DIRECTORY)];
-        elements.extend(body);
-        elements.extend(sheet.buttons(frame, (Id::Cancel, Id::Add), strings::ADD));
-        self.controls.elements = elements;
+        let title = sheet.title(strings::DIALOG_ADD_DIRECTORY);
+        let footer = sheet.buttons(frame, (Id::Cancel, Id::Add), strings::ADD).into();
+        self.controls.place((&mut self.scroll, &sheet), title, (body, footer));
     }
 
     pub(super) fn hover(&mut self, point: Point) -> bool {

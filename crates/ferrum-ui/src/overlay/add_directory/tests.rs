@@ -86,3 +86,21 @@ fn the_path_field_takes_bytes_up_to_the_models_cap() {
     list.path_input().paste(&"é".repeat(MAX_TEXT_BYTES));
     assert_eq!(list.path_input().text().len(), MAX_TEXT_BYTES, "bytes, not characters");
 }
+
+/// With more folders than the window has room for.
+#[test]
+fn tab_reaches_what_is_scrolled_out_of_view() {
+    let (mut out, mut dialog) = (Vec::new(), dialog());
+    let paths: Vec<PathBuf> = (0..16).map(|at| PathBuf::from(format!("/w/{at}"))).collect();
+    dialog.dirs.add(&paths, &mut Ctx { platform: Platform::Other, out: &mut out });
+    dialog.layout(&crate::overlay::tests::frame(400));
+    let mut seen = Vec::new();
+    while seen.last() != Some(&Id::Dir(DirId::Path)) {
+        let _keep = key(&mut dialog, Key::Named(NamedKey::Tab), Modifiers::NONE, &mut out);
+        dialog.layout(&crate::overlay::tests::frame(400));
+        let id = dialog.controls.ui.focused.unwrap();
+        assert!(dialog.controls.rect_of(id).is_some(), "{id:?} is in view");
+        seen.push(id);
+    }
+    assert_eq!(seen.len(), 16 * 3 + 5, "every control once: {seen:?}");
+}

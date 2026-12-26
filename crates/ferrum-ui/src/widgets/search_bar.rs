@@ -95,7 +95,7 @@ impl SearchBar {
 
     /// Tab: the next control.
     pub(crate) fn step(&mut self, step: form::Step) {
-        self.state.step(&self.elements, step);
+        self.state.step(self.elements.iter().filter_map(Element::id), step);
     }
 
     /// The text of the count.

@@ -260,22 +260,20 @@ impl<Id: Copy + PartialEq> Interaction<Id> {
         if self.focused == Some(id) { Focus::Focused } else { Focus::Blurred }
     }
 
-    /// Moves the keyboard one control along `elements` (wrapping); the first or last when none
-    /// has it.
-    pub fn step(&mut self, elements: &[Element<Id>], step: Step) {
-        let ids = || elements.iter().filter_map(Element::id);
-        let count = ids().count();
+    /// Moves the keyboard one control along `ids` (wrapping); the first or last when none has it.
+    pub fn step(&mut self, mut ids: impl Iterator<Item = Id> + Clone, step: Step) {
+        let count = ids.clone().count();
         if count == 0 {
             return;
         }
-        let at = self.focused.and_then(|focused| ids().position(|id| id == focused));
+        let at = self.focused.and_then(|focused| ids.clone().position(|id| id == focused));
         let next = match (at, step) {
             (None, Step::Forward) => 0,
             (None, Step::Backward) => count - 1,
             (Some(at), Step::Forward) => (at + 1) % count,
             (Some(at), Step::Backward) => (at + count - 1) % count,
         };
-        self.focused = ids().nth(next);
+        self.focused = ids.nth(next);
     }
 
     /// Paints the focus ring around the focused control of `elements`, unless it is a text

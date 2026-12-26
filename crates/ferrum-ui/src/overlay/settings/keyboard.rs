@@ -151,6 +151,9 @@ impl SettingsPanel {
     /// A key for the text input with the keyboard.
     fn field_key(&mut self, event: &KeyEvent<'_>, ctx: &mut Ctx<'_>) {
         let platform = ctx.platform;
+        if event.key != Key::Named(NamedKey::Enter) {
+            self.armed = None; // what was asked was about the text as it was
+        }
         let Some(input) = self.focused_input() else { return };
         match input.handle_key(event, platform) {
             TextOutcome::Submit if event.state == KeyState::Pressed => self.submit(ctx),
@@ -160,7 +163,7 @@ impl SettingsPanel {
         }
     }
 
-    /// Enter in a field: its text is taken, and a path is used at once.
+    /// Enter in a field: its text is taken, and a path is used as the button of its row does.
     fn submit(&mut self, ctx: &mut Ctx<'_>) {
         let Some(Id::Field(place)) = self.controls.ui.focused else { return };
         if !self.commit(ctx) {
@@ -168,7 +171,7 @@ impl SettingsPanel {
         }
         self.edit(place); // the field keeps the keyboard, and shows it
         if let Some(Kind::File(..)) = Self::setting(place).map(|setting| setting.kind) {
-            let _keep = self.button(place, ctx);
+            let _keep = self.act(Id::Button(place), ctx);
         }
     }
 

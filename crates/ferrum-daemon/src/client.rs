@@ -30,8 +30,11 @@ use crate::server::listing::Listings;
 use crate::view::View;
 pub(crate) use outputs::{Outputs, Whole, refused_copy};
 
-/// Bytes read from a client per read call.
+/// Bytes read from a client per read call, once it sent more than [`FIRST_READ_BYTES`].
 const READ_BYTES: usize = 64 * 1_024;
+/// Bytes of the first read of a turn. The space is cleared before each read, also before the one
+/// that finds nothing, and a key is a few bytes: with 64 KiB it cost more than the key.
+const FIRST_READ_BYTES: usize = 1_024;
 /// Capacity an empty output buffer keeps: a typical frame of damage.
 const KEEP_OUTBOX_BYTES: usize = 64 * 1_024;
 /// Capacity an empty input buffer keeps: two reads.
@@ -128,13 +131,15 @@ impl Client {
 
     /// Reads until the socket is empty or a whole frame is buffered.
     pub(crate) fn receive(&mut self) -> Received {
+        let mut room = FIRST_READ_BYTES;
         while !self.peer.closed && self.inbox.len() <= MAX_FRAME_LEN {
             let start = self.inbox.len();
-            self.inbox.resize(start + READ_BYTES, 0);
+            self.inbox.resize(start + room, 0);
             let read = self.conn.read(self.inbox.get_mut(start..).unwrap_or_default());
             self.inbox.truncate(start + *read.as_ref().unwrap_or(&0));
             match read {
                 Ok(0) => self.peer.closed = true,
+                Ok(read) if read == room => room = READ_BYTES,
                 Ok(_) => {}
                 Err(error) if error.kind() == ErrorKind::WouldBlock => return Received::Open,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}

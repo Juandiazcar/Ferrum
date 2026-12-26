@@ -212,3 +212,20 @@ fn the_client_with_the_largest_backlog_is_dropped_for_one_that_reads() {
     assert!(is_dropped(&mut worst) && !is_dropped(&mut slow) && !is_dropped(&mut reader));
     assert_eq!(drain(&mut reader, &wire), [copy_at_the_cap()]);
 }
+
+/// A key clears little memory, a large message is read in large pieces, and none is cut.
+#[test]
+fn the_first_read_of_a_turn_is_small() {
+    let (mut client, wire) = stuck_client(&Arc::default());
+    let input = |bytes: usize| ClientMessage::Input {
+        session_id: SessionId(1),
+        bytes: ferrum_proto::Bytes::new(vec![b'x'; bytes]),
+    };
+    for (bytes, capacity) in [(1, FIRST_READ_BYTES * 2), (300_000, usize::MAX), (1, usize::MAX)] {
+        encode_frame(&input(bytes), &mut wire.pipe().input).unwrap();
+        assert_eq!(client.receive(), Received::Open);
+        assert!(client.inbox.capacity() <= capacity, "{}", client.inbox.capacity());
+        assert_eq!(client.next_message().unwrap(), Some(input(bytes)));
+        assert!(!client.has_input());
+    }
+}

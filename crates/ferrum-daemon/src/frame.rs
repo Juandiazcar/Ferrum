@@ -378,10 +378,78 @@ fn row_hash<S: EventSink>(hasher: &RandomState, term: &Terminal<S>, y: usize) ->
     if let Some(row) = grid.row(y) {
         row.is_wrapped().hash(&mut state);
         for cell in row.cells().iter().take(row.used_len()) {
-            grid.cell_text(cell, &mut utf8).hash(&mut state);
-            (cell.fg_word(), cell.bg_word(), cell.attr_word()).hash(&mut state);
-            cell.flags().contains(CellFlags::WIDE).hash(&mut state);
+            // One write a cell: the hasher's is a call each time.
+            let text = grid.cell_text(cell, &mut utf8);
+            let scalar =
+                text.bytes().take(UTF8_MAX_BYTES).fold(0, |all, b| all << 8 | u32::from(b));
+            let is_long = text.len() > UTF8_MAX_BYTES;
+            let style = u128::from(cell.fg_word()) << 32 | u128::from(cell.bg_word());
+            let attrs = u128::from(cell.attr_word()) << 2
+                | u128::from(cell.flags().contains(CellFlags::WIDE)) << 1
+                | u128::from(is_long);
+            state.write_u128(attrs << 96 | style << 32 | u128::from(scalar));
+            if is_long {
+                text.hash(&mut state);
+            }
         }
     }
     state.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use ferrum_scrollback::{Scrollback, ScrollbackConfig};
+    use ferrum_vt::{NullSink, Size};
+
+    use super::*;
+
+    /// Whatever makes a row look different makes its hash another one, or the client keeps the row.
+    #[test]
+    fn rows_that_differ_in_anything_have_other_hashes() {
+        let hasher = RandomState::new();
+        let hash = |output: &str| {
+            let history = Scrollback::new(ScrollbackConfig::default());
+            let mut term = Terminal::new(Size::new(4, 2), history, NullSink);
+            term.parse(output.as_bytes());
+            row_hash(&hasher, &term, 0)
+        };
+        let family = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let couple = "\u{1F469}\u{200D}\u{1F469}\u{200D}\u{1F466}";
+        let rows = [
+            "",
+            "a",
+            "b",
+            "ab",
+            "ba",
+            "é",
+            "e\u{301}",
+            "ab\u{301}",
+            "\u{1F600}",
+            "\u{1F601}",
+            "字",
+            "字a",
+            family,
+            couple,
+            "\x1b[31ma",
+            "\x1b[32ma",
+            "\x1b[41ma",
+            "\x1b[38;2;1;2;3ma",
+            "\x1b[38;2;1;2;4ma",
+            "\x1b[48;2;1;2;3ma",
+            "\x1b[1ma",
+            "\x1b[3ma",
+            "\x1b[4ma",
+            "\x1b[4:3ma",
+            "\x1b[7ma",
+            "\x1b[9ma",
+            "abcd",
+            "abcde",
+        ];
+        for (n, row) in rows.iter().enumerate() {
+            assert_eq!(hash(row), hash(row));
+            for other in rows.iter().skip(n + 1) {
+                assert_ne!(hash(row), hash(other), "{row:?} and {other:?}");
+            }
+        }
+    }
 }

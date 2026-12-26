@@ -68,7 +68,7 @@ regex             = { version = "1.13.2", default-features = false, features = [
 regex-automata    = { version = "0.4.19", default-features = false, features = ["std", "syntax", "nfa-thompson", "unicode-case", "unicode-perl", "unicode-word-boundary"] }
 bytemuck          = { version = "1.25.2", features = ["derive"] }
 smallvec          = "1.16.6"
-rustc-hash        = { version = "2.1.3", default-features = false, features = ["std"] }
+rustc-hash        = { version = "2.1.5", default-features = false, features = ["std"] }
 bitflags          = { version = "2.13.2", default-features = false }
 flate2            = { version = "1.1.11", default-features = false, features = ["rust_backend"] }  # vt: compressed images of the kitty graphics protocol (FR-TERM-012)
 base64            = { version = "0.23.1", default-features = false, features = ["std"] }

@@ -951,7 +951,7 @@ dependencies = [
  "fontdb",
  "insta",
  "png",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.5",
  "swash",
  "thiserror 2.0.21",
  "tiny-skia",
@@ -966,7 +966,7 @@ dependencies = [
  "ferrum-testkit",
  "lz4_flex",
  "proptest",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.5",
  "thiserror 2.0.21",
  "tracing",
 ]
@@ -1013,7 +1013,7 @@ dependencies = [
  "memchr",
  "png",
  "proptest",
- "rustc-hash 2.1.3",
+ "rustc-hash 2.1.5",
  "thiserror 2.0.21",
  "tracing",
  "unicode-segmentation",
@@ -2426,9 +2426,9 @@ checksum = "08d43f7aa6b08d49f382cde6a7982047c3426db949b1424bc4b7ec9ae12c6ce2"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.3"
+version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b1e7f9a428571be2dc5bc0505c13fb6bf936822b894ec87abf8a08a4e51742d"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustc_version"

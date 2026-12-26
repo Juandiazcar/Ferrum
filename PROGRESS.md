@@ -174,8 +174,9 @@ The scheduled run on `main` 51932239921 failed in two Miri jobs.
 
 - **`ferrum-config`**: Miri cannot sync a directory, so the first swap test ended the job and
   nothing after it had run since the swap came. The ten swap tests that sync one are left out, and
-  the one that starts `mkfifo`. Behind them, three tests took 12 minutes to over an hour each (all of
-  Unicode, every field of the settings, hostile theme files) and now have fewer cases under Miri.
+  the one that starts `mkfifo`. Behind them, four tests took from 12 minutes to more than the 58 at
+  which two were cut off (all of Unicode, every field of the settings; two writers at once, hostile
+  theme files) and now have fewer cases under Miri.
 - **`ferrum-ui`**: 108 of 363 tests in the 60 minutes. The slowest have fewer cases or a smaller
   screen under Miri; the two on pastes of megabytes and nine more that draw `tiny-skia` tiles are left
   out. The tests run in three jobs, a third in each; the limit stays at 60 minutes.

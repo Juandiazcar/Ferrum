@@ -60,7 +60,7 @@ jobs:
           path: crates/${{ matrix.package }}/fuzz/artifacts
 
   miri:
-    # One job per pure crate (docs/04 §2), ferrum-vt in two, each within 60 minutes: run in one job,
+    # One job per pure crate (docs/04 §2), more for the slow ones, each within 60 minutes: in one job,
     # ferrum-vt alone took 44 to over 52 minutes and the crates after it never ran.
     name: miri (${{ matrix.part || matrix.crate }})
     runs-on: ubuntu-latest
@@ -90,7 +90,7 @@ jobs:
           # 6 h, nightly run 46454158923); they run natively in ci.yml and under ASan (below).
           - crate: ferrum-proto
             args: -- --skip the_largest_frame_including_its_header_is_exactly_the_cap --skip a_worst_case
-          # The other pure crates: all their tests (a crate that is still a skeleton runs none).
+          # All their tests but those that say in the source why Miri leaves them out.
           - { crate: ferrum-config, args: "" }
           - { crate: ferrum-project, args: "" }
           # ferrum-ui: hours of tests under Miri, which runs one process on one core: nextest gives

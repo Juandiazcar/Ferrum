@@ -69,7 +69,7 @@ fn same_as_toml<T: DeserializeOwned + fmt::Debug>(value: &Value) {
 #[test]
 fn it_decodes_what_toml_decodes_with_the_same_errors() {
     if !cfg!(miri) {
-        // Over an hour under Miri, for more fields of the kinds `Shapes` has.
+        // Did not end in 58 minutes under Miri, for more fields of the kinds `Shapes` has.
         same_as_toml::<Settings>(&Value::try_from(Settings::default()).unwrap());
         let theme = include_str!("../../../../assets/themes/ferrum-dark.toml");
         same_as_toml::<Theme>(&Value::Table(theme.parse().unwrap()));

@@ -28,7 +28,7 @@ fn pastes_follow_the_policy() {
 
 /// B-3, `docs/09` §12, through the window.
 #[test]
-#[cfg_attr(miri, ignore = "megabytes of text, 43 minutes; the short pastes run the same code")]
+#[cfg_attr(miri, ignore = "megabytes of text, 43 minutes; no unsafe code, runs in ci.yml")]
 fn large_pastes_follow_the_policy() {
     let mut term = term();
     let mut out = Vec::new();

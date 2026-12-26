@@ -174,7 +174,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg_attr(miri, ignore = "megabytes of text, 12 minutes; the short texts run the same code")]
+    #[cfg_attr(miri, ignore = "megabytes of text, 12 minutes; no unsafe code, runs in ci.yml")]
     fn large_pastes_ask_with_their_size_and_huge_ones_are_refused() {
         let large = "x".repeat(LARGE_PASTE_BYTES + 1);
         assert_eq!(

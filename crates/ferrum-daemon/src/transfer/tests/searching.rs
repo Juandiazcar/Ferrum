@@ -112,5 +112,5 @@ fn an_import_a_reflow_and_a_long_search_all_go_on() {
     assert!(cancelled > 1 && waits.len() > 1, "{cancelled} cancelled, {} reflows", waits.len());
     assert!(usual < WAITS, "the reflows waited {usual:?}");
     assert_eq!(whole.names().len(), 21);
-    worker.stop();
+    worker.stop([]);
 }

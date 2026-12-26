@@ -276,11 +276,16 @@ impl Daemon {
     /// [`DaemonError::Poll`] when the poller fails.
     pub fn run(mut self) -> Result<(), DaemonError> {
         let mut events = Events::with_capacity(EVENTS_PER_POLL);
-        while self.cycle(&mut events)? {}
-        self.shutdown();
+        let ended = loop {
+            match self.cycle(&mut events) {
+                Ok(true) => {}
+                other => break other.map(drop),
+            }
+        };
+        self.shutdown(); // also after an error: what was told to be stored is
         // Not killed: their terminals hang up as this process ends, and shells save their history.
         std::mem::forget(std::mem::take(&mut self.sessions));
-        Ok(())
+        ended
     }
 
     /// Sleeps until there is something to do, and does it; false once the daemon is done.

@@ -102,7 +102,7 @@ fn searches_images_resizes_and_transfers_all_go_on() {
     assert!(waits.iter().all(|waits| waits.len() > ROUNDS), "{waits:?}");
     let usual = all_but_one_in_a_hundred(&waits.concat());
     assert!(usual < WAITS, "the reflows waited {usual:?}");
-    worker.stop();
+    worker.stop([]);
 }
 
 /// A job that takes the whole turn of the queue.

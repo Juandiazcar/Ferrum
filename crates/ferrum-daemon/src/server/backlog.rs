@@ -102,24 +102,6 @@ impl Daemon {
 
     /// Ends the worker once it did all that was asked of it.
     pub(super) fn shutdown(&mut self) {
-        let mut backlog = std::mem::take(&mut self.backlog);
-        while let Some(job) = backlog.pop() {
-            self.submit_blocking(job);
-        }
-        self.worker.stop();
-    }
-
-    /// At shutdown the remaining jobs (project writes) must not be lost: wait for room.
-    fn submit_blocking(&mut self, mut job: Job) {
-        loop {
-            match self.worker.try_send(job) {
-                Ok(()) => return,
-                Err(back) => {
-                    job = back;
-                    while self.worker.done.try_recv().is_ok() {}
-                    std::thread::yield_now();
-                }
-            }
-        }
+        self.worker.stop(std::mem::take(&mut self.backlog.jobs));
     }
 }

@@ -85,7 +85,51 @@ fn a_job_that_fits_does_not_wait_for_room() {
     assert!(worker.try_send(Job::Settings("none".into())).is_ok());
     assert!(!worker.wants_room.load(Ordering::SeqCst));
     release.send(()).unwrap();
-    worker.stop();
+    worker.stop([]);
+}
+
+/// A worker that holds a job until the sender it comes with is used, after a result nobody took,
+/// which the flag is part of.
+fn held_worker() -> (Worker, Arc<AtomicBool>, SyncSender<()>) {
+    let worker = Worker::start(Box::new(|| {})).unwrap();
+    let (session, source) = (SessionId(1), history_of(1).copy_source());
+    let (at, cancel) = (ferrum_vt::Point { line: 0, col: 0 }, Arc::new(AtomicBool::new(true)));
+    let walk = WalkJob { client: 1, session, source, at, cancel: Arc::clone(&cancel) };
+    assert!(worker.try_send(Job::Walk(Box::new(walk))).is_ok());
+    let (runs, running) = sync_channel(1);
+    let (release, held) = sync_channel(1);
+    let sweep = Arc::new(Held(runs, std::sync::Mutex::new(held)));
+    assert!(worker.try_send(Job::Sweep(sweep, SystemTime::now())).is_ok());
+    running.recv_timeout(Duration::from_secs(30)).unwrap();
+    (worker, cancel, release)
+}
+
+/// A full queue behind a job in progress, and more behind it, has more results than fit, and the daemon stops reading
+/// them: it still ends, and what it was told to store is stored (`docs/02` §8).
+#[test]
+fn a_worker_with_a_full_queue_stops_and_stores_what_it_was_told_to() {
+    let dir = ferrum_testkit::temp::TempDir::new("full-queue").unwrap();
+    let file = dir.join("project.toml");
+    let (mut worker, unread, release) = held_worker();
+    let small = || Job::Settings("none".into());
+    for _ in 0..JOB_QUEUE {
+        assert!(worker.try_send(small()).is_ok());
+    }
+    let mut left: Vec<Job> = (0..RESULT_QUEUE).map(|_| small()).collect();
+    left.push(Job::Write(Write { path: file.clone(), text: "stored".into() }));
+    let (stopped, has_stopped) = sync_channel(1);
+    std::thread::spawn(move || {
+        worker.stop(left);
+        stopped.send(()).unwrap();
+    });
+    let start = Instant::now();
+    while Arc::strong_count(&unread) > 1 {
+        assert!(start.elapsed() < Duration::from_secs(30), "the results are still kept");
+        std::thread::yield_now();
+    }
+    release.send(()).unwrap();
+    assert!(has_stopped.recv_timeout(Duration::from_secs(30)).is_ok(), "it never stopped");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "stored");
 }
 
 /// Work whose asker is gone stops at the next row (`docs/05` §5).
@@ -160,7 +204,7 @@ fn search_among_reflows(sessions: std::ops::Range<usize>) -> Vec<Vec<Duration>> 
     };
     let found = found.unwrap_or_default();
     assert!(found.is_truncated && found.matches.len() == ferrum_proto::MAX_LIST_ITEMS);
-    worker.stop();
+    worker.stop([]);
     waits
 }
 

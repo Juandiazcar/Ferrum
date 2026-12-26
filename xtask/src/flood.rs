@@ -10,7 +10,7 @@
 //! has its absolute limit). Too few valid pairs fail.
 //!
 //! The other half of the requirement is the window's: it shows the flooding session, among 20, at
-//! [`MIN_FPS`] at least. With `--against` the window of `rev` is timed on the same machine, in
+//! [`MIN_FPS`] at least, with the focus and beside the focused pane (the slower one counts). With `--against` the window of `rev` is timed on the same machine, in
 //! [`WINDOW_PAIRS`] pairs. Where that one shows [`MIN_FPS`], this commit's has to as well; on a
 //! machine too slow for it, this commit's may be at most 10 % below, and never below half the
 //! target (`docs/08` §8). A revision whose window cannot be timed leaves only the last limit, and
@@ -53,7 +53,7 @@ const TEST_ARGS: &[&str] = &[
 const MIN_FPS: f64 = 60.0;
 /// `docs/08` §8: the absolute ceiling is twice the target.
 const CEILING_FACTOR: f64 = 2.0;
-/// Pairs of runs of the window, each run of about 40 s.
+/// Pairs of runs of the window, each run of about 75 s.
 const WINDOW_PAIRS: usize = 3;
 /// Where a `ferrum` that can be timed has the step of the test script.
 const STEPS: &str = "crates/ferrum-app/src/script/steps.rs";

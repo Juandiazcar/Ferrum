@@ -56,8 +56,10 @@ const REPORT_VAR: &str = "FERRUM_FLOOD_REPORT";
 /// after [`FIRST_FRAMES`].
 const FRAMES: usize = 600;
 const PARTS: usize = 3;
-/// How long the window may take for all of them, at half the rate.
-const WATCH: Duration = Duration::from_secs(90);
+/// How long the window may take for all of them, twice, at half the rate.
+const WATCH: Duration = Duration::from_secs(180);
+/// *Split right* on this platform (`ferrum-ui` `action/table.rs`).
+const SPLIT_RIGHT: &str = if cfg!(target_os = "macos") { "Cmd+D" } else { "Ctrl+Shift+D" };
 /// Frames before them, among them those from before the flood.
 const FIRST_FRAMES: usize = 60;
 
@@ -284,12 +286,19 @@ fn the_window_shows_the_flood() {
     let home = Home::new("fps");
     let mut daemon = home.start_daemon();
     let mut client = home.connect();
-    let times = home.dir("frames.txt");
+    // With the focus, then beside the focused pane of a quiet session: those frames wait their turn.
+    let times = [home.dir("frames.txt"), home.dir("frames-beside.txt")];
+    let [focused, beside] = times
+        .each_ref()
+        .map(|path| format!("frames {} {}", FIRST_FRAMES + PARTS * FRAMES + 1, path.display()));
     let steps = [
         "quick-terminal".to_owned(),
         "wait-text READY".to_owned(),
         "wait-text F0".to_owned(),
-        format!("frames {} {}", FIRST_FRAMES + PARTS * FRAMES + 1, times.display()),
+        focused,
+        format!("chord {SPLIT_RIGHT}"),
+        "wait-text READY".to_owned(),
+        beside,
         "quit".to_owned(),
     ];
     let script = write_script(&home, &steps);
@@ -302,8 +311,11 @@ fn the_window_shows_the_flood() {
     }
     client.type_line(flooder, "flood");
     wait_ui_exit(&mut ui, &home, WATCH);
-    let (rate, longest) = frame_rate(&std::fs::read_to_string(&times).unwrap());
-    eprintln!("NFR-PERF-04 window: {rate:.3} frames/s, longest wait {longest:?}");
+    let rates = times.map(|path| frame_rate(&std::fs::read_to_string(path).unwrap()));
+    for (name, (rate, longest)) in ["focused", "beside the focus"].iter().zip(rates) {
+        eprintln!("NFR-PERF-04 window, {name}: {rate:.3} frames/s, longest wait {longest:?}");
+    }
+    let rate = rates[0].0.min(rates[1].0);
     if let Some(path) = std::env::var_os(REPORT_VAR) {
         std::fs::write(path, format!("fps {rate}\n")).unwrap();
     }

@@ -150,10 +150,17 @@ fn a_command_that_does_nothing_on_the_platform_has_no_row() {
 /// macOS shows a shortcut in signs; a person can only type its words.
 #[test]
 fn a_shortcut_is_found_by_its_words_and_by_its_signs() {
-    for query in ["shift+cmd+enter", "⇧⌘↩"] {
+    for query in ["shift+cmd+enter", "Cmd+Shift+Enter", "Enter+Shift+Cmd", "cmd+enter", "⇧⌘↩"]
+    {
         let mut user = User::on(Platform::Mac, &Settings::default());
         user.typed(query);
         assert!(user.says(crate::strings::ZOOM_PANE) && user.says("⇧⌘↩"), "{query}");
         assert!(!user.says("Shift+Cmd+Enter"));
     }
+    let mut user = User::new(&Settings::default());
+    user.typed("shift+ctrl+z");
+    assert!(user.says(crate::strings::ZOOM_PANE) && !user.says(crate::strings::HIDE_PANE));
+    let mut user = User::new(&Settings::default());
+    user.typed("ctrl++");
+    assert!(!user.says(crate::strings::ZOOM_PANE), "a plus is a key too");
 }

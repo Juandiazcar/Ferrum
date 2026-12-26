@@ -122,6 +122,15 @@ fn written(mods: Modifiers, key: &str, platform: Platform) -> String {
     parts.join("+")
 }
 
+/// `words`, a chord as a person types it (`cmd+shift+enter`), in the order of [`written`].
+pub(crate) fn in_order(words: &str) -> String {
+    const ORDER: [&str; 6] = ["ctrl", "alt", "opt", "shift", "super", "cmd"];
+    let mut parts: Vec<&str> = words.split('+').collect();
+    let place = |part: &&str| ORDER.iter().position(|name| part.eq_ignore_ascii_case(name));
+    parts.sort_by_key(|part| place(part).unwrap_or(ORDER.len())); // stable: `Ctrl++` stays
+    parts.join("+")
+}
+
 /// The name a chord gives `key`: `T`, `PageUp`, `F5`, `Space`.
 fn key_name(key: BoundKey) -> Option<String> {
     match key {

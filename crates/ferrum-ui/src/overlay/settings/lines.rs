@@ -6,6 +6,7 @@ use ferrum_render::Rgb;
 use ferrum_render::font::EMBEDDED_FAMILY;
 
 use crate::edit::settings::{Installed, SettingsNews, THEME_PREVIEW};
+use crate::keymap::chord;
 use crate::strings::settings::{self as text, Group, Kind, Section, Setting};
 use crate::strings::transfer;
 use crate::widgets::form::ButtonLook;
@@ -119,7 +120,9 @@ impl SettingsPanel {
             }
         }
         let title = Section::Keybindings.title();
-        let shortcuts = self.shortcut_lines(|name| matches(query, &[title, name]));
+        let ordered: Vec<_> = query.split_whitespace().map(chord::in_order).collect();
+        let ordered = ordered.join(" ");
+        let shortcuts = self.shortcut_lines(|name| matches(&ordered, &[title, name]));
         if !shortcuts.is_empty() {
             let heading = text::PLACE.replace(text::A, title).replace(text::B, text::SHORTCUTS);
             lines.push(Line::Heading(heading));

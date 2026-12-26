@@ -11,13 +11,11 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
   same file. A daemon before protocol 1.7 keeps the limit it started with, so it is asked as before.
 - If `settings.toml` is edited by hand while Ferrum runs, window and daemon can have another limit until one of the settings is changed or both
   start again. The window goes by its own, the one that its page shows.
+- A limit lowered below what a project has (sessions, folders, length of a name, sessions of its recipe) made the daemon refuse every change of that
+  project: a session closed there was back after a restart, and one moved out of it was in both projects. Now a change is held to the limits only
+  where it adds. A project read at the start was never held to them; a new project, a copy and an import are held to all of them, as before.
 
-Open, found by reading the code:
-
-- A limit lowered below what a project has (sessions, folders or length of a name) makes the daemon refuse every change of that project, also those
-  that make it smaller. A session closed there is not taken from its file and is back after a restart of the daemon; one moved out of it is in
-  both projects. `forget_session` should not be held to the limits.
-- A new session over the limit is refused with a line in the log only.
+Open: a new session over the limit is refused with a line in the log only.
 
 ## What the second run of the manual checks found (branch `session-label`)
 

@@ -332,7 +332,7 @@ fn numbered(staged: Vec<Project>, job: &ImportJob) -> Result<Numbered, ImportErr
         let pairs = renumber(&mut parts, &mut next);
         numbered.sessions.extend(pairs.iter().map(|(old, new)| (old.0, new.0)));
         let project = Project::try_from(parts).map_err(|_| ImportError::Refused)?;
-        // As every other project the user makes: one over a limit could not be changed later.
+        // As every other project the user makes; the window says why.
         project.check_limits(&job.settings.projects.limits).map_err(|_| ImportError::Refused)?;
         numbered.projects.push(project);
     }

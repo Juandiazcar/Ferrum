@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
-use ferrum_config::{ConfigError, MaxRoots, ProjectLimits, Rgb, Source, store};
+use ferrum_config::{ConfigError, MaxNameChars, MaxRoots, ProjectLimits, Rgb, Source, store};
 use ferrum_project::{
     Axis, Layout, PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectError, ProjectId, ProjectKind,
     ProjectParts, Recipe, SessionEntry, SessionKey,
@@ -151,4 +151,33 @@ fn user_limits_from_the_settings_apply_on_edit() {
     let mut tight = ProjectLimits::default();
     tight.max_roots = MaxRoots::new(1).unwrap();
     assert!(matches!(project.check_limits(&tight), Err(ProjectError::BadRoots { max: 1 })));
+}
+
+/// A project over a limit that was lowered: what adds is refused, all else is not.
+#[test]
+fn a_change_is_held_to_the_limits_only_where_it_adds() {
+    let before = Project::try_from(two_root_parts()).unwrap();
+    let mut tight = ProjectLimits::default();
+    tight.max_roots = MaxRoots::new(1).unwrap();
+    tight.max_name_chars = MaxNameChars::new(16).unwrap();
+    let changed = |project: &Project, edit: &dyn Fn(&mut ProjectParts)| {
+        let mut parts = project.clone().into_parts();
+        edit(&mut parts);
+        Project::try_from(parts).unwrap()
+    };
+    let check = |edit: &dyn Fn(&mut ProjectParts)| {
+        changed(&before, edit).check_growth(&before, &tight).is_ok()
+    };
+    assert!(check(&|_| ()), "as it was");
+    assert!(check(&|parts| parts.name = "short".into()));
+    assert!(!check(&|parts| parts.name = "x".repeat(17)));
+    assert!(!check(&|parts| parts.roots.push(parts.roots[0].join("more"))));
+    let too_long = Some("x".repeat(17));
+    assert!(!check(&|parts| parts.sessions[1].name.clone_from(&too_long)));
+    let mut moved = SessionEntry::new(SessionKey(3), 0);
+    moved.name.clone_from(&too_long);
+    assert!(check(&|parts| parts.sessions.push(moved.clone())), "named where it comes from");
+    let long = changed(&before, &|parts| parts.name = "x".repeat(30));
+    let shorter = changed(&long, &|parts| parts.name = "x".repeat(20));
+    assert_eq!(shorter.check_growth(&long, &tight), Ok(()), "still over it, but less");
 }

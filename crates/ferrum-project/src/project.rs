@@ -236,32 +236,71 @@ impl Project {
     }
 
     /// Checks the user's limits from the settings (`[projects.limits]`, Q-30), applied when the
-    /// user edits a project; files are only held to the hard caps.
+    /// user makes a project; files are only held to the hard caps, and a change to
+    /// [`Self::check_growth`].
     ///
     /// # Errors
     /// [`ProjectError::BadName`], [`ProjectError::BadRoots`] or [`ProjectError::TooManySessions`].
     pub fn check_limits(&self, limits: &ProjectLimits) -> Result<(), ProjectError> {
-        let max_name = usize::from(limits.max_name_chars.get());
-        let names = std::iter::once(self.0.name.as_str())
+        let max = usize::from(limits.max_name_chars.get());
+        let names = std::iter::once(self.name())
             .chain(self.0.sessions.iter().filter_map(|s| s.name.as_deref()));
-        if names.into_iter().any(|name| name.chars().count() > max_name) {
-            return Err(ProjectError::BadName { max: max_name });
+        if names.into_iter().any(|name| name.chars().count() > max) {
+            return Err(ProjectError::BadName { max });
         }
-        let max_roots = usize::from(limits.max_roots.get());
-        if self.0.roots.len() > max_roots {
-            return Err(ProjectError::BadRoots { max: max_roots });
+        self.check_sizes([0; 3], *limits)
+    }
+
+    /// Checks the user's limits on what this project has more of than `before`, the same one before
+    /// a change: a project that is over a limit, which was lowered, can still be made smaller and
+    /// changed in all else.
+    ///
+    /// # Errors
+    /// As [`Self::check_limits`].
+    pub fn check_growth(&self, before: &Self, limits: &ProjectLimits) -> Result<(), ProjectError> {
+        let max = usize::from(limits.max_name_chars.get());
+        let is_longer = |now: &str, before: &str| {
+            let count = now.chars().count();
+            count > max && count > before.chars().count()
+        };
+        // The name of a session that comes from another project, or from the recipe, was taken there.
+        let is_renamed = |session: &SessionEntry| {
+            let name = session.name.as_deref().unwrap_or_default();
+            is_longer(name, "")
+                && before.0.sessions.iter().any(|old| {
+                    old.key == session.key
+                        && is_longer(name, old.name.as_deref().unwrap_or_default())
+                })
+        };
+        if is_longer(self.name(), before.name()) || self.0.sessions.iter().any(is_renamed) {
+            return Err(ProjectError::BadName { max });
         }
-        let max_sessions = usize::from(limits.max_sessions.get());
-        if self.0.sessions.len() > max_sessions {
-            return Err(ProjectError::TooManySessions { max: max_sessions });
+        self.check_sizes(before.sizes(), *limits)
+    }
+
+    /// How many folders, sessions and recipe sessions it has.
+    fn sizes(&self) -> [usize; 3] {
+        let recipe = self.0.recipe.as_ref().map_or(0, |recipe| recipe.sessions.len());
+        [self.0.roots.len(), self.0.sessions.len(), recipe]
+    }
+
+    /// Whether each size is within its limit, or not over the one it `had`.
+    fn check_sizes(&self, had: [usize; 3], limits: ProjectLimits) -> Result<(), ProjectError> {
+        let [roots, sessions, recipe] = self.sizes();
+        let [had_roots, had_sessions, had_recipe] = had;
+        let max = usize::from(limits.max_roots.get());
+        if roots > max.max(had_roots) {
+            return Err(ProjectError::BadRoots { max });
         }
-        let max_recipe = usize::from(limits.max_recipe_sessions.get());
-        match &self.0.recipe {
-            Some(recipe) if recipe.sessions.len() > max_recipe => {
-                Err(ProjectError::TooManySessions { max: max_recipe })
-            }
-            _ => Ok(()),
+        let max = usize::from(limits.max_sessions.get());
+        if sessions > max.max(had_sessions) {
+            return Err(ProjectError::TooManySessions { max });
         }
+        let max = usize::from(limits.max_recipe_sessions.get());
+        if recipe > max.max(had_recipe) {
+            return Err(ProjectError::TooManySessions { max });
+        }
+        Ok(())
     }
 }
 

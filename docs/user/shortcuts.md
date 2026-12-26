@@ -2,6 +2,7 @@
 
 Every command, with its default keys. All of them are also in the command palette (`Ctrl+Shift+P` /
 `Cmd+Shift+P`): type part of a name, `Enter` runs it. *Window menu* is not on macOS, which has none.
+On macOS Ferrum shows the keys as signs, as other applications do: `Cmd+Shift+Enter` is `⇧⌘↩`. In the file, and to search, write the words.
 
 | Command | Linux, Windows | macOS | Name in the file |
 |---|---|---|---|

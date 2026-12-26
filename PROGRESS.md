@@ -12,6 +12,10 @@ Asked by the maintainer after daily use (Q-60): what could be done with a pane h
   switch does. A hidden pane gives the keyboard to the first one, as a closed one does.
 - **The `…` of a pane** opens the same menu. It lies over the text. With something over a pane every row was painted again in a scroll; the pointer is
   nearly always over a pane, so now only the rows under the `…` are, and the others are moved as before (`Frame::covered`).
+- **Lists of macOS.** The palette and the keybindings page leave out *Window menu*, which does nothing there (winit has none on X11 either, where the
+  command stays: which display it is is known only at run time). Shortcuts show as signs (`⇧⌘↩`); files and searches keep the words. The embedded font has
+  none of the signs: the first one shown scans the system fonts, off the UI thread, and is an empty box for about 70 ms, once per run. Menlo is now the
+  first fallback of macOS: before, `↩` came from the emoji font and `⌘` took two cells, in the terminal too.
 - PROVISIONAL (no chord in the request): `hide_pane` is `Ctrl+Shift+F5` (no letter is left) and `Cmd+Shift+H`; `session_menu` is `Ctrl+Shift+F10` and
   `Cmd+Shift+F10`.
 - In the rail, a click on the right half of a project's chip opened its menu, as if the `…` of the wide sidebar were there. It now does what the rest of the chip does.

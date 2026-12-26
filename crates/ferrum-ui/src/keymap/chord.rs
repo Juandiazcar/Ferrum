@@ -42,8 +42,14 @@ pub(crate) fn capture(event: &KeyEvent<'_>) -> Captured {
 }
 
 impl Keymap {
-    /// The chord of `command` as `platform` writes it.
+    /// The chord of `command` as `platform` shows it.
     pub(crate) fn text_of(&self, command: Command, platform: Platform) -> Option<String> {
+        let binding = self.bindings.iter().find(|binding| binding.command == command)?;
+        Some(shown(binding.modifiers, &key_name(binding.key)?, platform))
+    }
+
+    /// The chord of `command` in words, as a person types it to search.
+    pub(crate) fn words_of(&self, command: Command, platform: Platform) -> Option<String> {
         let binding = self.bindings.iter().find(|binding| binding.command == command)?;
         Some(written(binding.modifiers, &key_name(binding.key)?, platform))
     }
@@ -60,10 +66,43 @@ impl Keymap {
     }
 }
 
-/// `chord` as `platform` writes it.
+/// `chord` as `platform` shows it.
 pub(crate) fn text(chord: &Chord, platform: Platform) -> String {
     let name = bound_key(chord.key()).and_then(key_name);
-    written(modifiers(chord), &name.unwrap_or_else(|| chord.key().to_owned()), platform)
+    shown(modifiers(chord), &name.unwrap_or_else(|| chord.key().to_owned()), platform)
+}
+
+/// macOS shows a chord in signs, in the order of its menus; the others in words.
+fn shown(mods: Modifiers, key: &str, platform: Platform) -> String {
+    if platform == Platform::Other {
+        return written(mods, key, platform);
+    }
+    let held = [
+        (Modifiers::CTRL, "⌃"),
+        (Modifiers::ALT, "⌥"),
+        (Modifiers::SHIFT, "⇧"),
+        (Modifiers::SUPER, "⌘"),
+    ];
+    let held = held.into_iter().filter(|(bit, _)| mods.contains(*bit)).map(|(_, sign)| sign);
+    held.chain([key_sign(key)]).collect()
+}
+
+/// The sign of macOS for the key named `name`, or the name.
+fn key_sign(name: &str) -> &str {
+    match name {
+        "Enter" => "↩",
+        "Tab" => "⇥",
+        "Esc" => "⎋",
+        "Left" => "←",
+        "Right" => "→",
+        "Up" => "↑",
+        "Down" => "↓",
+        "PageUp" => "⇞",
+        "PageDown" => "⇟",
+        "Home" => "↖",
+        "End" => "↘",
+        other => other,
+    }
 }
 
 fn written(mods: Modifiers, key: &str, platform: Platform) -> String {
@@ -172,7 +211,34 @@ mod tests {
             let Captured::Chord(chord) = press(key, mods) else { panic!("{name}") };
             assert_eq!(text(&chord, Platform::Other), name);
         }
-        let chord = Chord::parse("Cmd+Opt+Up").unwrap();
-        assert_eq!(text(&chord, Platform::Mac), "Opt+Cmd+Up");
+    }
+
+    #[test]
+    fn macos_shows_signs_and_the_others_words() {
+        for (chord, mac, other) in [
+            ("Cmd+Shift+Opt+Ctrl+Enter", "⌃⌥⇧⌘↩", "Ctrl+Alt+Shift+Super+Enter"),
+            ("Cmd+Opt+Left", "⌥⌘←", "Alt+Super+Left"),
+            ("Cmd+Right", "⌘→", "Super+Right"),
+            ("Cmd+Up", "⌘↑", "Super+Up"),
+            ("Cmd+Down", "⌘↓", "Super+Down"),
+            ("Ctrl+Shift+Tab", "⌃⇧⇥", "Ctrl+Shift+Tab"),
+            ("Cmd+Escape", "⌘⎋", "Super+Esc"),
+            ("Shift+PageUp", "⇧⇞", "Shift+PageUp"),
+            ("Shift+PageDown", "⇧⇟", "Shift+PageDown"),
+            ("Cmd+Home", "⌘↖", "Super+Home"),
+            ("Cmd+End", "⌘↘", "Super+End"),
+            ("Cmd+t", "⌘T", "Super+T"),
+            ("Cmd+plus", "⌘+", "Super++"),
+            ("F2", "F2", "F2"),
+        ] {
+            let chord = Chord::parse(chord).unwrap();
+            assert_eq!(text(&chord, Platform::Mac), mac);
+            assert_eq!(text(&chord, Platform::Other), other);
+        }
+        let keymap = Keymap::new(Platform::Mac, &Keybindings::default());
+        let of = |command| keymap.text_of(command, Platform::Mac);
+        assert_eq!(of(Command::ZoomPane).as_deref(), Some("⇧⌘↩"));
+        let words = keymap.words_of(Command::ZoomPane, Platform::Mac);
+        assert_eq!(words.as_deref(), Some("Shift+Cmd+Enter"));
     }
 }

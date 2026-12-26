@@ -157,7 +157,9 @@ impl SettingsPanel {
     pub(super) fn shortcut_lines(&self, is_shown: impl Fn(&str) -> bool) -> Vec<Line> {
         let row = |(at, info): (usize, &CommandInfo)| {
             let keys = self.keymap.text_of(info.command, self.platform);
-            let is_named = is_shown(info.title) || keys.as_deref().is_some_and(&is_shown);
+            let words = self.keymap.words_of(info.command, self.platform);
+            let is_named = is_shown(info.title)
+                || [&keys, &words].into_iter().flatten().any(|name| is_shown(name));
             (is_named && info.is_on(self.platform)).then(|| self.shortcut_line(at, info, keys))
         };
         COMMANDS.iter().enumerate().filter_map(row).collect()

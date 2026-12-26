@@ -6,10 +6,12 @@
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
 
-use ferrum_config::{ConfigError, MaxNameChars, MaxRoots, ProjectLimits, Rgb, Source, store};
+use ferrum_config::{
+    ConfigError, MaxNameChars, MaxRecipeSessions, MaxRoots, ProjectLimits, Rgb, Source, store,
+};
 use ferrum_project::{
     Axis, Layout, PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectError, ProjectId, ProjectKind,
-    ProjectParts, Recipe, SessionEntry, SessionKey,
+    ProjectParts, Recipe, RecipeSession, SessionEntry, SessionKey,
 };
 use ferrum_testkit::temp::TempDir;
 
@@ -153,6 +155,13 @@ fn user_limits_from_the_settings_apply_on_edit() {
     assert!(matches!(project.check_limits(&tight), Err(ProjectError::BadRoots { max: 1 })));
 }
 
+/// `project` after `edit`.
+fn changed(project: &Project, edit: &dyn Fn(&mut ProjectParts)) -> Project {
+    let mut parts = project.clone().into_parts();
+    edit(&mut parts);
+    Project::try_from(parts).unwrap()
+}
+
 /// A project over a limit that was lowered: what adds is refused, all else is not.
 #[test]
 fn a_change_is_held_to_the_limits_only_where_it_adds() {
@@ -160,11 +169,6 @@ fn a_change_is_held_to_the_limits_only_where_it_adds() {
     let mut tight = ProjectLimits::default();
     tight.max_roots = MaxRoots::new(1).unwrap();
     tight.max_name_chars = MaxNameChars::new(16).unwrap();
-    let changed = |project: &Project, edit: &dyn Fn(&mut ProjectParts)| {
-        let mut parts = project.clone().into_parts();
-        edit(&mut parts);
-        Project::try_from(parts).unwrap()
-    };
     let check = |edit: &dyn Fn(&mut ProjectParts)| {
         changed(&before, edit).check_growth(&before, &tight).is_ok()
     };
@@ -180,4 +184,39 @@ fn a_change_is_held_to_the_limits_only_where_it_adds() {
     let long = changed(&before, &|parts| parts.name = "x".repeat(30));
     let shorter = changed(&long, &|parts| parts.name = "x".repeat(20));
     assert_eq!(shorter.check_growth(&long, &tight), Ok(()), "still over it, but less");
+}
+
+/// As above, of the sessions of a recipe, which have no key: their number and their names.
+#[test]
+fn a_recipe_is_held_to_the_limits_only_where_it_adds() {
+    let mut tight = ProjectLimits::default();
+    tight.max_name_chars = MaxNameChars::new(16).unwrap();
+    tight.max_recipe_sessions = MaxRecipeSessions::new(1).unwrap();
+    let of = |lengths: &[usize]| {
+        let mut parts = two_root_parts();
+        let session = |&length: &usize| RecipeSession::new("x".repeat(length), 0);
+        parts.recipe.as_mut().unwrap().sessions = lengths.iter().map(session).collect();
+        Project::try_from(parts).unwrap()
+    };
+    let check = |before: &[usize], after: &[usize]| {
+        let before = of(before);
+        let sessions = of(after).into_parts().recipe;
+        let after = changed(&before, &|parts| parts.recipe.clone_from(&sessions));
+        after.check_growth(&before, &tight).is_ok()
+    };
+    for (before, after, is_allowed) in [
+        (&[3, 3, 3][..], &[3, 3][..], true), // over the limit of one, but fewer
+        (&[3, 3], &[3, 4], true),
+        (&[3, 3], &[3, 3, 3], false),
+        (&[3], &[3, 3], false),
+        (&[3], &[17], false),
+        (&[30], &[20], true), // too long, but less
+        (&[30], &[31], false),
+        (&[30, 3], &[30, 17], false), // one more that is
+    ] {
+        assert_eq!(check(before, after), is_allowed, "{before:?} to {after:?}");
+    }
+    assert_eq!(of(&[16]).check_limits(&tight), Ok(()));
+    assert!(of(&[17]).check_limits(&tight).is_err(), "a new project is held to it whole");
+    assert!(of(&[3, 3]).check_limits(&tight).is_err());
 }

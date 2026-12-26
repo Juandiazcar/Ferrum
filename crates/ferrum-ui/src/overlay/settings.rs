@@ -337,6 +337,9 @@ impl SettingsPanel {
         ctx: &mut Ctx<'_>,
     ) -> Result<(), values::Refused> {
         if let Place::Start(at, row) = place {
+            if row == 0 {
+                self.checked_name(at, value.as_ref())?;
+            }
             self.refused = None;
             self.set_start((at, row), value, ctx);
         } else {

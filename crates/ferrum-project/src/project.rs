@@ -244,7 +244,8 @@ impl Project {
     pub fn check_limits(&self, limits: &ProjectLimits) -> Result<(), ProjectError> {
         let max = usize::from(limits.max_name_chars.get());
         let names = std::iter::once(self.name())
-            .chain(self.0.sessions.iter().filter_map(|s| s.name.as_deref()));
+            .chain(self.0.sessions.iter().filter_map(|s| s.name.as_deref()))
+            .chain(self.recipe_names());
         if names.into_iter().any(|name| name.chars().count() > max) {
             return Err(ProjectError::BadName { max });
         }
@@ -272,10 +273,24 @@ impl Project {
                         && is_longer(name, old.name.as_deref().unwrap_or_default())
                 })
         };
-        if is_longer(self.name(), before.name()) || self.0.sessions.iter().any(is_renamed) {
+        // Those of a recipe have no key: neither more of them are too long, nor by more.
+        let too_long = |project: &Self| {
+            let lengths = project.recipe_names().map(|name| name.chars().count());
+            lengths.filter(|&count| count > max).fold((0, 0), |(n, most), c| (n + 1, most.max(c)))
+        };
+        let ((now, longest), (had, had_longest)) = (too_long(self), too_long(before));
+        if is_longer(self.name(), before.name())
+            || self.0.sessions.iter().any(is_renamed)
+            || now > had
+            || longest > had_longest
+        {
             return Err(ProjectError::BadName { max });
         }
         self.check_sizes(before.sizes(), *limits)
+    }
+
+    fn recipe_names(&self) -> impl Iterator<Item = &str> {
+        self.0.recipe.iter().flat_map(|recipe| &recipe.sessions).map(|s| s.name.as_str())
     }
 
     /// How many folders, sessions and recipe sessions it has.

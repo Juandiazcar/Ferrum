@@ -167,3 +167,16 @@ fn a_recent_project_is_one_click_away() {
     assert!(matches!(user.act(Id::Recent(SHOP)), Reply::Close));
     assert_eq!(user.out, [Action::EditProject(SHOP, ProjectEdit::Show)]);
 }
+
+#[test]
+fn a_name_over_the_limit_is_refused_in_its_field() {
+    let mut user = page(Some(recipe(&[start("web")])));
+    user.panel.settings.projects.limits.max_name_chars =
+        ferrum_config::MaxNameChars::new(16).unwrap();
+    let _keep = user.act(Id::Field(Place::Start(0, 0)));
+    user.typed(&"x".repeat(17));
+    let _keep = user.press(ENTER);
+    let why = user.panel.refused.as_ref().map(|(_, why)| why.clone());
+    assert_eq!(why, Some(text::NAME_TOO_LONG.replace(text::A, "16")));
+    assert_eq!(user.requests(), []);
+}

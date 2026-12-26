@@ -1,6 +1,10 @@
 //! The startup recipe read and changed from the settings (protocol 1.7).
 
-use ferrum_proto::{Arrangement, IMAGES_MINOR, ProjectId, StoredRecipe, StoredStart};
+use ferrum_config::MaxNameChars;
+use ferrum_proto::{
+    Arrangement, IMAGES_MINOR, NewProject, ProjectId, RecipeEntry, RecipeSpec, Rgb, StoredRecipe,
+    StoredStart,
+};
 
 use super::*;
 
@@ -48,6 +52,37 @@ fn a_recipe_is_changed_only_as_it_was_seen() {
     let bad = set(Some(recipe(&["web"])), Some(recipe(&[""])));
     assert_eq!(rig.recipe(&mut client, &bad), Some(recipe(&["web"])), "a session needs a name");
     assert_eq!(rig.recipe(&mut client, &set(Some(recipe(&["web"])), None)), None);
+}
+
+/// A name over the limit of the user is refused where it is written, and starts no session.
+#[test]
+fn a_name_over_the_limit_is_in_no_recipe() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let project_id = rig.project(&mut client);
+    rig.daemon.config.settings.projects.limits.max_name_chars = MaxNameChars::new(16).unwrap();
+    let long = "x".repeat(17);
+    let set = |name: &str| ClientMessage::SetRecipe {
+        project_id,
+        was: None,
+        recipe: Some(recipe(&[name])),
+    };
+    assert_eq!(rig.recipe(&mut client, &set(&long)), None);
+    assert!(rig.recipe(&mut client, &set("web")).is_some());
+    let entry = RecipeEntry { name: Text::new(long), profile: None, root: 0, command: None };
+    let sessions = List::new(vec![entry]).unwrap();
+    let new = NewProject {
+        name: Text::new("new"),
+        color: Rgb { r: 1, g: 2, b: 3 },
+        icon: None,
+        roots: List::new(vec![Text::new(rig.dir.path().to_string_lossy())]).unwrap(),
+        recipe: Some(RecipeSpec { sessions, arrangement: Arrangement::Single }),
+        request: 9,
+    };
+    rig.send(&client, &ClientMessage::NewProject(new));
+    let answer =
+        rig.wait(&mut client, "the answer", |m| matches!(m, DaemonMessage::Answered { .. }));
+    assert_eq!(answer, DaemonMessage::Answered { request: 9, session: None });
 }
 
 #[test]

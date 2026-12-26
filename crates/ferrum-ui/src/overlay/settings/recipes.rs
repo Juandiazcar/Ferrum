@@ -15,6 +15,7 @@ use crate::strings::settings::{self as text, Section};
 use crate::widgets::form::ButtonLook;
 
 use super::lines::{Cell, Face, Line};
+use super::values::Refused;
 use super::{Id, Page, Place, SettingsPanel};
 
 /// A project as far as the settings show it.
@@ -131,6 +132,21 @@ impl SettingsPanel {
         text.map(|text| SettingValue::Text(text.as_str().to_owned()))
     }
 
+    /// Whether session `at` can take the name `value`: the daemon refuses one over the limit that
+    /// is longer than what it has.
+    pub(super) fn checked_name(
+        &self,
+        at: usize,
+        value: Option<&SettingValue>,
+    ) -> Result<(), Refused> {
+        let Some(SettingValue::Text(name)) = value else { return Ok(()) };
+        let most = self.settings.projects.limits.max_name_chars.get();
+        let had = self.starts().get(at).map_or(0, |start| start.name.as_str().chars().count());
+        let is_within = name.chars().count() <= had.max(usize::from(most));
+        let why = || Refused(text::NAME_TOO_LONG.replace(text::A, &most.to_string()));
+        is_within.then_some(()).ok_or_else(why)
+    }
+
     /// Stores `value` in field `row` of session `at`.
     pub(super) fn set_start(
         &mut self,
@@ -225,7 +241,9 @@ impl SettingsPanel {
 
     /// One more session, in the first folder, its name ready to be written.
     fn add_start(&mut self, ctx: &mut Ctx<'_>) {
+        let most = usize::from(self.settings.projects.limits.max_name_chars.get());
         let name = self.roots().first().map(|root| short(root)).unwrap_or_default();
+        let name: String = name.chars().take(most).collect();
         let at = self.starts().len();
         let start = StoredStart {
             name: Text::new(name),

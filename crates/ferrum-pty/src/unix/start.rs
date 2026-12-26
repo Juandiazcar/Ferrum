@@ -136,7 +136,9 @@ mod tests {
     /// Whatever its number, also -6, which macOS lets out while terminals are being closed.
     #[test]
     fn no_error_of_a_step_before_the_program_is_told_as_one_of_the_program() {
-        for number in -200..=200 {
+        // On Linux `rustix` refuses numbers the kernel cannot return.
+        let first = if cfg!(target_os = "linux") { 1 } else { -200 };
+        for number in first..=200 {
             let errno = Errno::from_raw_os_error(number);
             let Fault::Terminal(PtyError::Io { op, source }) = fault(terminal_failed(errno)) else {
                 panic!("{number} of the terminal is not told as such");

@@ -81,8 +81,8 @@ impl WindowView {
         }
     }
 
-    /// Closes a confirmation about, or the menu of, a session that is gone (closed, or its daemon's connection
-    /// ended: another daemon numbers its sessions from 1 again).
+    /// Closes a confirmation about, or the menu of, a session that is gone. One of a daemon whose
+    /// connection ended is closed by [`Self::disconnected`]: its number may come again.
     pub(super) fn close_orphan_dialog(&mut self) {
         let gone = |overlay: &Overlay| match overlay {
             Overlay::Confirm(dialog) => Some(dialog.session()),

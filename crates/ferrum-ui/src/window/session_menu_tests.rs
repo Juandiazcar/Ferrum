@@ -170,3 +170,20 @@ fn the_menu_goes_with_its_session() {
     pane.view.set_model(model);
     assert!(pane.view.layers.overlay.is_none());
 }
+
+/// Another daemon numbers its sessions from 1 again: *Close session* would end another program.
+#[test]
+fn the_menu_of_a_session_goes_with_the_connection() {
+    let mut pane = pane();
+    right_click(&mut pane, SECOND);
+    pane.view.disconnected();
+    assert!(pane.view.layers.overlay.is_none());
+
+    right_click(&mut pane, SECOND); // on the frozen panes
+    let _asked = pane.view.apply(&ferrum_proto::DaemonMessage::Synced, &mut Vec::new());
+    assert!(pane.view.layers.overlay.is_none());
+
+    right_click(&mut pane, SidebarRow::Project(0));
+    pane.view.disconnected();
+    assert!(pane.view.layers.overlay.is_some(), "a project keeps its id");
+}

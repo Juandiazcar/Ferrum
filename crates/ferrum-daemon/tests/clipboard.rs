@@ -261,6 +261,15 @@ fn wait_removed(clip: &std::path::Path) {
     }
 }
 
+/// Waits until the daemon of `home` listens, without being its client.
+fn wait_listening(home: &Home) {
+    let start = std::time::Instant::now();
+    while ferrum_platform::ipc::connect(&home.run_dir()).is_err() {
+        assert!(start.elapsed() < harness::DEADLINE, "the daemon never listened");
+        std::thread::yield_now();
+    }
+}
+
 /// A clip saved in `dir` now.
 fn young_clip(dir: &std::path::Path) -> std::path::PathBuf {
     let image = ferrum_platform::clipboard::Image { width: 1, height: 1, rgba: vec![0; 4] };
@@ -284,17 +293,43 @@ fn clips_are_removed_when_the_daemon_starts_and_exits() {
     let foreign = dir.join("1.png");
     std::fs::write(&foreign, b"not a clip").unwrap();
     let mut daemon = home.start_daemon();
-    let start = std::time::Instant::now();
-    while ferrum_platform::ipc::connect(&home.run_dir()).is_err() {
-        assert!(start.elapsed() < harness::DEADLINE, "the daemon never listened");
-        std::thread::yield_now();
-    }
+    wait_listening(&home);
     assert!(!left.iter().any(|clip| clip.exists()), "a UI could have saved one by now");
     let young = young_clip(&dir);
     assert!(young.exists(), "removed before its day and before the exit");
     harness::wait_success(&mut daemon, "the idle daemon");
     assert!(!young.exists(), "the daemon left a clip behind");
     assert!(foreign.exists());
+}
+
+/// Two daemons with other runtime directories may share `terminal.clips_dir`: neither removes the
+/// new images of the other, only those a day old. Each still wipes its own directory, also with
+/// what an earlier setting left there.
+#[test]
+fn a_daemon_keeps_the_new_clips_of_another() {
+    let homes = [Home::new("clip-a"), Home::new("clip-b")];
+    let shared = homes[0].dir("shared");
+    for home in &homes {
+        home.write_settings(|settings| {
+            settings.terminal.clips_dir = Some(shared.clone());
+            let grace = ferrum_config::DaemonExitGraceSecs::new(5).unwrap();
+            settings.performance.daemon_exit_grace_secs = grace;
+        });
+    }
+    let mut first = homes[0].start_daemon();
+    let _client = homes[0].connect();
+    let own = homes[1].run_dir().join(ferrum_platform::clips::CLIPS_DIR);
+    let (new, old, left) = (young_clip(&shared), old_clip(&shared), young_clip(&own));
+    let mut second = homes[1].start_daemon();
+    wait_listening(&homes[1]);
+    assert!(new.exists(), "removed by the start of the second daemon");
+    assert!(!left.exists(), "its own directory is wiped before it listens");
+    let left = young_clip(&own);
+    wait_removed(&old);
+    harness::wait_success(&mut second, "the second daemon");
+    assert!(new.exists(), "removed by the end of the second daemon");
+    assert!(!left.exists(), "its own directory is wiped at the end");
+    kill(&mut first);
 }
 
 /// `docs/10` §4: a daemon that a signal ends wipes the clips and the spill files too, and leaves

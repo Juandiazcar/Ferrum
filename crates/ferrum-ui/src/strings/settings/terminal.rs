@@ -184,7 +184,7 @@ pub(super) const IMAGES: Group = Group {
         set(
             "terminal.clips_dir",
             "Pasted images folder",
-            "Where those files are saved. Empty uses a private folder that is cleaned up.",
+            "Where those files are saved for a day. Empty uses a private folder, emptied sooner.",
             OptionalText,
         ),
     ],

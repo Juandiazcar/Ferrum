@@ -1,7 +1,8 @@
 //! Pasted images (`FR-UI-011`, `docs/09` §5): a clipboard image is saved as
 //! `<clips dir>/<timestamp>.png`, owner-only (`docs/10` §4: image clips live in the per-user
 //! runtime directory with 0600 permissions), and its path is pasted. Clips are removed once
-//! older than [`CLIP_MAX_AGE`] and when the daemon exits.
+//! older than [`CLIP_MAX_AGE`], and those in the runtime directory also when the daemon starts and
+//! exits.
 //!
 //! Only a regular file named like a clip (digits, an optional `-` and digits, `.png`) that starts
 //! with the mark Ferrum writes in its clips (a PNG text chunk) is ever removed, so a clips

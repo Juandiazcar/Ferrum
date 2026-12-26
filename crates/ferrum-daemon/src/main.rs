@@ -63,7 +63,7 @@ fn run() -> anyhow::Result<()> {
     };
     let (settings, set_aside) = load_settings(&dirs);
     let clips = Arc::new(OldClips::new(&dirs, &settings));
-    wipe(&dirs, &clips); // what a killed daemon left, before a UI can save a clip
+    wipe(&dirs.runtime); // what a killed daemon left, before a UI can save a clip
     let nonce = instance::write_nonce(&dirs.runtime).context("the nonce could not be written")?;
     let listener = ipc::listen(&dirs.runtime).context("the IPC endpoint could not be opened")?;
     let config = DaemonConfig {
@@ -90,15 +90,18 @@ fn run() -> anyhow::Result<()> {
     daemon.end_on(&signals).context("the signals could not be watched")?;
     let result = daemon.run();
     remove_run_files(&dirs);
-    wipe(&dirs, &clips);
+    wipe(&dirs.runtime);
     result.context("the event loop failed")
 }
 
-/// Removes the spill files and pasted images, which do not outlive the daemon (`docs/10` §4: best
-/// effort). It holds the instance lock, so they are no other daemon's.
-fn wipe(dirs: &Dirs, clips: &OldClips) {
-    remove_spills(&dirs.runtime);
-    clips.remove_all();
+/// Removes the spill files and pasted images of `runtime`, which do not outlive the daemon
+/// (`docs/10` §4: best effort). It holds the lock of that directory, so they are no other
+/// daemon's. Those in `terminal.clips_dir` may be, as others can use it too: they go when they are
+/// old ([`OldClips`]).
+fn wipe(runtime: &Path) {
+    remove_spills(runtime);
+    let dir = runtime.join(clips::CLIPS_DIR);
+    let _none_left = clips::remove_old(&dir, SystemTime::now(), Duration::ZERO);
 }
 
 /// The OS backend; the fake PTY echo when the latency test asks for it (read once, here).
@@ -157,31 +160,20 @@ impl OldClips {
         let settings = dirs.config.join(SETTINGS_FILE);
         Self { settings, default_dir, dirs: Mutex::new(all) }
     }
-
-    /// Removes the clips `max_age` old at `now`; when to look again, if any is left.
-    fn remove(&self, now: SystemTime, max_age: Duration) -> Option<SystemTime> {
-        let dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
-        dirs.iter().filter_map(|dir| clips::remove_old(dir, now, max_age)).min()
-    }
-
-    /// Removes every clip (best effort).
-    fn remove_all(&self) {
-        let _none_left = self.remove(SystemTime::now(), Duration::ZERO);
-    }
 }
 
 impl ClipSweep for OldClips {
     fn sweep(&self, now: SystemTime) -> Option<SystemTime> {
         // Only read: an unusable file is set aside where the settings are used, not here.
         let read = Settings::read(&self.settings);
+        let mut dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
         if let Ok(settings) = read {
             let dir = clips_dir(&settings.value, &self.default_dir);
-            let mut dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
             if !dirs.contains(&dir) {
                 dirs.push(dir);
             }
         }
-        self.remove(now, clips::CLIP_MAX_AGE)
+        dirs.iter().filter_map(|dir| clips::remove_old(dir, now, clips::CLIP_MAX_AGE)).min()
     }
 }
 

@@ -116,7 +116,7 @@ the shortcuts, the projects and the window state.
 | Images | `terminal.images` | `true` | `true`, `false` | Shows the images programs send. |
 | Image cache | `performance.image_cache_mib` | 3 | 1 to 64 | MB of images kept. |
 | Paste images | `terminal.paste_images` | `true` | `true`, `false` | Saves an image from the clipboard and pastes the path of its file. |
-| Pasted images folder | `terminal.clips_dir` | not set | text | Where those files are saved. Empty uses a private folder that is cleaned up. |
+| Pasted images folder | `terminal.clips_dir` | not set | text | Where those files are saved for a day. Empty uses a private folder, emptied sooner. |
 
 With `terminal.osc52` at `write_only`, the default, a program that tries to read the clipboard gets no
 answer; `ask` is the value that asks you.

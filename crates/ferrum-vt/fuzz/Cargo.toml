@@ -15,8 +15,8 @@ ignored = ["base64", "ferrum-scrollback", "ferrum-vt"]
 [dependencies]
 libfuzzer-sys = { version = "0.4.13", default-features = false, features = ["link_libfuzzer"] }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
-ferrum-scrollback = { path = "../../ferrum-scrollback" }
-ferrum-vt = { path = ".." }
+ferrum-scrollback = { path = "../../ferrum-scrollback", version = "0.1.0" }
+ferrum-vt = { path = "..", version = "0.1.0" }
 
 # A workspace of its own: the fuzz crate needs a nightly toolchain and sanitizers, and must not
 # change the product lockfile.

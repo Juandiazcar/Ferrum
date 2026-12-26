@@ -152,12 +152,14 @@ The gates on the last code, on the Mac, no build beside them (the first run of e
 | `xtask latency` | p50 4, p99 10 ms | 0.58 and 6.95 ms; 0.48 and 6.74 ms |
 | `xtask startup`, warm, slowest of 10 | 120 ms | 107, 107, 107 (the 114 to 131 of the verification were the load) |
 | `xtask startup`, cold | 250 ms | 180, 178, 179 |
-| `xtask idle` | no wake-ups | **no result**, see below |
+| `xtask idle` | no wake-ups | 0 in every state; **failed** once before, with the user at work, see below |
 
-**`xtask idle` did not finish on that day.** The window in view was woken 1 to 10 times in most spans of 6 to 33 s and never rested for long
-enough. The build of `smooth-fixes`, run after it for 100 s, was woken as often (79, 7, 1, 2 and 4 times in its spans, against 79, 10, 2,
-3 and 1), so it does not come from this branch; what woke them was not found. The new build, minimized, did rest: 0 in 33 s. The
-gate has to be repeated.
+**`xtask idle` failed once, most likely because someone used the Mac.** The window in view had no 120 s without a wake-up in 365 s: 560 of
+them came within 116 s. The system's log has six changes of the keyboard's focus in that run, and the trackpad in use. Repeated on the same day (branch
+`echo-tests`) with nobody at the machine for half an hour, it passes: 0 in 121 s in view, 0 in 33 s without the keyboard. In the minimized
+state the user came back, as the time of the last input shows; there were 42 and 143 wake-ups in 22 s, then 0 in 33 s once the input
+stopped. A traced build at rest had no timer of Ferrum's set, and no event for the window came with the wake-ups that were left. Those come
+about 30 and 60 s after the start, a few each time, probably from `AppKit`; which part of it was not found. The gate needs a Mac that nobody uses.
 
 **The margin of the flood gate is thin.** 60.000 is no lost frame: in a trace of 1 479 turns none was missed, each frame at most 2.0 ms after
 its turn. macOS wakes the app in step with the display, 60.000 a second, and not at the turn, 60.002. So a run of the gate can end

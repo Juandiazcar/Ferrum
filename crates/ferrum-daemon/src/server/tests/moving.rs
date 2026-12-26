@@ -54,3 +54,30 @@ fn a_session_of_any_folder_moves_to_any_project() {
         assert_eq!(rig.place(project_id, session_id), (root, back.clone()), "{names:?}");
     }
 }
+
+/// A move within the project changes only the order: the session keeps its folder, and what is
+/// stored of it does not grow a directory of its own.
+#[test]
+fn a_move_within_a_project_changes_only_the_order() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let project_id = rig.project_over(&mut client, &["front", "back"]);
+    let create = ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root: 1 };
+    let ids = [(); 2].map(|()| {
+        rig.send(&client, &create);
+        let created = rig.wait(&mut client, "a session", |m| {
+            matches!(m, DaemonMessage::SessionEvent { event: SessionEvent::Created(_), .. })
+        });
+        let DaemonMessage::SessionEvent { session_id, .. } = created else { unreachable!() };
+        session_id
+    });
+    let [first, second] = ids;
+    rig.send(&client, &ClientMessage::MoveSession { session_id: second, project_id, index: 0 });
+    rig.wait(&mut client, "the move", |m| {
+        matches!(m, DaemonMessage::ProjectEvent(ProjectEvent::SessionMoved { .. }))
+    });
+    let project = rig.daemon.projects.get(ferrum_project::ProjectId(project_id.0)).unwrap();
+    let kept: Vec<_> =
+        project.sessions().iter().map(|e| (e.key.0, e.root, e.cwd.clone())).collect();
+    assert_eq!(kept, [(second.0, 1, None), (first.0, 1, None)]);
+}

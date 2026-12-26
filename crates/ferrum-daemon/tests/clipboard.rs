@@ -332,6 +332,14 @@ fn a_daemon_keeps_the_new_clips_of_another() {
     kill(&mut first);
 }
 
+#[cfg(unix)]
+fn send_signal(daemon: &std::process::Child, signal: &str) {
+    let sent = std::process::Command::new("kill")
+        .args([&format!("-{signal}"), &daemon.id().to_string()])
+        .status();
+    assert!(sent.unwrap().success());
+}
+
 /// `docs/10` §4: a daemon that a signal ends wipes the clips and the spill files too, and leaves
 /// neither socket nor nonce. Its sessions are listed for the next one.
 #[cfg(unix)]
@@ -369,13 +377,40 @@ fn a_signal_that_ends_the_daemon_wipes_what_an_exit_does() {
         client.wait_text(session, "the lines", |text| text.contains("DONE9000"));
         assert!(run_files().iter().any(|name| name.starts_with("spill-")), "nothing spilled");
         let clip = young_clip(&home.run_dir().join(clips::CLIPS_DIR));
-        let sent = std::process::Command::new("kill")
-            .args([&format!("-{signal}"), &daemon.id().to_string()])
-            .status();
-        assert!(sent.unwrap().success());
+        send_signal(&daemon, signal);
         harness::wait_success(&mut daemon, signal);
         assert!(!clip.exists(), "{signal}: the clip stays");
         assert_eq!(run_files(), [""; 0], "{signal}");
+    }
+}
+
+/// The shells of a daemon that a signal ends are hung up, not killed: that is when they save their
+/// history.
+#[cfg(unix)]
+#[test]
+fn a_signal_that_ends_the_daemon_hangs_its_shells_up() {
+    let home = Home::new("hup");
+    let saved = home.dir("history");
+    home.write_settings(|settings| {
+        let mut shell = ferrum_config::Profile::new("shell", "/bin/sh");
+        let script = "trap 'echo saved > \"$0\"; exit' HUP; echo READY; while :; do read x; done";
+        shell.args = vec!["-c".into(), script.into(), saved.to_string_lossy().into_owned()];
+        shell.shell_integration = false;
+        settings.shells.profiles = vec![shell];
+        settings.shells.default_profile = Some("shell".into());
+    });
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let project = client.create_project(&home.dir("data"));
+    let session = client.create_session(project);
+    client.attach(session, 0);
+    client.wait_text(session, "READY", |text| text.contains("READY"));
+    send_signal(&daemon, "TERM");
+    harness::wait_success(&mut daemon, "TERM");
+    let start = std::time::Instant::now();
+    while !saved.exists() {
+        assert!(start.elapsed() < harness::DEADLINE, "the shell was not hung up");
+        std::thread::yield_now();
     }
 }
 

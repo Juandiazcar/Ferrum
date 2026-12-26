@@ -2,6 +2,20 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## The size of `ferrumd` (branch `last-1`)
+
+`ferrumd` went over the 3 000 000 bytes of `NFR-SIZE-01` with #201 and further with the moves; the job that measures it (`packaging`) is not one
+of the required checks, so #201 was merged over the limit. From CI:
+
+| Commit | Linux x86_64 | Windows |
+|---|---|---|
+| #201 | 3 005 040 | 3 003 392 |
+| with the moves | 3 016 488 | 3 014 656 |
+
+`ferrum-config` and `ferrum-project`, which read and write files, are built at `"z"` now: 26 584 bytes less code on macOS arm64. Linux and Windows
+are measured by `packaging` in the pull request. `readable`, which the painting calls only when `appearance.minimum_contrast` is set, is in the
+first of them; its speed was not measured.
+
 ## A line without an answer in Windows PowerShell, and the stack of `pty-io` (branch `pwsh-prompt`)
 
 `powershell_reports_cwd_and_marks_prompts` failed once on Windows (run 51997417533): `cmd /c exit 3`, the second line it types, got no byte back

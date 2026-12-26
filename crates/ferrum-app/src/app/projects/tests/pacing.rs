@@ -178,6 +178,33 @@ fn what_is_timed_in_a_covered_window_ends_at_once() {
     }
 }
 
+/// A screen of `session` with `text` in its first row.
+fn screen_with(session: u64, text: &str) -> DaemonMessage {
+    let DaemonMessage::Snapshot(mut snapshot) = screen(session) else { unreachable!() };
+    let style = ferrum_proto::Style::default();
+    let cell = ferrum_proto::CellRef { text, width: ferrum_proto::CellWidth::Single, style };
+    snapshot.rows.push_row(0, snapshot.viewport.cols, [cell]).unwrap();
+    DaemonMessage::Snapshot(snapshot)
+}
+
+/// The flood is timed beside the focused pane too, whose own text does not change.
+#[test]
+fn the_frames_of_every_pane_are_timed() {
+    let (mut h, _asked) = shown_window();
+    let mut script = Script::new("pane-frames 2 times");
+    assert_eq!(script.frames(2), None);
+    h.app.script = Some(script);
+    let mut is_timed_after = |message| {
+        h.daemon(&[message]);
+        window(&mut h).presenter.painted_at = Some(Instant::now()); // the fake one paints nothing
+        h.app.frame_presented();
+        h.app.script.as_mut().unwrap().frames(2).is_some()
+    };
+    assert!(!is_timed_after(screen(4)), "the first frame");
+    assert!(!is_timed_after(screen(4)), "the same text");
+    assert!(is_timed_after(screen_with(1, "x")), "the text beside is another one");
+}
+
 /// The loop sleeps while a timed notch waits for its frame, as it does for one of the user, and
 /// turns while a timed key does, the first one too: revisions are compared by it (`script.rs`).
 #[test]

@@ -282,9 +282,10 @@ mod tests {
     }
 
     /// When the frames of `rows`, one every 16.666 ms as the daemon sends them, are shown, with
-    /// `extra` ones between them and every wake-up up to 1 ms late. In microseconds.
+    /// `extra` ones between them and every wake-up up to 1 ms late. The display takes a little
+    /// longer for each, so that the rows wait for their turns. In microseconds.
     fn flood(rows: Brings, extra: &[(u64, Brings)]) -> Vec<u64> {
-        let (start, interval) = (Instant::now(), Duration::from_micros(16_666));
+        let (start, interval) = (Instant::now(), Duration::from_micros(16_667));
         let mut asked: Vec<_> = (1..=1_800).map(|n| (n * 16_666, rows)).collect();
         asked.extend_from_slice(extra);
         asked.sort_unstable();
@@ -324,6 +325,15 @@ mod tests {
                 |pair: &[u64]| pair[1] - pair[0] >= 12_000 || extra.contains(&(pair[1], Rows));
             assert!(shown.windows(2).all(is_apart), "{rows:?} {extra:?}: two in one interval");
         }
+    }
+
+    /// The turns that passed in a pause are over: the output after it does not catch up with them.
+    #[test]
+    fn a_pause_is_not_followed_by_a_burst() {
+        use Brings::OtherRows;
+        let asked: Vec<_> = [0].into_iter().chain(400..440).map(|at| (at, OtherRows)).collect();
+        let shown = play(&mut FrameRetry::default(), Instant::now(), &asked);
+        assert!(shown.len() <= 12, "{} frames in 11 intervals", shown.len());
     }
 
     /// Typed text takes turns of the output, but no more than two: many keys at once do not stop it.

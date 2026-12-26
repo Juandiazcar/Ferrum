@@ -89,10 +89,27 @@ snapshot).
 |---|---|---|---|
 | Protected erase: DECSCA (`CSI Ps " q`), DECSED (`CSI ? Ps J`), DECSEL (`CSI ? Ps K`) | ignored; protected erase is not supported | Alacritty has none and its reference test expects the text to stay (maintainer decision Q-25) | `tests/alacritty_ref.rs` `selective_erasure` |
 | Title and icon reports (`CSI 21 t`, `CSI 20 t`), title stack (`CSI 22/23 t`) | ignored | injection risk (`docs/10` §3 item 1) | `fixtures/vt/reports/dsr_status__malformed_unknown_report` |
+| Window reports: whether it is minimized (`CSI 11 t`), its position (`13`), the size of the screen in pixels (`15`) and in characters (`19 t`) | no answer | a program needs only the size of the text and of a cell, which are answered (`CSI 14`, `16` and `18 t`) | `tests/ignored.rs` |
+| Window changes: `CSI 1 t` to `9 t`, `CSI Ps t` from 24 on, `CSI Ps $ \|`, `CSI Ps * \|` | ignored | the user owns the window and its size | `tests/ignored.rs` |
+| Terminal parameters, DECREQTPARM (`CSI Ps x`), and the old form of `CSI c` (`ESC Z`) | no answer | replaced by `CSI c`, which is answered | `tests/ignored.rs` |
+| Status of the printer, the keys, the locator, the macros, the data and the sessions (`CSI ? 15 n`, `25`, `26`, `53`, `55`, `56`, `62`, `63`, `75`, `85 n`), and light or dark (`CSI ? 996 n`) | no answer | not in FR-TERM; the background color is answered (OSC 11) | `tests/ignored.rs` |
+| Reports of the screen and its state: checksum DECRQCRA (`CSI ... * y`), DECRQPSR (`CSI Ps $ w`), DECRQTSR (`CSI Ps $ u`), colors and styles (`CSI # \|`, `CSI # R`), key options (`CSI ? Ps m`), resources (`DCS + Q`) | no answer | what is on the screen is not told to programs (`docs/10` §3) | `tests/ignored.rs` |
+| The locator: `CSI Ps ' z`, `CSI Ps ' {`, `CSI ... ' w`, `CSI Ps ' \|` | ignored, no answer | the mouse is told with SGR (FR-TERM-005) | `tests/ignored.rs` |
+| Conformance level and 8-bit answers: DECSCL (`CSI Ps ; Ps " p`), `ESC SP F`, `G`, `L`, `M`, `N` | ignored | answers are always 7-bit | `tests/ignored.rs` |
+| Lines of double height or width (`ESC # 3`, `# 4`, `# 5`, `# 6`) | ignored: the line has its usual size | not in FR-TERM | `tests/ignored.rs` |
+| Character sets besides ASCII, British and DEC graphics: other finals, 96-character sets (`ESC -`, `ESC .`, `ESC /`), the right half (`ESC \|`, `ESC }`, `ESC ~`), and leaving UTF-8 (`ESC % @`, `ESC % G`) | ignored | Ferrum is UTF-8 only | `tests/ignored.rs` |
+| Columns: `ESC 6`, `ESC 9`, `CSI Ps SP @`, `CSI Ps SP A`, `CSI Ps ' }`, `CSI Ps ' ~`, and tab stops every 8 (`CSI ? 5 W`) | ignored | not in FR-TERM | `tests/ignored.rs` |
+| `ESC F`, guarded areas (`ESC V`, `ESC W`), memory lock (`ESC l`, `ESC m`) | ignored | not in FR-TERM | `tests/ignored.rs` |
+| Stacks of styles, colors and modes: `CSI # {`, `CSI # }`, `CSI # P`, `CSI # Q`, `CSI ? Ps s`, `CSI ? Ps r` | ignored | not in FR-TERM | `tests/ignored.rs` |
+| Other options of xterm (`CSI > Ps p`, `CSI > Ps s`, `CSI > Ps t`, `CSI > Ps T`), of the VT520 (`CSI Ps SP t`, `CSI Ps SP u`, `CSI Ps * x`, `CSI Ps $ }`, `CSI Ps $ ~`) and its lights (`CSI Ps q`) | ignored | not in FR-TERM | `tests/ignored.rs` |
+| Printing (`CSI Ps i`) and keys a program defines (`DCS Ps \| `) | ignored | not in FR-TERM; what a key sends is the user's | `tests/ignored.rs` |
+| The other modes: ANSI 2 and 12, and the private ones DECRQM (`CSI ? Ps $ p`) answers with 0 | ignored | not in FR-TERM | `tests/ignored.rs` |
+| Fonts, frames and superscripts of SGR (10 to 20, 26, 50 to 52, 54, 60 to 65, 73 to 75) | ignored | not in FR-TERM | `tests/ignored.rs` |
+| X properties, the colors of the pointer, the selection and Tektronix, the pointer's shape, the font (`OSC 3`, `13` to `19`, `22`, `50`) and their resets | ignored, no answer | the colors that are answered are those of OSC 4, 10, 11 and 12 | `tests/ignored.rs` |
 | ENQ answerback | ignored | no user data in replies (`docs/10` §3 item 3) | `fixtures/vt/controls/ignored__basic` |
 | XTGETTCAP | every query answered "not available" (`DCS 0 + r ST`) | no capability database | `fixtures/vt/dcs/xtgettcap__basic` |
 | DECRQSS other than `m`, `r`, `SP q` | answered "invalid" | safe subset (`docs/10` §3 item 3) | `fixtures/vt/dcs/decrqss__malformed_unknown_and_long` |
-| Mouse encodings 1005 and 1015, mouse mode 1016 | ignored | only X10/normal/button/any with SGR (FR-TERM-005) | `fixtures/vt/modes/mouse_unsupported__basic`, `mouse_unsupported__malformed_after_sgr_encoding` |
+| Mouse encodings 1005 and 1015, mouse modes 1001 and 1016 | ignored | only X10/normal/button/any with SGR (FR-TERM-005) | `fixtures/vt/modes/mouse_unsupported__basic`, `mouse_unsupported__malformed_after_sgr_encoding` |
 | Left and right margins (DECSLRM, mode 69), DECCRA and rectangular operations | ignored | not in FR-TERM | `fixtures/vt/modes/margins_unsupported__basic`, `margins_unsupported__malformed_deccra_ignored` (CSI s stays save cursor: `fixtures/vt/cursor/scosc_scorc__basic`) |
 | `modifyOtherKeys` (`CSI > 4 ; n m`), DA3, DECLL | ignored | the UI encodes keys; kitty keyboard protocol is tracked | `fixtures/vt/reports/modify_other_keys__basic`, `fixtures/vt/reports/da3__basic`, `fixtures/vt/modes/decll__basic` |
 | Kitty graphics: transmission from a file, a temporary file or shared memory (`t=f`, `t`, `s`) | refused with `EBADF`; only data in the sequence (`t=d`) | a program must not make Ferrum read files (`docs/10` §3) | `tests/kitty_graphics.rs` `what_is_not_supported_or_wrong_is_answered_with_its_code` |

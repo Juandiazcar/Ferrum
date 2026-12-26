@@ -42,7 +42,7 @@ objc2-io-surface  = { version = "0.3.2", default-features = false, features = ["
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "CALayer", "CATransaction"] }
 raw-window-handle = { version = "0.6.2", default-features = false, features = ["std"] }
 tiny-skia         = { version = "0.12.0", default-features = false, features = ["std", "simd"] }
-swash             = { version = "0.2.10", default-features = false, features = ["std", "scale", "render"] }
+swash             = { version = "0.2.11", default-features = false, features = ["std", "scale", "render"] }
 fontdb            = { version = "0.24.0", default-features = false, features = ["std", "fs", "memmap"] }
 
 # terminal

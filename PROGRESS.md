@@ -112,7 +112,7 @@ Open:
   rename of that profile it opens the list of profiles.
 - With a daemon of an older version the name still follows the default.
 
-To see again by a person: R2-1, with *zsh · home* running and another default profile chosen.
+Seen fixed by script in run R3.
 
 ## What the first run of the manual checks found (branch `rc-fixes`)
 
@@ -195,6 +195,9 @@ systems or a published version.
 
 Run R2, the same day on `deecc36c`: R1-1 to R1-8 are fixed, R1-9 (scrolling) stays. One new small finding, R2-1. Now 23 passed, 52 partial,
 1 failed (MV-GATE-2) and 30 pending. R2-1 is fixed since (above); the rest needs a person.
+
+Run R3, the same day on `44156ed1`: R2-1 is fixed, and a pasted path is quoted for the program that runs. The fuzzing (MV-GATE-3) started again
+on that commit. Now 23 passed, 53 partial, 1 failed (MV-GATE-2) and 29 pending.
 
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 

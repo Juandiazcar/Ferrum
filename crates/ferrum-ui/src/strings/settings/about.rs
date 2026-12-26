@@ -62,18 +62,18 @@ pub(super) const UPDATES: Group = Group {
         set(
             "updates.check_automatically",
             "Check automatically",
-            "Looks for a new version at most once a day. Kept; this version does not check yet.",
+            "Looks for a new version at most once a day. It is used from the next start on.",
             Toggle,
         ),
         set(
             "updates.channel",
             "Channel",
-            "Which versions are offered. Kept; this version does not check yet.",
+            "Which versions are offered. Beta: also those not finished yet.",
             Choice(&[("stable", "Stable"), ("beta", "Beta")]),
         ),
         act(
             "Check now",
-            "Opens the page with the released versions in your browser.",
+            "Looks at most once a day; sooner, it shows the last result.",
             Button(Act::CheckUpdates),
         ),
     ],

@@ -206,7 +206,7 @@ impl Confirm {
     }
 
     /// The program of `session` asked again to read `board`: the dialog is about that read now, the
-    /// one that is waiting, and it asks anew (the quiet time starts again). `false` when the dialog asks something else.
+    /// one that is waiting, and it asks anew. `false` when the dialog asks something else.
     pub(crate) fn renew_read(
         &mut self,
         (session, board): (SessionId, ClipboardTarget),
@@ -217,12 +217,17 @@ impl Confirm {
                 if (*of, *from) == (session, board) =>
             {
                 *request = number;
-                self.asked = Instant::now();
-                self.quiet_since = self.asked;
+                self.ask_anew();
                 true
             }
             _ => false,
         }
+    }
+
+    /// It asks from now on: the keyboard has to be quiet again.
+    pub(crate) fn ask_anew(&mut self) {
+        self.asked = Instant::now();
+        self.quiet_since = self.asked;
     }
 
     fn activate(&mut self, id: Id, ctx: &mut Ctx<'_>) -> Reply {

@@ -126,6 +126,7 @@ fn frames_allocate_nothing() {
     let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
     let mut target = Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
     view.paint(&mut glyphs, &mut target, 0);
+    view.prepare(&glyphs, &mut actions).unwrap(); // claims the size
     actions.clear();
     let mut before = 0;
     for (index, message) in messages.iter().enumerate() {

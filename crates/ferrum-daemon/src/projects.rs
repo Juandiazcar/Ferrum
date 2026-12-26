@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use ferrum_config::store::{self, Source};
+use ferrum_config::store::{self, Loaded, Source};
 use ferrum_config::{ConfigError, Schema};
 use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
@@ -64,25 +64,38 @@ impl Projects {
     /// [`ConfigError`] when the directory cannot be listed (a missing one is empty).
     pub(crate) fn load(data_dir: &Path) -> Result<Self, ConfigError> {
         let dir = data_dir.join(PROJECTS_DIR);
+        // What a killed daemon was writing. Only a daemon writes these files, and this one holds
+        // the instance lock and has not started to: no live writer uses them.
+        store::remove_unfinished(&dir, |file| ProjectId::from_file_name(file).is_some());
+        store::remove_unfinished(data_dir, |file| file == ORDER_FILE);
         legacy::migrate(&dir);
         let order_path = data_dir.join(ORDER_FILE);
         let mut items = HashMap::new();
         let mut set_aside = Vec::new();
         for path in project_files(&dir)? {
-            let loaded = load::<Option<Project>>(&path, &PROJECT_SCHEMA, &mut set_aside);
-            if let Some(project) = loaded.flatten() {
+            let loaded = store::load_or_recover::<Option<Project>>(
+                &path,
+                &PROJECT_SCHEMA,
+                SystemTime::now(),
+            );
+            if let Some(project) = used(loaded, &path, &mut set_aside).flatten() {
                 items.insert(project.id(), project);
             }
         }
-        let saved = load::<OrderFile>(&order_path, &ORDER_SCHEMA, &mut set_aside)
-            .map(|file| file.order)
-            .unwrap_or_default();
+        let saved =
+            store::load_or_recover::<OrderFile>(&order_path, &ORDER_SCHEMA, SystemTime::now());
+        let saved =
+            used(saved, &order_path, &mut set_aside).map(|file| file.order).unwrap_or_default();
         let mut order: Vec<ProjectId> =
             saved.into_iter().filter(|id| items.contains_key(id)).collect();
-        let mut rest: Vec<ProjectId> =
-            items.keys().filter(|id| !order.contains(id)).copied().collect();
-        rest.sort_by_key(|id| items.get(id).map(|project| project.name().to_owned()));
-        order.append(&mut rest);
+        // The others by name, then id, each at its place: a sort is 5 KB of code for each type
+        // of list.
+        let mut rest: Vec<&Project> = Vec::new();
+        for project in items.values().filter(|project| !order.contains(&project.id())) {
+            let at = rest.partition_point(|other| by_name(other) < by_name(project));
+            rest.insert(at, project);
+        }
+        order.extend(rest.into_iter().map(Project::id));
         Ok(Self { dir, order_path, order, items, set_aside })
     }
 
@@ -189,13 +202,14 @@ impl Projects {
     }
 }
 
-/// Reads one file; an unusable one is set aside (recorded in `set_aside`) and gives the default.
-fn load<T: serde::de::DeserializeOwned + Default>(
+/// The value read from the file `path`; an unusable one was set aside (recorded in `set_aside`) and
+/// gave the default.
+fn used<T>(
+    loaded: Result<Loaded<T>, ConfigError>,
     path: &Path,
-    schema: &Schema,
     set_aside: &mut Vec<(PathBuf, PathBuf)>,
 ) -> Option<T> {
-    match store::load_or_recover::<T>(path, schema, SystemTime::now()) {
+    match loaded {
         Ok(loaded) => {
             if let Source::Recovered { backup, .. } = loaded.source {
                 tracing::error!("an unusable project file was set aside");
@@ -208,6 +222,11 @@ fn load<T: serde::de::DeserializeOwned + Default>(
             None
         }
     }
+}
+
+/// What projects without a place in the order file are ordered by.
+pub(crate) fn by_name(project: &Project) -> (&str, ProjectId) {
+    (project.name(), project.id())
 }
 
 /// The text of the order file for `order`.
@@ -234,11 +253,16 @@ pub(crate) fn project_files(dir: &Path) -> Result<Vec<PathBuf>, ConfigError> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(ConfigError::Io { path: dir.to_path_buf(), source: error }),
     };
-    let mut files: Vec<PathBuf> = entries
+    let paths = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext == PROJECT_EXTENSION))
-        .collect();
-    files.sort();
+        .filter(|path| path.extension().is_some_and(|ext| ext == PROJECT_EXTENSION));
+    let mut files: Vec<PathBuf> = Vec::new();
+    for path in paths {
+        files.insert(files.partition_point(|other| *other <= path), path);
+    }
     Ok(files)
 }
+
+#[cfg(test)]
+mod tests;

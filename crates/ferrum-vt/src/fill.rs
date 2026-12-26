@@ -33,12 +33,12 @@ pub(crate) fn fill_row(grid: &mut Grid, y: usize, out: &OutRow) -> usize {
     }
     if out.flags.contains(LineFlags::WRAPPED)
         && x + 1 == cols
-        && let Some(cell) = grid.row_mut(y).and_then(|row| row.get_mut(x))
+        && let Some(cell) = grid.row_mut(y).and_then(|row| row.into_cell(x))
     {
         *cell = Cell::default();
         cell.insert_flags(CellFlags::LEADING_SPACER);
     }
-    if let Some(row) = grid.row_mut(y) {
+    if let Some(mut row) = grid.row_mut(y) {
         row.set_flags(out.flags);
     }
     x
@@ -61,7 +61,7 @@ fn place(grid: &mut Grid, (y, x): (usize, usize), cluster: &str, style: Style) {
         head.insert_flags(CellFlags::WIDE);
         tail.insert_flags(CellFlags::SPACER);
     }
-    let Some(row) = grid.row_mut(y) else { return };
+    let Some(mut row) = grid.row_mut(y) else { return };
     if let Some(cell) = row.get_mut(x) {
         *cell = head;
     }
@@ -86,7 +86,7 @@ fn append_to_previous(grid: &mut Grid, y: usize, x: usize, cluster: &str) {
         return;
     }
     if let Some(index) = grid.intern_cluster(&merged)
-        && let Some(cell) = grid.row_mut(y).and_then(|row| row.get_mut(at))
+        && let Some(cell) = grid.row_mut(y).and_then(|row| row.into_cell(at))
     {
         cell.set_raw_char(index);
         cell.insert_flags(CellFlags::GRAPHEME);

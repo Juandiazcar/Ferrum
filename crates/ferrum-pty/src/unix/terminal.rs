@@ -2,7 +2,8 @@
 //!
 //! The master is non-blocking; reads and writes wait in `poll` on the master and on a wake pipe
 //! that `close` signals, so a blocked `read` or `write_all` always returns after `close`. The
-//! parent keeps its own slave descriptor until the reader has drained the output after `close`:
+//! parent keeps its own slave descriptor until the reader has drained the output after `close`,
+//! and on macOS also until the child is reaped ([`ended`](super::ended)):
 //! the terminal is never "last closed" by a child's exit, so output a child wrote just before
 //! exiting is never discarded (macOS drops unread output on the last slave close), and the
 //! output ends at `close` on every OS, as with `ConPTY`.
@@ -11,7 +12,7 @@ use std::fs::File;
 use std::io::{ErrorKind, Read, Write};
 use std::os::fd::{AsFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use rustix::event::{PollFd, PollFlags};
 
@@ -20,7 +21,7 @@ use crate::PtyError;
 /// One terminal: master, the parent's slave descriptor and the `close` wake pipe.
 pub(super) struct Terminal {
     master: File,
-    slave: Mutex<Option<OwnedFd>>,
+    slave: Mutex<Option<Arc<OwnedFd>>>,
     wake_read: std::io::PipeReader,
     wake_write: std::io::PipeWriter,
     closed: AtomicBool,
@@ -45,17 +46,27 @@ pub(super) enum Wait {
 /// A zero timeout for `poll`.
 const NO_WAIT: rustix::event::Timespec = rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 };
 
+#[cfg(test)]
+thread_local! {
+    /// Test hook: the terminals of this thread fail as they do without descriptors left.
+    pub(super) static FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Terminal {
     /// Wraps a master (made non-blocking here) and the parent's slave descriptor.
     pub(super) fn new(master: OwnedFd, slave: OwnedFd) -> Result<Self, PtyError> {
         let error = |source: rustix::io::Errno| PtyError::io("prepare the terminal", source.into());
+        #[cfg(test)]
+        if FAILS.get() {
+            return Err(error(rustix::io::Errno::MFILE));
+        }
         rustix::fs::fcntl_setfl(&master, rustix::fs::OFlags::NONBLOCK).map_err(error)?;
         // `std` pipes are close-on-exec, so no child inherits them.
         let (wake_read, wake_write) =
             std::io::pipe().map_err(|source| PtyError::io("prepare the terminal", source))?;
         Ok(Self {
             master: File::from(master),
-            slave: Mutex::new(Some(slave)),
+            slave: Mutex::new(Some(Arc::new(slave))),
             wake_read,
             wake_write,
             closed: AtomicBool::new(false),
@@ -128,7 +139,7 @@ impl Terminal {
         }
     }
 
-    /// The output is over: release the parent's slave descriptor.
+    /// The output is over: this terminal needs the parent's slave descriptor no more.
     fn end(&self) -> usize {
         drop(self.slave.lock().unwrap_or_else(PoisonError::into_inner).take());
         0
@@ -168,7 +179,7 @@ impl Terminal {
     }
 
     /// The parent's slave descriptor, while the output is not over.
-    pub(super) fn with_slave<T>(&self, action: impl FnOnce(&OwnedFd) -> T) -> Option<T> {
+    pub(super) fn with_slave<T>(&self, action: impl FnOnce(&Arc<OwnedFd>) -> T) -> Option<T> {
         self.slave.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(action)
     }
 

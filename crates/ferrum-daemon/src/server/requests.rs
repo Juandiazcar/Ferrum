@@ -1,19 +1,17 @@
 //! Requests about what a client shows and types: attach, detach, input, resize and scroll
 //! (`docs/02` §4); searches and prompts are in `find` and `listing`. Mutations of
-//! sessions and projects are in `mutations`, held to the client's rate limit (`docs/10` §2).
+//! sessions and projects are in `mutations`, held to the client's rate limit in `waiting`.
 
+use std::cmp::Reverse;
 use std::sync::atomic::Ordering;
 
-use ferrum_proto::{
-    CLIPBOARD_MINOR, ClientMessage, DaemonMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport,
-};
+use ferrum_proto::{CLIPBOARD_MINOR, ClientMessage, HISTORY_WINDOW_MINOR, SessionId, Viewport};
 use ferrum_vt::Size;
 
 use super::Daemon;
 use crate::client::Phase;
 use crate::frame::HistoryReply;
 use crate::session::writer::InputRefused;
-use crate::view::View;
 
 impl Daemon {
     /// Handles one request of an accepted client.
@@ -23,8 +21,12 @@ impl Daemon {
                 self.attach(client, session_id, viewport, want_scrollback_rows);
             }
             ClientMessage::Detach { session_id } => self.detach(client, session_id),
-            ClientMessage::Input { session_id, bytes } => self.input(session_id, bytes.as_slice()),
-            ClientMessage::Resize { session_id, viewport } => self.resize(session_id, viewport),
+            ClientMessage::Input { session_id, bytes } => {
+                self.input(session_id, bytes.as_slice());
+            }
+            ClientMessage::Resize { session_id, viewport } => {
+                self.resize_view(client, session_id, viewport);
+            }
             ClientMessage::Scroll { session_id, offset } => self.scroll(client, session_id, offset),
             ClientMessage::Search { .. }
             | ClientMessage::Find { .. }
@@ -44,12 +46,13 @@ impl Daemon {
                     c.phase = Phase::Closing;
                 }
             }
+            ClientMessage::EndSessions { request } => self.end_all(client, request),
             ClientMessage::ReloadSettings => self.reload_settings(client),
             ClientMessage::GetRecipe { project_id } => self.recipe_reply(client, project_id),
             ClientMessage::StageProjects { .. } | ClientMessage::ImportProjects { .. } => {
                 self.handle_transfer(client, &message);
             }
-            other => self.limited_mutation(client, other),
+            other => self.mutate(client, other),
         }
     }
 
@@ -73,35 +76,14 @@ impl Daemon {
         }
     }
 
-    /// A mutation, unless the client exceeded its rate, the worker's backlog is full or an import
-    /// replaces the projects.
-    fn limited_mutation(&mut self, client: u64, message: ClientMessage) {
-        let now = self.ports.clock.now();
-        let Some(c) = self.clients.get_mut(&client) else { return };
-        if !c.allow_mutation(now) || self.is_backlog_full() || self.transfer.is_importing() {
-            tracing::warn!("a request sent too fast or during an import was dropped");
-            // A dropped request is still answered, so the client stops waiting for it. It caused
-            // nothing the answer has to follow, so that takes no job: the queue stays bounded.
-            if let Some(request) = request_of(&message) {
-                self.replies.push((client, DaemonMessage::Answered { request, session: None }));
-            }
-            // So is a dropped layout: the window goes back to the stored one.
-            if let ClientMessage::SaveLayout { project_id, .. } = message {
-                self.layout_reply(client, project_id);
-            } else if let ClientMessage::SetRecipe { project_id, .. } = message {
-                self.recipe_reply(client, project_id);
-            }
-            return;
-        }
-        self.handle_mutation(client, message);
-    }
-
     fn attach(&mut self, client: u64, id: SessionId, viewport: Viewport, history: u16) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         session.activity_sent = false;
         let Some(c) = self.clients.get_mut(&client) else { return };
-        c.views.insert(id, View::attached(history));
-        self.resize(id, viewport);
+        let view = c.views.entry(id).or_default();
+        view.restart(history);
+        view.pane = Some(viewport);
+        self.fit(id);
         self.schedule_frame(id);
         self.refresh_cwd(id);
     }
@@ -112,6 +94,32 @@ impl Daemon {
             c.listings.forget(id);
         }
         self.end_search(client, id);
+        self.fit(id);
+    }
+
+    /// The pane of `client` has the size `viewport`. The same size again is a claim: its window
+    /// got the keyboard, and the session has the size of the window that had it last.
+    fn resize_view(&mut self, client: u64, id: SessionId, viewport: Viewport) {
+        let Some(view) = self.clients.get_mut(&client).and_then(|c| c.views.get_mut(&id)) else {
+            return self.resize(id, viewport); // it shows the session nowhere
+        };
+        if view.pane.replace(viewport) == Some(viewport) {
+            self.last_claim += 1;
+            view.claim = self.last_claim;
+        }
+        self.fit(id);
+    }
+
+    /// Gives session `id` the size of the pane that claimed it last, or with no claim of the
+    /// client that came first. One that goes leaves it to the others.
+    pub(super) fn fit(&mut self, id: SessionId) {
+        let panes = self.clients.iter().filter_map(|(&client, c)| {
+            let view = c.views.get(&id)?;
+            Some(((view.claim, Reverse(client)), view.pane?))
+        });
+        if let Some((_, viewport)) = panes.max_by_key(|&(order, _)| order) {
+            self.resize(id, viewport);
+        }
     }
 
     /// Writes input to the session's child; its echo is paced like any output.
@@ -131,6 +139,7 @@ impl Daemon {
     fn resize(&mut self, id: SessionId, viewport: Viewport) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         let size = Size::new(viewport.cols, viewport.rows);
+        session.size = size;
         let current = session.term.as_deref().map(ferrum_vt::Terminal::size);
         if current != Some(size) || session.pending_size.is_some() {
             session.pending_size = Some(size);
@@ -151,16 +160,5 @@ impl Daemon {
         let rows = u32::try_from(rows).unwrap_or(u32::MAX);
         view.history = Some(offset.saturating_sub(rows)..offset);
         self.schedule_frame(id);
-    }
-}
-
-/// The request number of a 1.3 request that is answered with `Answered`.
-fn request_of(message: &ClientMessage) -> Option<u64> {
-    match message {
-        ClientMessage::NewProject(spec) => Some(spec.request),
-        ClientMessage::OpenProject { request, .. }
-        | ClientMessage::QuickTerminal { request, .. }
-        | ClientMessage::DuplicateLayout { request, .. } => Some(*request),
-        _ => None,
     }
 }

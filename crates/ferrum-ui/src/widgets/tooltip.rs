@@ -111,6 +111,7 @@ mod tests {
             cwd: Some("/w/api".into()),
             profile: "zsh".into(),
             process: Some((42, 1_000)),
+            ..SessionDetails::default()
         };
         let session = SessionEntry {
             id: SessionId(1),

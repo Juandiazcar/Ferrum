@@ -7,7 +7,7 @@
 use std::hash::{Hash, Hasher};
 
 use ferrum_proto::Modes;
-use ferrum_render::Rect;
+use ferrum_render::{Grid, Rect};
 
 use super::TerminalView;
 use super::find::MATCH_COLOR;
@@ -246,8 +246,7 @@ impl TerminalView {
     fn is_on_bar(&self, point: Point, scale: Scale) -> bool {
         let Some(grid) = self.grid().filter(|_| self.may_have_history()) else { return false };
         let strip = self.strip(scale);
-        let text = u32::from(grid.cols).saturating_mul(grid.metrics.width).saturating_add(grid.x);
-        let x = strip.x.min(text);
+        let x = strip.x.min(text_end(&grid));
         point.is_in(Rect { x, width: strip.right().saturating_sub(x), ..strip })
     }
 
@@ -295,10 +294,17 @@ impl TerminalView {
         self.show_line(track.first.saturating_add(lines), 0, out);
     }
 
+    /// Whether the chip is shown.
+    pub(crate) fn has_chip(&self) -> bool {
+        self.scrollbar.chip.rect.is_some()
+    }
+
     /// Adds where the bar and the chip are to `look`: where they were is repainted.
     pub(crate) fn hash_over(&self, scale: Scale, look: &mut impl Hasher) {
         let track = self.track(scale).filter(|_| self.is_bar_wanted());
-        (track.map(|track| track.rect), self.scrollbar.chip.rect).hash(look);
+        for rect in track.map(|track| track.rect).into_iter().chain(self.scrollbar.chip.rect) {
+            rect.hash(look);
+        }
     }
 
     /// Paints the bar and the chip over the pane, adding them to `damage`.
@@ -309,6 +315,7 @@ impl TerminalView {
         }
         if let Some(chip) = self.scrollbar.chip.rect {
             let look = Look { base: ButtonLook::Plain, pointer: self.scrollbar.chip.pointer };
+            canvas.fill(chip, self.resolver.background()); // for the round corners, painted again
             form::button(canvas, chip, strings::SCROLL_TO_BOTTOM, look);
             damage.push(chip);
         }
@@ -338,6 +345,11 @@ impl TerminalView {
             canvas.fill(mark(line, track.rect.width), yellow);
         }
     }
+}
+
+/// The right edge of the columns of `grid`.
+fn text_end(grid: &Grid) -> u32 {
+    u32::from(grid.cols).saturating_mul(grid.metrics.width).saturating_add(grid.x)
 }
 
 /// What a press took.

@@ -196,6 +196,22 @@ impl SettingsPanel {
         self.scroll = Scroll::default();
     }
 
+    /// Shows the profile `name`, or the profiles when none has it.
+    pub(crate) fn show_profile(&mut self, name: Option<&str>) {
+        let mut profiles = self.settings.shells.profiles.iter();
+        let at = profiles.position(|profile| Some(profile.name.as_str()) == name);
+        self.show(at.map_or(Page::Section(Section::Shells), Page::Profile));
+    }
+
+    /// The index of the profile whose page is shown.
+    #[cfg(test)]
+    pub(crate) fn profile_shown(&self) -> Option<usize> {
+        match self.page {
+            Page::Profile(at) => Some(at),
+            _ => None,
+        }
+    }
+
     /// Whether the control `id` is the chosen one of its group.
     fn is_chosen(&self, id: Id) -> bool {
         let face = self.faces.iter().find(|(known, _)| *known == id).map(|(_, face)| face);

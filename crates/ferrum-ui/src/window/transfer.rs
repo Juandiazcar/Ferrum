@@ -7,7 +7,7 @@ use ferrum_project::transfer::TransferOutcome;
 
 use super::{Notice, WindowView};
 use crate::action::Action;
-use crate::overlay::{Export, Import, Overlay, Reply};
+use crate::overlay::{Ctx, Export, Import, Overlay};
 use crate::strings::transfer::ARCHIVE_NAME;
 
 impl WindowView {
@@ -29,25 +29,25 @@ impl WindowView {
 
     /// How the last [`Action::Transfer`] went.
     pub fn transfer_finished(&mut self, outcome: &TransferOutcome, out: &mut Vec<Action>) {
-        if matches!(
-            (&self.layers.overlay, outcome),
-            (Some(Overlay::Import(_)), _) | (Some(Overlay::Export(_)), TransferOutcome::Failed(_))
-        ) {
-            let _open = self.with_overlay(out, |overlay, ctx| {
-                match (overlay, outcome) {
-                    (Overlay::Import(dialog), outcome) => dialog.finished(outcome, ctx),
-                    (Overlay::Export(dialog), TransferOutcome::Failed(why)) => dialog.failed(*why),
-                    _ => {}
-                }
-                Reply::Keep
-            });
-            return;
+        let ctx = &mut Ctx { platform: self.platform, out };
+        let is_shown = self.overlays().any(|overlay| match (overlay, outcome) {
+            (Overlay::Import(dialog), outcome) => {
+                dialog.finished(outcome, ctx);
+                true
+            }
+            (Overlay::Export(dialog), TransferOutcome::Failed(why)) => {
+                dialog.failed(*why);
+                true
+            }
+            _ => false,
+        });
+        if is_shown {
+            self.layout_overlay();
+            return out.push(Action::Redraw);
         }
         match outcome {
             TransferOutcome::Exported { files } => {
-                if matches!(self.layers.overlay, Some(Overlay::Export(_))) {
-                    self.close_overlay();
-                }
+                self.close_where(|overlay| matches!(overlay, Overlay::Export(_)));
                 self.notify(&Notice::Exported(*files));
             }
             TransferOutcome::Imported { parts, .. } => {

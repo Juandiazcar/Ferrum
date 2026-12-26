@@ -44,6 +44,7 @@ fn strips(images: &Images, numbering: u32, y: u16) -> Vec<ImageStrip> {
         first: Some((numbering, 99)),
         cell: (20, 40),
         cols: COLS,
+        fade: None,
     };
     rows.images(y, &mut |strip, picture| {
         assert_eq!(picture.size, (2, 3));
@@ -185,8 +186,14 @@ fn stacked(places: &[Place]) -> Images {
 /// The images drawn on the line of [`stacked`].
 fn drawn(images: &Images) -> Vec<u32> {
     let mut drawn = Vec::new();
-    let rows =
-        ImageRows { inner: &Blank, images, first: Some((1, 100)), cell: (10, 20), cols: COLS };
+    let rows = ImageRows {
+        inner: &Blank,
+        images,
+        first: Some((1, 100)),
+        cell: (10, 20),
+        cols: COLS,
+        fade: None,
+    };
     rows.images(0, &mut |strip, _| drawn.push(strip.image));
     drawn
 }

@@ -5,28 +5,33 @@
 //! inside the display that holds the saved place (else the primary one), and reports its size
 //! and place as they change.
 
-use std::sync::Arc;
-use std::time::Instant;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
-use ferrum_config::{Keybindings, OptionAsAlt, Settings, WindowState as SavedWindow};
+use ferrum_config::{OptionAsAlt, Settings, WindowState as SavedWindow};
 use ferrum_platform::present::{PresentError, Presented};
 use ferrum_render::Glyphs;
-use ferrum_ui::layout::{Platform, WindowState};
 use ferrum_ui::terminal::WindowFocus;
 use ferrum_ui::widgets::{Click, PointerButton};
 use ferrum_ui::{Action, ButtonState, Keymap, Point, UiEvent, WheelDelta, WindowStyle, WindowView};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, Ime, Modifiers, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::window::{Fullscreen, UserAttentionType, Window};
+use winit::window::{Fullscreen, ImePurpose, UserAttentionType};
 
 use crate::ipc::Visibility;
 use crate::keys::{self, KeyText};
-use crate::paint::{FrameRetry, Presenter, ReleaseCheck};
+use crate::paint::{Brings, FrameRetry, Presenter, ReleaseCheck};
 
 mod convert;
+#[cfg(test)]
+pub(crate) mod fakes;
+mod native;
+mod option;
 mod placement;
-use convert::{attributes, cursor, direction};
+mod title;
+use convert::{attributes, cursor, direction, state_of};
+use native::NativeWindow;
 use placement::placed;
 
 /// What a window event changed that the application follows.
@@ -52,12 +57,26 @@ pub(crate) enum WindowChange {
     },
 }
 
+/// The display interval when nothing tells it: one frame of a 60 Hz display, the slowest common
+/// refresh rate.
+const FALLBACK_INTERVAL: Duration = Duration::from_micros(16_666);
+/// The slowest rate taken for one of a display, in thousandths of a hertz: Windows tells 0 or 1 Hz
+/// for "the default of the hardware".
+const SLOWEST_RATE: u32 = 10_000;
+/// How long a display interval is trusted: Wayland does not tell that the window is on another
+/// monitor, and the user can change the rate of the one it is on.
+const INTERVAL_TRUST: Duration = Duration::from_secs(1);
+
 /// A window and its UI.
 pub(crate) struct AppWindow {
-    pub(crate) window: Arc<Window>,
+    pub(crate) window: Rc<dyn NativeWindow>,
+    /// The project in the title.
+    project: Option<String>,
     pub(crate) presenter: Presenter,
     /// The frame waiting for a free buffer, if any.
     pub(crate) retry: FrameRetry,
+    /// The refresh interval of the display it is on, and when that was asked.
+    interval: Option<(Duration, Instant)>,
     /// A spare buffer the compositor still read after the last frame, if any.
     pub(crate) release: ReleaseCheck,
     pub(crate) view: WindowView,
@@ -67,6 +86,8 @@ pub(crate) struct AppWindow {
     shortcuts: Keymap,
     text: KeyText,
     pub(crate) visibility: Visibility,
+    /// The system did not tell that it was minimized ([`Self::find_minimized`]).
+    is_quietly_minimized: bool,
 }
 
 impl AppWindow {
@@ -81,48 +102,70 @@ impl AppWindow {
         glyphs: &Glyphs,
     ) -> anyhow::Result<Self> {
         let attributes = placed(event_loop, attributes(style), state);
-        let window = Arc::new(event_loop.create_window(attributes)?);
+        let window = Rc::new(event_loop.create_window(attributes)?);
         window.set_ime_allowed(true);
+        window.set_ime_purpose(ImePurpose::Terminal);
         let presenter = Presenter::new(&window)?;
+        let option = settings.terminal.option_as_alt;
+        Ok(Self::over((window, presenter), option, (view, shortcuts), glyphs))
+    }
+
+    fn over(
+        (window, presenter): (Rc<dyn NativeWindow>, Presenter),
+        option_as_alt: OptionAsAlt,
+        (view, shortcuts): (WindowView, Keymap),
+        glyphs: &Glyphs,
+    ) -> Self {
         let mut this = Self {
             window,
+            project: None,
             presenter,
             retry: FrameRetry::default(),
+            interval: None,
             release: ReleaseCheck::default(),
             view,
             modifiers: Modifiers::default(),
-            option_as_alt: settings.terminal.option_as_alt,
+            option_as_alt,
             shortcuts,
             text: KeyText::default(),
             visibility: Visibility::Visible,
+            is_quietly_minimized: false,
         };
+        this.follow_option();
         this.resized(this.window.inner_size(), glyphs, &mut Vec::new());
-        Ok(this)
+        this
     }
 
     fn resized(&mut self, size: PhysicalSize<u32>, glyphs: &Glyphs, out: &mut Vec<Action>) {
         // Windows reports a minimized window with a small size, other platforms with 0×0.
-        let minimized = self.window.is_minimized() == Some(true);
-        let shown = size.width > 0 && size.height > 0 && !minimized;
-        self.visibility = if shown { Visibility::Visible } else { Visibility::Hidden };
-        if !shown {
-            // Minimized: the surface is released, and the layout and the sessions keep their
-            // size; a minimized layout would resize every attached session to a few cells and
-            // reflow its history.
-            self.presenter.release();
-            self.retry.clear();
-            self.release.clear();
-            return;
+        if self.window.is_minimized() == Some(true) {
+            self.hide();
+        } else {
+            self.show(size, glyphs, out);
         }
+    }
+
+    /// The surface is released, and the layout and the sessions keep their size; a minimized layout
+    /// would resize every attached session to a few cells and reflow its history.
+    fn hide(&mut self) {
+        self.visibility = Visibility::Hidden;
+        self.presenter.release();
+        self.retry.clear();
+        self.release.clear();
+    }
+
+    fn show(&mut self, size: PhysicalSize<u32>, glyphs: &Glyphs, out: &mut Vec<Action>) {
+        if size.width == 0 || size.height == 0 {
+            return self.hide();
+        }
+        self.visibility = Visibility::Visible;
+        self.is_quietly_minimized = false;
         self.presenter.resize((size.width, size.height));
+        self.retry.forget_shown();
+        self.interval = None; // it can be on another display
         let scale_factor = self.window.scale_factor();
         self.view.handle(&UiEvent::Resized { size: (size.width, size.height), scale_factor }, out);
-        let state = if self.window.is_maximized() || self.window.fullscreen().is_some() {
-            WindowState::Maximized
-        } else {
-            WindowState::Normal
-        };
-        self.view.handle(&UiEvent::State(state), out);
+        self.view.handle(&UiEvent::State(state_of(&*self.window)), out);
         if let Err(error) = self.view.prepare(glyphs, out) {
             tracing::warn!(%error, "the window cannot be laid out");
         }
@@ -134,13 +177,17 @@ impl AppWindow {
             tracing::warn!(%error, "the window cannot be laid out");
             return;
         }
+        let (begun, interval) = (Instant::now(), self.interval());
         match self.presenter.present(&mut self.view, glyphs) {
             // The compositor still reads every buffer: the frame is asked again one display
             // interval later (the loop's deadline), the view keeping its changes.
-            Presented::Busy => self.retry.busy(Instant::now(), self.presenter.refresh_interval()),
+            Presented::Busy => self.retry.busy(Instant::now(), interval),
             // Spare buffers the compositor still reads are checked again (`check_release`).
-            Presented::Shown | Presented::Unchanged => {
-                self.retry.clear();
+            presented @ (Presented::Shown | Presented::Unchanged) => {
+                match presented {
+                    Presented::Shown => self.retry.shown(begun, interval),
+                    _ => self.retry.clear(),
+                }
                 self.release.clear();
                 self.check_release();
             }
@@ -148,6 +195,7 @@ impl AppWindow {
             Presented::Failed(PresentError::Empty) => self.retry.clear(),
             Presented::Failed(error) => {
                 self.retry.clear();
+                self.view.frame_lost(); // it may have been painted
                 tracing::warn!(%error, "the frame could not be presented");
             }
         }
@@ -157,17 +205,45 @@ impl AppWindow {
         }
     }
 
+    /// Whether the next frame may be painted now; else its deadline is set
+    /// ([`FrameRetry::has_turn`]).
+    pub(crate) fn has_turn(&mut self) -> bool {
+        let interval = self.interval();
+        self.retry.has_turn(Instant::now(), interval)
+    }
+
+    /// The refresh interval of the display the window is on: what the presenter knows, else what
+    /// the system tells of the monitor.
+    pub(crate) fn interval(&mut self) -> Duration {
+        self.interval_at(Instant::now())
+    }
+
+    /// The same at `now`: what was told a while before is asked again ([`INTERVAL_TRUST`]).
+    pub(crate) fn interval_at(&mut self, now: Instant) -> Duration {
+        if let Some((interval, asked)) = self.interval
+            && now.saturating_duration_since(asked) < INTERVAL_TRUST
+        {
+            return interval;
+        }
+        let of_monitor = || {
+            let rate = self.window.refresh_millihertz().filter(|rate| *rate >= SLOWEST_RATE)?;
+            Some(Duration::from_secs(1_000) / rate)
+        };
+        let told = self.presenter.refresh_interval().or_else(of_monitor);
+        // Whole microseconds, as the daemon counts its frames: with a longer interval the rows get
+        // ahead of their turns, until one is lost.
+        let whole = |told: Duration| Duration::new(told.as_secs(), told.subsec_micros() * 1_000);
+        let interval = told.map_or(FALLBACK_INTERVAL, whole);
+        self.interval = Some((interval, now));
+        interval
+    }
+
     /// Lets the system discard the spare buffers the compositor let go; one still read is
     /// checked again one display interval later (a bounded tail after a frame, `AC-PERF-06`).
     pub(crate) fn check_release(&mut self) {
         let kept = self.presenter.release_spares();
-        self.release.checked(kept, Instant::now(), self.presenter.refresh_interval());
-    }
-
-    /// Follows changed settings and shortcuts.
-    pub(crate) fn follow(&mut self, settings: &Settings, bindings: &Keybindings) {
-        self.option_as_alt = settings.terminal.option_as_alt;
-        self.shortcuts = Keymap::new(Platform::current(), bindings);
+        let interval = self.interval();
+        self.release.checked(kept, Instant::now(), interval);
     }
 
     /// Turns a window event into UI events; returns what the application must follow.
@@ -179,17 +255,21 @@ impl AppWindow {
     ) -> WindowChange {
         match event {
             WindowEvent::CloseRequested => return WindowChange::Close,
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                let size = match event {
+                    WindowEvent::Resized(size) => *size,
+                    _ => self.window.inner_size(),
+                };
                 let before = self.visibility;
-                self.resized(*size, glyphs, out);
+                self.resized(size, glyphs, out);
                 if before != self.visibility {
                     return WindowChange::Visibility(self.visibility);
                 }
                 return self.placement();
             }
-            WindowEvent::Moved(_) => return self.placement(),
-            WindowEvent::ScaleFactorChanged { .. } => {
-                self.resized(self.window.inner_size(), glyphs, out);
+            WindowEvent::Moved(_) => {
+                self.interval = None; // it can be on another display
+                return self.placement();
             }
             WindowEvent::Occluded(occluded) => {
                 let seen = if *occluded { Visibility::Hidden } else { Visibility::Visible };
@@ -208,7 +288,16 @@ impl AppWindow {
                     return WindowChange::Focused;
                 }
             }
-            other => self.input(other, out),
+            other => {
+                let before = out.len();
+                self.input(other, out);
+                if matches!(other, WindowEvent::KeyboardInput { .. } | WindowEvent::Ime(_))
+                    && out.iter().skip(before).any(|action| matches!(action, Action::Redraw))
+                {
+                    self.retry.brings(Brings::Typed); // it never waits behind output
+                }
+                self.follow_option(); // the choice of a shortcut may have begun or ended
+            }
         }
         WindowChange::None
     }
@@ -221,18 +310,48 @@ impl AppWindow {
         out: &mut Vec<Action>,
     ) -> WindowChange {
         match seen {
-            Visibility::Hidden => {
-                self.presenter.release();
-                self.retry.clear();
-                self.release.clear();
-                self.visibility = Visibility::Hidden;
-            }
+            Visibility::Hidden => self.hide(),
             Visibility::Visible => {
-                self.resized(self.window.inner_size(), glyphs, out);
-                out.push(Action::Redraw);
+                // On X11 this comes before the window manager says that it is minimized no more.
+                self.show(self.window.inner_size(), glyphs, out); // asks for a frame
             }
         }
         WindowChange::Visibility(self.visibility)
+    }
+
+    /// Hides the window if it was minimized without a word: on X11 `winit` tells of a covered
+    /// window only. Asked when a timer that repeats is due, which is what must not go on.
+    pub(crate) fn find_minimized(&mut self) -> WindowChange {
+        if self.visibility == Visibility::Hidden || self.window.is_minimized() != Some(true) {
+            return WindowChange::None;
+        }
+        self.hide();
+        self.is_quietly_minimized = true;
+        WindowChange::Visibility(self.visibility)
+    }
+
+    /// Shows a window that [`Self::find_minimized`] hid when it gets the keyboard, or when the
+    /// system asks for a frame and it is minimized no more: a window manager that keeps minimized
+    /// windows mapped tells nothing else.
+    pub(crate) fn find_restored(
+        &mut self,
+        event: &WindowEvent,
+        glyphs: &Glyphs,
+        out: &mut Vec<Action>,
+    ) -> WindowChange {
+        // First: on X11 `is_minimized` waits for the server and allocates, and each frame gets here.
+        if !self.is_quietly_minimized {
+            return WindowChange::None;
+        }
+        let is_back = match event {
+            WindowEvent::Focused(true) => true, // it can come before the manager says so
+            WindowEvent::RedrawRequested => self.window.is_minimized() != Some(true),
+            _ => false,
+        };
+        if is_back {
+            return self.occlusion(Visibility::Visible, glyphs, out);
+        }
+        WindowChange::None
     }
 
     /// The size and place of a normal window, for `window.toml`.
@@ -257,10 +376,7 @@ impl AppWindow {
                 self.view.handle(&UiEvent::Modifiers(keys::modifiers(modifiers.state())), out);
             }
             WindowEvent::KeyboardInput { event, is_synthetic: false, .. } => {
-                // A new shortcut is taken as pressed, Option included.
-                let is_capturing = self.view.is_capturing_keys();
-                let option = if is_capturing { OptionAsAlt::Both } else { self.option_as_alt };
-                let held = (self.modifiers, option);
+                let held = (self.modifiers, self.option());
                 if let Some(key) = keys::convert(event, held, &self.shortcuts, &mut self.text) {
                     self.view.handle(&UiEvent::Key(key), out);
                 }
@@ -323,6 +439,25 @@ impl AppWindow {
             other => return Some(other),
         }
         None
+    }
+
+    /// Brings the window to the front, out of the Dock or taskbar if it is there.
+    pub(crate) fn raise(&self) {
+        if self.window.is_minimized() == Some(true) {
+            self.window.set_minimized(false);
+        }
+        self.window.focus_window();
+        #[cfg(target_os = "linux")]
+        {
+            use winit::raw_window_handle::{HasDisplayHandle as _, RawDisplayHandle};
+            // Wayland gives no window the focus because it asks: the compositor is asked to show
+            // that this one wants it.
+            if let Ok(display) = self.window.display_handle()
+                && matches!(display.as_raw(), RawDisplayHandle::Wayland(_))
+            {
+                self.window.request_user_attention(Some(UserAttentionType::Informational));
+            }
+        }
     }
 
     /// The sound and the call for attention of a bell, as `terminal` asks for them.

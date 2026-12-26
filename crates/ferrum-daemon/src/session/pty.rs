@@ -6,13 +6,15 @@ use ferrum_pty::{PtyChild, PtyReader, PtyResize, PtySession};
 
 use super::writer::Input;
 
-/// The PTY side of a running (or exited, not yet drained) session.
+/// The PTY side of a session, until its output ended and its child's exit was reported, in either
+/// order.
 pub(crate) struct Pty {
-    pub(crate) reader: Box<dyn PtyReader>,
+    /// `None` once the output ended.
+    pub(crate) reader: Option<Box<dyn PtyReader>>,
     pub(crate) resize: Box<dyn PtyResize>,
-    /// `None` once handed to the worker to be closed.
+    /// `None` once its exit was seen, or it was handed to the worker to be closed.
     pub(crate) child: Option<Box<dyn PtyChild>>,
-    /// `None` once the child exited.
+    /// `None` once the child exited or the output ended.
     pub(crate) input: Option<Input>,
     /// The loop waits for room in the PTY (input is waiting).
     pub(crate) watching_room: bool,
@@ -26,7 +28,7 @@ impl Pty {
     pub(crate) fn new(session: PtySession) -> Self {
         let started = started_event(session.child.as_ref());
         Self {
-            reader: session.reader,
+            reader: Some(session.reader),
             resize: session.resize,
             child: Some(session.child),
             started,

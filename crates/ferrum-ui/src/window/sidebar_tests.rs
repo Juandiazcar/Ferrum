@@ -21,8 +21,12 @@ use crate::{Keymap, Theme};
 pub(super) const SIZE: (u32, u32) = (1440, 900);
 
 pub(super) fn session(id: u64, name: &str) -> SessionEntry {
-    let details =
-        SessionDetails { cwd: Some("/w".into()), profile: "zsh".into(), process: Some((7, 100)) };
+    let details = SessionDetails {
+        cwd: Some("/w".into()),
+        profile: "zsh".into(),
+        process: Some((7, 100)),
+        ..SessionDetails::default()
+    };
     SessionEntry {
         id: SessionId(id),
         name: name.into(),

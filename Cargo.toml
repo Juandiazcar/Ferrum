@@ -73,7 +73,7 @@ bitflags          = { version = "2.13.2", default-features = false }
 flate2            = { version = "1.1.11", default-features = false, features = ["rust_backend"] }  # vt: compressed images of the kitty graphics protocol (FR-TERM-012)
 base64            = { version = "0.23.1", default-features = false, features = ["std"] }
 tar               = { version = "0.4.46", default-features = false }
-zstd              = { version = "0.14.4", default-features = false }
+zstd              = { version = "0.14.4", default-features = false, features = ["thin"] }  # `thin`: built for size
 unicode-normalization = { version = "0.1.26", default-features = false }
 uuid              = { version = "1.29.3", default-features = false }
 getrandom         = { version = "0.4.3", default-features = false }
@@ -88,8 +88,15 @@ wayland-protocols-wlr = { version = "0.3.12", default-features = false, features
 x11-dl            = { version = "2.21.0", default-features = false }                          # platform on Linux: XQueryPointer at a drop (docs/14 Q-46)
 image             = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 
+# app: the updater `ferrum-update` (FR-DIST-002, ADR 0030); never linked into `ferrum`
+ureq              = { version = "3.6.0", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls            = { version = "0.23.49", default-features = false, features = ["ring", "std"] }  # `ring`: 0.5 MB less than ureq's default `aws-lc-rs`
+minisign-verify   = { version = "0.3.2", default-features = false }
+sha2              = { version = "0.11.3", default-features = false }  # also xtask: the sums of a release
+
 # app glue
 lexopt            = "0.3.2"
+muda              = { version = "0.22.3", default-features = false }                         # app on macOS: the native menu bar (docs/11 §3)
 rfd               = { version = "0.18.0", default-features = false, features = ["xdg-portal"] }  # app: the folder-picker helper (ADR 0025)
 clap              = { version = "4.6.9", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }  # xtask only (docs/07)
 cargo_metadata    = "0.23.1"                                                                                                       # xtask only (check-deps)
@@ -102,6 +109,7 @@ mimalloc          = { version = "0.1.52", default-features = false }            
 libmimalloc-sys   = { version = "0.1.49", default-features = false, features = ["extended"] }                # ferrum-platform on macOS: mi_collect (ADR 0016)
 
 # dev
+minisign          = { version = "0.11.0", default-features = false }                                                     # ferrum-app: signs the manifests of the updater's tests
 criterion         = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 proptest          = { version = "1.12.0", default-features = false, features = ["std"] }
 insta             = { version = "1.49.0", default-features = false }
@@ -150,7 +158,7 @@ debug = "line-tables-only"
 opt-level = 2
 
 [profile.release]
-opt-level = 3
+opt-level = "s"                  # binary size is memory (docs/03 §3 rule 10); the hot crates are below
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
@@ -158,12 +166,59 @@ debug = false
 panic = "unwind"                 # session-level isolation with catch_unwind (docs/02 §10)
 incremental = false
 
+# The hot crates (docs/03 §3 rule 10): the only ones at 3.
+[profile.release.package.ferrum-vt]
+opt-level = 3
+[profile.release.package.ferrum-scrollback]
+opt-level = 3
+[profile.release.package.ferrum-render]
+opt-level = 3
+# Measured: "s" slows sealing by 16 %.
+[profile.release.package.lz4_flex]
+opt-level = 2
+# Measured: "s" slows encoding a full damage frame by 45 %.
+[profile.release.package.ferrum-proto]
+opt-level = 2
+# Measured: "s" slows the daemon's parsing by up to 29 % and its search by 12 %, because `Terminal<Sink>`
+# is compiled here and the LTO of `ferrumd` takes this level; 3 is no faster than 2 and 78 KB larger.
+# An override loses the profile's `strip`, so it is repeated for the binary.
+[profile.release.package.ferrum-daemon]
+opt-level = 2
+strip = "symbols"
+# Measured: 78 KB smaller than at "s", which does not inline the wrappers of its vectors.
+[profile.release.package.tiny-skia]
+opt-level = 2
+# Measured: together 74 KB smaller than at "s". They run once per window event, or at the start.
+[profile.release.package]
+winit = { opt-level = "z" }
+x11-dl = { opt-level = "z" }
+xkbcommon-dl = { opt-level = "z" }
+wayland-client = { opt-level = "z" }
+wayland-backend = { opt-level = "z" }
+wayland-sys = { opt-level = "z" }
+wayland-protocols = { opt-level = "z" }
+wayland-cursor = { opt-level = "z" }
+smithay-client-toolkit = { opt-level = "z" }
+calloop = { opt-level = "z" }
+# Measured: 7 % slower than "s" for a glyph that is not cached yet; swash at "z" would be 60 % slower.
+skrifa = { opt-level = "z" }
+# They run when a settings or project file is read or written.
+toml = { opt-level = "z" }
+toml_parser = { opt-level = "z" }
+toml_writer = { opt-level = "z" }
+toml_datetime = { opt-level = "z" }
+serde_spanned = { opt-level = "z" }
+
 [profile.release-debug]          # profiling: keeps symbols
 inherits = "release"
 strip = "none"
 debug = "line-tables-only"
+[profile.release-debug.package.ferrum-daemon]
+strip = "none"
 
 [profile.bench]
 inherits = "release"
 debug = "line-tables-only"
+strip = "none"
+[profile.bench.package.ferrum-daemon]
 strip = "none"

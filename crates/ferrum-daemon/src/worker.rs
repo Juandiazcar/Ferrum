@@ -22,12 +22,11 @@
 //!   (`crate::transfer`, `crate::history`); all but the first go in slices.
 //! - **Write**: atomic writes of project files (`docs/02` §8).
 //!
-//! Reflow and search run under `catch_unwind`, so a bug fails that session only. Results come
-//! back on a bounded channel and wake the I/O thread through its `mio::Waker`. The worker may
-//! block on that channel; the I/O thread never blocks on the worker (it uses `try_send` and keeps
-//! what did not fit), so they cannot deadlock.
+//! Every job runs under `catch_unwind`: a bug fails its session or is logged, and the worker goes on
+//! (`NFR-REL-01`). Results come back on a bounded channel and wake the I/O thread through its
+//! `mio::Waker`. The worker may block on that channel; the I/O thread never blocks on the worker (it
+//! uses `try_send` and keeps what did not fit), so they cannot deadlock.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -45,6 +44,7 @@ use crate::history::{Dump, Replay};
 use crate::projects::Write;
 use crate::prompts::{PromptAsk, PromptJob, PromptList};
 use crate::search::Found;
+use crate::session::{caught, guarded};
 use crate::transfer::{self, Import, ImportError, Imported};
 
 mod copying;
@@ -60,7 +60,7 @@ pub(crate) use searching::{Asker, InvalidPattern, Query, SearchJob, Stamp};
 
 /// Jobs waiting in the channel. The worker drains it continuously; what does not fit waits in the
 /// I/O thread's backlog, whose size is bounded by the sessions and the mutation cap
-/// (`server.rs`), so this only sets how often the I/O thread retries.
+/// (`server.rs`), and the worker wakes that thread once there is room ([`Room`]).
 const JOB_QUEUE: usize = 64;
 /// Results waiting for the I/O thread; the worker waits when it is full.
 const RESULT_QUEUE: usize = 64;
@@ -163,9 +163,11 @@ pub(crate) enum Done {
         session: SessionId,
         blob: Result<SealedBlob, ScrollbackError>,
     },
-    /// A lent terminal comes back; `None` when the reflow panicked.
+    /// A lent terminal comes back; `None` when the work on it panicked. `loan` is the flag of the
+    /// job it was lent with: the session may have another terminal by now.
     Returned {
         session: SessionId,
+        loan: Arc<AtomicBool>,
         term: Option<Box<Term>>,
         reflowed: Reflowed,
     },
@@ -225,31 +227,46 @@ pub(crate) enum Done {
     },
 }
 
+/// Whether a job waits for room in the queue: the worker then wakes the I/O thread when it takes
+/// one out, also when that one has no result (`NFR-PERF-06`: nobody retries in a loop).
+type Room = Arc<AtomicBool>;
+
 /// The I/O thread's end of the worker.
 pub(crate) struct Worker {
     jobs: Option<SyncSender<Job>>,
+    wants_room: Room,
     pub(crate) done: Receiver<Done>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Worker {
-    /// Starts the worker; `wake` is called after every result.
+    /// Starts the worker; `wake` is called after every result, and when there is room for a job
+    /// that did not fit.
     pub(crate) fn start(wake: Box<dyn Fn() + Send>) -> std::io::Result<Self> {
         let (jobs, inbox) = sync_channel(JOB_QUEUE);
         let (outbox, done) = sync_channel(RESULT_QUEUE);
+        let wants_room = Room::default();
         let thread = std::thread::Builder::new()
             .name("daemon-worker".into())
             .stack_size(STACK_BYTES)
-            .spawn(move || run(&inbox, &outbox, &*wake))?;
-        Ok(Self { jobs: Some(jobs), done, thread: Some(thread) })
+            .spawn({
+                let wants_room = Arc::clone(&wants_room);
+                move || run((&inbox, &wants_room), &outbox, &*wake)
+            })?;
+        Ok(Self { jobs: Some(jobs), wants_room, done, thread: Some(thread) })
     }
 
     /// Queues `job` without blocking; gives it back when the queue is full.
     pub(crate) fn try_send(&self, job: Job) -> Result<(), Job> {
         let Some(jobs) = &self.jobs else { return Err(job) };
-        jobs.try_send(job).map_err(|error| match error {
+        let unsent = |error| match error {
             TrySendError::Full(job) | TrySendError::Disconnected(job) => job,
-        })
+        };
+        // Before the queue is looked at: whatever the worker takes out of a full one, it sees this.
+        self.wants_room.store(true, Ordering::SeqCst);
+        jobs.try_send(job).map_err(unsent)?;
+        self.wants_room.store(false, Ordering::SeqCst);
+        Ok(())
     }
 
     /// Finishes the queued jobs (saves, closes) and stops the thread.
@@ -266,6 +283,7 @@ impl Worker {
 /// What the worker works with.
 struct Desk<'a> {
     inbox: &'a Receiver<Job>,
+    wants_room: &'a AtomicBool,
     outbox: &'a SyncSender<Done>,
     wake: &'a dyn Fn(),
     sealer: ChunkSealer,
@@ -275,16 +293,22 @@ struct Desk<'a> {
     is_closed: bool,
 }
 
-fn run(inbox: &Receiver<Job>, outbox: &SyncSender<Done>, wake: &dyn Fn()) {
+fn run(
+    (inbox, wants_room): (&Receiver<Job>, &AtomicBool),
+    outbox: &SyncSender<Done>,
+    wake: &dyn Fn(),
+) {
     let (sealer, waiting) = (ChunkSealer::new(), searching::Waiting::default());
     let images = decoding::Images::default();
-    let mut desk = Desk { inbox, outbox, wake, sealer, waiting, images, is_closed: false };
+    let is_closed = false;
+    let mut desk = Desk { inbox, wants_room, outbox, wake, sealer, waiting, images, is_closed };
     loop {
         if let Some(search) = desk.waiting.pop() {
             desk.perform(Job::Search(search));
         } else if !desk.images.is_empty() {
             desk.give_way();
         } else if let Ok(job) = inbox.recv() {
+            desk.tell_room();
             desk.perform(job);
         } else {
             return;
@@ -298,10 +322,24 @@ impl Desk<'_> {
         let done = match job {
             Job::Search(job) => Some(self.search(*job)),
             Job::Decode(job) => return self.images.push(*job),
-            other => perform(other, &mut self.sealer),
+            other => self.attempt(other),
         };
         if let Some(done) = done {
             self.report(done);
+        }
+    }
+
+    /// Does `job`; a panic in it gives what the I/O thread must know of it (`NFR-REL-01`).
+    fn attempt(&mut self, job: Job) -> Option<Done> {
+        let failed = failed(&job);
+        // Each seal clears the sealer's buffers first, so what a panic left there does no harm.
+        guarded(|| perform(job, &mut self.sealer)).unwrap_or(failed)
+    }
+
+    /// A job left the queue: the I/O thread may have one waiting for its place.
+    fn tell_room(&self) {
+        if self.wants_room.swap(false, Ordering::SeqCst) {
+            (self.wake)();
         }
     }
 
@@ -317,8 +355,29 @@ impl Desk<'_> {
 
 /// The settings in `file`; `None` when it is missing or cannot be used (`docs/02` §10).
 pub(crate) fn read_settings(file: &std::path::Path) -> Option<ferrum_config::Settings> {
-    let loaded = ferrum_config::store::load(file, &ferrum_config::SETTINGS_SCHEMA).ok()?;
+    let loaded = ferrum_config::Settings::read(file).ok()?;
     (!matches!(loaded.source, ferrum_config::Source::Defaults)).then_some(loaded.value)
+}
+
+/// The result of a job that panicked, of those whose session or request waits for it. A chunk stays
+/// uncompressed, as when the compression fails.
+fn failed(job: &Job) -> Option<Done> {
+    let returned = |session, loan: &Arc<AtomicBool>| Done::Returned {
+        session,
+        loan: Arc::clone(loan),
+        term: None,
+        reflowed: Reflowed::Complete,
+    };
+    match job {
+        Job::Seal { session, .. } => {
+            Some(Done::Sealed { session: *session, blob: Err(ScrollbackError::Compress) })
+        }
+        Job::Reflow(job) => Some(returned(job.session, &job.cancel)),
+        Job::Replay(replay) => Some(returned(replay.session, &replay.loan)),
+        Job::Settings(_) => Some(Done::Settings(None)),
+        Job::Stage { .. } => Some(Done::Staged(Err(std::io::ErrorKind::Other.into()))),
+        _ => None,
+    }
 }
 
 fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
@@ -358,19 +417,19 @@ fn reflow(job: ReflowJob) -> Done {
     let _span = tracing::debug_span!("reflow", session = session.0).entered();
     let started = Instant::now();
     let mut stop = || cancel.load(Ordering::Acquire) || started.elapsed() >= budget;
-    let reflowed = catch_unwind(AssertUnwindSafe(|| match target {
+    let reflowed = caught(|| match target {
         ReflowTarget::Resize(size) => term.resize_until(size, &mut stop).map(|(_, done)| done),
         ReflowTarget::Resume => term.reflow_until(&mut stop),
-    }));
+    });
     match reflowed {
-        Ok(Ok(reflowed)) => Done::Returned { session, term: Some(term), reflowed },
+        Ok(Ok(reflowed)) => Done::Returned { session, loan: cancel, term: Some(term), reflowed },
         Ok(Err(error)) => {
             tracing::warn!(%error, "part of a session's history was lost in a reflow");
-            Done::Returned { session, term: Some(term), reflowed: Reflowed::Complete }
+            Done::Returned { session, loan: cancel, term: Some(term), reflowed: Reflowed::Complete }
         }
         Err(_) => {
             tracing::error!(session = session.0, "a reflow panicked; the session fails");
-            Done::Returned { session, term: None, reflowed: Reflowed::Complete }
+            Done::Returned { session, loan: cancel, term: None, reflowed: Reflowed::Complete }
         }
     }
 }

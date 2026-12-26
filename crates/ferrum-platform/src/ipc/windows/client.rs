@@ -194,7 +194,7 @@ enum Ended {
 fn wait_first(read: Option<HANDLE>, waker: &Waker, until: Until<'_>) -> io::Result<Ended> {
     let wake = waker.wake.as_raw_handle();
     let watches = until.watches.iter().flatten().map(AsRawHandle::as_raw_handle);
-    let mut events = [wake; 4];
+    let mut events = [wake; 5];
     let mut count = 0;
     for (slot, event) in events.iter_mut().zip(read.into_iter().chain([wake]).chain(watches)) {
         *slot = event;

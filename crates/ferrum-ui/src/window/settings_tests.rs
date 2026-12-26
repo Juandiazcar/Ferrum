@@ -78,6 +78,31 @@ fn an_open_settings_page_follows() {
     apply(&mut pane, &start, &after);
     let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
     assert_eq!(panel.settings.appearance.font_size, after.appearance.font_size);
+
+    // Also under the question of *Quit*: another window or program changed them meanwhile.
+    pane.view.ask_to_close(Some(1));
+    apply(&mut pane, &after, &start);
+    pane.view.close_overlay();
+    let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
+    assert_eq!(panel.settings.appearance.font_size, start.appearance.font_size);
+}
+
+/// `docs/09` §12 *Edit profile*: the page of the profile, else the list.
+#[test]
+fn the_settings_open_at_the_profile_or_the_list() {
+    let mut settings = Settings::default();
+    let named = |name: &str| ferrum_config::Profile::new(name, "sh");
+    settings.shells.profiles = vec![named("one"), named("two")];
+    let shown = |name| {
+        let mut pane = Pane::new(SIZE, None);
+        pane.view.open_profile((&settings, &Keybindings::default()), name, &mut Vec::new());
+        let Some(Overlay::Settings(panel)) = &pane.view.layers.overlay else { panic!("open") };
+        panel.profile_shown()
+    };
+    assert_eq!(
+        [Some("two"), Some("one"), Some("gone"), None].map(shown),
+        [Some(1), Some(0), None, None]
+    );
 }
 
 /// *Ligatures* is about the font in use, also when the theme brings it.
@@ -151,4 +176,26 @@ fn a_theme_brings_its_font_size_while_the_setting_is_the_default() {
     pane.view.apply_settings(change(&start, &chosen), theme.clone());
     assert!((pane.view.font_size() - 11.0).abs() < f32::EPSILON);
     assert_eq!(theme.fonts.family(&chosen.appearance), "My Mono");
+}
+
+/// *New project* over the settings in one frame: what the settings covered is painted again.
+#[test]
+#[cfg(not(miri))]
+fn an_overlay_in_place_of_another_repaints_what_that_one_covered() {
+    let mut pane = Pane::new(SIZE, None);
+    let mut pixels = vec![0; (SIZE.0 * SIZE.1) as usize];
+    let mut paint = |pane: &mut Pane| {
+        let mut target = ferrum_render::Target::new(&mut pixels, SIZE.0, SIZE.1).unwrap();
+        pane.view.paint(&mut pane.glyphs, &mut target, 1);
+        pixels.clone()
+    };
+    pane.view.open_new_project();
+    let expected = paint(&mut pane);
+    let (settings, keys) = (Settings::default(), Keybindings::default());
+    pane.view.open_settings(&settings, &keys, &mut Vec::new());
+    let covers = paint(&mut pane) != expected; // not printed: a million pixels
+    assert!(covers);
+    pane.view.open_new_project();
+    let is_same = paint(&mut pane) == expected;
+    assert!(is_same, "no trace of the settings");
 }

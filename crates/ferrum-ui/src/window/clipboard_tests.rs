@@ -48,6 +48,7 @@ impl Term {
         let top = DaemonMessage::ScreenTop { session_id: SESSION, numbering: 0, line: 0 };
         view.apply(&top, &mut out).unwrap();
         view.apply(&snapshot(viewport, modes), &mut out).unwrap();
+        view.prepare(&glyphs, &mut out).unwrap(); // claims the size
         let cursor = view.ime_area().unwrap(); // the cursor is at column 2, row 0
         let origin = (cursor.x - 2 * cursor.width, cursor.y);
         Self { view, glyphs, origin, cell: (cursor.width, cursor.height) }
@@ -90,6 +91,25 @@ impl Term {
     fn key(&mut self, text: &'static str, modifiers: Modifiers) -> Vec<Action> {
         self.event(&UiEvent::Key(KeyEvent::typed(text, modifiers)))
     }
+}
+
+/// `docs/09` §12: another daemon may give the number of the session to another one.
+#[test]
+fn a_question_about_a_session_ends_with_the_connection() {
+    let mut term = term();
+    term.view.paste(SESSION, "one\ntwo", &mut Vec::new());
+    assert!(matches!(term.view.layers.overlay, Some(Overlay::Confirm(_))));
+    term.view.disconnected();
+    assert!(term.view.layers.overlay.is_none());
+    term.view.paste(SESSION, "one\ntwo", &mut Vec::new());
+    term.view.ask_to_close(None);
+    term.view.disconnected();
+    let is_question = |overlay: &mut Overlay| matches!(overlay, Overlay::Confirm(_));
+    assert!(!term.view.overlays().any(is_question), "also under another one");
+    term.view.close_overlay();
+    term.view.open_palette();
+    term.view.disconnected();
+    assert!(term.view.layers.overlay.is_some(), "the palette asks about none");
 }
 
 fn snapshot(viewport: ferrum_proto::Viewport, modes: Modes) -> DaemonMessage {

@@ -62,6 +62,32 @@ fn a_spent_budget_yields_and_resuming_finishes_the_reflow() {
     assert_eq!(reflowed, Reflowed::Complete);
 }
 
+/// Says that it runs, and goes on until the test lets it.
+struct Held(SyncSender<()>, std::sync::Mutex<Receiver<()>>);
+
+impl ClipSweep for Held {
+    fn sweep(&self, _: SystemTime) -> Option<SystemTime> {
+        self.0.send(()).unwrap();
+        self.1.lock().unwrap().recv().unwrap();
+        None
+    }
+}
+
+/// `NFR-PERF-06`: a job that fits in the queue asks for no wake-up when the worker takes it.
+#[test]
+fn a_job_that_fits_does_not_wait_for_room() {
+    let mut worker = Worker::start(Box::new(|| {})).unwrap();
+    let (runs, running) = sync_channel(1);
+    let (release, held) = sync_channel(1);
+    let sweep = Arc::new(Held(runs, std::sync::Mutex::new(held)));
+    assert!(worker.try_send(Job::Sweep(sweep, SystemTime::now())).is_ok());
+    running.recv_timeout(Duration::from_secs(30)).unwrap();
+    assert!(worker.try_send(Job::Settings("none".into())).is_ok());
+    assert!(!worker.wants_room.load(Ordering::SeqCst));
+    release.send(()).unwrap();
+    worker.stop();
+}
+
 /// Work whose asker is gone stops at the next row (`docs/05` §5).
 #[test]
 fn a_copy_and_a_walk_stop_once_their_asker_is_gone() {

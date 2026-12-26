@@ -1,4 +1,5 @@
-//! Linux exit watcher: an `epoll` set of `pidfd`s (safe `rustix` calls, no `unsafe`).
+//! Linux exit watcher: an `epoll` set of `pidfd`s (safe `rustix` calls, no `unsafe`), and in it
+//! the set of the children to reap ([`ended`]).
 
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -8,10 +9,14 @@ use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 
 use super::ExitWatch;
+use crate::unix::ended;
 use crate::{ExitSource, PtyError, Readiness};
 
 /// Exits read from the set per call; more stay ready for the next call.
 const EVENTS_PER_CALL: usize = 32;
+
+/// What the set of the children to reap has in place of a key.
+const DEATHS: u64 = u64::MAX;
 
 pub(super) struct PidfdWatch {
     set: OwnedFd,
@@ -26,8 +31,11 @@ fn os(op: &'static str) -> impl Fn(Errno) -> PtyError {
 
 impl PidfdWatch {
     pub(super) fn new() -> Result<Self, PtyError> {
-        let set =
-            epoll::create(epoll::CreateFlags::CLOEXEC).map_err(os("create the exit watch"))?;
+        let error = os("create the exit watch");
+        let set = epoll::create(epoll::CreateFlags::CLOEXEC).map_err(&error)?;
+        let deaths = ended::deaths().map_err(&error)?;
+        let tag = epoll::EventData::new_u64(DEATHS);
+        epoll::add(&set, deaths, tag, epoll::EventFlags::IN).map_err(&error)?;
         Ok(Self { set, pidfds: HashMap::new(), gone: Vec::new() })
     }
 }
@@ -74,11 +82,12 @@ impl ExitWatch for PidfdWatch {
         epoll::wait(&self.set, rustix::buffer::spare_capacity(&mut events), Some(&zero))
             .map_err(os("query the exit watch"))?;
         let keys: Vec<u64> = events.iter().map(|event| event.data.u64()).collect();
-        for key in keys {
+        for key in keys.into_iter().filter(|&key| key != DEATHS) {
             // A pidfd stays readable after the exit: stop watching so it is reported once.
             self.unwatch(key);
             out.push(key);
         }
+        ended::reap();
         Ok(())
     }
 }

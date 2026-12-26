@@ -5,7 +5,7 @@ labels: type/bug, needs-repro
 ---
 
 **Ferrum version / OS / architecture**
-<!-- Settings → About → Copy diagnostics -->
+<!-- Settings → Performance & memory → Diagnostics copies them -->
 
 **What happened**
 
@@ -21,4 +21,3 @@ labels: type/bug, needs-repro
 
 **Memory or performance issue?**
 - Number of sessions, scrollback setting, window size, scale factor:
-- Output of `ferrum --diagnostics`:

@@ -170,13 +170,18 @@ impl PtyChild for EchoChild {
     }
 
     fn close(self: Box<Self>) -> Result<(), PtyError> {
+        Ok(()) // dropping it closes the session
+    }
+}
+
+impl Drop for EchoChild {
+    fn drop(&mut self) {
         let notify = {
             let mut state = self.0.lock();
             state.closed = true;
             state.notify.clone()
         };
         self.0.wake(notify);
-        Ok(())
     }
 }
 

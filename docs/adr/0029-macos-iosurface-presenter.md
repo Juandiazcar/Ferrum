@@ -23,6 +23,8 @@ UI's `footprint -v` in the filled scenario:
 | Malloc Large | 5.2 MB | `softbuffer`'s frame `Vec` |
 | Malloc Small | 7.4 MB | the heap |
 
+(`mimalloc` marks its memory with the same tag, so a few MB of that line are the Rust heap.)
+
 The IOAccelerator memory is already there at the startup sample, a few presents after the first
 frame; it does not come from the fill. `softbuffer` 0.4.8 (the latest stable) presents on macOS
 by allocating a new `Vec` for every frame (`buffer_mut`), wrapping it in a `CGImage` and setting

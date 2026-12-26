@@ -4,6 +4,7 @@
 use crate::args::Args;
 use crate::core::{Core, Pause};
 use crate::events::EventSink;
+use crate::keyboard::KeyboardStack;
 use crate::modes::{Mode, Scope, Switch};
 use crate::reply::{self, Reply};
 use crate::screen::{Region, Screen};
@@ -179,6 +180,24 @@ impl<S: EventSink> Core<S> {
             if cursor == CursorHandling::SaveAndRestore {
                 self.restore_cursor();
             }
+        }
+    }
+
+    /// See [`Terminal::start_program`](crate::Terminal::start_program).
+    pub(crate) fn start_program(&mut self) {
+        self.abandon_transfer();
+        self.settle_repaint();
+        self.set_alt_screen(Switch::Reset, CursorHandling::Keep);
+        (self.alt_saved, self.alt_keyboard) = (None, KeyboardStack::default());
+        self.primary.keyboard = KeyboardStack::default();
+        self.soft_reset();
+        self.modes = Mode::default();
+        self.tabs.reset();
+        self.last_char = None;
+        self.reset_colors();
+        self.primary.grid.damage_mut().mark_all();
+        if self.primary.cursor.x != 0 {
+            self.next_line();
         }
     }
 

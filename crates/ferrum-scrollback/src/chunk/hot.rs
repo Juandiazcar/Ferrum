@@ -71,6 +71,11 @@ impl HotChunk {
         self.starts.clear();
     }
 
+    /// Frees the unused end of the data buffer, keeping less than one growth step free.
+    pub(crate) fn trim(&mut self) {
+        self.data.shrink_to(self.data.len().next_multiple_of(HOT_GROWTH_STEP_BYTES));
+    }
+
     pub(crate) fn data_capacity(&self) -> usize {
         self.data.capacity()
     }

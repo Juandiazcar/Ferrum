@@ -79,6 +79,8 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   file); export applies the same caps. Import extracts into a fresh staging directory created
   through `StagingFs` (the product passes `ferrum-platform`'s owner-only 0700/0600 functions) and
   removes it on any error.
+- **`store::remove_unfinished`** (WP-17) removes the temporary files a killed process left in the middle of
+  `write_atomic`: only of the files its caller accepts, which holds the lock of their writers.
 - **`incoming_settings`**, **`incoming_keybindings`** (WP-14): the text an import stores for one file, from
   the archive's version and, to merge, the one here. Both are migrated and validated first. A
   merge keeps every key and named item (`name`, `action`) that is here and adds the missing
@@ -118,4 +120,5 @@ depth 8) stay constants, with their reason in the code.
 - `fuzz/` (own workspace, nightly): target `load` parses arbitrary bytes as `settings.toml` and
   checks that anything that loads saves and reloads to the same value. Run with
   `cargo +nightly fuzz run load` from this directory; the nightly workflow runs it 10 minutes. Target
-  `theme` (WP-13) does the same with arbitrary bytes as a theme file of each format.
+  `theme` (WP-13) does the same with arbitrary bytes as a theme file of each format. Their bodies are in
+  `tests/support/fuzz_body.rs`; `tests/fuzz_seeds.rs` replays the committed corpora in the ordinary run.

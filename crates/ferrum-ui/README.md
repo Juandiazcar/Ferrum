@@ -35,7 +35,7 @@ pattern) and gives `WindowView::paint` the window buffer.
   `appearance.chrome` settings (Q-30), read through the `Canvas`. The default theme, Ferrum Dark,
   is `assets/themes/ferrum-dark.toml`, compiled in; ANSI colors 1–15 are at least 4.5:1 on its
   background and black (color 0) at least 4.5:1 as text on colors 1–7, not on the background
-  (`docs/09` §9; no color meets both, a PROVISIONAL default of an open question in `docs/14`;
+  (`docs/09` §9; no color meets both, the maintainer's decision Q-43 of `docs/14`;
   tested).
 - **Input** (`input`): platform-neutral key events; the legacy xterm encoding (application
   cursor and keypad modes, the keypad's Enter, F1–F20, modifier parameters, Alt as ESC, Ctrl
@@ -135,9 +135,9 @@ pattern) and gives `WindowView::paint` the window buffer.
 - **Window** (`WindowView`, `UiEvent`): the composition. Pointer events go by region (resize edges
   first, then the sidebar's edge, dragged within 160–420 px and reported for `window.toml`), keys
   through the keymap then to the terminal, IME and focus to the terminal. The `focus_chrome`
-  command (no default chord: `docs/09` §7 lists none) gives the keyboard to the chrome: Tab and
-  Shift+Tab walk the palette button, the window controls, the sidebar rows and *New project*,
-  Enter or Space acts, `Esc` or a click returns to the terminal (`FocusStop`,
+  command (`Ctrl+Shift+F6`, `Cmd+F6` on macOS: Q-44) gives the keyboard to the chrome: Tab and
+  Shift+Tab walk the palette button, the window controls, the sidebar rows, *New project* and
+  the buttons of ended sessions and of the files set aside, Enter or Space acts, `Esc` or a click returns to the terminal (`FocusStop`,
   `WindowView::chrome_focus`). Painting
   repaints a chrome region only when its look differs from what the buffer of that age holds
   (`RegionHistory`) and returns the damage rectangles for `present_with_damage`.
@@ -155,6 +155,22 @@ pattern) and gives `WindowView::paint` the window buffer.
   a path field, color, icon, recipe presets and sessions) and the add-directory dialog, and the
   quick switch (`fuzzy` subsequence matching over projects and sessions). The empty state's card
   shows while there is no project. The overlays emit `Action`s carrying the `edit` values.
+- **Sessions with no program** (`window/ended.rs`, `widgets::ended`, `panes/footer.rs`,
+  `FR-SESS-006`, `docs/09` §12): the pane's colors, images and cursor are as dim as dim text
+  (`appearance.dim_text`) and
+  a card takes room below its rows, so it covers none: *Process exited (code N)* with *Restart* and
+  *Close*, or why the shell did not start, its command, *Edit profile* and *Retry*. The
+  `restart_session` command (`Ctrl+Shift+Enter`, `Cmd+Shift+R`) does the same; while a program runs
+  the key is the program's. `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`) opens the settings at the
+  profile of the focused session, ended or not.
+- **Files set aside** (`window/set_aside.rs`, `widgets::set_aside`, `docs/02` §10, `docs/09` §12): a card
+  at the bottom right of the panes names each file and its backup, up to four of them, with *Open
+  backup folder* and *Dismiss* (`open_backup_folder`, `Ctrl+Shift+F7`; `dismiss_notice`,
+  `Ctrl+Shift+F8`; with `Cmd` on macOS). It also names the sessions whose history could not be written
+  to disk (`SessionEvent::SpillDisabled`), once each. Without the card the keys are the program's.
+- **Running dot** (`window/spinner.rs`, `FR-UI-015`): the dot of a session that runs a command (marks
+  of `OSC 133`) beats once a second with one timer, only in a focused window and while something of the dot can be seen; with animations off it
+  only has the accent color. The progress of `OSC 9;4` is a chip in percent.
 - **Export and import** (WP-14, `overlay::export`, `overlay::import`, on `overlay::page`: rows of
   text, fields and buttons walked with Tab, that scroll when they do not fit, by wheel, focus or Page Up and Page Down; `docs/09` §8):
   *Export to a file* asks for the file and the contents, without terminal history unless chosen,

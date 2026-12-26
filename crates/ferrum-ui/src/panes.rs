@@ -14,9 +14,11 @@ use crate::action::{Action, Direction};
 use crate::geometry::inset;
 use crate::input::KittyKeyboard;
 use crate::layout::panes::{Geometry, Sizes};
+use crate::terminal::images::Images;
 use crate::terminal::view::changes_rows;
-use crate::terminal::{Resolver, TerminalView, Update, WindowFocus};
+use crate::terminal::{Held, Resolver, TerminalView, Update, WindowFocus};
 
+mod footer;
 mod images;
 
 /// Where a dragged session lands on a pane (`docs/09` §2: "left/right/top/bottom/center swap").
@@ -43,10 +45,16 @@ pub(crate) struct Pane {
     pub(crate) view: TerminalView,
     /// `Attach` went out for it.
     attached: bool,
+    /// The next layout claims the session's size for it: its window has the keyboard.
+    claims: bool,
     /// The focus its program was last told about.
     focus: WindowFocus,
     /// It has a frame (not hidden by a zoomed pane).
     shown: bool,
+    /// The height of the card its session wants below the rows; `None` while its program runs.
+    footer_height: Option<u32>,
+    /// Where that card is; empty without one.
+    footer: Rect,
 }
 
 /// The panes of the shown layout.
@@ -70,6 +78,8 @@ pub(crate) struct Panes {
     detached: Vec<SessionId>,
     /// A hash of the frames and dividers last laid out (a change repaints them).
     look: u64,
+    /// Whether the window has the keyboard.
+    window: WindowFocus,
 }
 
 impl Panes {
@@ -88,6 +98,7 @@ impl Panes {
             images: images::ImagePull::default(),
             detached: Vec::new(),
             look: 0,
+            window: WindowFocus::Unfocused,
         }
     }
 
@@ -141,8 +152,24 @@ impl Panes {
     fn recolor(&mut self, resolver: Resolver) {
         self.resolver = resolver;
         for pane in &mut self.list {
-            pane.view.set_resolver(self.resolver.clone());
+            pane.recolor(&self.resolver);
+        }
+    }
+
+    /// The sessions with a pane.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.list.iter().map(|pane| pane.session)
+    }
+
+    /// The connection is another one: the next layout attaches every pane again, and nothing is
+    /// left to detach. Their text stays until then; their images go, since this daemon numbers
+    /// its own from the start again and tells of none that a session does not have.
+    pub(crate) fn reconnect(&mut self) {
+        self.detached.clear();
+        self.images.restart();
+        for pane in &mut self.list {
             pane.attached = false;
+            pane.view.images = Images::default();
         }
     }
 
@@ -204,7 +231,16 @@ impl Panes {
         if let Some(minor) = self.minor {
             view.set_protocol_minor(minor);
         }
-        Pane { session, view, attached: false, focus: WindowFocus::Unfocused, shown: false }
+        Pane {
+            session,
+            view,
+            attached: false,
+            claims: false,
+            focus: WindowFocus::Unfocused,
+            shown: false,
+            footer_height: None,
+            footer: Rect::default(),
+        }
     }
 
     /// The zoomed pane, if any.
@@ -233,12 +269,7 @@ impl Panes {
         out: &mut Vec<Action>,
     ) -> bool {
         self.tell_cells(cell.metrics, out);
-        if let Some(tree) = &self.tree {
-            self.geometry.lay_out(tree, area, sizes, self.zoomed);
-        } else {
-            self.geometry.frames.clear();
-            self.geometry.dividers.clear();
-        }
+        self.place(area, sizes);
         // Before the attachments: a session left and shown again since the last layout is in both.
         out.extend(self.detached.drain(..).map(Action::DetachSession));
         self.list.iter_mut().for_each(|pane| pane.shown = false);
@@ -247,19 +278,35 @@ impl Panes {
                 continue;
             };
             pane.shown = true;
-            let rect = inset(frame.rect, cell.border, cell.border);
+            let rect = pane.take_footer(inset(frame.rect, cell.border, cell.border));
             out.extend(pane.view.set_layout(rect, cell.metrics, cell.padding));
-            if !pane.attached
-                && let Some(viewport) = pane.view.grid_size()
-            {
+            let Some(viewport) = pane.view.grid_size() else { continue };
+            let session = pane.session;
+            if !pane.attached {
                 pane.attached = true;
-                out.push(Action::AttachSession { session: pane.session, viewport });
+                pane.view.attached_at(viewport);
+                pane.claims |= self.window == WindowFocus::Focused;
+                out.push(Action::AttachSession { session, viewport });
+            }
+            // The size it was told already, once more: that is how a claim is told.
+            if pane.view.has_told(viewport) && std::mem::take(&mut pane.claims) {
+                out.push(Action::ResizeSession { session, viewport });
             }
         }
         self.detach_hidden(out);
         self.ask_for_pixels(out); // a pane that went may have left room
         let look = hash_of((&self.geometry.frames, &self.geometry.dividers));
         std::mem::replace(&mut self.look, look) != look
+    }
+
+    /// Places the frames and dividers over `area`.
+    fn place(&mut self, area: Rect, sizes: Sizes) {
+        if let Some(tree) = &self.tree {
+            self.geometry.lay_out(tree, area, sizes, self.zoomed);
+        } else {
+            self.geometry.frames.clear();
+            self.geometry.dividers.clear();
+        }
     }
 
     /// Panes a zoom hides are detached and drop their rows (`docs/03` §3 rule 2: "Hidden
@@ -280,7 +327,12 @@ impl Panes {
         window: WindowFocus,
         out: &mut Vec<Action>,
     ) {
+        let gets_keys = window == WindowFocus::Focused
+            && self.list.iter().any(|p| Some(p.session) == focused && p.focus != window);
+        self.window = window;
         for pane in &mut self.list {
+            // One not told yet goes with the keyboard, which another window may have by then.
+            pane.claims = window == WindowFocus::Focused && (pane.claims || gets_keys);
             let focus = if Some(pane.session) == focused { window } else { WindowFocus::Unfocused };
             if pane.focus != focus {
                 pane.focus = focus;
@@ -347,12 +399,17 @@ impl Panes {
         &mut self,
         glyphs: &mut Glyphs,
         target: &mut Target<'_>,
-        buffer_age: u8,
+        held: Held,
         damage: &mut Vec<Rect>,
     ) {
         for pane in self.list.iter_mut().filter(|pane| pane.shown) {
-            damage.extend_from_slice(pane.view.paint(glyphs, target, buffer_age));
+            damage.extend_from_slice(pane.view.paint(glyphs, target, held));
         }
+    }
+
+    /// The frame just painted was not presented.
+    pub(crate) fn drop_last(&mut self) {
+        self.list.iter_mut().filter(|pane| pane.shown).for_each(|pane| pane.view.drop_last());
     }
 }
 
@@ -366,7 +423,7 @@ pub(crate) fn session_with_new_text(message: &DaemonMessage) -> Option<SessionId
 }
 
 /// The session a message is about, for the messages a pane takes.
-fn session_of(message: &DaemonMessage) -> Option<SessionId> {
+pub fn session_of(message: &DaemonMessage) -> Option<SessionId> {
     match message {
         DaemonMessage::Snapshot(snapshot) => Some(snapshot.session_id),
         DaemonMessage::Damage(damage) => Some(damage.session_id),

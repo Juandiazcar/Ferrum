@@ -26,7 +26,7 @@ impl<S: EventSink> Core<S> {
         let cols = self.screen().grid.cols();
         for y in from..to {
             self.erase_span(y, 0, cols);
-            if let Some(row) = self.screen_mut().grid.row_mut(y) {
+            if let Some(mut row) = self.screen_mut().grid.row_mut(y) {
                 row.set_flags(ferrum_scrollback::LineFlags::NONE);
             }
         }

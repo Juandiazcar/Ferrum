@@ -8,16 +8,19 @@
 //!
 //! [`EventBus`]: crate::EventBus
 
+use std::path::PathBuf;
+
 use ferrum_project::Project;
 use ferrum_proto::{
     CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
-    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SETTINGS_MINOR, SessionEvent, SessionId,
-    SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
+    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SESSION_STATE_MINOR, SETTINGS_MINOR,
+    SessionEvent, SessionId, SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
 };
 
 use super::Daemon;
 use crate::layout;
 use crate::projects::Projects;
+use crate::session::{Session, StartFailure};
 
 /// The minor version that added `Failed`, `SpillDisabled`, `FileSetAside` and `SearchResults`.
 pub(super) const MINOR_WITH_FAILED: u16 = 1;
@@ -106,9 +109,13 @@ impl Daemon {
         }
     }
 
-    /// `SessionEvent::Started` of a session whose process runs: its pid, start and profile.
+    /// How a session's process started: `SessionEvent::Started` with its pid, start and profile
+    /// while it runs, or `StartFailed`.
     fn started_event(&self, id: SessionId) -> Option<SessionEvent> {
         let session = self.sessions.get(&id)?;
+        if let Some(StartFailure { reason, command, profile }) = session.start_failure.clone() {
+            return Some(SessionEvent::StartFailed { reason, command, profile });
+        }
         let (pid, started_at) = session.pty.as_ref()?.started?;
         let project = self.projects.get(ferrum_project::ProjectId(session.project.0));
         let entry = project.and_then(|p| p.sessions().iter().find(|entry| entry.key.0 == id.0));
@@ -148,7 +155,14 @@ impl Daemon {
                 let event = SessionEvent::Created(info);
                 messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 let cwd = session.cwd.uri.clone().map(SessionEvent::CwdChanged);
-                for event in self.started_event(id).into_iter().chain(cwd) {
+                let busy = session.is_busy.then_some(SessionEvent::Command { is_running: true });
+                let progress = session.progress;
+                let progress =
+                    progress.map(|(state, value)| SessionEvent::Progress { state, value });
+                let work = busy.into_iter().chain(progress);
+                let spill = session.is_spill_untold.then_some(SessionEvent::SpillDisabled);
+                let state = self.started_event(id).into_iter().chain(cwd).chain(work);
+                for event in state.chain(spill) {
                     messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 }
             }
@@ -160,6 +174,12 @@ impl Daemon {
         for message in &messages {
             if let Some(message) = downgrade(message, version) {
                 client.send(&message);
+            }
+        }
+        if version.minor >= MINOR_WITH_FAILED {
+            let told = |session: &&mut Session| session.announced && !session.created_queued;
+            for session in self.sessions.values_mut().filter(told) {
+                session.is_spill_untold = false;
             }
         }
     }
@@ -184,7 +204,12 @@ pub(super) fn project_info(project: &Project) -> ProjectInfo {
 
 /// The form of `event` a client at `version` understands; `None` when it has none.
 fn downgrade_event(event: &SessionEvent, version: ProtocolVersion) -> Option<SessionEvent> {
-    if matches!(event, SessionEvent::Started { .. }) && version.minor < PROJECTS_MINOR {
+    let needed = match event {
+        SessionEvent::Started { .. } => PROJECTS_MINOR,
+        SessionEvent::StartFailed { .. } | SessionEvent::Command { .. } => SESSION_STATE_MINOR,
+        _ => 0,
+    };
+    if version.minor < needed {
         return None;
     }
     if version.minor >= MINOR_WITH_FAILED {
@@ -245,11 +270,15 @@ fn is_projects_message(message: &DaemonMessage) -> bool {
     )
 }
 
-/// `FileSetAside` for every project file set aside at start (`docs/02` §8 and §10).
-pub(super) fn set_aside_messages(projects: &Projects) -> Vec<DaemonMessage> {
+/// `FileSetAside` for every file set aside at start: `config` ones and those of the projects
+/// (`docs/02` §8 and §10).
+pub(super) fn set_aside_messages(
+    config: &[(PathBuf, PathBuf)],
+    projects: &Projects,
+) -> Vec<DaemonMessage> {
     let text = |path: &std::path::Path| Text::new(path.to_string_lossy());
-    let messages = projects.set_aside.iter();
-    messages
+    let files = config.iter().chain(&projects.set_aside);
+    files
         .map(|(path, backup)| DaemonMessage::FileSetAside {
             path: text(path),
             backup: text(backup),

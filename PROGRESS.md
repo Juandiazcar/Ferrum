@@ -2,10 +2,1135 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
+
+Traced stage by stage with a build that is not committed (each stage's time, processor time and core). Maintainer's Mac (Apple M2, 60 Hz,
+mains power), release, the versions in turns.
+
+**Scrolling (`docs/03` §4, `Q-58`).** Where the time of a notch went: the round trip for the rows 0.2 to 0.3 ms, no wait for a surface, and
+the paint nearly all the rest. In a quiet state macOS runs the window's thread on the slow cores, although it asks for the class of
+interactive work: there a paint took 1.89 ms (median) against 0.41. That state comes and goes, which is why runs differ so much. Causes, all fixed:
+
+- Every notch painted every row. Now the rows that stay are moved in the surface (216 µs against 755 in the bench of the dense screen).
+- 14 to 31 % of the frames got a surface 4 to 13 frames old, and the painter remembered 3, so it painted all of the window. Now 16.
+- The bar that appears at the first notch repainted all of the window. Now only its pane.
+- 30.1 s after the start `AppKit` saved the windows for its own restoration, which nothing in Ferrum reads, and held the thread up to 24 ms
+  while it asked the window server for every window: in 6 of 6 traces, and in 2 of them a notch fell on it (23.7 and 25.3 ms). The
+  earlier frames of 18 and 26 ms fit that, though those runs were not traced. `ferrum_platform::restoration` turns it off,
+  with the setting `ApplePersistence`, which Apple does not document: if a macOS ignores it, only that pause comes back.
+
+Every run of 3 334 notches with the final code of `smooth`, before its rebase, and no compiler beside it, by the cores it ran on (told by its p50):
+
+| 3 334 notches | p50 | p99 | slowest | over 4 ms |
+|---|---|---|---|---|
+| `int-28`, slow cores, two runs | 2.83, 2.73 | 4.85, 4.87 | 8.47, 9.85 | 311, 279 |
+| `int-28`, slow cores, four more, only the slowest frame kept | | | 23.85, 10.89, 6.52, 13.26 | |
+| `smooth`, slow cores, seven runs | 1.61 to 2.02 | 2.77 to 3.41 | 5.70, 9.04, 9.77, 6.13, 7.09, 12.45, 4.73 | 9, 11, 9, 6, 12, at least 8, 4 |
+| `smooth`, slow cores, four more, not all counted | 1.94 in one | 3.30 in one | 7.53, 9.57, 11.74, 9.88 | |
+| `int-28`, mostly fast cores | 0.76 | 3.50 | 5.25 | at least 8 |
+| `smooth`, fast cores, six runs | 0.47 to 0.71 | 0.85 to 2.71 | 3.60, 2.29, 1.80, 6.00, 4.14, 7.51 | 0, 0, 0, 2, 1, 5 |
+
+So the limit is not met. Fewer frames are over it than before, but some are in half of the runs on the fast cores and in every counted one on
+the slow cores. With compilers beside it, runs of the same code had 1, 2, 3, 12, 36, 37 and 95 frames over, the slowest 28.86 ms. Three more had
+3, 28 and 70 over while another job kept the machine busy on purpose, and are no evidence.
+
+What is left over 4 ms: the first notch after a rest (3 rows painted, cold), often but not always the same few notches (77, 99 and 494, with
+6 to 9 rows; probably glyphs drawn for the first time, not proven), and threads that macOS wakes 2 to 7 ms late. The class of interactive
+work for the `ipc` thread, measured again on the slow cores, gained nothing (p99 3.19 and 3.34 ms with it, 3.19 and 3.18 without) and is left out.
+
+**Flood (`NFR-PERF-04`, `Q-57`).** The three surfaces were held because the window painted 77 to 83 frames a second on a display of 60. Each
+title of the flood, about 50 a second, had a frame of its own between two of the daemon's, and 14 to 31 a second were refused. `docs/02` §6
+allows one frame per refresh of the display. Now a shown frame takes one interval, and what comes in it waits for the next or goes with the
+next rows: 60.00 painted and 0.04 refused. That holds for all of the window: the rows of a second pane wait too (`smooth` painted them at
+once; tested with a clock of its own, not measured on a display). Only what is typed never waits, also text being composed with an input
+method or typed into the search, a dialog or the palette. The interval is the display's: of the window's monitor where the presenter does
+not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell. The flood is measured with one pane.
+
+| Frames a second, three rounds in turns | | | |
+|---|---|---|---|
+| `int-22` | 60.00 | 57.80 | 60.00 |
+| `int-26` | 53.24 | 59.89 | 59.66 |
+| `int-28` | 51.43 | 60.00 | 60.00 |
+| `int-28` without *keep half an interval between two frames* | 54.68 | 53.59 | 53.90 |
+| `int-28` with `gates-2-retry` | 60.00 | 60.00 | 60.00 |
+| **now** | **60.00** | **60.00** | **60.00** |
+
+Nothing between `int-26` and `int-28` made it worse: every older version falls below 60 in some runs. `gates-2-retry` is not needed.
+
+**The stall of `latency`.** Most likely a covered window. That happened once by itself in a trace: macOS said the window was covered 6 ms after a notch, nothing
+was painted for 39.4 s, and the frame came 0.1 ms after macOS said it was in view again. With another window put over it on purpose the same
+happens (4.7 s, then painted 3 ms after). For the run of 8 878 ms itself there is no trace. No lost wake-up or request was
+found by reading the code. Three runs of `scroll` never ended. In the one looked into, the Terminal lay in front of all of the
+window. Now `latency`, `scroll` and `flood` stop at once and fail with "nothing was measured: the window was covered", also when it stays
+covered (6 to 7 s, not 300), and tell the times from before the cover. `startup` and `soak` do the same: a covered soak used up
+its rounds without a key sent, and passed. Tried with a real soak that a window covered for 5 s: it fails as void. App Nap was not tested.
+
+The test script kept the time of the key before armed, so the measured app turned without a pause until each frame was there. It sleeps now, as
+it does for a user's key.
+
+Gates, `smooth` rebased onto `stack` (209afc27) with builds of others beside most of them, and `smooth-fixes` with no compiler beside
+it, except in half of the first run of `scroll` and of one of the flood:
+
+| Gate | Limit | `smooth` | `smooth-fixes` |
+|---|---|---|---|
+| `xtask scroll` | every frame within 4 ms | **fails**: 1 and 2 of 3 334 over (slowest 4.15 and 9.19 ms); before the rebase 6 and 12 | **fails in 3 of 3 runs**: 2, 5 and 6 over (slowest 8.92, 6.79 and 10.42 ms; p50 1.54 to 1.62, p99 2.55 to 3.03) |
+| `xtask flood`, window | 60 | 60.001, 60.003 | 60.001 to 60.003 in 6 runs, **59.999 in 1, which fails** |
+| `xtask latency` | p50 4, p99 10 ms | 0.23 and 4.38 ms, 0.18 and 1.85 ms; p99 7.3 to 7.6 in five rounds in turns with `int-28` (7.1 to 7.6) | 0.49 and 7.12 ms |
+| `xtask startup` | cold 250, warm 120 ms | slowest of 10: 180 and 98 ms | 179 and 103 ms |
+| `xtask idle` | no wake-ups | 0, in every state | 0, in every state |
+| `xtask memcheck` | combined 50 MB | 32.5 MB | 32.6 MB |
+| `xtask memcheck --idle` | window 22, daemon 8 MB | 19.97 and 2.90 MB | 20.06 and 2.92 MB |
+
+The run of the flood at 59.999 lost no frame (the longest wait between two was 19.3 ms). The daemon sends one every 16 666 µs, 60.002 a
+second, so the gate has a margin of 1 in 25 000, and frames that come half a millisecond later at the end of 10 s than at the start use it
+up. In five rounds in turns, the window of `smooth` and that of `smooth-fixes` had 60.002 in every run. Six more runs are left out, one of `scroll` with no frame over
+and five of the flood: another job loaded the machine during them, and they were repeated.
+
+A soak of 9 minutes passed, before a soak had to measure for 24 minutes (the memory goes up and down with the size of the window, 41 to 84 MB). One of 3 minutes fails its growth check, as
+before: the histories still fill. The hour of `AC-MEM-05` was not run.
+
+In CI the slowest frame of `scroll` with `smooth` was 1.69 ms on Linux and 1.66 ms on Windows. Not measured: a display above 60 Hz, a flood
+in two panes, and the size of `ferrum` with `smooth-fixes` on Linux x86_64 (4 372 176 bytes on macOS).
+
+**A lock on the settings files held too long.** A test of the settings failed now and then in full runs. `flock` lasts as long as any copy of
+the open file, and a program that another thread is starting has one until it runs. So a lock given back was held a moment longer, and the
+next change waited 10 ms and was stored then. The order was never lost, only the test did not expect the wait. The lock is given back
+explicitly now.
+
+## What the verification of those fixes found (branch `verify-fixes`)
+
+- **The daemon slept on what a late step of its turn left to do.** When one of two Ferrums on a session went, the other got its size
+  back only when something else woke the daemon: after 1 s in the test, up to 30 s by the code. The 24 steps
+  were gone through for the same: a session that fails while its prompts are listed was told as late (an internal error, never seen).
+  A size to apply and events to deliver now count as pending when the daemon decides how long to sleep.
+- **A window without the keyboard could still claim the size**, with a pane that a zoom hid or that waited for its first screen. A
+  claim that was not told yet ends with the keyboard. A project switched, a split and a restored window claim only with it.
+- **Each frame asked X11 whether the window is minimized**, which waits for the server and allocates. Only a window found minimized asks.
+- **The later choice wins over all windows.** A choice counts for the window it was made in and for the one that shows it. What would
+  bring another window to the front, a new one included, gives way to any later choice and is only in the sidebar then. PROVISIONAL,
+  as below.
+
+Not verified: two Ferrums on one session by hand (MV-16-17), and the question to X11 on a real server.
+
+## What the logs of the soak showed (branch `late-rows`)
+
+- **"row cells take more than the 50 columns of the row" was a defect of the daemon.** A reflow of over 1000 lines that
+  gives way to a newer size leaves the terminal at the size in between, which no client was told. A frame that was due then
+  went out as damage of that width. The window dropped the message from the first row that did not fit: rows moved by the
+  scroll, the rest and the cursor old. The snapshot at the end of the next reflow, which always follows, put it right, so
+  nothing stayed wrong for longer than that reflow. History rows are cut to the screen's width and were never too wide.
+- **A second cause had no such repair** (branch `row-cells`): a session that failed while a size waited got a terminal of that size, and no
+  client was told. Started again, its rows were refused until the next change of size or the next attach. Found in the code, not seen in a log.
+- **The fix for both is in the frame itself**: it is a snapshot whenever the terminal has another size than the one the client was
+  told last. 3 000 rounds of random sizes and output, three times: one message of a wrong width each time on
+  b399a5f3, none with it.
+- The message stays a warning: a row that does not fit its snapshot is again a defect of the daemon.
+- **A new session took the keyboard from a session chosen after asking for it.** The later choice wins now: a click or key
+  that goes to a session or project, also the one on screen (the soak pressed `Alt+1` in session 1). A split and a drop
+  are made all the same, without the focus. With no choice in between, or when only the shown session ended, the new one
+  takes the focus as before.
+- PROVISIONAL: the spec does not say who wins (`docs/09` §2 has only the click). An edge stays: a click into the pane that has the focus is no
+  choice, nor is going to another window without choosing there. Over several windows: `verify-fixes`, above.
+- Scripts of the tests: only the soak goes on right after asking for sessions, and it chooses its own next, which now holds.
+  The others wait for the text of the session they type into.
+- **An answer could come after a change made later.** `sessions_closed_during_an_import_end` failed once on Linux (run
+  51831482357): the project's removal, which waits for the import, was told before the import's answer. The import had
+  happened and nothing was lost. The worker's answers waited for the end of the loop turn while project events went out at once, so with a slow
+  loop both were in one turn. An answer goes out in its place now. 60 runs under load did not show it here; with a delay in
+  the loop the test failed 3 of 3 times without the fix and passed 3 of 3 with it.
+- **The size of a session that two Ferrums show** (audit, finding 5) is decided by the daemon, which knows both panes; a
+  window cannot know of the other. A window tells the size of its pane, and the same size again when it gets the keyboard:
+  that is the claim. The last claim decides; when that window goes, the one before; with no claim, the client that came first.
+  No message is new, and one window alone behaves as before. A window that opens takes itself to have the keyboard until the
+  system says that it has not.
+- **A window restored on X11 without the keyboard stayed blank** (finding 4): a frame that the system asks for shows it.
+- A soak of 3 minutes on the Mac with the first two fixes logged no row that did not fit. It is too short to judge memory:
+  the histories were still filling, and its growth check failed for that.
+
+Not verified: two Ferrums on one session by hand, and the restored window on a real X11 desktop.
+
+## A terminal with no output on macOS (branch `pty-zero`)
+
+`large_output_integrity` (PT-18) read 0 bytes once in 42 runs. The likely cause is a race of macOS that Ferrum set off: a session
+leader that dies with unread output waits until its master is closed, and only then hangs up the terminal, by number.
+`close` let go of the number at that moment, so a terminal that opened right then, in Ferrum or in any other program, was hung up:
+reads end at once and the program cannot write. `ferrum-pty` now keeps the slave until the child is reaped.
+
+Measured on this Mac, 4 processes that close `yes` through `ferrum-pty` beside 4 that open terminals, 3 runs of 20 s each:
+
+| | Closings | Terminals hung up at birth | Spawns that failed |
+|---|---|---|---|
+| Before | 38 330 | 25 | 47 |
+| After | 39 556 | 0 | 0 |
+
+A C program without Ferrum shows the same. Not proved: that the one failure of PT-18 was this; the test itself never
+failed again. It now says how the reads ended and the state of the program.
+
+**An open that never returned (branch `pty-fixes`, `R-17`).** That fix did not end another fault of the same race, also through
+`ferrum-pty`: `openpty` could stay for ever in one call, the grant of the terminal, which would have frozen every session of the
+daemon. The kernel asks for the call to be restarted each time, so the thread repeats it; a signal is handled and does
+not end it, and a descriptor changed to `/dev/null` does (1 of 1 in the C program). So the grant runs on a thread of its own for
+250 ms at most, and then another terminal is opened, three in all. **The loop, and so every session, waits up to 0.75 s in the worst
+case**, far over the 10 ms of `NFR-PERF-04`. The open that failed with -6 is tried again too.
+
+| 4 threads that close `yes`, 4 that open terminals, 12 s, 5 runs in turns | Before | After |
+|---|---|---|
+| Runs that never ended | 3 | 0 |
+| Opening a terminal, median (3 × 1 200) | 1.02 to 1.03 ms | 0.16 to 0.18 ms |
+| Starting a session, median (3 × 600) | 1.71 to 1.79 ms | 0.95 to 1.09 ms |
+
+In 14 more runs with the new code the limit was never reached, so it was proved only with a grant made to never
+return (reached since, see below). In the C program a real one ended 0.13 ms after another thread changed its descriptor. In one run of the stress a start failed
+and its message was lost, probably for what follows. It is faster because `portable-pty` is not used on macOS any more (`rustix`, the escape hatch of `R-05`).
+
+**A program that was there and "not found" (branch `pty-last`).** The verification found the step: the child's `TIOCSCTTY`, before the
+`exec`, fails with "not found" when the terminal is at fault. The steps between `fork` and `exec` now report errors that cannot be taken
+for one of the program, and the program, which has not run, is started again on another terminal.
+Beside processes that close a terminal and exit at once, none of 213 000 starts failed (before, 5 of 120 000). In the 137 000 of them
+that record it, two were refused their terminal and one could not open it, and all three started on the next. One grant went past the
+limit there, the first in Ferrum's own code, and the next terminal opened.
+This fits the 3 failures of the contract suite within 17 s and the one of PT-22, whose step was not recorded, so that is not proved.
+Without descriptors left, the thread of the grant stayed at a full core past its limit: `/dev/null` is opened before it now.
+The maintainer decided on 2026-12-25 that `rustix` opens the terminal on macOS, with that wait (`docs/14` Q-59, ADR 0034).
+
+Open:
+
+- Another program that closes its terminals this way can still hang up one of Ferrum, and so can Ferrum if it exits before a
+  program it ended is dead: 6 of 430 000 terminals beside processes that exit right after a close.
+- `a_closed_terminal_is_kept_until_its_program_is_reaped` failed once beside the C program that opens and closes terminals, and its
+  message was lost. Not seen again in 2 900 runs, 2 100 of them beside the same program. Its start is tried again now, as a session's is.
+
+## What the measurement jobs found (branch `ci-gates`)
+
+From the CI runs 51805518265 and 51810824200. **One gate asks less on Windows than
+before, by decision of the maintainer (2026-12-25, ADR 0033)**: with the window in view it asked for 120 s of all threads on every system
+(Q-30), which never passed on Windows; now Windows asks for 30 s of all threads and 120 s of the threads of Ferrum. The 30 s of
+`AC-PERF-06` are asked everywhere, as they were, and no other limit changed. Fixed; the three in Ferrum have a test that fails without it:
+
+| Found by | Cause | Now, on the runners |
+|---|---|---|
+| `AC-PERF-06` minimized, Linux: 3.3 wake-ups a second for 240 s | **Ferrum**: `winit` does not tell on X11 that a window was minimized, and it keeps the keyboard, so its cursor blinked unseen. The timers that repeat now ask first | 0 in 30 s; restored, it painted 10 of 10 times (`openbox`) |
+| `AC-PERF-05`, Windows: the launch test never ended | **Ferrum**: a daemon started by a window inherited its output, so whoever started the window waited as long as the daemon lived | cold with the session: medians 84 to 94 ms (250); warm first frame 63 to 67 ms (120) |
+| `AC-PERF-06` without the keyboard, Windows: "disconnected waiting for welcome" | The test: it started a second daemon, and a user has one there (`docs/10` §2). Both windows use one now | 0 in 31 s |
+| The case above once fixed, Linux: 200 wake-ups a second in both windows and the daemon | **Ferrum**: two windows of different sizes on one session (`ferrum` started twice) answered each other's size for ever. A size is told once, and again with the keyboard | 0 in 30 s |
+| `a_project_opens_in_a_new_window_and_moves_between_them`, Windows, now and then | The test: two titles within 13 ms, of which the daemon tells the last. No wake-up was lost, and it has nothing to do with the launch | old script 23 of 25, new 60 of 60 |
+
+- PROVISIONAL: a session shown by two Ferrums has the size of the window that got the keyboard last; the spec says nothing of it
+  (how it is kept: `late-rows`, above).
+- Wayland tells nobody that a window is minimized: the cursor of one that keeps the keyboard goes on blinking there.
+
+**`AC-PERF-06` in view on Windows: the wake-ups were the system's.** A kernel trace (context switches with stacks) from
+before the start to the end: from second 20 to 363 none of the seven threads of Ferrum (`main`, `ipc`, `softbuffer`'s; `main`,
+`pty-io`, `pty-exit`, `daemon-worker`) ran once. What ran, inside both processes, were threads that Windows makes:
+
+| Second | Thread | Why |
+|---|---|---|
+| 32, 62, 69 | `ntdll` thread pool, from the start of the process | the pool ends its idle threads |
+| 66, 125 | `combase` RPC worker | its own wait ends, then the thread |
+| 92 | `ntdll` thread pool | `rpcrt4!PerformGarbageCollection`, a timer of the RPC library |
+| 203 | the same threads | the pool ends them after 111 s |
+| 302 | `ntdll` thread pool | timers; whose was not found out |
+
+The gate asks for both now (ADR 0033): no wake-up of any thread for 30 s, on
+every system; and in view for 120 s, on Windows of the threads of Ferrum, elsewhere of all. A thread is the system's only if it
+started in `ntdll` or `combase`; any other is ours, also an unknown one. The wake-ups of all threads
+are printed until the watch ends, also after their 30 s are met.
+
+- On windows-latest it passed 3 of 3 times in view, and once in each other state. With a timer of 60 s put into a thread of
+  `ferrum` it failed: the 30 s did not see it, the 120 s did.
+- What it cannot see: a timer of over 30 s that Ferrum sets in the thread pool of Windows, which looks like the system's. It sets none.
+
+Not verified: a minimized window on KDE, GNOME or Wayland (MV-16-15 and 16); two Ferrums on one session by hand.
+
+## Exits of programs on Windows (branch `win-exits`)
+
+The first CI run of everything together found that no exit was told on Windows.
+
+- **Defect, in Ferrum**: a program that ended there stayed "running", with no exit code and no *Restart*, until another
+  session started. The exit watcher of Windows notifies from its own thread, and that woke the loop without saying why;
+  only the descriptor of Unix did. It was so since the first daemon. The unit tests set the flag by hand, which hid it;
+  `an_exit_that_the_watcher_notifies_of_is_told` goes through the notification and the poller, on every OS.
+- **Input is not lost on Windows**: a line written before ConPTY's cursor query is answered, with the answer or after it
+  reached a plain reader, `cmd.exe` and Windows PowerShell in 72 of 72 tries (build 26100). Startup commands of recipes
+  are typed that early.
+- On windows-latest `every_exit_is_told_and_the_session_starts_again` passed 7 of 7 times, and all 321 tests of
+  `ferrum-daemon`, `ferrum-pty` and `ferrum-testkit`.
+- **`every_exit_of_a_shell_is_told` on Linux was the test's fault**: the `/etc/zsh/zshrc` of Ubuntu runs `compinit`, which
+  on the runner asks whether to go on with insecure directories. The answer took the first letter of the line, with and
+  without our shell integration; the rest ran. bash kept lines typed early in every variant. The test turns
+  `compinit` off and names the shell, line and round when it fails; it passed 6 of 6 times on ubuntu-latest.
+
+Not verified: other builds of Windows, PowerShell 7, and the app's window on Windows.
+
+## The empty window below its limit (branch `window-floor`, on tag `int-22`)
+
+`AC-MEM-02` on macOS **passes by its metric**: the system's allocator now offers what `AppKit` frees to macOS (ADR 0031, accepted by the maintainer on 2026-12-25).
+**Of the 4.3 MB less, about 0.4 MB leave RAM at once. About 3.9 MB stay there, free and marked for macOS to take back when it needs
+them, and `phys_footprint`, the metric of `docs/03` §1, does not count those.** Counted, the window would be at 24.5 MB, above the limit:
+
+| In front, one empty session, two runs each | Without the mode | With it |
+|---|---|---|
+| Footprint | 24.86, 24.87 | 20.63, 20.55 |
+| The system's heap: counted | 10.73, 10.76 | 6.44, 6.44 |
+| The system's heap: free, marked, not counted | 0, 0 | 3.96, 3.78 |
+| Resident size | 103.9, 104.0 | 103.8, 103.4 |
+
+It was not tried that macOS takes them when memory is short. All measurements: maintainer's Mac
+(Apple M2, macOS 27.0.1), release, `phys_footprint` in decimal MB, old and new in turn, on battery, load 3 to 10:
+
+| | `int-22` | Now |
+|---|---|---|
+| One empty session, scale 1, behind another app (limit 22) | 22.89, 22.87 | **18.56, 18.61** |
+| The same in front, opened as an app (`open`), median of 12 samples | 24.81, 25.05, 24.89 | **20.24, 20.32, 20.25** |
+| The same in front, the most of the samples (a second surface while the cursor blinks) | 30.02 to 30.25 | 20.28, 25.56, 25.46 |
+| One empty session, scale 2, in front (no limit) | 40.57, 40.91 | 36.19, 36.19 |
+| Reference scenario, scale 1, both processes (limit 50) | 38.19 | 33.31, 33.65, 33.92 |
+| Reference scenario, scale 2, both processes | 53.72, 55.84, 56.38 | 50.30, 51.48, 50.27 |
+| The same without the surface (limit 42) | 32.99, 35.10, 35.64 | 29.56, 30.74, 29.53 |
+| Returned after nine of ten sessions close (at least 70 %) | 131 % | 91 % |
+
+Three more runs were void, since another window covered theirs: two of `int-22` in the reference scenario, one of the new empty session.
+
+What it costs, the same way:
+
+| | `int-22` | Now |
+|---|---|---|
+| Warm start, first frame, 3 × 10 launches: medians, slowest (limit 120 ms) | 92, 95, 94; 99 | 92, 94, 94; 98 |
+| Cold start with the session: medians, slowest (limit 250 ms) | 160, 160, 160; 167 | 161, 161, 163; 171 |
+| Warm start with a load of 6 to 10, 4 × 10 launches: medians, slowest | 131, 106, 107, 101; 186 | 124, 108, 111, 110; 159 |
+| Keystroke to frame, 4 runs: p99 (limit 10 ms) | 7.4, 1.8, 7.3, 1.8 | 1.9, 7.2, 1.8, 6.9 |
+| Window that shows the flood, 8 runs: median (limit 60 fps) | 57.8 (51.7 to 60.0) | 57.9 (51.6 to 60.1) |
+| CPU time of the window in 6 of them, median | 14.4 s | 15.5 s: noise, see below |
+| Wake-ups and CPU at rest, in view and minimized | not run | 0 and 0.00 % |
+
+**The flood is below 60 fps in most runs of both versions on battery**; it was not repeated on mains power.
+
+The 8 % more CPU (11 % more instructions) were first put down to the allocator's mode. A controlled test does not confirm it: one
+program, only the mode different, in balanced order, medians without and with it:
+
+| | Without the mode | With it |
+|---|---|---|
+| Flood, 8 runs each: instructions, billions (range) | 127 (106 to 149) | 124 (101 to 131) |
+| CPU time | 15.0 s | 14.7 s |
+| Frames a second | 57.2 | 57.3 |
+| 300 keys, 4 runs each: instructions, billions | 3.02 | 3.07 |
+
+A profile of the flood has the allocator in 5 of some 5500 samples of the main thread, so nothing was changed there. Runs
+with the same mode differ by more than that.
+
+What was tried in the bare window (`window_floor`) and not kept is in ADR 0031. The one large saving left is the surface: strips
+would save about 3.7 MB at scale 1 and 15.6 MB at scale 2 in an empty session, against `docs/11` §3 and ADR 0029.
+
+Open items / not verified:
+- macOS 12 to 26 and Intel Macs: the setting is not in Apple's manual; one that ignores it is over the limit as before (MV-GATE-6).
+- The repaint bench was not run: neither `ferrum-render` nor `ferrum-ui` changed. Nothing changes on Linux or Windows (`cfg`), not built there.
+- The start with the `Info.plist` of the package was tried in bundles made by hand, not in the `Ferrum.app` of `cargo xtask dist`
+  (MV-GATE-7).
+
+After the audit (branch `floor-fix`): the restart has a mark that does not depend on the environment, so it happens at most once; the
+environment stays byte for byte; tests hold both places that set the mode.
+
+## Clashes between the joined packages (branch `joins-fix`, on tag `int-16`)
+
+A review of the joined tree found ten clashes, J1 to J10. Each fix has a test that fails without it.
+
+| | Clash | Now | Covered by |
+|---|---|---|---|
+| J1, J2 | The daemon dropped what came over the rate limit or during an import, without a word: with more than 32 sessions, or an import under way, programs went on after *Close* or *Quit* and the app waited for ever | Closing a session never waits. Every other change (sessions, projects, layouts, names, recipes) waits for its turn, also when its client is gone; a client that sends more than is kept is disconnected (`server/waiting.rs`). The app asks again every second for the sessions that are left | `server/tests/joins.rs`; with the real `ferrumd` and 40 sessions `every_session_ends_when_all_are_closed_at_once`, and `sessions_closed_during_an_import_end`; `app/projects/tests/joins.rs` |
+| J3 | The running dot woke a hidden window that has the keyboard | it rests until the window is seen | `a_hidden_window_arms_no_timer_for_the_running_dot` |
+| J4 | The notice about closing without the daemon was never painted | a notice is shown over *Reconnecting...* | `window/joins_tests.rs` |
+| J5 | *Close session* without the daemon only moved the focus | it does nothing then | `app/projects/tests/joins.rs` |
+| J6 | The notice of kept sessions replaced that of an update | it waits until nothing else is told | the same |
+| J7 | A restarted session was taken for the new one of a split | only a session that was not there is new | the same |
+| J8 | A change of the titlebar lost the rail, the pass-through mode, the notice and the search | the new window takes them over | `window/joins_tests.rs` |
+| J9, J10 | The guide, this file and Q-30 did not tell what the code does | corrected; Q-30 has the constants of WP-18 | Q-30 and the wake-up table were read against the code |
+
+The verification of these fixes ran the real `ferrum` and `ferrumd` together and found five more defects in the new code
+(N1 to N5, fixed on branch `joins-fix2`, on `int-20`). Each fix has a test that fails without it.
+
+| | Defect | Now | Covered by |
+|---|---|---|---|
+| N1 | *End sessions* during an import, or with a *New session* that waits, left programs running: the window saw no session and went before the daemon started them | Protocol 1.9 adds `EndSessions` (`server/ending.rs`): what its client asked for before is done and ends too, an import starts nothing, and the window goes with the answer, which comes after all that. It holds also for a window that does not wait (*Quit* in the Dock, a logout, a second *Close*). What was imported stays listed with its history, and starts when a window connects or opens a project | `server/tests/ending.rs`; the real daemon: `an_import_starts_nothing_after_the_end_of_all_and_is_there_later`; `the_window_goes_when_the_daemon_says_that_all_ended`, `an_app_that_the_system_ends_does_what_closing_does` |
+| N2 | A *Remove project* that waited deleted the project an import with *Replace* had just brought back | what waits about a project or session is forgotten then and answered with what is there; a new project is still made | `what_waited_is_not_done_to_a_project_that_an_import_replaced` |
+| N3 | A layout that waited was refused when one of its panes closed meanwhile | it is stored without that pane | `a_layout_that_waited_keeps_what_did_not_close` |
+| N4 | A recipe over 64 KiB that had to wait cost the connection; a process that reconnected took the room of all | a change is kept whatever its size until the bound is reached; what gone clients left has a room of its own | `a_large_recipe_waits_for_an_import`, `a_client_that_reconnects_costs_no_other_its_changes` |
+| N5 | The table of wake-ups was here twice | once | by reading |
+
+The real `ferrum` and `ferrumd`, debug build, macOS, 2026-12-24, with the verifier's driver (a window
+closes with *Never* while a test client imports 10 sessions; imports of 57 to 154 ms). No program was left in any run:
+
+| Run | Result |
+|---|---|
+| The window closes during the import, 6 runs | none of the 10 started, the daemon ended after its second of grace where no other client came (2 of 2), and the next daemon had all 10 |
+| *New session*, then it closes during the import, 3 runs | the new session ended, then the window went |
+| The same with the 10 sessions, and it goes without waiting (closed twice), 3 runs | the new session ended, the next daemon had the 10 |
+| *End sessions* with 40 sessions, 1 run | 40 of 40 closed in 81 ms, window and daemon ended |
+| This window with the `ferrumd` of `int-20`, 5 runs of the first two and the last | none left; but the 10 had started, so they were closed and are not listed later |
+
+PROVISIONAL (the spec does not say):
+- 4 000 changes or 512 KiB that wait a client, one frame over that at most, then it is disconnected; it connects again and
+  is told what is true. All that are gone share as much again, the smaller queues first.
+- Closing a session is not under the rate limit: each ends once, so the sessions there are bound it.
+- The app asks again every second while it ends the sessions, without an end. A daemon before protocol 1.9 cannot say that
+  nothing starts any more: the window goes after one second without a session, also when there was none.
+- *End sessions* ends also what another client starts until it is answered.
+
+Open items / not verified:
+- With a daemon from before this change, *Close all sessions* of a project with more than 32 leaves the rest, listed as
+  running; only leaving the app asks again. There an import that takes over a second to start a session, and a window that
+  the system ends, can still leave programs running; the next start tells of them. The imported sessions it did start are
+  closed like all others, so their projects list none.
+- Imported sessions that *End sessions* held back start for any client that connects while the daemon still runs.
+- After *Quit* in the Dock during an import, the next start can tell that sessions were kept, though they are only the
+  imported ones that start then.
+- What waits is in memory: a daemon that is killed forgets it, as it does what was not written yet.
+- The question about a daemon that was refused still covers a notice.
+- *Quit* in the Dock and a logout were not tried with the real app, only a window that goes without waiting. An update
+  has no such case: it is put in place by the next start, before any window. Nothing ran on Linux or Windows.
+
+## WP-19 Documentation (branch `wp19-final`, on `int-11`)
+
+- User guide in `docs/user/` (install, quick start, projects, terminal, shortcuts, settings, themes, moving,
+  FAQ, compatibility), README with pictures, CONTRIBUTING, CHANGELOG. Its statements were compared with the code of
+  `int-11`: ended sessions, updates and packages, the menu bar, several windows, progress and command marks,
+  `xterm-ferrum`.
+- `ferrum-ui` `tests/user_docs.rs` compares the tables of shortcuts, settings (defaults and bounds) and
+  built-in themes with the code, and reads the example files of the pages.
+- The pictures in `docs/images/` are of the real app on macOS (2026-12-24, debug build, scale 2, invented
+  project); the memory they show is not a measurement. How to take them again: `docs/manual-verification.md`.
+
+Open items / not verified:
+- Nothing of the guide was tried by a person on Linux or Windows: MV-19-1 to MV-19-3. What it says of them
+  comes from the code.
+- What `install.md` says of the packages and of an update comes from the code and from the WP-18 section below;
+  no package was built for it.
+
+Found in the code while writing, still open:
+- `docs/09` §6 and §7 give *Quick switch* `Ctrl+Shift+O`, which no command has in the code (`Ctrl+P` switches).
+- Seen while taking the pictures, not measured or explained: with the same script, window (2560 x 1520 pixels) and
+  debug build, the status bar said 39 MB on `int-2` and 55 MB on `int-11`, then 83 to 86 MB after a session ended
+  and was restarted. One picture of that window is 15.6 MB.
+
+## Gates that were missing (branch `gates`, on tag `int-19`)
+
+Built: `xtask startup`, `xtask idle`, the window's half of `xtask flood`, `memcheck --quick`. All in the `memcheck` job of CI on the
+three OS. Results on the maintainer's Mac (Apple M2, release). **None of them has run on Linux or Windows yet.** The column *Now*
+was measured **on battery**, at a load of 2 to 5; the runs before it on mains power, unless it says otherwise.
+
+| Gate | Limit | Before | Now |
+|---|---|---|---|
+| `AC-PERF-05` warm, first frame, slowest of 10 | 120 ms | 140 to 162 ms | 103 to 107 ms on mains power, 113 and 139 on battery (**failed**): to be measured again |
+| `AC-PERF-05` cold, first frame with the session, slowest of 10 | 250 ms | 168 to 191 ms | 173 and 174 ms (median 164) |
+| `AC-PERF-04` window that shows the flood, 20 sessions | 60 fps | 55 to 56, **failed** | 60.00 in 3 of 12 runs, 50.6 to 59.8 in the others: **not met**, see below |
+| `docs/03` §4, wheel through 10 000 lines, slowest frame | 4 ms | 29.7 ms at scale 2 (p50 5.15, p99 21.88) | 5.47 ms at scale 1 (p50 1.26, p99 3.76; 8 of 3 334 over): **not met** |
+| `AC-PERF-06` wake-ups and CPU in 30 s, window in view | 0 and 0.0 % | not measured | 0 and 0.00 %, window and daemon |
+| `AC-PERF-06` the same without the keyboard, and the daemon without a window | 0 and 0.0 % | not measured | 0 and 0.00 % |
+| `AC-PERF-06` the same, minimized | 0 and 0.0 % | not measured | 0 and 0.00 % in one run; the run before **failed**: 1 to 5 wake-ups in most 5 s for 240 s |
+| `AC-PERF-01` latency (existed) | p99 10 ms | p50 0.17, p99 2.18 ms | p50 0.53, p99 6.99 ms |
+
+Causes fixed:
+
+- Launch: on macOS the menu bar was made before the first frame, and `winit` made its own first. It is now made right after the frame.
+  Of the time, about 30 ms make the application object, 12 end its launch and 30 make the window, all inside AppKit; Ferrum's own part
+  is 1 ms before and 5 ms of paint.
+- **Taken back: 91 and 93 ms for that launch.** On macOS the frame was painted together with the window, still inside the launch, and
+  counted there. The system can send a frame to the screen only when the launch has ended, so at least part of the 20 ms gained was the
+  clock and not the screen. It was also a difference between systems that the spec does not have. The frame is painted when the
+  system asks for it again, on all three.
+- Frame rate: the daemon counted each interval from when the frame went out, so every late turn put all the later frames off. It
+  counts from when the frame was due; and the interval was 16 667 µs, which is below 60 a second, now 16 666.
+
+Choices where the spec is open (PROVISIONAL):
+
+- Startup: cold means that `ferrumd` does not run, as `NFR-PERF-05` says; the system's file cache is left alone and is warm in both.
+  The spec gives no percentile: the slowest launch decides. Cold is held to the frame *with the restored session*, the stricter
+  reading. A warm start shows its session at 165 ms (median, 181 at most): printed, without a limit, since the spec asks for the
+  first frame. Reading the daemon's messages before the first paint would show it about 70 ms sooner; not done.
+- Idle: 30 s in a row without one context switch of any thread, found within 240 s (120 s within 360 s for the window
+  in view), because after a start or a change of focus macOS itself wakes any window for one to two minutes. A bare `winit` window
+  (`window_floor`) does the same, with 0 to 14 switches each 5 s, and rests later. The minimized window did not rest in one run.
+  Then this build and `int-22` were watched side by side: both woke in the same seconds, and both rested from the 60th on. What the gate therefore cannot see: a timer slower than 120 s with the window in view, or than 30 s in the other
+  states. In view the cursor's blink is off, as `NFR-PERF-06` excepts it; a window without the keyboard, whose cursor would blink
+  with it, is a state of its own. A state that was not reached fails. On Linux that needs a window manager, so CI starts `openbox`
+  (not run yet).
+- Bursts of about 150 switches in the window about every 10 s, seen once: each was a `Focused` event (the keyboard went to another
+  app and back) and the two repaints it needs, not a timer. The person at the computer or macOS moved it.
+- Frame rate: a frame counts when the pane shows another text. The rate is the slope of the line nearest to the times of 601 frames,
+  and the median of three such parts decides; so one bad part of 10 s may hide, and the longest wait is printed only. Before, 600
+  frames were divided by 599 intervals, so the 60.09 recorded here was 59.99. The daemon paces 60.002, so there is no margin.
+- Two frames of a session: each interval has one at most, and half an interval lies between any two. A whole interval between any two
+  and 60 a second cannot both hold when a turn of the loop is late.
+- On hosted runners (`--against`, `docs/08` §8) startup is held to +10 % against the base, and the *median* to twice the limits, while
+  the local gate holds the slowest. The window has to show 60 where the base does, else at most 10 % fewer than it and at least 30.
+- Scrolling: a frame is timed from the notch to the frame with all its rows, so the daemon's answer is in it. The notches come 17 ms
+  after the frame before, since the daemon joins faster ones, and the first 500 ms after the last output, whose frame the daemon would
+  make it wait for. The window has 1440×900 real pixels. In CI (`--against`) its p50 and p99 are
+  compared with the base in 3 pairs of runs, as the latency's are, and every frame is held to 8 ms. That comparison has not run yet.
+- Sizes: `xtask dist sizes --against` builds both and compares the three programs as a whole, in the packaging job of pull requests.
+  Where `cargo bloat` is installed (in CI on Linux) it also prints the ten largest crates in the code of `ferrum` and `ferrumd` and how
+  they changed, without a limit; 0.12.1 leaves about 46 KB of `ferrumd` without a crate. The label is read from the event, so after adding `size-ok` the job has to start from a new push or
+  from closing and opening the pull request. **The label does not exist on GitHub yet.**
+- `UI-BASE` of `memcheck`: `before_window` is read on another thread while macOS makes the menu, so it moves between runs. No limit.
+
+**Frame rate (`Q-57`) and scrolling (`Q-58`).** Both were open here. The causes and the numbers on mains power are in *Scrolling, the flood and the
+stall* above.
+
+**To be measured again on mains power**, on a quiet computer; these numbers were taken on battery and are not final:
+
+- `AC-PERF-01`: p50 went from 0.17 to 0.53 and p99 from 2.18 to 6.99 ms, both within the limit. The cause is not known. Battery is likely
+  (other runs on it gave a p99 of 1.8 and 7.4 in turn for one program), but `latency --against int-22` was not run.
+- `AC-PERF-05`, both rows: the cold one was measured with that frame too. `AC-PERF-04`, the 60 frames a second. The 4 ms of the scrolling.
+
+One `memcheck` of nine failed at `gates-r1`. The cause is still unknown.
+
+Every other command and line, compared with what exists:
+
+- `memcheck --ci` and its JSON file are only in the example workflow of the spec; the job in `ci.yml` replaces it and saves no file.
+  `xtask graph` is only the name of a row in `docs/07`: `check-deps` does it. `bench --quick` existed.
+- Measured in no CI job: `memcheck --hidpi` (`AC-MEM-04`, needs a dense display) and one hour of fuzzing per target on the release
+  commit (`AC-TERM-03`; nightly runs 10 minutes). With `vttest` and the applications of `docs/08` §6 they are now rows MV-GATE-1, 3, 4 and 5
+  of `docs/manual-verification.md`.
+- Covered in part: the absolute targets of `AC-PERF-02` and `AC-PERF-03` (the benches are compared with a baseline and twice the
+  target).
+- `docs/03` §4, `cat` of 100 MB beside Alacritty 0.17.0, built from its source: `xtask alacritty`, median of 5 each, **1.00** (goal 1.5,
+  informational, not a gate): 1.09 to 1.13 s for Ferrum and 1.09 to 1.12 s for Alacritty, on battery. In no CI job; MV-GATE-8.
+
+## Idle memory and returned memory (branch `memory-2`, on tag `int-17`)
+
+`docs/08` §5 names `memcheck --idle` (`AC-MEM-02`) and `memcheck --release` (`AC-MEM-03`), and neither existed. Both do now, with the
+spec's numbers, in the CI job on the three OS. Results on the maintainer's Mac (Apple M2), release, `phys_footprint`, scale 1:
+
+| Gate | Limit | Measured | Result |
+|---|---|---|---|
+| `AC-MEM-02` daemon, one empty session | below 8 MB | 3.36 to 3.39 MB, 6 runs; 3.11 MB with the median rule below | passes |
+| `AC-MEM-02` window, one empty session | below 22 MB | 25.79, 23.41, 23.12, 22.89, 23.28, 23.46 MB; 23.20 MB with the median rule | **failed**; now 18.6, see *The empty window below its limit* |
+| `AC-MEM-03` returned within 10 s | 70 % at least | before 2 and 6 %; now 87, 91, 86 and 91 %; 91 and 86 % in the hard case below | passes, it failed before |
+
+Each number is now the median of 5 s of samples for each process: one sample could be off by a buffer of the window (5.19 MB) while
+the cursor blinks. A run at another scale than its mode asks for, or whose window is covered after the measurement, fails.
+
+`AC-MEM-03`: the limit of one release in 30 s also held for closed sessions, so their memory waited. On macOS and Windows it goes
+back 1 s after the first one closes, at the next moment the daemon's loop would sleep, also between two frames of a session that
+prints. With 20 loaded sessions, one of them flooding, ten closed ones each came back 1.0 s later; a release took 0.04 to 0.09 ms,
+and the echo's p99 stayed at 0.4 ms (release build, one run).
+
+`AC-MEM-03` on Linux (`Q-56` of `docs/14`) passes too: *Memory of the daemon on Linux*, next.
+
+`AC-MEM-02` on macOS (`Q-55` of `docs/14`): **the gate passes with ADR 0031**, accepted by the maintainer on 2026-12-25 (*The empty window below its limit*,
+above). What follows was measured before it.
+
+**The limit is below what an empty active window costs (23.9 MB). Behind another app that window is just under
+it (21.6 MB), and Ferrum, 1.3 to 1.9 MB more, is over it.** The title of commit
+a93a2f9f leaves the word *active* out.
+`crates/ferrum-app/examples/window_floor.rs` opens the same `winit` window with a `muda` menu and nothing of Ferrum, and paints
+nothing. MB, 3 runs each, 1440×900 at scale 1:
+
+| | Active window | Behind another app |
+|---|---|---|
+| Floor without a surface | 18.81, 18.53, 18.71 | 16.42, 16.40, 16.22 |
+| One buffer of the window (5.19 MB) added | **23.9** | **21.6** |
+| Ferrum | 25.79 | 22.89 to 23.46 |
+
+The gate prints whether the window has the keyboard, which explains the two levels. The run of 25.79 was before it did; that its
+window was active is inferred from other runs at 25 to 26 MB whose cursor blinked, which only an active window's does. A window that
+another one covers gives its surface back and measured 18.1 MB, under the limit: the gate now refuses such a run.
+
+What Ferrum adds behind another app, KB: its heap 1280 (about 500 in use, the rest kept by `mimalloc`), data of its program 240,
+stacks 80, page table 64. Nothing in it reaches 22 MB: without any of it an active window is still at 23.9. Options:
+
+- a limit for macOS that excludes the window's surface, as `AC-MEM-04` does (Ferrum: 20.6 active, 18.1 behind), or one above the floor;
+- the system's allocator in the window process: at most 0.8 MB, against ADR 0016, and not enough alone;
+- a window without the native titlebar: about 5.4 MB in a bare AppKit program, against `docs/11` §4.1 (native traffic lights).
+
+## Memory of the daemon on Linux (branch `linux-memory`, on `stack` b399a5f3)
+
+Two gates failed on Linux: `AC-MEM-03` always (17 to 34 % returned in 5 runs, 70 % asked) and the soak, `AC-MEM-05`, now and then. All numbers are
+from GitHub's `ubuntu-latest` (x86-64, PSS). Limits, duration, warm-up, workload and seed are unchanged.
+
+What changed:
+
+1. A reflow frees the buffers it grew (`2f9ff394`, already on `stack`).
+2. The cells of a screen are one block (ADR 0032, `docs/02` §3.1, maintainer decision 2026-12-25).
+3. `ferrumd` sets glibc's `M_MMAP_THRESHOLD` to 32 768 (ADR 0016). 65 536 failed `AC-MEM-03` in two of three runs with the block.
+4. The soak takes a sample every 10 s, not every minute: the window's surface has a random size, which moved the slope by up to 0.4 MB/h.
+5. The soak sends a command and its title as one input. A key of the UI between them made it wait for a title nobody set: 14 of 111
+   short runs on `stack` (51828047054), one of six of an hour (51819171364), none of 214 since (51833868422). The daemon was idle and
+   answered the next line: the test was wrong, not the daemon. Those runs were
+   made on b399a5f3, where a session the UI had asked for took the keyboard from the one chosen after it. That is fixed (*What the logs of
+   the soak showed*), so a key can no longer get there; one input stays.
+6. The soak fails when a command did nothing, and when it measured for less than 24 minutes after the warm-up (branch `memory-last`,
+   after the runs below, which all measured for 50 minutes or more). The window's surface alone gives the slope a standard error of
+   0.4 MB/h then, 4.6 after 5 minutes and 0.15 after 50, by calculation for Linux. **On a Mac with a Retina display it is about 3 MB/h
+   even after 50 minutes**: the surface is far larger there. A run of 7 minutes on the M2 did all its commands and 40 rounds in view, went up
+   and down between 32 and 86 MB and failed the limit; it says nothing of a growth. The soak of the gate runs on Linux.
+
+| Gate | Before | After |
+|---|---|---|
+| `AC-MEM-03`, returned | 17 % (51802941363), 33, 34, 32, 25 % (51808512039, 51813734816) | 88, 90, 90 % (51815518203), 87 % with the final code (51827967588) |
+| Daemon in the reference scenario (18 MB allowed) | 9.89 to 9.95 MB | 10.09 to 10.14 MB, **about 0.2 MB more**; 9.98 MB in the run with the final code |
+| Both programs in it | 21.19 to 21.36 MB | 21.32 to 21.39 MB; 21.28 MB |
+| Idle daemon | 3.45 to 3.49 MB | 3.43 to 3.51 MB; 3.29 MB |
+| `ferrumd`, bytes (3 000 000 allowed) | about 2 944 600 | 2 945 688 (51846594712) |
+
+The soak, slope after 10 minutes of warm-up, limit 1 MB/h:
+
+| Runs of 60 minutes | The test, MB/h | Daemon's anonymous memory, KiB/h |
+|---|---|---|
+| Before (51315091760) | 0.51, 0.39, **1.33 failed** | 444, 390, 730 |
+| With change 1 (51316379908) | 0.85, **1.18 failed**, 0.97 | 555, 1 004, 681 |
+| With 1 to 4 (51819171364) | 0.51, 0.26, 0.34 | 199, 129, 242 |
+| The same at 16 384 (51819171364) | 0.26, 0.30, **one failed by the wait of change 5** | 97, 156 |
+| Final code (51839124097) | 0.41, 0.40, 0.13, 0.51 | 204, 271, 28, 212 |
+| Final code with a leak of 1 MB/h | **1.63 failed, as it must** (51846545831) | 1 373 |
+
+A run of 180 minutes with the final code passed with -0.08 MB/h (warm-up 30 minutes, 51839124097). By hour, the first from minute 10,
+both programs had 0.36, 0.09 and -0.01 MB/h: the daemon fills in the first hour and then stays.
+
+A first run with a leak passed with 0.56 MB/h (51839124097), because there was none: the compiler removes an allocation that is only
+forgotten. A first search for the wait of change 5 (51822371515) ran no soak at all, as its code did not compile; it does not count.
+
+The cost, against the code before both changes: `ascii_8mib` 7.1 % slower, the other parse benches from 2.1 % faster to 1.7 % slower,
+reflow 2.6 % faster (medians of 4 in turns, 51846594712). The echo beside a flood 1.2 % slower at p50, a key to its frame 22 % faster at
+p50 and 1.7 % slower at p99, scrolling the same at p50 and 2.3 % slower at p99, the window at 60 frames a second (51827967588).
+
+Some of these soaks logged in the window `a row from the daemon did not decode`, with `row cells take more than the 50 columns of
+the row`: a defect of the daemon, fixed since (*What the logs of the soak showed*).
+
+## Memory of the two processes (branch `memory`, on tag `int-12`)
+
+Reference scenario on the maintainer's Mac (Apple M2), release builds, `phys_footprint` in decimal MB, median of 3 paired runs,
+old and new in turn:
+
+| Window | UI | Daemon | Together | Without the surface |
+|---|---|---|---|---|
+| 1440×900 pixels (scale 1) | 27.17, now 26.84 | 12.60, now 11.39 | **39.73, now 38.19** | 34.5, now 33.0 |
+| 2880×1800 pixels (scale 2) | 43.29, now 42.70 | 12.39, now 11.44 | **55.67, now 54.13** | 34.9, now 33.4 |
+
+At scale 2 the total is above 50 MB: one buffer of the window is 20.7 MB. The gate there is `AC-MEM-04` (below 42 MB without
+the surface). `cargo xtask memcheck` now runs the scenario on a Mac at scale 1 (an app bundle without Retina resolution) and
+`cargo xtask memcheck --hidpi` at the display's scale; both print the scale and both numbers.
+
+What was changed: freed memory goes back once, 1 s after the last large work and at most every 30 s, in both processes
+(`ReleaseTimer`; work that goes on puts it off for 30 s at most). Before, the
+daemon's only release was at its start, before the sessions were filled, and the window had none. With it the daemon frees the
+spare chunk buffers and the unused input buffers. A reflow frees what it grew (from `fix/soak-growth`).
+
+Owners, KB (`footprint -v`, one run):
+
+| Window process | 1x before | 1x now | 2x before | 2x now |
+|---|---|---|---|---|
+| Window surface | 5072 | 5072 | 20480 | 20480 |
+| AppKit's heap (Malloc Small, Tiny, metadata) | 10672 | 10800 | 10576 | 10768 |
+| Data of the system's libraries | 4671 | 4671 | 4527 | 4527 |
+| Ferrum's heap (mimalloc, shown as IOAccelerator) | 3264 | 2512 | 3168 | 2512 |
+| CoreUI images | 416 | 416 | 1120 | 1120 |
+| Page table, stacks, the rest | 2513 | 2449 | 2305 | 2369 |
+
+| Daemon | before | now |
+|---|---|---|
+| Ferrum's heap (mimalloc) | 10240 to 11264 | 9648 to 9952 |
+| Everything else | 1488 | 1488 |
+
+- Not kept after use, measured at scale 2 in release: settings opened and closed, zoom, resizes, 200 000 lines, three restarts of
+  an ended session. All stay at 40 to 42 MB, plus one buffer (20.7 MB) for 15 to 40 % of the time while the cursor blinks.
+- `window_created` in the `UI-BASE` line varies from 15 to 36 MB: the first frame is painted while that sample is taken. The
+  window costs about 4 MB, and the rest is its first buffer.
+- A minimized window keeps its buffer charged: the system holds the last frame although Ferrum released it.
+- Speed, old and new binaries in ABBA order, 6 runs each, median: push +0.2 %, seal +0.4 %, parse ASCII -0.1 %, parse SGR +1.3 %,
+  reflow 0.0 %; the read bench, whose code did not change, +2.0 %. Flood: the echo and the throughput are equal within the noise.
+- `AC-MEM-02` was not measured by any gate; see the section above.
+
+## Release size (branch `size-final`, on tag `int-10`)
+
+Both programs are under `NFR-SIZE-01` on macOS arm64 and, linked on the maintainer's Mac, on Linux x86_64. **Windows and Linux
+arm64 are not measured on this tree**; `cargo xtask dist` checks both limits on every program that is packed, in CI and in the
+release. The sizes in the sections of the packages below are older.
+
+Stripped bytes after each commit, `ferrumd` (limit 3 000 000) and `ferrum` (limit 6 000 000):
+
+| Commit | macOS arm64 `ferrumd` | `ferrum` | Linux x86_64 `ferrumd` | `ferrum` |
+|---|---|---|---|---|
+| `int-10` | 3 439 104 | 6 362 816 | 4 066 816 | 8 909 200 |
+| `perf(render)`: repaint loops for a binary built for size | 3 439 104 | 6 329 776 | 4 066 816 | 8 866 896 |
+| `perf(config)`: own decoder (`decode.rs`) | 2 843 904 | 5 817 328 | 3 298 560 | 8 205 984 |
+| `build`: release at `opt-level = "s"` outside the hot crates | 2 614 048 | 4 567 760 | 2 959 240 | 6 186 312 |
+| `perf(config)`: archive names without the compatibility tables | 2 614 048 | 4 501 680 | 2 959 240 | 6 121 176 |
+| `build`: zstd without the compressors above level 3 | 2 614 048 | 4 484 944 | 2 959 240 | 6 087 256 |
+| `refactor(app)`: answers of the helpers as structures | 2 614 048 | 4 451 840 | 2 959 240 | 6 051 160 |
+| `perf(config)`: own encoder (`encode.rs`) | 2 614 064 | 4 418 736 | 2 962 272 | 6 012 568 |
+| `refactor(ui)`: hits kept in order, not sorted | 2 614 064 | 4 402 192 | 2 962 272 | 5 999 768 |
+| `build`: `skrifa` and `toml` at `"z"` | 2 597 968 | 4 321 104 | 2 961 848 | 5 979 720 |
+| `perf(render)`: shaped runs of a full screen kept | 2 597 968 | 4 321 104 | 2 961 848 | 5 979 784 |
+| `build`: paths of the crates without their folder | 2 581 456 | 4 288 080 | 2 953 144 | 5 954 568 |
+| `refactor(config)`: tables and themes without a sort | 2 581 440 | 4 271 520 | 2 944 736 | 5 935 896 |
+
+`ferrum-update`, which has no limit: 2 146 896 to 1 800 752 (macOS), 2 600 016 to 2 125 088 (Linux). The Linux programs are
+linked with `rust-lld` against the libraries of Debian 12; an earlier tree built this way differed by less than 0.1 % from the
+runner's.
+
+What it costs. Apple M2, a busy computer, `int-10` and this branch in turns, 3 rounds, change of the best median. The
+branch was then at its `skrifa` commit; the ligatures were measured again after theirs:
+
+| Bench | Change |
+|---|---|
+| `vt_parse`, seven cases | -6.0 % to +4.5 % (`sgr_heavy_8mib`, the largest) |
+| `vt_reflow`, `proto_encode`, `daemon_search`, `scrollback_*` | -6.5 % to +2.1 % |
+| `render_repaint` `typical`, `dense`, `dense_2x` | +3.6 %, +1.9 %, +8.0 % (medians of the pairs: -2.8 %, -1.5 %, +1.3 %) |
+| `render_repaint/damage_4_rows` | +4.8 %, and -1.4 % when repeated with 5 rounds |
+| `render_repaint/dense_ligatures_200x60` | +14 % at first, over the 10 % of the gate; with the runs kept 1.06 ms instead of 1.72 ms. **Only in a new window**: after scrolling it was slower than before, see below |
+| First paint of a dense screen, each glyph rasterized once (scratch program) | about 200 µs; 184 µs with the font crates at level 3 |
+
+On the tree without WP-12 to WP-18, before and after the profile: on the Linux x86_64 runner the reference memory was 22.63 /
+22.52 / 22.69 MB and 20.99 / 21.32 / 21.25 MB, the latency ratios (6 pairs) 0.996 at p50 and 1.021 at p99, the flood p50
+ratio (16 pairs) 1.041. The largest slowdowns inside the programs were 4.7 % (Unicode) and 3.8 % (SGR). **On this tree memory,
+latency and flood are not measured.** zstd has its feature `thin`: 240 / 723 MB/s instead of 300 / 1 238.
+
+Only the builds of `cargo xtask` leave the folder of the crates out of the paths; a plain `cargo build --release` is larger by
+the difference of that row.
+
+### After the verification (branch `size-fix`, on tag `int-19`)
+
+Stripped bytes. The macOS programs are those of `cargo xtask dist`; no such build of `int-19` was measured:
+
+| Commit | Linux x86_64 `ferrumd` | `ferrum` | macOS arm64 `ferrumd` | `ferrum` |
+|---|---|---|---|---|
+| `int-19` | 2 957 920 | 5 976 416 | | |
+| `refactor(config)`: paths in order without a sort | 2 959 696 | 5 966 880 | 2 562 480 | 4 282 464 |
+| `perf(config)`: settings read into their defaults (`fields.rs`) | 2 941 536 | 5 948 640 | 2 562 640 | 4 282 640 |
+
+- `ferrum` has 51 360 bytes left on Linux x86_64. The aim of 150 KB is not reached.
+- Full repaint of the dense screen with ligatures, `int-19` and this branch in turns, 3 rounds, load 4 to 7: after 50 other screens
+  5.33 to 5.67 ms before and 0.99 to 1.02 ms now; in a new window 1.00 to 1.87 ms and 0.99 to 1.07 ms. `dense_200x60`, without
+  ligatures, 0.76 to 0.81 ms in both.
+- Tried on Linux x86_64 and not kept, change of `ferrum`: `--icf=safe` -2 656 bytes; zstd, tar, fontdb, softbuffer, rfd,
+  tracing-subscriber and postcard at `"z"` +2 736; read-fonts, font-types, tiny-skia-path and bytemuck at 2 +17 888; one copy of the
+  decoder's `next_value` for each type +10 992.
+- For the maintainer, not applied: `panic = "abort"` for `ferrum` alone, 474 048 bytes less (measured on `int-19`; the profile of the
+  spec's template says `unwind`, and the two programs would need a build each); the border of a chrome tile as a filled ring, not a
+  stroke, 61 408 bytes less (branch `size-ring`), which moves 64 pixels of the golden image `chrome_tiles` by at most 8 of 255.
+
+### Windows (branch `size-win`, on `stack` at 0ba18e7f)
+
+CI measured 3 077 632 bytes for `ferrumd` on Windows x86_64 (run 51802941363). It is linked here with `lld-link` and without the
+C runtime, so the column of Windows compares trees with each other and is not the size of a release:
+
+| Tree | Windows x86_64 `ferrumd`, no C runtime | Linux x86_64 `ferrumd` | `ferrum` |
+|---|---|---|---|
+| 0ba18e7f | 2 967 552 | 2 996 624 | 5 954 784 |
+| Project files read in `ferrum-project`, one copy of `Client::send` | 2 946 560 | 2 979 728 | 5 955 024 |
+| Two short lists as vectors, names in order without a sort | 2 906 624 | 2 944 600 | 5 955 024 |
+| `day25-size`: project files read in `ferrum-daemon` again (`docs/04` §2), on `stack` at b399a5f3 | 2 910 208 | 2 949 784 | 5 955 616 |
+
+- **The release on Windows x86_64, measured on CI** (run 51821805890, on the tree of the row before the last, without the later commits of `stack`):
+  `ferrumd` 2 939 904 bytes and `ferrum` 4 766 208. The Universal CRT now comes from Windows, not from each program; both start once
+  installed.
+- Speed, Apple M2, a busy computer, 0ba18e7f and this branch in turns, 4 rounds, change of the medians:
+  `proto_encode` -0.5 % and -0.1 %, `daemon_search` -2.6 % and -1.9 %, parsing in the daemon -3.3 % to +0.3 %, the frames a client gets
+  (bench `daemon_frame` of `size-daemon-s`) +0.1 % to +0.2 %.
+- Tried and not kept: one function that writes every field of a message, 13 312 bytes less, but `proto_encode/damage_200x60` 27 % slower;
+  a lower limit for inlining (`-inlinehint-threshold` 225 and 100), 27 136 and 48 128 bytes less, but sealing a block 12 % to 15 %
+  slower; `ferrum-daemon` at `"s"`, ASCII parsing in it 22 % to 55 % slower.
+- The compiler vectorizes the loops of a whole program by the level of the crate that is linked: `ferrumd` at `"s"` loses it also in
+  `ferrum-vt`, which is at 3.
+- For the maintainer, not applied: the `main` of `ferrumd` in a package of its own at 2 and the rest of `ferrum-daemon` at `"s"`, 225 792
+  bytes less than 0ba18e7f on Windows (branch `size-daemon-s`, which has no such package yet; measured by linking it at 2). Frames up to
+  18 % and history rows 34 % faster; ASCII parsing 4 % to 10 % and one kind of regular expression 12 % slower. Its row encoder makes
+  `proto_encode/row_200_cols` 34 % slower, to be solved first.
+
+## WP-17 Hardening, code part (branch `wp17-fix`, on tag `int-4`)
+
+What was found there and is fixed since: the pass-through mode without a sign and the stale cursor (WP-17 section), and
+the cause that *Check now* gives without `ferrum-update` or without a release (WP-18 section).
+
+## WP-17 Hardening, code part (branch `wp17-fix3`, on tag `int-10`)
+
+Memory, allocator, start, size, latency, the 1-hour fuzz runs and the soak are the next phase and were **not measured**
+here; WP-17 is not finished.
+
+What was there and what was missing:
+
+| Item of `docs/12` | Was there | Was missing, now done |
+|---|---|---|
+| Panic isolation (`NFR-REL-01`, `docs/02` §10) | `session.rs` `guarded` around the terminal state; `server/lifecycle.rs` `fail_session`; five kinds of worker jobs. No test injected a panic | one design (`server/isolation.rs`): work about a session, a pass over all of them, a step of the loop, and the cleanup of a session step by step; a request and a connection (`server/clients.rs`); every worker job (`worker.rs`). A dropped `PtyChild` ends its program. `server/tests/isolation/`: a panic in each port |
+| `kill -9` (`NFR-REL-02`, `FR-SESS-001`, `FR-SESS-008`) | `tests/sessions.rs`, one kill each; stale lock, socket and spill cleaned at the start; the UI reconnects and says so | five kills in a row of the daemon, the UI and both, with a check of what is left: `tests/kills.rs`; the real `ferrum`: `tests/ui_kills.rs`, in `cargo xtask memcheck` |
+| Fuzz (`docs/08` §2) | `parse`, `decode`, `decode_chunk`, `load`, `theme` | `payload` (OSC, kitty, sixel, iTerm2), also in the nightly workflow; the corpora of `ferrum-config` and `ferrum-scrollback` run in the ordinary tests as those of `ferrum-vt` and `ferrum-proto` did |
+| Idle wake-ups (`NFR-PERF-06`) | no periodic timer | the audit below; two defects |
+
+Defects found; each test fails without its fix:
+
+| | Defect | Fix and test |
+|---|---|---|
+| D1 | A panic in a session's PTY or start, or over a request, ended the daemon with all sessions | `a_panic_in_one_session_fails_it_and_the_rest_goes_on`, `a_panic_while_a_session_starts_leaves_the_others`, `a_panic_over_a_request_ends_that_client_only` |
+| D2 | A panic while a session closed (or a file was written or a chunk sealed) ended the worker: no history sealed or project saved after it | `a_session_is_closed_whatever_panics`, `a_job_that_panicked_still_answers` |
+| D3 | A daemon killed during a write left its `.tmp` file in the data directory for ever | `ferrum-config` `store::remove_unfinished`, called by `projects.rs` `load`: the names of the writer itself, for projects and their order only, under the instance lock that keeps other daemons out (`a_start_removes_the_half_written_files_of_a_killed_daemon_only`); `a_daemon_killed_again_and_again_starts_clean_and_restores_its_sessions` kills it in the middle of real writes |
+| D4 | With the worker's queue full, the loop turned without sleeping until there was room | the worker wakes it (`worker.rs` `tell_room`); `a_full_worker_does_not_keep_the_loop_awake` |
+| D5 | The cursor's blink timer kept waking a hidden window that has the keyboard | `ferrum-app` `app/handler.rs` `next_blink`; `an_unfocused_idle_window_waits_for_events_only` |
+| D6 | A panic during the cleanup of a session ended the daemon, or lost the session without telling its clients | the session stays in the map, each step guarded by itself (`server/isolation.rs` `end`); `tests/isolation/cleanup.rs` |
+| D7 | A panic while a PTY closed left its program running | `PtyChild` ends it when dropped (`ferrum-pty`); contract test `drop_ends_descendants` |
+| D8 | The terminal lent before a failure and a restart came back over the new one | each loan has its token (`server/lend.rs` `is_on_loan`); `the_terminal_of_a_failed_session_does_not_come_back` |
+| D9 | A closed child was never reaped: one entry in the process table per closed session, until the daemon ended | the exit watcher wakes the loop when a closed child died and reaps it, without a thread or a timer (`ferrum-pty` `unix/ended.rs`); `closed_children_are_reaped_when_they_die` |
+| D10 | An error after the program had started left it running, or a zombie | it starts as the last step of a spawn, in `unix.rs` and `conpty.rs`; `a_spawn_that_fails_leaves_no_program` (Unix) |
+| D11 | A panic while the loop read its events left a client that had been congested without the frames it was owed; one in the clips' timer or the memory release was not made up for | each stays marked until it is done; `server/tests/isolation/retrying.rs` |
+
+Every guard of the daemon was removed one at a time, with the worker's answers and wake-ups, the loans, the cleanup of `.tmp`
+files, the blink and the reaping: 91 removals (86, and 5 in `ferrum-pty`), and each makes a test fail. Guards around the
+terminal and the worker's jobs, which no port can make panic, have the panic put inside them (`src/injected.rs`, tests only).
+What only Linux or Windows compiles was not tried: the pidfds of `unix/ended.rs`, `conpty.rs`.
+
+Why each thread wakes up (read in the code, not measured):
+
+| Thread | Wakes for |
+|---|---|
+| Daemon loop (`server.rs` `deadline`) | events; else only what is pending: next frame, held synchronized output, 5 s handshake, image transfer, idle exit, clip timer, a change over the rate limit (50 ms), an exit status that is not there yet (`EXIT_RETRY`, 1 ms growing to 1 s), a step that panicked (`RETRY`, 1 s), and one memory release 1 s after large work, at most every 30 s (a closed session: 1 s, on Linux with that limit too) |
+| `daemon-worker` | a job (blocks in `recv`) |
+| Exit watchers, ConPTY driver | the system's event, no timeout |
+| UI loop (`ferrum-app` `app/windows.rs` `timers`) | events; else one-shot deadlines while something waits: blink (focused, visible), tooltip, frame retry and release check (at most 120), animation, auto-scroll, search, marks, scrollbar, bell, a new memory figure (100 ms, unless another frame shows it), one memory release 1 s after the last message, key, click or change of a window, at most every 30 s, sessions left to end while the app leaves (1 s). The running dot beats once a second while a command runs, only in a focused and visible window with the animations on |
+| UI `ipc` | the socket; reconnection every 10 ms to 2 s only while disconnected; clipboard deadlines only during a transfer; a setting that waits for the lock of its file (every 10 ms, at most 500 ms) |
+
+Fuzz, 2026-12-24, the maintainer's Mac (Apple M2, load 35 to 68, so the runs per second say little), 60 s each, no crash, hang or
+leak. The seeds are the repository's fixtures; only inputs that add coverage were kept:
+
+| Target | Runs in 60 s | Corpus before, after |
+|---|---|---|
+| `parse` | 12 428 | 369, 492 |
+| `payload` | 56 536 | none, 241 |
+| `decode` | 5 141 210 | 59, 141 |
+| `decode_chunk` | 8 376 478 | 4, 157 (from its own run) |
+| `load` | 725 034 | 4, 6 |
+| `theme` | 435 952 | 7, 36 |
+
+Real window (release, the same Mac): after `kill -9` of the daemon a new one served 50 / 42 / 33 ms later (3 runs) and the
+window worked on with the restored session. Both release binaries are **over `NFR-SIZE-01`**: `ferrum`
+6 362 800 bytes (limit 6 MB), `ferrumd` 3 439 120 (limit 3 MB; it was 3 241 120, over too, before WP-16). What this work
+adds to them was not measured; the size work is in the next phase.
+
+Gate on macOS at `wp17-r3`, on `int-10`: `fmt`, `clippy -D warnings`, doctests, `doc`, `deny` and `machete` pass, and `typos`
+on the changed files; the suite passes, 1 832 tests, 29 skipped. `clippy` of `ferrum-pty` and `ferrum-platform` passes for
+Windows and Linux, where nothing was run. `ui_kills` passed (new daemon after 36 ms). `check-deps`, `hack` and Rust 1.97 were
+not run; no dependency changed.
+
+PROVISIONAL (the spec does not say):
+- A panic over a request that is about no session disconnects that client; the UI connects again. One about a session fails it.
+- A step of the loop that panicked runs again after at most 1 s (`RETRY`, Q-30). A result of the worker about no session is
+  used once: a panic over it loses it, and the log says so.
+- A session whose cleanup panicked is shown as failed, also when its program had ended normally.
+- A session restarted while its terminal is lent waits for it before it shows new output, so its history stays.
+- A session that failed this way reports *internal error*; it stays listed until closed or restarted.
+
+Known limits: a `.tmp` file that a killed *UI* left in the config directory stays until the next write of the same file, which
+goes through the same name; on Linux a closed child that cannot be watched, without descriptors left, is reaped
+with the next one; a panic in the UI's `ipc` thread is logged and not recovered from; a chunk whose seal panics stays
+uncompressed in memory (not measured).
+
+Open: one of the audit's 226 runs that kill the daemon during writes ended with a broken pipe in the test's client, 0.03 s after
+the start. Not reproduced and not explained by reading: the daemon closed the connection or ended, and its log was not kept.
+
+Not verified: Windows and Linux (the tests are written for them, CI has not run); the memory cost of the new checks.
+Next: the optimization phase (`size-r2`, `fix/soak-growth`), 1-hour fuzz per target, the soak, `AC-MEM-*`, `AC-PERF-*`.
+
+## Gaps of v1.0 against `docs/01` and `docs/09` §12, on WP-16, WP-17 and WP-18
+
+Every Must and Should of `docs/01` and the five cases of `docs/09` §12 were compared with what the user can
+reach in the code. The audit of the first round (`gaps-r1`) found 20 defects in it: the rows it showed wrong as met
+are corrected here, with what covers them now.
+
+| Requirement | Before | Now, and what covers it |
+|---|---|---|
+| `FR-SESS-006`, §12 *Session exited* | nothing in the UI could restart; killed looked like exited; at `gaps-r1` most exits were not told on macOS (audit: 3 of 32 were) | the exit is told whichever of the end of the output and the exit is seen first; the whole pane, images and cursor included, is as dim as dim text, nothing in it blinks, and a card below its rows has *Restart* and *Close*; a status that never comes wakes the daemon once a second at most; the new program has the size, history and images of the old one and nothing else it set: `an_exit_seen_after_the_end_of_the_output_is_told`, `an_exit_seen_before_the_end_of_the_output_is_told_and_the_output_read`, `nothing_the_last_program_set_is_left`, `a_program_restarted_during_a_reflow_goes_on_with_the_terminal_that_comes_back`, `the_card_of_a_pane_hidden_by_a_zoom_takes_no_focus`, `the_whole_terminal_is_dimmed`, `a_status_that_does_not_come_wakes_the_daemon_ever_less_often` |
+| §12 *Shell fails to start* | an empty pane; at `gaps-r1` the reason was cut in a narrow pane | the whole reason and command, *Edit profile*, *Retry* (protocol 1.8, `StartFailed`): `a_failed_start_has_the_reason_of_the_system_and_its_profile`, `the_whole_reason_and_command_are_shown` (five sizes of pane) |
+| §12 *Daemon unreachable* | the sessions went away; at `gaps-r1` old images stayed, a search was lost, the focus moved and some messages went out | they stay, frozen, until the daemon has told its whole state: `every_window_finds_its_project_again_when_the_daemon_restarts`, `the_images_of_the_daemon_before_are_not_taken_for_those_of_the_next`, `a_search_without_an_answer_is_asked_again_after_a_reconnect`, `what_was_asked_while_away_moves_no_focus_after_the_recovery` |
+| §12 *Config corrupt*, `docs/02` §10, `FR-UI-005` | set aside in silence; at `gaps-r1` without a path, over the status bar, and not for `window.toml` nor the daemon's settings | a card names each file and its backup, with *Open backup folder* and *Dismiss*; the status bar keeps its items: `every_corrupt_file_is_told_with_its_path_and_backup`, `files_set_aside_are_named_in_every_window_until_dismissed`, `the_status_bar_is_not_its_place` |
+| `docs/02` §10 *Spill disabled*, `FR-TERM-011` | told by the daemon, shown nowhere; to nobody when no window was open | the card of files set aside names those sessions too, once, in every window, until *Dismiss*; with no window open the next one is told: `the_next_client_is_told_when_none_was_there`, `a_session_without_history_on_disk_is_named_until_dismissed`, `it_names_the_sessions_without_history_on_disk` |
+| `FR-UI-015` *process running* dot | missing; at `gaps-r1` it went on after the exit and woke the app with no dot on screen, at `gaps-r2` also for a dot under a menu or a card, and a step cut the focus ring and painted the cards | it beats at 1 Hz while the shell runs a command and a pixel of a dot can be seen, and a step paints and damages the squares of the dots only (protocol 1.8, `Command`): `no_timer_runs_while_no_dot_is_on_screen`, `a_covered_dot_does_not_beat`, `no_dot_beats_while_the_daemon_is_away`, `a_beat_leaves_the_focus_ring_whole`, `a_beat_paints_no_card`, `an_ended_session_does_not_beat_whatever_its_shell_said_last`, `a_step_paints_the_dot_and_nothing_else` |
+| `FR-TERM-009` progress `9;4` | read and never shown; at `gaps-r1` not told to a window that connects later | a chip in percent: `the_progress_is_told_once_and_to_clients_that_come_later`, `the_progress_is_painted_in_percent` |
+| `FR-TERM-012` after a reconnect | at `gaps-r1` the image of another daemon was shown | see *Daemon unreachable* |
+| `FR-TERM-001` `xterm-ferrum` | no file; at `gaps-r1` it claimed what xterm does | the entry is whole and has only what Ferrum does; its answers, modes and all its keys are compared with the code: `ferrum-vt` `tests/terminfo.rs`, `ferrum-ui` `every_key_of_the_entry_sends_what_it_says`; `tic -x` of ncurses 6.0 (macOS) and 6.6 accept it and give the same |
+| `FR-UI-006`, `FR-UI-014` | at `gaps-r1` *Edit profile* was a button only | `edit_profile`, `open_backup_folder` and `dismiss_notice` are commands with keys |
+
+Also corrected: a session is named after its own profile, not the default one; a new session is shown and focused; the
+settings no longer stay painted behind *New project*; `Cmd` with a letter that runs nothing no longer types the letter
+into the program (`FR-TERM-008`); the help of OSC 52 said that reading always asks; a question about a session ends
+with the connection also when another dialog covers it.
+
+Exits with the real `ferrumd` (`ferrum-daemon` `tests/exits.rs`: zsh, bash and sh, 232 exits a run): 6 runs, 1 392
+exits, all told, on the maintainer's Mac at a load average of 7.6 to 16. With the old order of the cleanup put back,
+that test and three deterministic ones fail.
+
+Found in WP-17 while joining it: after the exit watcher failed, every child was asked once only, so an exit whose
+status was not there yet was lost. They are asked again after `RETRY` (`an_exit_the_watcher_lost_is_found_by_asking`).
+Also there: a window that went on after its staged update did not start had `SIGPIPE` at its default, so the first
+write to a daemon that was gone ended it (`a_closed_socket_is_an_error_after_a_program_that_did_not_start`).
+
+The 33 changes the audit broke the code with were run again, each against the tests of its own crate: all 33 are caught
+(28 were not at `gaps-r1`), and so is one more, the text of the card in its panel. One had shown that
+`an_image_survives_a_restart_and_a_resize_of_its_session` never restarted anything, which is corrected.
+The verification of `gaps-r2` found nine more removals that no test saw; each has one now. They were run again at
+`gaps-r3` with 20 of the code of that round: 29 of 29 are caught, one of them only after a test was added for it.
+
+New commands: `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`),
+`open_backup_folder` (`Ctrl+Shift+F7`, `Cmd+Shift+F7`) and `dismiss_notice` (`Ctrl+Shift+F8`, `Cmd+Shift+F8`). The key
+of the first is the program's while one runs, that of the third while no file is told and that of the last while no notice shows. No new settings;
+`appearance.dim_text` also sets how dim an ended session is.
+
+PROVISIONAL (maintainer to confirm):
+
+- The keys of the four commands.
+- The card of an ended session takes the room it needs below the rows of its pane, so it covers no output. Where the
+  pane is too low for the text, the card has the buttons and a panel over the window has the text.
+- The running dot has the accent color and changes between its whole and half size; with reduced motion or in a window
+  without the keyboard it stands still. Progress without a number shows nothing.
+- The card of files set aside is at the bottom right of the panes, 560 px wide, and names up to four files; more are
+  counted. An app started later is told again of the ones that the running daemon set aside. The same card names the
+  sessions without history on disk, up to four as well.
+- An exit that is told before its status can be read is asked for again after 1 ms, then after as long as it has been
+  waited for, up to 1 s. After a failure of the exit watcher every program is asked at once and again after 1 s.
+
+Seen in the real app on the maintainer's Mac at `gaps-r1` (debug build, directories of its own,
+`FERRUM_TEST_SCRIPT` and its snapshots): both cards, the restart by its keys with the history above, the beating dot,
+*42%*, and a new session after `kill -9` of the daemon. The cards were painted into pictures and looked at since. Not
+seen in a real window: the frozen panes, the card of files set aside, a click on the buttons, *Edit profile* and *Open
+backup folder*; the steps are MV-GAP-1 to MV-GAP-4. Windows and Linux were not compiled, as there were no CI runs. Not
+measured: memory, latency, size.
+
+Open: the manual part of `docs/08` §6 (`vttest`, the list of programs) is not recorded (`FR-TERM-020`). *Quick switch*
+is `Ctrl+P` on Linux and Windows, as `FR-PROJ-006` says and `docs/09` §7 does not; `Ctrl+Shift+O`, its key there, is
+free until the maintainer chooses. The search bar, the chip and the scrollbars of the panes, the menus and the dialogs are
+still painted in each frame while they show, as before this work, and a card that lies over one of them with it.
+
+Gates on macOS at `gaps-r3`, load average 4 to 9: `fmt`, `clippy --workspace --all-targets -D warnings`, `cargo doc` with
+`-D warnings`, `check-deps`, `typos` and the doctests (10) pass; `cargo nextest run --workspace` without
+`real_window`, which opens windows: 1 905 passed, 26 skipped. `cargo deny --offline check` passes with the
+advisories on this machine. With `cargo test`,
+`large_output_integrity` (PT-18) fails whenever its neighbors run in the same process, whose memory it measures; it
+passes alone and with nextest, which gives each test a process and is what the gate runs. Also with `cargo test` only,
+`a_change_made_while_the_files_are_taken_is_stored_later_and_in_order` failed in 2 of 17 runs of the app's tests: the lock it
+lets go of may be inherited for a moment by a process that another test starts. That cause was not proved.
+
+## WP-16 Platform polish, stacked on several windows
+
+| Item of `docs/12` | State | Where, and what covers it |
+|---|---|---|
+| Custom titlebar with native fallback (`FR-UI-012`) | done before: WP-08, WP-13. New: automatic fallback on X11; the title in fullscreen on macOS; the app id of Linux; the shadow of Windows | `ferrum-platform` `window_manager/tests.rs` (the rule, its deadline and the question to a fake X server); `ferrum-ui` `the_title_is_painted_at_the_edge_in_fullscreen_on_macos`; `ferrum-app` `app/projects/tests/frames.rs`, `fullscreen_is_not_maximized` |
+| macOS menu bar and Quit (`FR-UI-014`, `FR-SESS-001`) | new; the open item of WP-13 is closed | `ferrum-app` `menu/tests.rs`, `app/projects/tests/menus.rs`, `tests/real_window.rs` (in CI only: it opens windows); `ferrum-ui` `window/menu_bar_tests.rs`, `window/covered_tests.rs`; `quit_closes_every_window_as_the_last_one_closes`, `a_window_that_closes_after_a_cancelled_quit_goes_alone`, `an_app_that_the_system_ends_does_what_closing_does`, `an_app_whose_daemon_does_not_listen_ends_all_the_same` |
+| Secure Keyboard Entry (`docs/11` §3) | new | `ferrum-platform` `secure_input.rs`; `ferrum-app` `the_secure_entry_is_held_only_when_wanted_in_front`, `the_secure_entry_is_checked_only_while_it_is_on` |
+| Option-as-Alt (`FR-TERM-008`) | the setting was there; the keys that compose accents (e, i, n, u, backquote) ignored it. Fixed | `the_system_composes_with_the_option_keys_that_are_not_alt`, `the_system_is_told_which_option_keys_are_alt` |
+| Windows manifest (`FR-UI-013`, `NFR-PORT-01`) | new, in both programs; no console window | `ferrum-app` and `ferrum-daemon` `tests/windows_manifest.rs` |
+| AltGr (`FR-TERM-008`) | done before (WP-08), had no test | `altgr_types_its_character_and_ctrl_alt_stays_a_chord` |
+| Right click, primary selection (`FR-TERM-014`) | done before (WP-11) | MV-11-3 |
+| IME (`FR-UI-016`) | done before (WP-08); new: the window says it is a terminal | MV-08-5, MV-16-11 |
+| Notarization (`FR-DIST-004`) | steps written, not enabled and not run | `packaging/macos/README.md` |
+
+On the maintainer's Mac, 2026-12-24, debug build, the real app with directories of its own: the menu, `Cmd+Q`, *Ask*
+with two windows, closing one of two without a question, *Never*, the end by the system, the title in and out of
+fullscreen, and Option+e and Option+n as Alt all did what they should.
+
+PROVISIONAL (maintainer to confirm):
+
+- *Quit* is a command of all systems, in the palette; `Cmd+Q` and, for *Minimize*, `Cmd+M` are defaults on macOS only.
+- When the system ends the app nobody can be asked: *Ask* keeps the sessions, *Never* ends them.
+- When *Never* cannot end the sessions as the system ends the app (no connection, a write that fails, or a daemon
+  that does not read for 2 s), they go on and the next launch says so in the status bar.
+- *Secure Keyboard Entry* is off at every launch; it is not a stored setting.
+- The first window waits at most 500 ms for the X server's answer about the window manager, then has the native
+  titlebar.
+- X11 window managers taken for tiling: awesome, bspwm, dwm, herbstluftwm, Hyprland, i3, leftwm, qtile, spectrwm, the
+  XWayland one of wlroots, xmonad; and any without `_NET_WM_MOVERESIZE` or EWMH. With them the setting *Custom* has no effect.
+
+Not verified: everything on Windows (manifest, shadow, no console) and on Linux desktops was only checked by the
+compiler and the pure tests; the exact steps are MV-16-1 to MV-16-14. **Not measured** (optimization phase): memory,
+start, flood latency, and the size of `ferrum`, which was 53 KB under its limit of 6 MB before this and has `muda` now.
+
+In the pass-through mode every key is the program's, `Cmd+Q` and `Cmd+H` too
+(`docs/09` §7), except the shortcut that leaves it; an item of the menu that is clicked always does what it says.
+
+Seen in the real app (macOS 27): *Secure Keyboard Entry* is off at launch, held once checked, let go for another app
+and after `kill -9`; *Minimize* and *Hide* clicked; *Quit* clicked over Settings asks, and Escape gives Settings back;
+with `ferrumd` stopped and *Never*, the system ends Ferrum at once and `window.toml` has the new size.
+
+Open question for the maintainer: macOS keeps `Cmd+Opt+Esc`, the shortcut of `docs/09` §7 for the pass-through mode,
+for its *Force Quit* window, and Ferrum never sees it. The default stays until the spec changes. While the mode is on
+the status bar starts with *Pass-through on · click to end*, also over a notice or with the daemon away, and a click
+there ends it (`window/pass_through_tests.rs`); so do the command palette and another shortcut chosen in Settings, also
+one chosen while the mode is on. The menu bar has no item for the mode.
+
+The stale cursor seen while writing the user documentation (2026-12-24) was lost damage, in five ways, found by
+`ferrum-ui` `window/repaint_tests.rs`: two windows go through the same random steps, one painting into buffers by their
+age and the other whole.
+
+- A row that came back to what the buffer to paint already held (a cursor that blinks or returns) was no damage, though
+  the frame on screen showed another: with the buffers of macOS in turn, that frame was never presented.
+- A frame with no damage is not presented, but was counted, so later buffers were compared with the wrong frame.
+- After a forced repaint (a layout, an overlay closed) only the next buffer was repainted; the others kept old pixels.
+- The round corners of panels blended with themselves again at each frame. A window with a panel open repaints whole.
+- The borders of panes were painted before the rows, and their band in the window's background: wrong in reverse video.
+
+## WP-18 Packaging, updates, releases (stacked on the several windows)
+
+Decisions: ADR 0030. **Nothing was published, no release tag, account or key was made, and `release.yml` has
+never run.**
+
+| Requirement | What there is | Covered by |
+|---|---|---|
+| `FR-DIST-001` | `cargo xtask dist`: `.dmg` on macOS; `.deb`, `.rpm`, AppImage, `.tar.gz` on Linux; `.msi`, `.zip` on Windows | the macOS package was built, opened and run; the others are not (below) |
+| `FR-DIST-002` | `ferrum-update` checks once a day at most, by itself when the setting allows it, or for *Check now*, which shows the last result and the time of the next check in between; checks signature, size, hash and that the version runs; the next start uses it | `ferrum-app` `src/update/`, `app/projects/tests/updates.rs` |
+| `FR-DIST-003` | templates of winget, Homebrew, Scoop and AUR, filled in by `cargo xtask dist manifest` | `every_manifest_of_a_package_manager_is_filled` |
+| `FR-DIST-004` | `docs/user/install.md` (warnings, sums), `docs/release/signing.md` (what is off and what it needs) | by reading |
+| `FR-DATA-005` | the check is the only request; with no key in the build it makes none | `without_a_key_there_is_no_update_and_no_request` |
+| `docs/06` §8 | `release.yml` (tag, or a dry run by hand) and `cargo xtask release prepare [--dry-run]` | `actionlint`; the choice of the channels with a stand-in for `gh` |
+| `docs/11` §6 | packaging smoke in `ci.yml`: build, install, run and remove, on the three systems | `actionlint`; it has not run yet |
+| `docs/10` §6 | every package has the licenses of the font and of the linked crates | `the_programs_carry_the_notices_of_what_they_link`, `the_installer_has_every_file_of_the_folder` |
+
+Each result of *Check now* names its own cause (`wp18-r4`): a missing updater, no connection, an error
+of the page, a package that is not signed or not usable, no room, an update that could not be put in place.
+Without a release yet it says that this is the newest version.
+
+Hostile input, each with a test: another key, a changed comment, file or manifest, an older version, a withdrawn one,
+unknown hosts, `http`, endless redirects, files over their size, archives that unpack to too much, paths that leave
+the folder, links, a version that does not run, a stop after every replaced file, a file that cannot be replaced, and
+a second try that fails after a first one that stopped. Each limit and each step of going back was taken
+out once (28 changes), and a test failed.
+
+Measured on the maintainer's Mac (Apple M2, macOS arm64, release), 2026-12-24:
+
+| Measurement | Result |
+|---|---|
+| `ferrum` | 6 230 368 bytes: **33 200 more** than the 6 197 168 of `7ab9d6ba`, before this package; 230 368 over the 6 MB |
+| `ferrumd` | 3 405 984 bytes, the same as before |
+| `ferrum-update` (new) | 2 146 896 bytes |
+| Test suite | 1 713 passed, 0 failed, 22 skipped |
+| `.dmg`, download of an update | 5 830 802 and 5 763 630 bytes |
+| Updates of `Ferrum.app` with these programs, staged by hand | a normal one; one stopped after the first file and finished by the second start; the same with a second start that fails, which put every file back; one that waited for a running `ferrum`; one that could not be undone, was told, and was finished by the next start; a start that met a held lock went on after 15 s; one of the version before an update started over once. The signature was valid and the daemon ran each time |
+| A request to `github.com` with the system's certificates | 200, and 302 for the latest release |
+
+**Size (`NFR-SIZE-01`)**: with the code for HTTPS in `ferrum` it would grow by 1.15 MB, so it is a program of its
+own. The 33 KB that stay fit in the 54 KB Linux x86_64 had, but that was before the other packages of this
+stack: not measured there. The gate was not touched.
+
+**PROVISIONAL**, the maintainer's to confirm:
+
+- WiX 5.0.2, not 7: later ones ask for a maintenance fee.
+- The `.msi` counts as a package manager, so it does not update itself.
+- The beta channel is a GitHub release called `channel-beta` that each release rewrites.
+- The identifiers `io.github.juandiazcar.ferrum` (macOS, AppStream) and `Ferrum.Ferrum` (winget); the names `ferrum` for
+  the `.deb`, `.rpm`, AUR package and cask.
+- The libraries the `.deb` and `.rpm` recommend.
+
+Not verified:
+
+- Linux and Windows packages: no such system here. The layout of the `.deb` was looked at with empty programs; the `.rpm`, the
+  AppImage and the `.msi` were never made. The code was type-checked for both systems.
+- **Not done, waits for the CI phase**: the dry run of `release.yml`, `AC-DIST-01` on a pre-release tag, and the first run
+  of the packaging smoke.
+- Signing with accounts, and the manifests with the package managers' own tools.
+- The `gh` commands of `docs/release/signing.md`: the maintainer runs them. Until then a tag is refused.
+- Memory, latency and start time with the updater: not measured. A start reads two small files more.
+- `MV-18-1` to `MV-18-11` in `docs/manual-verification.md`.
+
+**For the maintainer**: on Linux `winit` builds in `wayland-protocols-plasma`, declared MIT, whose files of KDE's protocols
+(`blur.xml` among them, which `winit` uses) say LGPL-2.1-or-later. That license is not in the list of `deny.toml`, which
+reads only what a crate declares. The packages carry its text; whether that is enough is not decided.
+
+Known gap: `ferrum.exe` has no icon of its own (the shortcut has); it needs a resource, next to WP-16's manifest.
+
+The maintainer made the update key on 2026-12-24: its public half is `packaging/minisign.pub`. The two secrets are still
+those of the repository. Next: the commands of `docs/release/signing.md`, which move them to the environment
+`release`, then a dry run of `release.yml`. The risks that stay (no expiry of the manifest, two files of the beta
+channel, tools pinned by version) are listed there.
+
+With the key in the build, every `ferrum` started with an empty state directory asks GitHub once, also in
+measurements and tests by hand.
+
+## Several windows (`FR-UI-018`), stacked on WP-13
+
+A second window is a window of the same `ferrum` process, with its own project, whose name is in its title. The spec does not say
+"process", but `docs/03` §2 budgets one process and one glyph cache and `docs/02` §5 one IPC thread; a second
+process would add its own of each. That alternative was not measured. The connection, threads, glyphs,
+settings and theme are shared, so a changed setting is in force in every window with no message between them.
+
+| Point | Behavior | Covered by |
+|---|---|---|
+| Where a project opens | `window.open_project_in`, from the sidebar, the quick switch, the recent projects, *New project* and the quick terminal; *New window* is `Ctrl+Shift+S` / `Cmd+N` | `a_project_opens_where_the_setting_says`, `a_new_project_opens_where_the_setting_says` |
+| A project another window shows | that window comes to the front; no session is in two windows, so sizes, input, focus, questions and bells are one window's | `a_project_that_is_shown_is_gone_to`, `a_bell_rings_in_one_window` |
+| Answers and helpers | go to the window that asked | `an_answer_goes_to_the_window_that_asked`, `a_window_does_not_end_the_transfer_of_another` |
+| Closing | only the last window asks or ends sessions; the sessions of one that closed get no frames | `only_the_last_window_asks_about_the_sessions`, `a_closed_window_leaves_its_sessions` |
+| Images | one request for pixels at a time in the whole process, as the daemon remembers one; the answer goes to the window that asked. The windows that show images share the cap, and get it back | `two_windows_load_their_images_with_one_request_a_piece`, `the_windows_that_show_images_share_the_room_for_them` |
+| What an import unpacked | is removed when its dialog or its window closes, whatever the other windows do and also without a daemon; the last window and *Quit* too, by helpers that go on after the app. Only an import under way at the exit keeps it, for the next start to finish or undo | `what_a_window_unpacked_is_removed_with_its_dialog`, `an_import_of_a_closed_window_ends_by_itself`, `the_end_of_the_app_removes_what_its_windows_unpacked`, `an_exit_starts_every_removal_but_that_of_the_import_it_ends` |
+| The daemon is away | the text, the projects and the title stay as they were; a new titlebar style waits, as a window made then would be empty | `the_title_stays_while_the_daemon_is_away`, `windows_are_not_made_again_while_the_daemon_is_away` |
+| What each window has by itself | events, title, size, branch, blink, paste, drop, visibility: tested with two windows that need no display (`window/fakes.rs`) | `app/projects/tests/seen.rs` |
+| The daemon restarts | each window finds its project again | `every_window_finds_its_project_again_when_the_daemon_restarts` |
+| Two real windows and a real daemon | `cargo xtask memcheck` runs them | `ferrum-daemon` `tests/ui_windows.rs` |
+
+Writers: a setting or shortcut is read, compared and written under the lock an import takes
+(`.import-config.lock`). Before, two processes lost changes: in the test all 40 of one. The IPC thread never waits
+for the lock: it tries again every 10 ms while it does its other work, keeps the order of the changes, and after half
+a second tells the user of each one that was not saved. (`docs/02` §5 allows no other thread.) `window.toml` is merged
+under a lock of its own, without the projects the daemon no longer has. The layouts have one writer, the daemon.
+
+Measured on the maintainer's Mac (Apple M2), macOS, 2026-12-23:
+
+| Measurement | Result |
+|---|---|
+| Reference scenario, one window (`AC-MEM-01`), release, `phys_footprint`, 3 runs (load 7.6 to 8.0) | UI 28.53 / 28.46 / 28.43 MB, daemon 12.22 / 12.37 / 12.24 MB, combined 40.75 / 40.83 / 40.67 MB (WP-13: 40.81 to 41.85); gate 50 MB |
+| What a second window adds, 1440x900, 10 s idle, 3 runs (load 10 to 12) | 16.38 / 5.98 / 16.37 MB, on a UI of 21.60 / 26.71 / 21.46 MB: most of it is the window's surface, which macOS holds in one to three buffers of 5.2 MB |
+| CPU time of `ferrum` with two windows, idle (`ps`, every second for 8 s, 3 runs) | did not grow (steps of 0.01 s) |
+| Release binaries, macOS arm64 | `ferrum` 5 963 248 bytes (WP-13: 5 946 672, so 16 576 more; 36 752 under the 6 MB), `ferrumd` 3 241 120 (the same) |
+| Flood latency (`NFR-PERF-04`, limit 10 ms) | **2 of 10 runs over the limit** (load 5.6 to 7.9): p99 0.44 / 0.44 / 12.42 / 0.46 / 0.53 and 1.10 / 21.19 / 1.33 / 0.46 / 0.84 ms; open, below |
+| Full gate and Rust 1.97 | the whole gate and 1.97 passed at `108e91cb` (1 568 tests, 21 skipped; the script's typos step stopped at the bytes of a PNG of WP-13); `fmt`, `clippy` and the tests again with the commit after it (1 569 passed) and on `wp13-r3`: 1 605 passed, 21 skipped |
+
+After the audit (2026-12-24, on WP-15 and WP-16; no measurement series):
+
+| Check | Result |
+|---|---|
+| A 360x360 image in the real app, requests for pixels, 3 runs each | one window 8 / 8 / 8; two windows at once 16 / 16 / 16, both images whole (before: 12 908 / 12 300 / 973) |
+| Whole suite, both cases of `ui_windows.rs` | 1 659 passed, 21 skipped; both passed |
+| The auditor's mutations of the windows' rules | each is caught by a test (one temporary file name is the design again, under the lock) |
+| `ferrum`, release, macOS arm64 | 6 213 792 bytes: 213 792 over the 6 MB, with WP-15 and WP-16 in it; what each adds was not measured |
+
+PROVISIONAL (the spec does not say):
+- A project is in one window at most. *Next* and *Previous project* pass over those of the other windows.
+- *New window* shows the project used last that no window shows, else none, and starts no session. It opens
+  48 physical pixels beside the one it was asked for in. An empty one does not take a project made meanwhile.
+- With *New window* as the setting, a window without a project is used first.
+- Closing one of several windows never asks and keeps its sessions.
+- Ferrum starts with one window; `window.toml` has the size and place of the last one closed.
+- The image cache's cap is shared in equal parts by the windows that show images.
+- After a restart of the daemon that left no session, one window opens its project, as at startup, not each of them.
+- A titlebar style changed while the daemon is away is in force when it is back.
+- `CASCADE` (48 px) and `CONFIG_WAIT` (500 ms) are constants, recorded in `docs/14` Q-30, not settings.
+- A window's title is `<project> - Ferrum`, or `Ferrum` without a project.
+
+Open items / not verified:
+- **Two documents disagree on the key of *Quick switch* on Linux and Windows**: `FR-PROJ-006` says `Ctrl+P`, which the
+  code has since #122, and `docs/09` §6 and §7 say `Ctrl+Shift+O`. For the maintainer; no command has it.
+- **Flood latency (`NFR-PERF-04`): 2 of 10 runs were over 10 ms** (12.42 and 21.19 ms) on a machine other
+  builds shared; WP-13 had 5 of 5 under 0.3 ms. The cause is not known. This change leaves the daemon's sources as they
+  were: it reaches the daemon only in the name of the temporary file of a project that is written. Alternating
+  runs against the base were not finished, so a regression is not ruled out. For the optimization phase.
+- **Size (`NFR-SIZE-01`): on `wp13-r3` `ferrum` is 6 045 312 bytes, 45 312 over the 6 MB**, and `ferrumd` 3 389 456.
+  `wp13-r3` takes the size profiles of single crates out of `Cargo.toml`; how large it is without this change was not
+  measured (on `wp13-r2` this change added 16 576). For the optimization phase.
+- Every other number above was taken on `wp13-r2`; memory and flood were not measured again on `wp13-r3`. Latency
+  (`cargo xtask latency`) and the soak were not measured at all.
+- Clippy for Linux and Windows (x86_64) ran on `ferrum-config`, `ferrum-ui` and `ferrum-app` with stand-ins for the C
+  compiler: clean but for four Windows findings older than this change, which will fail the Windows lint:
+  `ferrum-daemon` `os_source.rs` 35, 56 and 67, and `ferrum-app` `pick.rs` 119.
+- **The 50 MB gate is of one window**, as `docs/03` §1 defines the scenario. With two at the reference size the
+  sum of the numbers above can be over it, by the second surface: the maintainer decides whether to budget it.
+- What the last window unpacked stays until the next start of Ferrum if the daemon does not read at the exit: the IPC
+  thread, which starts the removal, waits for it. The exit was tested with helpers and windows of the tests, not in the
+  real app: MV-WIN-7.
+- A crash of `ferrum` takes all its windows. The sessions go on in the daemon.
+- The daemon knows one cell size, so with windows on displays of different scale images can be less sharp in one.
+- Wayland lets no program raise its window: the compositor is asked to mark it.
+- Two `ferrum` processes started by hand can show one project; the daemon keeps the last size and layout sent.
+- While an import runs, a changed setting is refused after half a second, in which the IPC thread passes on no frames.
+- Seen in renders of both windows on macOS (scale 1), not as they lie on the desktop. The raising, the Dock, tabs and *Quit*:
+  MV-WIN-1 to MV-WIN-7. Nothing ran on Linux or Windows.
+
 ## WP-13 Settings UI, themes, keybindings (stacked PRs: config → themes → ui → daemon → platform → app → bell → tint → close → recipes → recent → ligatures → docs)
 
-**WP-13 does not merge before multiple windows (`FR-UI-018`)**, a change stacked on this one:
-*Open project in* is stored and has no effect until then.
+**WP-13 does not merge before multiple windows (`FR-UI-018`)**, the change stacked on this one (section
+above), which gives *Open projects in* its effect.
 
 Every setting of `ferrum-config` is described once, in the table `GROUPS` of `ferrum-ui`
 `strings::settings` (key, label, help, kind); the pages, the search over all sections, *Reset section*,
@@ -43,7 +1168,7 @@ Sections of `docs/09` §8:
 | Shells & profiles | `overlay/settings/profiles.rs`: `a_profile_is_added_named_and_removed`; detection: `ferrum-platform` `shells/installed.rs` |
 | Projects | the list of recent projects: `a_recent_project_is_one_click_away`; startup recipes: `overlay/settings/recipes.rs`, `a_recipe_is_written_session_by_session` |
 | Keybindings | `overlay/settings/keys.rs` |
-| Window | *Open project in* has no effect before `FR-UI-018` |
+| Window | *Open projects in*: `a_project_opens_where_the_setting_says` |
 | Performance & memory | the image cache's cap is also on the Terminal page, beside images; diagnostics: `the_diagnostics_hold_no_names_or_paths` |
 | Import / Export | the dialogs of WP-14, and *Import theme* |
 | Updates | *Check automatically* and the channel are kept; nothing checks before WP-18. *Check now* opens the page of releases |
@@ -84,11 +1209,8 @@ PROVISIONAL (the spec does not say; the constants are in `docs/14` §2 Q-30):
 - A daemon older than protocol 1.7 keeps its settings until it starts again.
 
 Open items / not verified:
-- "Every setting reachable" is met by the table; three have no effect yet, and their help says so:
-  *Open project in* (`FR-UI-018`, above) and *Check automatically* with its channel, whose updater is
-  **WP-18**'s.
-- **WP-16**: *Quit* in the macOS menu keeps the sessions also when the setting says *Never*. The menu
-  is of that WP, which must honor the setting.
+- "Every setting reachable" is met by the table; two have no effect yet, and their help says so:
+  *Check automatically* and its channel, whose updater is **WP-18**'s.
 - Fonts that draw a ligature as one glyph for several characters are handled but not tested: no font
   in the repository does so. The embedded one substitutes glyph by glyph.
 - **`ferrumd` stays over the 3 MB of `NFR-SIZE-01`** (it was before WP-13), and `ferrum` was
@@ -111,7 +1233,7 @@ Open items / not verified:
 - *Ligatures* names the font of the settings or of the theme. When that font is not installed, the text
   is drawn in the embedded one and the switch shows no effect.
 
-Next: WP-16 per `docs/12`.
+Next: the optimization phase, then WP-18 per `docs/12`.
 
 ## WP-15 Advanced protocols (stacked PRs: vt sync → daemon sync → ui keyboard → vt decoders → vt sixel → vt reflow → vt reports → vt strings → vt kitty → vt deletion → vt iTerm2 → proto → pty → daemon moves → daemon → daemon tests → render → ui → render fix → tests → build → docs)
 
@@ -596,7 +1718,7 @@ move the focused pane beside a neighbour (the keyboard form of the edge-zone dro
 session dragged over a pane outlines the half (within `drop_edge_percent` of an edge) or the whole
 pane (center: swap) it lands on, and an overlay opened during the drag cancels it. `ferrum-daemon`:
 every `SaveLayout` is answered (announced when stored, sent back to its sender with the stored
-layout when refused or dropped by the rate limit); its layout wire conversions are public.
+layout when refused; one over the rate limit waits its turn since `joins-fix`); its layout wire conversions are public.
 `ferrum-app`: the projects' layouts from the daemon's state and `LayoutEvent`s; a save shows at
 once and stays in flight until answered, the echo of an older save is skipped while a newer one is
 in flight, an answer matching no save (a refusal, another client) wins; the window's pane actions
@@ -698,8 +1820,7 @@ With the UI's shared window buffer (0.19 MB/h, its size is random) the sum is 0.
 On x86-64 in CI the test passed with 0.67 MB/h over its 60 minutes (nightly run 51232409177, every
 job green, on a4fbe4ee: before the audit's fixes to the renewal's failure and hidden-window cases).
 
-Open: the daemon's 0.43 MB/h was not traced to one store (`heaptrack` shows only the sessions'
-bounded histories and grids growing); `softbuffer`'s leak is not reported upstream.
+The daemon's 0.43 MB/h was traced later: *Memory of the daemon on Linux*. `softbuffer`'s leak is not reported upstream.
 
 ## Memory work item (Q-38, Q-47, Q-48, Q-42; stacked PRs #144 → #145 → #146 and this record)
 
@@ -738,7 +1859,7 @@ Mac (Apple M2, macOS 27.0.1), `phys_footprint`, UI + daemon, 1-minute load from 
 
 Open items / not verified:
 - MV-08-10: the composited macOS window by eye (the agents' session cannot capture the screen).
-- `cargo xtask idle` (`AC-PERF-06`, `docs/08`) does not exist yet; idleness was measured with `ps`
+- `cargo xtask idle` (`AC-PERF-06`, `docs/08`) did not exist then; idleness was measured with `ps`
   and `top` as above.
 - The UI process base (Q-38: 4.5 MB by WP-17) is unchanged by this item: the M2's `UI-BASE` reads
   14.5 MB (the first frame without its surface and the glyph cache).

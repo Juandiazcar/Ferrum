@@ -100,6 +100,7 @@ dependencies = [
 name = "ferrum-vt-fuzz"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "ferrum-scrollback",
  "ferrum-vt",
  "libfuzzer-sys",

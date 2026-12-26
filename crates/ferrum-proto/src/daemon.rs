@@ -360,6 +360,22 @@ pub enum SessionEvent {
         /// The shell profile it started with; none: the default profile.
         profile: Option<Text>,
     },
+    /// The session's process could not be started (protocol 1.8, `docs/09` §12): it stays listed as
+    /// exited, to start again with `Restart`.
+    StartFailed {
+        /// Why, in words of the daemon or the system.
+        reason: Text,
+        /// The command that did not start.
+        command: Text,
+        /// The profile it starts with, when that is not the default one.
+        profile: Option<Text>,
+    },
+    /// The session's shell began to run a command, or is back at its prompt (protocol 1.8, from
+    /// the marks of `OSC 133`; `FR-UI-015`). Sent when it changes.
+    Command {
+        /// Whether one runs.
+        is_running: bool,
+    },
 }
 
 /// A project with every field of `FR-PROJ-001`.

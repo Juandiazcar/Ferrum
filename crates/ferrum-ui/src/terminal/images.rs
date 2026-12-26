@@ -5,7 +5,7 @@
 //! (`docs/03` §2).
 
 use ferrum_proto::{ImageHold, ImagePlacement};
-use ferrum_render::{Highlight, ImageLayer, ImageStrip, Picture, Row, Rows};
+use ferrum_render::{Fade, Highlight, ImageLayer, ImageStrip, Picture, Row, Rows};
 
 /// Bytes of a pixel.
 const PIXEL: usize = 4;
@@ -128,11 +128,24 @@ impl Images {
 
     /// Bytes it takes, the pixels to come included.
     pub(crate) fn bytes(&self) -> usize {
-        self.pixels() + self.placements.capacity() * PLACE + self.held.capacity() * RECORD
+        self.pixels() + self.places()
     }
 
     fn pixels(&self) -> usize {
         self.held.iter().map(Held::full).sum()
+    }
+
+    /// Bytes of the places and records alone.
+    pub(crate) fn places(&self) -> usize {
+        self.placements.capacity() * PLACE + self.held.capacity() * RECORD
+    }
+
+    /// Keeps what fits in `room` bytes, as [`Self::place`] does.
+    // shortcut: places that do not fit come back with the next change of the session's images,
+    // attach again when a window may have more than 1 024 of them
+    pub(crate) fn keep_within(&mut self, room: usize) {
+        let placements = std::mem::take(&mut self.placements);
+        self.place(self.numbering, &placements, room);
     }
 
     /// The image to ask for next, the one on top first, and how many of its bytes are there.
@@ -255,6 +268,8 @@ pub(crate) struct ImageRows<'a, R: ?Sized> {
     pub(crate) cell: (u32, u32),
     /// Columns of the view.
     pub(crate) cols: u16,
+    /// How pale they are.
+    pub(crate) fade: Option<Fade>,
 }
 
 impl<R: Rows + ?Sized> Rows for ImageRows<'_, R> {
@@ -287,7 +302,7 @@ impl<R: Rows + ?Sized> Rows for ImageRows<'_, R> {
         let chosen = chosen.iter().take(top).enumerate().rev().filter(|(_, chosen)| **chosen);
         for (strip, held) in chosen.filter_map(|(depth, _)| on_line(top - 1 - depth)) {
             let Held { size, original, ref pixels, .. } = *held;
-            draw(&strip, Picture { pixels, size, original });
+            draw(&strip, Picture { pixels, size, original, fade: self.fade });
         }
     }
 }

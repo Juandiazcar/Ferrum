@@ -8,6 +8,7 @@ use ferrum_ui::Wake;
 
 use super::*;
 use crate::app::search::wake_window;
+use crate::app::windows::timers_of;
 
 const FIRST: SessionId = SessionId(1);
 const SECOND: SessionId = SessionId(2);
@@ -70,6 +71,12 @@ fn the_wake_ups_fire_once_and_never_spin() {
     assert!(!fire(soon), "consumed; the other one is not due");
     assert!(fire(later));
     assert!(!fire(later * 2));
+    for wake in [Wake::Search, Wake::Marks, Wake::Scrollbar, Wake::Bell, Wake::Spinner] {
+        h.app.dispatch(Action::Wake(wake, soon));
+        let at = *h.app.pending.wake_at(wake).unwrap();
+        assert!(at.is_some() && timers_of(None, &h.app.pending, None).any(|t| Some(t) == at));
+        assert!(wake_window(&mut h.app.pending, None, at.unwrap(), &mut Vec::new()), "{wake:?}");
+    }
     h.app.dispatch(Action::Wake(Wake::Search, soon));
     h.app.pending.reset();
     assert!(h.app.pending.search_at.is_some(), "the window still waits for it");

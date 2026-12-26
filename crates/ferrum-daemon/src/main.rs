@@ -12,14 +12,14 @@
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use anyhow::Context as _;
-use ferrum_config::{SETTINGS_FILE, SETTINGS_SCHEMA, Settings};
+use ferrum_config::store::{Loaded, Source};
+use ferrum_config::{SETTINGS_FILE, Settings};
 use ferrum_daemon::echo_pty::{ECHO_PTY_VAR, EchoBackend};
 use ferrum_daemon::logging::RotatingFile;
 use ferrum_daemon::{ClipSweep, Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
@@ -53,6 +53,7 @@ fn run() -> anyhow::Result<()> {
     let dirs = Dirs::resolve().context("the per-user directories are unknown")?;
     dirs.prepare_runtime().context("the run directory is not usable")?;
     init_logging(&dirs);
+    ferrum_platform::memory::map_large_blocks_apart();
     let _lock = match InstanceLock::acquire(&dirs.runtime) {
         Ok(lock) => lock,
         // Another daemon of this user is running and serves the clients.
@@ -61,13 +62,15 @@ fn run() -> anyhow::Result<()> {
     };
     let nonce = instance::write_nonce(&dirs.runtime).context("the nonce could not be written")?;
     let listener = ipc::listen(&dirs.runtime).context("the IPC endpoint could not be opened")?;
+    let (settings, set_aside) = load_settings(&dirs);
     let config = DaemonConfig {
         data_dir: dirs.data.clone(),
         runtime_dir: dirs.runtime.clone(),
         nonce,
         default_shell: ferrum_platform::default_shell(),
-        settings: load_settings(&dirs),
+        settings,
         settings_file: dirs.config.join(SETTINGS_FILE),
+        set_aside,
     };
     let spill = RunDirSpill { dir: dirs.runtime.clone() };
     spill.remove_leftovers();
@@ -134,7 +137,7 @@ impl SpillFactory for RunDirSpill {
 struct OldClips {
     settings: PathBuf,
     default_dir: PathBuf,
-    dirs: Mutex<BTreeSet<PathBuf>>,
+    dirs: Mutex<Vec<PathBuf>>,
 }
 
 impl OldClips {
@@ -142,7 +145,7 @@ impl OldClips {
         let default_dir = dirs.runtime.join(clips::CLIPS_DIR);
         let dir = clips_dir(settings, &default_dir);
         let settings = dirs.config.join(SETTINGS_FILE);
-        Self { settings, default_dir, dirs: Mutex::new(BTreeSet::from([dir])) }
+        Self { settings, default_dir, dirs: Mutex::new(vec![dir]) }
     }
 
     /// Removes the clips `max_age` old at `now`; when to look again, if any is left.
@@ -160,22 +163,30 @@ impl OldClips {
 impl ClipSweep for OldClips {
     fn sweep(&self, now: SystemTime) -> Option<SystemTime> {
         // Only read: an unusable file is set aside where the settings are used, not here.
-        let read = ferrum_config::store::load::<Settings>(&self.settings, &SETTINGS_SCHEMA);
+        let read = Settings::read(&self.settings);
         if let Ok(settings) = read {
             let dir = clips_dir(&settings.value, &self.default_dir);
-            self.dirs.lock().unwrap_or_else(PoisonError::into_inner).insert(dir);
+            let mut dirs = self.dirs.lock().unwrap_or_else(PoisonError::into_inner);
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
         }
         self.remove(now, clips::CLIP_MAX_AGE)
     }
 }
 
-/// The settings file, or the defaults when it is missing or unusable (it is set aside).
-fn load_settings(dirs: &Dirs) -> Settings {
-    match Settings::load(&dirs.config.join(SETTINGS_FILE), SystemTime::now()) {
-        Ok(loaded) => loaded.value,
+/// The settings file, or the defaults when it is missing or unusable; it is then set aside, and
+/// its path and that of its backup are given.
+fn load_settings(dirs: &Dirs) -> (Settings, Vec<(PathBuf, PathBuf)>) {
+    let file = dirs.config.join(SETTINGS_FILE);
+    match Settings::load(&file, SystemTime::now()) {
+        Ok(Loaded { value, source: Source::Recovered { backup, .. } }) => {
+            (value, vec![(file, backup)])
+        }
+        Ok(loaded) => (loaded.value, Vec::new()),
         Err(error) => {
             tracing::error!(kind = error.kind(), "the settings could not be read; defaults apply");
-            Settings::default()
+            (Settings::default(), Vec::new())
         }
     }
 }
@@ -205,5 +216,26 @@ fn clips_dir(settings: &Settings, default_dir: &Path) -> PathBuf {
 fn remove_run_files(dirs: &Dirs) {
     for name in [ipc::SOCKET_FILE, instance::NONCE_FILE] {
         let _removed = std::fs::remove_file(dirs.runtime.join(name)); // absent on Windows: fine
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A daemon sweeps for weeks: only another directory is one more.
+    #[test]
+    fn a_sweep_adds_a_directory_of_clips_once() {
+        let missing = Path::new("/nonexistent/ferrum");
+        let clips = OldClips {
+            settings: missing.join(SETTINGS_FILE), // no file: the default directory
+            default_dir: missing.join("clips"),
+            dirs: Mutex::new(vec![missing.join("before")]),
+        };
+        for _ in 0..3 {
+            clips.sweep(SystemTime::now());
+        }
+        let dirs = clips.dirs.into_inner().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(dirs, ["before", "clips"].map(|dir| missing.join(dir)));
     }
 }

@@ -29,8 +29,10 @@ pub struct ProtocolVersion {
 /// `Matches`, `ListPrompts` and `Prompts`), `RefreshCwd` and the daemon's part of an export or
 /// import (`StageProjects`, `ImportProjects`, `Transferred`); 1.6 adds the images (`Images`,
 /// `GetImage` and `ImageData`, `CellSize`, [`Attrs::IMAGE`](crate::Attrs)); 1.7 adds
-/// `ReloadSettings` and the startup recipes in the settings (`GetRecipe`, `SetRecipe` and `Recipe`).
-pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 7 };
+/// `ReloadSettings` and the startup recipes in the settings (`GetRecipe`, `SetRecipe` and
+/// `Recipe`); 1.8 adds why a session could not start (`SessionEvent::StartFailed`) and whether its
+/// shell runs a command (`SessionEvent::Command`); 1.9 adds `EndSessions`.
+pub const PROTOCOL_VERSION: ProtocolVersion = ProtocolVersion { major: 1, minor: 9 };
 
 /// The first minor version with [`DaemonMessage::HistoryWindow`](crate::DaemonMessage).
 pub const HISTORY_WINDOW_MINOR: u16 = 2;
@@ -61,6 +63,14 @@ pub const IMAGES_MINOR: u16 = 6;
 /// The first minor version with `ReloadSettings` and the messages of a project's recipe. An older
 /// daemon reads the settings only when it starts and at an import, and tells no recipe.
 pub const SETTINGS_MINOR: u16 = 7;
+
+/// The first minor version with `SessionEvent::StartFailed` and `SessionEvent::Command`. Before
+/// it a session that could not start is only an exited one without a code.
+pub const SESSION_STATE_MINOR: u16 = 8;
+
+/// The first minor version with `EndSessions`. An older daemon closes the connection on it, so
+/// the UI closes session after session there and looks for a moment whether another one starts.
+pub const END_SESSIONS_MINOR: u16 = 9;
 
 impl ProtocolVersion {
     /// The version both sides use: same major, the lower minor. A peer never sends a message

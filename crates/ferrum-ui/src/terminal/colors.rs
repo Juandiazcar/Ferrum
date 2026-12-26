@@ -4,7 +4,7 @@
 
 use ferrum_proto::{Attrs, Color, ColorKind, Style, Underline as ProtoUnderline};
 use ferrum_render::font::{BOLD_WEIGHT, REGULAR_WEIGHT, Slant, TextStyle};
-use ferrum_render::{Rgb, Strokes, Underline};
+use ferrum_render::{Fade, Rgb, Strokes, Underline};
 
 use crate::theme::{TerminalColors, blend, config, rgb};
 
@@ -52,6 +52,8 @@ pub struct Resolver {
     dim_percent: u8,
     /// Smallest contrast of text against its background (`appearance.minimum_contrast`).
     min_contrast: f32,
+    /// Whether the session has a program: the colors of one that ended are dimmed.
+    is_ended: bool,
 }
 
 impl Resolver {
@@ -59,7 +61,14 @@ impl Resolver {
     pub fn new(colors: TerminalColors, bold_is_bright: BoldIsBright) -> Self {
         let dim_percent = ferrum_config::DimText::default().get();
         let min_contrast = ferrum_config::MinimumContrast::default().get();
-        Self { colors, bold_is_bright, video: ScreenVideo::Normal, dim_percent, min_contrast }
+        Self {
+            colors,
+            bold_is_bright,
+            video: ScreenVideo::Normal,
+            dim_percent,
+            min_contrast,
+            is_ended: false,
+        }
     }
 
     /// The same with dim text at `percent` of its color (`appearance.dim_text`).
@@ -73,6 +82,22 @@ impl Resolver {
     #[must_use]
     pub fn with_min_contrast(self, ratio: f32) -> Self {
         Self { min_contrast: ratio, ..self }
+    }
+
+    /// The same with the colors of a session that ended (`docs/09` §12): all as dim as dim text.
+    #[must_use]
+    pub(crate) fn ended(self) -> Self {
+        Self { is_ended: true, ..self }
+    }
+
+    /// How pale the colors of a session that ended are; `None` while it has a program.
+    pub(crate) fn fade(&self) -> Option<Fade> {
+        self.is_ended.then(|| Fade { toward: self.background(), percent: self.dim_percent })
+    }
+
+    /// `color` as [`Self::fade`] says.
+    pub(crate) fn faded(&self, color: Rgb) -> Rgb {
+        self.fade().map_or(color, |fade| blend(color, fade.toward, fade.percent))
     }
 
     /// The same with `background` as the default one (`appearance.project_tint`).
@@ -141,10 +166,13 @@ impl Resolver {
         if attrs.contains(Attrs::HIDDEN) {
             fg = bg;
         }
-        let underline_color = match style.underline_color.kind() {
+        let mut underline_color = match style.underline_color.kind() {
             ColorKind::Default => fg,
             _ => self.color(style.underline_color, fg),
         };
+        for color in [&mut fg, &mut bg, &mut underline_color] {
+            *color = self.faded(*color);
+        }
         let mut strokes = Strokes::NONE;
         if attrs.contains(Attrs::STRIKE) {
             strokes = strokes.with(Strokes::STRIKEOUT);
@@ -245,6 +273,8 @@ mod tests {
         assert_eq!(dim.fg, blend(fg, bg, 66), "appearance.dim_text default");
         let faint = r.clone().with_dim(10).look(&style(Attrs::DIM, Color::DEFAULT, Color::DEFAULT));
         assert_eq!(faint.fg, blend(fg, bg, 10));
+        let plain = style(Attrs::default(), Color::DEFAULT, Color::DEFAULT);
+        assert_eq!(r.clone().ended().look(&plain).fg, dim.fg, "of a session that ended");
         assert!(r.set_video(ScreenVideo::Reverse));
         assert_eq!(r.background(), fg);
         let attrs = Attrs::STRIKE

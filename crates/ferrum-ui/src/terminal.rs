@@ -14,5 +14,5 @@ mod viewport;
 
 pub use colors::{BoldIsBright, Resolver, ScreenVideo};
 pub use links::{Found, Link, Place};
-pub use view::{Edge, LinkModifier, TerminalView, Update, WindowFocus};
+pub use view::{Edge, Held, LinkModifier, TerminalView, Update, WindowFocus};
 pub use viewport::{FrameState, ViewportCache, WindowHeader};

@@ -1,0 +1,10 @@
+#!/bin/sh
+# What the AppImage runs. With --ferrumd it runs the daemon, which stays after the window: the
+# variables of the image are not for the sessions it starts.
+here=$(dirname "$(readlink -f "$0")")
+if [ "$1" = --ferrumd ]; then
+    shift
+    unset APPDIR APPIMAGE ARGV0 OWD
+    exec "$here/usr/bin/ferrumd" "$@"
+fi
+exec "$here/usr/bin/ferrum" "$@"

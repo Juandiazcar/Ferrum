@@ -1,6 +1,7 @@
 //! What the settings pages ask of `ferrum-app`, and what it answers (`docs/09` §8).
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use ferrum_config::{ActionName, Change, Rebind, ThemeImportError};
 use ferrum_proto::{ProjectId, StoredRecipe};
@@ -15,7 +16,7 @@ pub enum Act {
     CopyDiagnostics,
     /// Opens the config folder.
     OpenConfigFolder,
-    /// Opens the page of the released versions.
+    /// Looks for an update.
     CheckUpdates,
     /// Opens the third-party notices.
     OpenNotices,
@@ -56,7 +57,8 @@ pub enum SettingsRequest {
     ReadRecipe(ProjectId),
     /// Store a startup recipe ([`SettingsNews::Recipe`] answers with the one there then).
     SetRecipe(Box<RecipeEdit>),
-    /// Open the log, the config folder, the releases or the notices, or copy the diagnostics.
+    /// Open the log, the config folder or the notices, copy the diagnostics, or look for an
+    /// update ([`SettingsNews::Update`] answers).
     Open(Act),
 }
 
@@ -122,6 +124,44 @@ pub struct Installed {
     pub shells: Vec<ShellChoice>,
 }
 
+/// What a check for updates found (`FR-DIST-002`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UpdateNews {
+    /// It is under way.
+    Checking,
+    /// Another Ferrum is checking.
+    Busy,
+    /// The last check was of the other channel.
+    OtherChannel,
+    /// There is no newer version.
+    Current,
+    /// This version is downloaded and used from the next start on.
+    Ready(String),
+    /// This version exists, and something else than Ferrum installs it here.
+    Available(String),
+    /// This build cannot check updates.
+    NoKey,
+    /// The updater is missing or does not start.
+    NoUpdater,
+    /// The server could not be reached.
+    Unreachable,
+    /// The server answered with an error or something unexpected.
+    BadAnswer,
+    /// What came is not what the maintainer signed.
+    Untrusted,
+    /// It is what the maintainer signed, and this version cannot use it.
+    Unusable,
+    /// The new version does not run on this computer.
+    DoesNotRun,
+    /// A file could not be written.
+    NotStored,
+    /// The new version was downloaded, and a start could not put it in place.
+    NotPlaced,
+    /// The last check was stopped before its end.
+    Interrupted,
+}
+
 /// What came of a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -159,4 +199,6 @@ pub enum SettingsNews {
     NotOpened,
     /// The diagnostics are on the clipboard.
     DiagnosticsCopied,
+    /// A check for updates began or ended; how long until the next one is possible.
+    Update(UpdateNews, Option<Duration>),
 }

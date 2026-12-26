@@ -206,3 +206,20 @@ fn a_client_accepted_while_sessions_start_gets_each_created_once() {
 const SESSIONS_RACED: usize = 6;
 /// Clients connected meanwhile.
 const CLIENTS_RACED: usize = 6;
+
+/// *End sessions* sends one `CloseSession` a session at once, and the window may be gone right
+/// after: every session ends, however many there are, or the daemon would not.
+#[test]
+fn every_session_ends_when_all_are_closed_at_once() {
+    const COUNT: usize = 40;
+    let home = Home::new("s-all");
+    let mut daemon = home.start_daemon();
+    let mut client = home.connect();
+    let project = client.create_project(&home.dir("data"));
+    let closes: Vec<ClientMessage> = (0..COUNT)
+        .map(|_| ClientMessage::CloseSession { session_id: client.create_session(project) })
+        .collect();
+    client.send_together(&closes.iter().collect::<Vec<_>>());
+    drop(client);
+    wait_success(&mut daemon, "the daemon without sessions");
+}

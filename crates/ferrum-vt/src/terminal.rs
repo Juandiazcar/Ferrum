@@ -104,6 +104,14 @@ impl<S: EventSink> Terminal<S> {
         self.core.reflow_primary(size, stop)
     }
 
+    /// Another program starts on what the last one left (the same screen, history, images, title
+    /// and theme): an unfinished sequence or image ends, and everything else a program can set is
+    /// as in a new terminal. The cursor goes to the start of a row of its own.
+    pub fn start_program(&mut self) {
+        self.parse(b"\x18"); // CAN
+        self.core.start_program();
+    }
+
     /// The size of the terminal.
     pub fn size(&self) -> Size {
         self.core.primary.grid.size()
@@ -140,6 +148,12 @@ impl<S: EventSink> Terminal<S> {
     /// back through [`install_sealed_chunk`](Self::install_sealed_chunk) (`docs/02` §5).
     pub fn take_pending_chunk(&mut self) -> Option<PendingChunk> {
         self.core.scrollback.take_pending()
+    }
+
+    /// Frees the buffers of the history that hold no line ([`Scrollback::release_spare`]): the
+    /// next output grows them again.
+    pub fn release_spare(&mut self) {
+        self.core.scrollback.release_spare();
     }
 
     /// Puts a chunk sealed by the worker in place of its pending chunk ([`Scrollback::install`]).

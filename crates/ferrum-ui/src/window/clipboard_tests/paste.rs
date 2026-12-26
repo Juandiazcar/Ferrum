@@ -88,6 +88,18 @@ fn a_dialog_closes_with_its_session_or_the_connection() {
     }
 }
 
+/// Also under another question, which stays.
+#[test]
+fn a_covered_question_about_a_session_ends_with_the_connection() {
+    let mut term = term();
+    term.view.paste(SESSION, "one\ntwo", &mut Vec::new());
+    term.view.ask_to_close(Some(1));
+    term.view.disconnected();
+    assert!(matches!(term.view.layers.overlay, Some(Overlay::CloseWindow(_))));
+    let _cancelled = term.event(&named(NamedKey::Escape));
+    assert!(term.view.layers.overlay.is_none());
+}
+
 /// Puts the user in something that has the keyboard.
 type Enter = fn(&mut Term);
 
@@ -156,6 +168,20 @@ fn keys_typed_ahead_do_not_confirm_a_paste() {
     assert_eq!(inputs(&term.event(&UiEvent::Key(enter))), [b"one\rtwo".to_vec()]);
     let held = KeyEvent { state: KeyState::Repeated, ..enter };
     assert_eq!(inputs(&term.event(&UiEvent::Key(held))), Vec::<Vec<u8>>::new(), "still held");
+}
+
+/// A question that another one covered asks anew when it is given back: keys meant for the other
+/// one answer nothing.
+#[test]
+fn a_question_given_back_waits_for_a_quiet_keyboard() {
+    let mut term = term();
+    term.view.paste(SESSION, "one\ntwo", &mut Vec::new());
+    term.wait(PASTE_QUIET);
+    term.view.ask_to_close(Some(1));
+    let _cancelled = term.event(&named(NamedKey::Escape));
+    assert_eq!(inputs(&term.event(&named(NamedKey::Enter))), Vec::<Vec<u8>>::new(), "too early");
+    term.wait(PASTE_QUIET);
+    assert_eq!(inputs(&term.event(&named(NamedKey::Enter))), [b"one\rtwo".to_vec()]);
 }
 
 /// B2: files dropped on the sidebar start a project, but not in place of a dialog.

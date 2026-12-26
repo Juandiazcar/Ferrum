@@ -1,6 +1,6 @@
 //! Reflow (FR-TERM-010, AC-TERM-02): resizing never changes the logical text.
 
-use ferrum_scrollback::{Scrollback, ScrollbackConfig};
+use ferrum_scrollback::{ChunkSealer, Scrollback, ScrollbackConfig};
 use ferrum_vt::{CellFlags, NullSink, Size, Terminal};
 use proptest::prelude::*;
 use proptest::test_runner::FileFailurePersistence;
@@ -13,6 +13,31 @@ const ROWS: u16 = 24;
 fn terminal(cols: u16, rows: u16) -> Terminal<NullSink> {
     let config = ScrollbackConfig::new(HISTORY_LINES, HISTORY_LINES).unwrap_or_default();
     Terminal::new(Size::new(cols, rows), Scrollback::new(config), NullSink)
+}
+
+/// The spare buffers a session may keep after a reflow: nothing but its LZ4 table (16 KiB) and
+/// the list of pooled buffers.
+const SPARE_ALLOWANCE_BYTES: usize = 17 * 1_024;
+
+/// `AC-MEM-05`: a session kept the largest chunk it ever held in three buffers and in the scratch
+/// of its inline seals, so its memory grew for as long as a wider row could still come.
+#[test]
+fn a_reflow_gives_back_the_buffers_it_grew() {
+    let mut term = terminal(200, ROWS);
+    for _ in 0..HISTORY_LINES {
+        term.parse(&[b'x'; 198]);
+        term.parse(b"\r\n");
+    }
+    term.resize(Size::new(80, ROWS)).expect("resize");
+    let mut worker = ChunkSealer::new();
+    while let Some(chunk) = term.take_pending_chunk() {
+        let sealed = worker.seal(chunk).expect("seal");
+        term.install_sealed_chunk(sealed).expect("install");
+    }
+    let report = term.scrollback().memory_report();
+    let spare = report.pending_bytes + report.shared_scratch_bytes;
+    assert!(report.inline_seals > 0, "the reflow used the scratch: {report:?}");
+    assert!(spare <= SPARE_ALLOWANCE_BYTES, "{report:?}");
 }
 
 /// One user-visible character: ASCII, a wide character, a base with a combining mark, an emoji.

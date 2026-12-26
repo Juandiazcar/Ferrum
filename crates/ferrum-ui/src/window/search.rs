@@ -75,6 +75,13 @@ impl WindowView {
         }
     }
 
+    /// Goes on with the search of `old`, the window this one replaces: its matches are asked for
+    /// again, for they are of the panes that went.
+    pub(super) fn take_search(&mut self, old: &mut Self, out: &mut Vec<Action>) {
+        self.search = std::mem::take(&mut old.search);
+        self.find(Reveal::Stay, out);
+    }
+
     /// Tells the daemon that nobody waits for its answer any more: an empty query.
     fn cancel_search(&mut self, out: &mut Vec<Action>) {
         if let Some(panel) = self.search.bar.as_ref().filter(|_| self.search.waiting.is_some()) {
@@ -136,6 +143,13 @@ impl WindowView {
             });
         }
         out.push(Action::Redraw);
+    }
+
+    /// Another connection: the last request, with no answer yet, is not answered any more.
+    pub(super) fn search_again(&mut self, out: &mut Vec<Action>) {
+        if self.search.waiting.is_some() {
+            self.find(Reveal::Stay, out);
+        }
     }
 
     /// The daemon's matches: shown when they answer the last request.

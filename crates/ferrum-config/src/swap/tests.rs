@@ -190,6 +190,17 @@ fn one_process_at_a_time_has_the_lock_of_a_part() {
     assert_eq!(Swap::pending(root.path(), "data").unwrap(), [], "the lock is no swap");
 }
 
+/// A child that is being started has every file of its parent until its program runs, so a lock
+/// that ends with the file was still held for a moment after it was given back.
+#[test]
+fn a_copy_of_the_file_does_not_keep_the_lock() {
+    let root = TempDir::new("swap-copy").unwrap();
+    let held = lock(root.path(), "data", Duration::ZERO).unwrap().unwrap();
+    let _of_a_child = held.0.try_clone().unwrap();
+    drop(held);
+    assert!(lock(root.path(), "data", Duration::ZERO).unwrap().is_some());
+}
+
 /// Every text below `root`, wherever it is.
 fn texts(root: &Path) -> Vec<String> {
     let mut found = Vec::new();

@@ -49,7 +49,7 @@ Dependency rule (enforced by `cargo xtask check-deps`): the exact allowed edges 
 
 ### 3.1 Live grid
 - `Cell` is 16 bytes: `ch: u32` (scalar or index into a per-grid grapheme table), `fg: u32`, `bg: u32`, `attrs: u16`, `flags: u16`.
-- Rows are `Vec<Cell>` in a ring buffer sized to the visible rows only (typically 30–70 rows × 80–250 cols → 40–280 KB per grid). Alt screen has its own grid, allocated lazily.
+- The cells of all rows are one `Vec<Cell>`, used as a ring buffer of rows sized to the visible rows only (typically 30–70 rows × 80–250 cols → 40–280 KB per grid). Alt screen has its own grid, allocated lazily.
 - Line flags: `wrapped` (soft wrap, needed for reflow), `prompt_mark`, `command_start/end` (OSC 133).
 
 ### 3.2 Scrollback (`ferrum-scrollback`)
@@ -94,6 +94,7 @@ Its grid stores every scrollback cell as a full cell struct (on the order of 20+
 **Daemon** (no async runtime; `polling`/`mio`-based loop keeps RAM and binary small):
 - 1 **I/O thread**: polls all PTY fds + client sockets. Reads PTY output in chunks (≤ 64 KiB), hands bytes to the owning session's parser *inline* (the parser is cheap), applies per-session fairness quantum (e.g. ≤ 256 KiB per session per loop turn) so a flooding session cannot starve others. **Windows:** the `PtyBackend` serves the output of every ConPTY session with overlapped I/O on one I/O thread of its own and wakes this loop when a session's output is ready (`docs/11` §4, maintainer decision Q-31); there is no thread per session, and the daemon's session logic is identical on all OSes because it only sees "chunk readable" events through the `PtyBackend` trait.
 - Child exit (maintainer decision Q-33): Windows: process exit is watched by a named `pty-exit` thread (WaitForMultipleObjects, one thread per 63 sessions); Unix: through mio on the loop.
+- Opening a terminal on macOS (maintainer decision Q-59): the grant runs on a short-lived thread named `pty-grant`, 250 ms at most and three terminals at most, so the loop waits up to 0.75 s in the worst case (ADR 0034).
 - 1 **worker thread** for CPU-heavy, interruptible work: reflow, search, compression of sealed chunks, spill I/O, layout persistence. Communicates through bounded channels.
 - Per-session parser state is not shared across threads; sessions are owned by the I/O thread. Compression/search receive immutable chunk handles.
 

@@ -6,11 +6,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+
+use crate::fields::read_fields;
 
 /// A user-defined shell profile.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Profile {
     /// Display name; also the key other settings refer to.
@@ -29,6 +30,8 @@ pub struct Profile {
     /// so it is on unless the file turns it off).
     pub shell_integration: bool,
 }
+
+read_fields!(Profile { name, command, args, env, cwd, icon, shell_integration });
 
 impl Default for Profile {
     fn default() -> Self {
@@ -52,8 +55,7 @@ impl Profile {
 }
 
 /// Shells & profiles section.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 #[non_exhaustive]
 pub struct Shells {
     /// Name of the default profile; `None` uses the detected login shell (`FR-SESS-004`).
@@ -61,6 +63,8 @@ pub struct Shells {
     /// User-defined profiles.
     pub profiles: Vec<Profile>,
 }
+
+read_fields!(Shells { default_profile, profiles });
 
 #[cfg(test)]
 mod tests {

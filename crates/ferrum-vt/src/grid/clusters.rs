@@ -3,7 +3,6 @@
 use super::Grid;
 use crate::cell::CellFlags;
 use crate::limits::WORK_PER_REFUSAL;
-use crate::row::Row;
 use crate::slot_set::SlotSet;
 
 impl Grid {
@@ -32,7 +31,7 @@ impl Grid {
     /// allocation: the used set is a fixed bitset.
     fn compact_graphemes(&mut self) -> usize {
         let mut used = SlotSet::new();
-        for cell in self.rows.iter().flat_map(Row::cells) {
+        for cell in &self.cells {
             if cell.flags().contains(CellFlags::GRAPHEME) {
                 used.insert(usize::try_from(cell.raw_char()).unwrap_or(usize::MAX));
             }
@@ -45,7 +44,7 @@ impl Grid {
             return 0;
         }
         self.graphemes.compact(&used);
-        for cell in self.rows.iter_mut().flat_map(Row::cells_mut) {
+        for cell in &mut self.cells {
             if !cell.flags().contains(CellFlags::GRAPHEME) {
                 continue;
             }
@@ -59,7 +58,7 @@ impl Grid {
 
     /// Cells of the grid: the work of one compaction scan.
     fn cells(&self) -> usize {
-        self.rows.iter().map(Row::len).sum()
+        self.cells.len()
     }
 }
 
@@ -90,7 +89,7 @@ mod tests {
 
     /// Stores cluster `index` in cell `n`, or a plain character when it was refused.
     fn put(grid: &mut Grid, n: usize, index: Option<u32>) {
-        if let Some(cell) = grid.row_mut(n / SIDE).and_then(|row| row.get_mut(n % SIDE)) {
+        if let Some(cell) = grid.row_mut(n / SIDE).and_then(|row| row.into_cell(n % SIDE)) {
             *cell = Cell::default();
             match index {
                 Some(index) => {
@@ -134,7 +133,8 @@ mod tests {
         for n in 0..MAX_GRAPHEMES {
             grid.graphemes.intern(&format!("x{n}\u{0301}"));
         }
-        if let (Some(index), Some(cell)) = (keep, grid.row_mut(0).and_then(|row| row.get_mut(0))) {
+        if let (Some(index), Some(cell)) = (keep, grid.row_mut(0).and_then(|row| row.into_cell(0)))
+        {
             cell.set_raw_char(index);
             cell.insert_flags(CellFlags::GRAPHEME);
         }

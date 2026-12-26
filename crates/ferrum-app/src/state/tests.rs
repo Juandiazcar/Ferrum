@@ -3,6 +3,8 @@ use ferrum_proto::{
     SessionKind, Text, Uuid,
 };
 
+use ferrum_ui::model::SessionChips;
+
 use super::*;
 
 const PROJECT: ProjectId = ProjectId(Uuid::from_u128(5));
@@ -59,7 +61,7 @@ fn the_state_after_welcome_builds_the_model() {
         state.apply(&message);
     }
     assert!(state.is_synced);
-    assert_eq!(state.first_project(), Some(PROJECT));
+    assert_eq!(state.project_ids().next(), Some(PROJECT));
     assert_eq!(state.sessions_of(PROJECT), [SessionId(1), SessionId(2)]);
     let model = state.model(
         (Some(PROJECT), Some(SessionId(2))),
@@ -102,7 +104,7 @@ fn session_events_update_names_states_and_cwd() {
     assert_eq!(model.projects[0].name, "renamed");
     assert_eq!(model.projects[0].sessions.len(), 0);
     state.clear();
-    assert!(!state.is_synced && state.first_project().is_none());
+    assert!(!state.is_synced && state.project_ids().next().is_none());
 }
 
 #[test]
@@ -214,4 +216,66 @@ fn rows_and_damage_allocate_nothing_on_the_chips_path() {
     }
     let blocks = dhat::HeapStats::get().total_blocks - before;
     assert_eq!(blocks, 0, "{blocks} allocations over 200 rows and damage messages");
+}
+
+/// The first session's entry in the model.
+fn first(state: &ClientState) -> ferrum_ui::model::SessionEntry {
+    state.model((Some(PROJECT), None), Extras::default()).projects[0].sessions[0].clone()
+}
+
+#[test]
+fn what_a_program_does_shows_until_it_ends_and_a_restart_begins_anew() {
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    let progress = |state, value: u8| {
+        let value = Percent::try_from(value).unwrap();
+        event(1, SessionEvent::Progress { state, value })
+    };
+    for message in [
+        project(&[]),
+        session(1, None, ""),
+        event(1, SessionEvent::CwdChanged(Text::new(CWD_URI))),
+        event(1, SessionEvent::Command { is_running: true }),
+        progress(ProgressState::Normal, 42),
+    ] {
+        state.apply(&message);
+    }
+    let chips = first(&state).chips;
+    assert_eq!((chips.is_busy, chips.progress), (true, Some(42)));
+    state.apply(&progress(ProgressState::Indeterminate, 42));
+    assert_eq!(first(&state).chips.progress, None, "it has no number");
+    for state_shown in [ProgressState::Error, ProgressState::Warning] {
+        state.apply(&progress(ProgressState::Remove, 0));
+        assert_eq!(first(&state).chips.progress, None);
+        state.apply(&progress(state_shown, 50));
+        assert_eq!(first(&state).chips.progress, Some(50), "{state_shown:?}");
+    }
+    state.apply(&event(1, SessionEvent::Killed));
+    // What it printed last can come after its end.
+    state.apply(&event(1, SessionEvent::Command { is_running: true }));
+    state.apply(&progress(ProgressState::Normal, 42));
+    let entry = first(&state);
+    assert_eq!((entry.state, entry.chips), (SessionState::Killed, SessionChips::default()));
+    assert_eq!(state.running_count(), 0);
+    state.apply(&session(1, None, ""));
+    assert_eq!(first(&state).state, SessionState::Running);
+    assert_eq!(state.cwd_of(SessionId(1)), Some(Path::new(CWD)), "not repeated by the daemon");
+}
+
+#[test]
+fn a_start_that_failed_is_kept_and_its_profile_names_the_session() {
+    let mut state = ClientState::new(naming(ProgramTitle::Use));
+    let failed = SessionEvent::StartFailed {
+        reason: Text::new("not found"),
+        command: Text::new("fihs"),
+        profile: Some(Text::new("Fish")),
+    };
+    for message in [project(&[]), session(1, None, ""), event(1, failed)] {
+        state.apply(&message);
+    }
+    let entry = first(&state);
+    let failure = StartFailure { reason: "not found".into(), command: "fihs".into() };
+    assert_eq!(entry.details.start_failure, Some(failure));
+    assert_eq!(entry.name, "Fish · work", "`docs/09` §2: the session's own profile");
+    state.apply(&session(1, None, ""));
+    assert_eq!(first(&state).details.start_failure, None);
 }

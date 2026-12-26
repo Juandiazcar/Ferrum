@@ -72,20 +72,20 @@ pub(crate) enum Tail {
 
 impl Tail {
     /// The tail rule of `row`: a wrapped row keeps its blanks.
-    pub(crate) fn of(row: &Row) -> Self {
+    pub(crate) fn of(row: Row<'_>) -> Self {
         if row.is_wrapped() { Self::Keep } else { Self::Trim }
     }
 }
 
 /// Encodes `row` into `out` (cleared first).
 #[cfg(test)]
-pub(crate) fn encode_row(row: &Row, graphemes: &GraphemeTable, out: &mut Encoded) {
+pub(crate) fn encode_row(row: Row<'_>, graphemes: &GraphemeTable, out: &mut Encoded) {
     encode_cells(row.cells(), Tail::of(row), graphemes, out);
 }
 
 /// Encodes the first `width` cells of `row` into `out` (cleared first).
 pub(crate) fn encode_row_prefix(
-    row: &Row,
+    row: Row<'_>,
     width: usize,
     graphemes: &GraphemeTable,
     out: &mut Encoded,
@@ -226,11 +226,14 @@ fn pad_blank_bytes(text: &[u8], runs: &mut Vec<StyledRun>) {
 mod tests {
     use super::*;
     use crate::cell::BLANK_CHAR;
+    use crate::row::{Line, RowMut};
 
     type Write<'a> = (usize, &'a [u8], StyleWords);
 
-    fn row_of(text: &str, wrapped: bool) -> Row {
-        let mut row = Row::new(text.chars().count(), Cell::default());
+    fn row_of(text: &str, wrapped: bool) -> (Vec<Cell>, Line) {
+        let mut cells = vec![Cell::default(); text.chars().count()];
+        let mut line = Line::blank(0);
+        let mut row = RowMut::new(&mut cells, &mut line);
         for (x, c) in text.chars().enumerate() {
             if let Some(cell) = row.get_mut(x) {
                 cell.set_scalar(c);
@@ -239,13 +242,14 @@ mod tests {
         if wrapped {
             row.insert_flag(ferrum_scrollback::LineFlags::WRAPPED);
         }
-        row
+        (cells, line)
     }
 
     #[test]
     fn plain_rows_encode_as_one_default_run() {
         let mut out = Encoded::default();
-        encode_row(&row_of("abc ", false), &GraphemeTable::new(), &mut out);
+        let (cells, line) = row_of("abc ", false);
+        encode_row(Row::new(&cells, &line), &GraphemeTable::new(), &mut out);
         assert_eq!(out.text(), "abc ");
         assert_eq!(out.runs, vec![StyledRun { style: Style::default(), len: 4 }]);
     }
@@ -253,7 +257,8 @@ mod tests {
     #[test]
     fn wrapped_rows_keep_their_trailing_blanks_as_padding() {
         let mut out = Encoded::default();
-        encode_row(&row_of("ab  ", true), &GraphemeTable::new(), &mut out);
+        let (cells, line) = row_of("ab  ", true);
+        encode_row(Row::new(&cells, &line), &GraphemeTable::new(), &mut out);
         assert_eq!(out.runs.len(), 2);
         assert_eq!(out.runs.last().map(|run| (run.len, run.style.attrs)), Some((2, WRAP_PAD)));
         assert_eq!(out.text().chars().filter(|&c| c == BLANK_CHAR).count(), 2);
@@ -263,7 +268,8 @@ mod tests {
     fn spacers_are_not_text_and_clusters_count_all_their_scalars() {
         let mut graphemes = GraphemeTable::new();
         let index = graphemes.intern("e\u{0301}").unwrap_or(0);
-        let mut row = Row::new(4, Cell::default());
+        let (mut cells, mut line) = (vec![Cell::default(); 4], Line::blank(0));
+        let mut row = RowMut::new(&mut cells, &mut line);
         if let Some(cell) = row.get_mut(0) {
             cell.set_scalar('漢');
             cell.insert_flags(CellFlags::WIDE);
@@ -276,7 +282,7 @@ mod tests {
             cell.insert_flags(CellFlags::GRAPHEME);
         }
         let mut out = Encoded::default();
-        encode_row(&row, &graphemes, &mut out);
+        encode_row(row.as_row(), &graphemes, &mut out);
         assert_eq!(out.text(), "漢e\u{0301} ");
         assert_eq!(out.runs.iter().map(|run| run.len).sum::<usize>(), out.text().chars().count());
     }
@@ -294,18 +300,20 @@ mod tests {
         ];
         for writes in writes {
             for wrapped in [false, true] {
-                let mut row = Row::new(10, Cell::default());
+                let (mut cells, mut line) = (vec![Cell::default(); 10], Line::blank(0));
+                let mut row = RowMut::new(&mut cells, &mut line);
                 for &(x, bytes, words) in writes {
                     row.write_ascii(x, bytes, words);
                 }
                 if wrapped {
                     row.insert_flag(ferrum_scrollback::LineFlags::WRAPPED);
                 }
+                let row = row.as_row();
                 let width = if wrapped { row.len() } else { row.used_len() };
                 let (mut fast, mut slow) = (Encoded::default(), Encoded::default());
-                encode_row_prefix(&row, width, &GraphemeTable::new(), &mut fast);
+                encode_row_prefix(row, width, &GraphemeTable::new(), &mut fast);
                 let cells = row.cells().get(..width).unwrap_or_default();
-                encode_cells(cells, Tail::of(&row), &GraphemeTable::new(), &mut slow);
+                encode_cells(cells, Tail::of(row), &GraphemeTable::new(), &mut slow);
                 assert_eq!((fast.text(), &fast.runs), (slow.text(), &slow.runs), "{writes:?}");
             }
         }

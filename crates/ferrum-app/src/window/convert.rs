@@ -1,19 +1,39 @@
 //! The UI's window style, resize edges and cursors as `winit`'s.
 
-use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle};
+use super::native::Placed;
+use super::title::TITLE;
+use ferrum_ui::layout::{Platform, ResizeEdge, TitlebarStyle, WindowState};
 use ferrum_ui::{CursorIcon, WindowStyle};
 use winit::window::{CursorIcon as WinitCursor, ResizeDirection, Window, WindowAttributes};
 
-/// The app name in the platform's window list.
-const TITLE: &str = "Ferrum";
-
 pub(super) fn attributes(style: WindowStyle) -> WindowAttributes {
-    let attributes = Window::default_attributes().with_title(TITLE);
+    let attributes = platform(Window::default_attributes().with_title(TITLE));
     match (style.titlebar, style.platform) {
         (TitlebarStyle::Native, _) => attributes,
         (TitlebarStyle::Custom, Platform::Mac) => mac_titlebar(attributes),
         (TitlebarStyle::Custom, Platform::Other) => attributes.with_decorations(false),
     }
+}
+
+/// The name by which a Linux desktop finds Ferrum's `.desktop` file, its icon and its other
+/// windows: the Wayland app id and the X11 `WM_CLASS` (`winit` keeps one for both).
+#[cfg(target_os = "linux")]
+fn platform(attributes: WindowAttributes) -> WindowAttributes {
+    use winit::platform::wayland::WindowAttributesExtWayland as _;
+    attributes.with_name("ferrum", "ferrum")
+}
+
+/// The system's own shadow, which a window without decorations has only when it asks
+/// (`docs/09` §1.1).
+#[cfg(windows)]
+fn platform(attributes: WindowAttributes) -> WindowAttributes {
+    use winit::platform::windows::WindowAttributesExtWindows as _;
+    attributes.with_undecorated_shadow(true)
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn platform(attributes: WindowAttributes) -> WindowAttributes {
+    attributes
 }
 
 /// macOS keeps the native traffic lights over a transparent titlebar and a full-size content
@@ -30,6 +50,17 @@ fn mac_titlebar(attributes: WindowAttributes) -> WindowAttributes {
 #[cfg(not(target_os = "macos"))]
 fn mac_titlebar(attributes: WindowAttributes) -> WindowAttributes {
     attributes
+}
+
+/// The state of `window`; one in fullscreen may say that it is maximized too.
+pub(super) fn state_of(window: &(impl Placed + ?Sized)) -> WindowState {
+    if window.fullscreen().is_some() {
+        WindowState::Fullscreen
+    } else if window.is_maximized() {
+        WindowState::Maximized
+    } else {
+        WindowState::Normal
+    }
 }
 
 pub(super) fn direction(edge: ResizeEdge) -> ResizeDirection {
@@ -58,5 +89,25 @@ pub(super) fn cursor(icon: CursorIcon) -> WinitCursor {
         CursorIcon::Resize(ResizeEdge::NorthWest) => WinitCursor::NwResize,
         CursorIcon::Resize(ResizeEdge::SouthEast) => WinitCursor::SeResize,
         CursorIcon::Resize(ResizeEdge::SouthWest) => WinitCursor::SwResize,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::window::fakes::{Asked, Fake};
+
+    #[test]
+    fn fullscreen_is_not_maximized() {
+        let state = |is_fullscreen: bool, is_maximized: bool| {
+            let asked = Asked::default();
+            asked.is_fullscreen.set(is_fullscreen);
+            asked.is_maximized.set(is_maximized);
+            state_of(&Fake::new(1, &std::rc::Rc::new(asked)))
+        };
+        assert_eq!(state(true, true), WindowState::Fullscreen);
+        assert_eq!(state(true, false), WindowState::Fullscreen);
+        assert_eq!(state(false, true), WindowState::Maximized);
+        assert_eq!(state(false, false), WindowState::Normal);
     }
 }

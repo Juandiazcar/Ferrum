@@ -96,6 +96,7 @@ impl WindowView {
             out.push(Action::Animate(self.shake_step()));
         } else {
             self.pane_state.refusal = None;
+            self.layers.repaint_all = true; // the border moved over the padding
         }
         out.push(Action::Redraw);
     }

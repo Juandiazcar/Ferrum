@@ -34,6 +34,8 @@ mod projects_1_3;
 mod sample;
 #[path = "support/search_1_5.rs"]
 mod search_1_5;
+#[path = "support/session_state_1_8.rs"]
+mod session_state_1_8;
 #[path = "support/settings_1_7.rs"]
 mod settings_1_7;
 #[path = "support/transfer_1_5.rs"]
@@ -90,6 +92,7 @@ fn client_messages() -> Vec<(&'static str, ClientMessage)> {
         transfer_1_5::client(),
         images_1_6::client(),
         settings_1_7::client(),
+        vec![("end_sessions", ClientMessage::EndSessions { request: 300 })], // 1.9
     ]
     .concat()
 }
@@ -162,6 +165,7 @@ fn daemon_messages() -> Vec<(&'static str, DaemonMessage)> {
         transfer_1_5::daemon(),
         images_1_6::daemon(),
         settings_1_7::daemon(),
+        session_state_1_8::daemon(),
     ]
     .concat()
 }

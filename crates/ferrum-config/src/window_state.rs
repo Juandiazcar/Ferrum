@@ -4,15 +4,19 @@
 //! sidebar's edge. Values are range-checked like settings, so a corrupt file falls back to the
 //! defaults (`docs/02` §10).
 
+use std::io;
 use std::path::Path;
 use std::time::SystemTime;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+use crate::edit::CONFIG_WAIT;
 use crate::error::ConfigError;
+use crate::fields::read_fields;
 use crate::schema::Schema;
 use crate::settings::SidebarWidth;
 use crate::store::{self, Loaded};
+use crate::swap;
 use crate::value::bounded;
 
 /// File name of the window state inside the per-user state directory.
@@ -40,8 +44,7 @@ bounded!(
 );
 
 /// The restored window state.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize)]
 #[non_exhaustive]
 pub struct WindowState {
     /// Inner width.
@@ -56,7 +59,19 @@ pub struct WindowState {
     /// Ids of the projects shown last, the newest first; the settings list as many as
     /// `projects.recent_projects` says (`docs/09` §8).
     pub recent_projects: Vec<String>,
+    /// Sessions that should have ended with the app go on, for the daemon could not be told
+    /// (`window.keep_sessions_on_close`); the next launch says so.
+    pub has_kept_sessions: bool,
 }
+
+read_fields!(WindowState {
+    width,
+    height,
+    position,
+    sidebar_width,
+    recent_projects,
+    has_kept_sessions
+});
 
 impl WindowState {
     /// A state of `width`×`height` logical pixels at `position` with `sidebar_width`; values out
@@ -77,7 +92,14 @@ impl WindowState {
             position,
             sidebar_width: sidebar,
             recent_projects: Vec::new(),
+            has_kept_sessions: false,
         }
+    }
+
+    /// The same, saying whether sessions that should have ended go on.
+    #[must_use]
+    pub fn with_kept_sessions(self, has_kept_sessions: bool) -> Self {
+        Self { has_kept_sessions, ..self }
     }
 
     /// The same with the ids of these projects.
@@ -94,6 +116,34 @@ impl WindowState {
         store::load_or_recover(path, &WINDOW_STATE_SCHEMA, now)
     }
 
+    /// Writes the state to `path` when a Ferrum ends: its size and place, and its recent projects
+    /// before those another one stored there meanwhile, at most `most` together. Those that
+    /// `is_there` denies were removed and go.
+    ///
+    /// # Errors
+    /// [`ConfigError::Io`], `WouldBlock` when another one holds the file for [`CONFIG_WAIT`], or
+    /// those of [`Self::load`] and [`Self::save`].
+    pub fn keep(
+        mut self,
+        path: &Path,
+        most: usize,
+        is_there: impl Fn(&str) -> bool,
+    ) -> Result<(), ConfigError> {
+        let failed = |error| ConfigError::io(path, error);
+        let dir = path.parent().unwrap_or(Path::new(""));
+        std::fs::create_dir_all(dir).map_err(failed)?;
+        let lock = swap::lock(dir, "window", CONFIG_WAIT).map_err(failed)?;
+        let _lock = lock.ok_or_else(|| failed(io::ErrorKind::WouldBlock.into()))?;
+        for id in Self::load(path, SystemTime::now())?.value.recent_projects {
+            if !self.recent_projects.contains(&id) {
+                self.recent_projects.push(id);
+            }
+        }
+        self.recent_projects.retain(|id| is_there(id));
+        self.recent_projects.truncate(most);
+        self.save(path)
+    }
+
     /// Writes the state atomically to `path`.
     ///
     /// # Errors
@@ -108,6 +158,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn two_ferrums_that_end_at_once_keep_the_projects_of_both() {
+        let dir = ferrum_testkit::temp::TempDir::new("window-state").unwrap();
+        for round in 0..20 {
+            let path = dir.join(format!("{round}.toml"));
+            let start = std::sync::Barrier::new(2);
+            let end = |id: &str| {
+                let state = WindowState::default().with_recent_projects(vec![id.to_owned()]);
+                let _both = start.wait();
+                state.keep(&path, 10, |_| true).unwrap();
+            };
+            std::thread::scope(|scope| {
+                scope.spawn(|| end("one"));
+                end("two");
+            });
+            let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
+            assert_eq!(kept.recent_projects.len(), 2);
+            kept.with_recent_projects(vec!["three".to_owned()]).keep(&path, 1, |_| true).unwrap();
+            let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
+            assert_eq!(kept.recent_projects, ["three"]);
+            kept.with_recent_projects(vec!["four".to_owned()])
+                .keep(&path, 10, |id| id != "three")
+                .unwrap();
+            let kept = WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value;
+            assert_eq!(kept.recent_projects, ["four"], "a removed one does not come back");
+        }
+    }
+
+    #[test]
     fn the_state_round_trips_and_clamps() {
         let dir = ferrum_testkit::temp::TempDir::new("window-state").unwrap();
         let path = dir.join(WINDOW_STATE_FILE);
@@ -116,7 +194,7 @@ mod tests {
         let state = WindowState::new((1_000.4, 50.0), Some((-20, 30)), Some(9_000));
         assert_eq!((state.width.get(), state.height.get()), (1_000, WindowHeight::MIN));
         assert_eq!(state.sidebar_width.map(SidebarWidth::get), Some(SidebarWidth::MAX));
-        let state = state.with_recent_projects(vec!["id".to_owned()]);
+        let state = state.with_recent_projects(vec!["id".to_owned()]).with_kept_sessions(true);
         state.save(&path).unwrap();
         assert_eq!(WindowState::load(&path, SystemTime::UNIX_EPOCH).unwrap().value, state);
         std::fs::write(&path, "width = 5\n").unwrap();

@@ -106,7 +106,7 @@ impl<S: EventSink> Core<S> {
     /// Marks the current row as continued and moves to the start of the next one.
     fn wrap_line(&mut self) {
         let y = self.screen().cursor.y;
-        if let Some(row) = self.screen_mut().grid.row_mut(y) {
+        if let Some(mut row) = self.screen_mut().grid.row_mut(y) {
             row.insert_flag(ferrum_scrollback::LineFlags::WRAPPED);
         }
         self.carriage_return();
@@ -237,7 +237,7 @@ impl<S: EventSink> Core<S> {
     fn apply_merge(&mut self, merge: &Merge) {
         let Merge { x, y, old_width, new_width, index } = *merge;
         if old_width == new_width {
-            let cell = self.screen_mut().grid.row_mut(y).and_then(|row| row.get_mut(x));
+            let cell = self.screen_mut().grid.row_mut(y).and_then(|row| row.into_cell(x));
             if let Some(cell) = cell {
                 cell.set_raw_char(index);
                 cell.insert_flags(CellFlags::GRAPHEME);
@@ -250,7 +250,7 @@ impl<S: EventSink> Core<S> {
         let blank = screen.cursor.pen.blank();
         let wrapped = screen.grid.row(y).is_some_and(Row::is_wrapped);
         screen.grid.erase_cells(y, x, x + old_width, blank);
-        if wrapped && let Some(row) = screen.grid.row_mut(y) {
+        if wrapped && let Some(mut row) = screen.grid.row_mut(y) {
             // Erasing up to the last column clears the flag, but the row still continues.
             row.insert_flag(ferrum_scrollback::LineFlags::WRAPPED);
         }
@@ -283,7 +283,7 @@ impl<S: EventSink> Core<S> {
         }
         screen.grid.clear_wide_edges(y, x, x + width, pen.blank());
         let (head, tail) = glyph_cells(glyph, width, &pen);
-        if let Some(row) = screen.grid.row_mut(y) {
+        if let Some(mut row) = screen.grid.row_mut(y) {
             if let Some(cell) = row.get_mut(x) {
                 *cell = head;
             }
@@ -298,7 +298,7 @@ impl<S: EventSink> Core<S> {
     fn wrap_with_leading_spacer(&mut self) {
         let screen = self.screen_mut();
         let (x, y, blank) = (screen.cursor.x, screen.cursor.y, screen.cursor.pen.blank());
-        if let Some(cell) = screen.grid.row_mut(y).and_then(|row| row.get_mut(x)) {
+        if let Some(cell) = screen.grid.row_mut(y).and_then(|row| row.into_cell(x)) {
             *cell = blank;
             cell.insert_flags(CellFlags::LEADING_SPACER);
         }

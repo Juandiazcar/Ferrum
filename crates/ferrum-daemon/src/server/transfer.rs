@@ -4,18 +4,19 @@
 //!
 //! - **Export**: the projects as they are now, then, when asked, one session's history after the
 //!   other, each once its terminal is here. It stops when its client is gone.
-//! - **Import**: while the worker replaces the files, no client changes a project and the project
-//!   writes and announcements that come up wait; it stops between two slices when its client is
-//!   gone. Once the files are in place the settings are read again, for the imported sessions
-//!   may name imported profiles; the old projects (when replacing) end with their sessions, the
-//!   new ones are announced, and their sessions start one per turn, so starting many shells never
-//!   holds up the others' frames.
+//! - **Import**: while the worker replaces the files, clients change no project but by closing
+//!   sessions (`waiting.rs`), and the project writes and announcements that come up wait; it stops
+//!   between two slices when its client is gone. Once the files are in place the settings are read
+//!   again, for the imported sessions may name imported profiles; the old projects (when
+//!   replacing) end with their sessions, the new ones are announced, and their sessions start one
+//!   per turn, so starting many shells never holds up the others' frames.
 //! - **History**: the terminal of an imported session is lent to the worker, which reads its
 //!   history back before any output of the new shell.
 
 use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 use ferrum_project::transfer::{HISTORY_DIR, history_file, staging_dir};
 use ferrum_proto::{
@@ -55,10 +56,22 @@ pub(super) enum Stage {
     Import {
         asker: Asker,
         mode: ImportMode,
-        /// Writes and announcements that wait for the import. Clients change nothing meanwhile,
-        /// so these are the sessions' working directories: at most a write per project.
+        /// Writes and announcements that wait for the import. Clients only close sessions
+        /// meanwhile: at most a write per project, and what tells of each session that ended.
         held: Backlog,
     },
+}
+
+/// Whether imported sessions start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Starts {
+    /// One a turn.
+    Go,
+    /// *End sessions* came after the import (`ending.rs`): they stay listed, as those of a daemon
+    /// that is not running, until a client comes that may show them.
+    Held,
+    /// One came, but *End sessions* is not done yet.
+    Wanted,
 }
 
 /// The export or import under way, and what imports left to do.
@@ -66,6 +79,7 @@ pub(super) struct Transfers {
     pub(super) stage: Option<Stage>,
     /// Imported sessions that have not started.
     starting: VecDeque<Start>,
+    starts: Starts,
     /// Sessions whose imported history was not read back yet.
     histories: HashSet<u64>,
     /// Terminals lent to read a history.
@@ -77,6 +91,7 @@ impl Transfers {
         Self {
             stage: None,
             starting: VecDeque::new(),
+            starts: Starts::Go,
             histories: waiting_histories(data_dir),
             replaying: HashSet::new(),
         }
@@ -101,7 +116,27 @@ impl Transfers {
     }
 
     pub(super) fn has_sessions_to_start(&self) -> bool {
-        !self.starting.is_empty()
+        self.starts == Starts::Go && !self.starting.is_empty()
+    }
+
+    /// Starts none of the sessions that an import brought or will bring.
+    pub(super) fn hold_starts(&mut self) {
+        if self.is_importing() || !self.starting.is_empty() {
+            self.starts = Starts::Held;
+        }
+    }
+
+    pub(super) fn want_starts(&mut self) {
+        if self.starts == Starts::Held {
+            self.starts = Starts::Wanted;
+        }
+    }
+
+    /// *End sessions* is done.
+    pub(super) fn settle_starts(&mut self) {
+        if self.starts == Starts::Wanted {
+            self.starts = Starts::Go;
+        }
     }
 
     fn is_busy(&self) -> bool {
@@ -120,9 +155,10 @@ impl Daemon {
         else {
             return;
         };
+        self.wants_sessions(client); // until they started the daemon is busy
         let asker = Asker { client, request, transfer };
         let now = self.ports.clock.now();
-        let is_allowed = self.clients.get_mut(&client).is_some_and(|c| c.allow_mutation(now));
+        let is_allowed = self.waiting.allow(client, now);
         if !is_allowed || self.is_backlog_full() || self.transfer.is_busy() {
             // Nothing was done that the answer has to follow, so it takes no job.
             let result = TransferResult::Busy;
@@ -186,7 +222,9 @@ impl Daemon {
     /// Starts the next piece of a transfer that waits for this thread: a history whose terminal
     /// is here, or an imported session.
     pub(super) fn advance_transfer(&mut self) {
-        if let Some(start) = self.transfer.starting.pop_front() {
+        if self.transfer.has_sessions_to_start()
+            && let Some(start) = self.transfer.starting.pop_front()
+        {
             let listed = self.projects.owner_of(start.id.0).is_some(); // or removed meanwhile
             if listed {
                 self.launch(&start, None);
@@ -290,6 +328,9 @@ impl Daemon {
                     self.end_projects();
                 }
                 self.adopt(imported);
+                if is_replaced {
+                    self.forget_replaced();
+                }
                 self.transferred(asker, TransferResult::Done);
             }
             Err(error) => {
@@ -332,19 +373,22 @@ impl Daemon {
         if !self.transfer.histories.remove(&id.0) {
             return;
         }
-        let Some(term) = self.sessions.get_mut(&id).and_then(|s| s.term.take()) else { return };
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        let Some(term) = session.term.take() else { return };
         self.transfer.replaying.insert(id);
         let path = history_path(&self.config.data_dir, id.0);
-        self.submit(Job::Replay(Box::new(Replay::new(id, term, path))));
+        let replay = Replay::new(id, term, path);
+        session.reflow_cancel = Arc::clone(&replay.loan);
+        self.submit(Job::Replay(Box::new(replay)));
     }
 
-    /// A slice of a history was read: the next one, unless the session was closed.
+    /// A slice of a history was read: the next one, unless the session was closed or failed.
     pub(super) fn replaying(&mut self, replay: Box<Replay>) {
-        if self.sessions.contains_key(&replay.session) {
+        if self.is_on_loan(replay.session, &replay.loan) {
             self.submit(Job::Replay(replay));
         } else {
             self.transfer.replaying.remove(&replay.session);
-            self.submit(Job::Remove(replay.path));
+            self.submit(Job::Remove(replay.path.clone()));
         }
     }
 

@@ -28,6 +28,8 @@ pub enum Wake {
     Scrollbar,
     /// End the visual bell.
     Bell,
+    /// The next step of the dots of sessions that run a command (`FR-UI-015`).
+    Spinner,
 }
 
 /// What becomes of the sessions when the window closes.

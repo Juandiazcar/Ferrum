@@ -19,9 +19,10 @@ pub(crate) enum BlinkPhase {
 
 impl TerminalView {
     /// Whether the cursor blinks now: the program (or `appearance.cursor_blink`) asked for a
-    /// blinking cursor, it is visible, and the window has focus.
+    /// blinking cursor, it is visible, the window has focus, and the session has a program.
     pub fn cursor_blinks(&self) -> bool {
         self.focus == WindowFocus::Focused
+            && self.resolver.fade().is_none()
             && self.cache.as_ref().and_then(ViewportCache::cursor).is_some_and(|c| c.is_blinking)
     }
 
@@ -79,8 +80,8 @@ impl TerminalView {
             col: cursor.col,
             row: cursor.row,
             shape,
-            color: colors.cursor,
-            text_color: colors.cursor_text,
+            color: self.resolver.faded(colors.cursor),
+            text_color: self.resolver.faded(colors.cursor_text),
         })
     }
 }

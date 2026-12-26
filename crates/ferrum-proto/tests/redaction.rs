@@ -39,6 +39,11 @@ fn daemon_messages_hide_user_content() {
         SessionEvent::Title(Text::new(SECRET)),
         SessionEvent::CwdChanged(Text::new(SECRET)),
         SessionEvent::Renamed(Text::new(SECRET)),
+        SessionEvent::StartFailed {
+            reason: Text::new("why"),
+            command: Text::new(SECRET),
+            profile: None,
+        },
     ] {
         assert_hidden(&DaemonMessage::SessionEvent { session_id, event });
     }

@@ -52,6 +52,12 @@ impl ProjectId {
     pub fn file_name(self) -> String {
         format!("{}.toml", self.0.hyphenated())
     }
+
+    /// The project whose [`file_name`](Self::file_name) is exactly `name`.
+    pub fn from_file_name(name: &str) -> Option<Self> {
+        let id = Self(Uuid::try_parse(name.strip_suffix(".toml")?).ok()?);
+        (id.file_name() == name).then_some(id)
+    }
 }
 
 impl fmt::Display for ProjectId {

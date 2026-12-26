@@ -161,10 +161,15 @@ pub(crate) fn lookup<'a>(variables: &'a [Variable], name: &str) -> Option<&'a [u
 }
 
 /// The environment block: `name=value\0` for each variable sorted by name, then a final `\0`.
-pub(crate) fn environment_block(mut variables: Vec<Variable>) -> Vec<u16> {
-    variables.sort_by(|(left, _), (right, _)| compare_names(left, right));
+pub(crate) fn environment_block(variables: Vec<Variable>) -> Vec<u16> {
+    // Each at its place: a sort is 5 KB of code for this list only.
+    let mut sorted: Vec<Variable> = Vec::with_capacity(variables.len());
+    for variable in variables {
+        let at = sorted.partition_point(|(other, _)| compare_names(other, &variable.0).is_le());
+        sorted.insert(at, variable);
+    }
     let mut block = Vec::new();
-    for (name, value) in variables {
+    for (name, value) in sorted {
         block.extend(name);
         block.push(EQUALS);
         block.extend(value);
@@ -249,6 +254,16 @@ mod tests {
         assert_eq!(lookup(&variables, "path"), None);
         let block = String::from_utf16(&environment_block(variables)).unwrap();
         assert_eq!(block, "a=1\0B=2\0\0");
+    }
+
+    /// Names equal but for case stay as they came: Windows takes the first.
+    #[test]
+    fn equal_names_keep_their_order() {
+        let named = |(name, value)| (wide(name), wide(value));
+        let variables = [("b", "1"), ("Path", "x"), ("PATH", "y"), ("path", "z"), ("A", "2")];
+        let block = environment_block(variables.map(named).to_vec());
+        let block = String::from_utf16(&block).unwrap();
+        assert_eq!(block, "A=2\0b=1\0Path=x\0PATH=y\0path=z\0\0");
     }
 
     #[test]

@@ -1,20 +1,24 @@
-//! Unix and macOS backend (ADR 0026, decision 2): `portable-pty` opens the pseudo terminal; the
-//! child is started by `std::process::Command` with the environment given by the spawn and
-//! nothing else (`docs/10` §3 item 10), found by the one lookup rule of every backend
-//! ([`program`](crate::program)), as a session leader with the terminal as its controlling TTY.
+//! Unix and macOS backend (ADR 0026, decision 2; ADR 0034 on macOS): [`open`] opens the pseudo
+//! terminal; the child is started ([`start`]) by `std::process::Command` with the environment
+//! given by the spawn and nothing else (`docs/10` §3 item 10), found by the one lookup rule of
+//! every backend ([`program`](crate::program)), as a session leader with the terminal as its
+//! controlling TTY.
 //! Every descriptor of this process is close-on-exec, so the child inherits only the slave.
 //!
 //! Behavior matches the `ConPTY` backend: the output ends at `close`, never at the child's exit
 //! ([`terminal`]); `kill` sends `SIGKILL` at once; `close` also kills every process attached to
 //! the terminal ([`processes`]); a killed child reports [`ExitStatus::Killed`].
 
+pub(crate) mod ended;
+mod open;
 mod processes;
+mod start;
 mod sys;
 mod terminal;
 
 use std::ffi::OsString;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::path::PathBuf;
+use std::os::unix::process::ExitStatusExt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::program::{self, Search};
@@ -22,7 +26,9 @@ use crate::{
     EnvOp, ExitSource, ExitStatus, PtyBackend, PtyChild, PtyError, PtyKiller, PtyReader, PtyResize,
     PtySession, PtySize, PtyWriter, Readiness, SpawnSpec,
 };
+use open::open_terminal;
 use processes::Tty;
+use start::{Fault, on_new_terminal, spawn_child};
 use terminal::{Terminal, Wait};
 
 /// The Unix and macOS [`PtyBackend`].
@@ -35,9 +41,15 @@ impl PtyBackend for UnixBackend {
         let env = environment(spec);
         let search = Search::new(lookup(&env, "PATH"), None);
         let program = program::resolve(&spec.program, &spec.cwd, &search)?;
-        let (master, slave, tty) = open_terminal(spec.size)?;
-        let child = spawn_child(spec, &program, &env, &slave)?;
-        let terminal = Arc::new(Terminal::new(master, slave)?);
+        let (terminal, tty, child) = on_new_terminal(|| {
+            let (master, slave, tty) = open_terminal(spec.size)?;
+            let terminal = Arc::new(Terminal::new(master, slave).map_err(Fault::Terminal)?);
+            // Last: an error after it would leave the program running with nobody to end it.
+            let child = terminal
+                .with_slave(|slave| spawn_child(spec, &program, &env, slave))
+                .ok_or(Fault::Other(PtyError::Closed))??;
+            Ok((terminal, tty, child))
+        })?;
         let pid = child.id();
         let process = Arc::new(Mutex::new(Process { child, killed: false }));
         Ok(PtySession {
@@ -47,7 +59,7 @@ impl PtyBackend for UnixBackend {
                 terminal: Arc::clone(&terminal),
                 size: Mutex::new(spec.size),
             }),
-            child: Box::new(UnixChild { process, terminal, tty, pid }),
+            child: Box::new(UnixChild { process, terminal, tty, pid, has_ended: false }),
         })
     }
 }
@@ -72,65 +84,15 @@ fn io_error(op: &'static str) -> impl Fn(std::io::Error) -> PtyError {
     move |source| PtyError::io(op, source)
 }
 
-/// Width and height of a terminal in pixels, 0 when they are not known.
-fn pixels(size: PtySize) -> (u16, u16) {
+/// The size of a terminal as the system takes it; the pixels are 0 when they are not known.
+fn winsize(size: PtySize) -> rustix::termios::Winsize {
     let (width, height) = size.cell;
-    (size.cols.get().saturating_mul(width), size.rows.get().saturating_mul(height))
-}
-
-/// Opens a terminal: an owned master, the parent's slave descriptor and the terminal's identity.
-fn open_terminal(
-    size: PtySize,
-) -> Result<(std::os::fd::OwnedFd, std::os::fd::OwnedFd, Tty), PtyError> {
-    let open = io_error("open the pseudo terminal");
-    let (pixel_width, pixel_height) = pixels(size);
-    let pty_size = portable_pty::PtySize {
-        rows: size.rows.get(),
-        cols: size.cols.get(),
-        pixel_width,
-        pixel_height,
-    };
-    let pair = portable_pty::native_pty_system()
-        .openpty(pty_size)
-        .map_err(|error| open(std::io::Error::other(error.to_string())))?;
-    let master = sys::duplicate_master(pair.master.as_ref()).map_err(&open)?;
-    let path: PathBuf = pair
-        .master
-        .tty_name()
-        .ok_or_else(|| open(std::io::Error::other("the terminal has no name")))?;
-    let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOCTTY | rustix::fs::OFlags::CLOEXEC;
-    let slave = rustix::fs::open(&path, flags, rustix::fs::Mode::empty())
-        .map_err(|errno| open(errno.into()))?;
-    let tty = Tty::new(&slave).map_err(&open)?;
-    // `portable-pty`'s own descriptors close here; this process keeps its duplicates.
-    drop(pair);
-    Ok((master, slave, tty))
-}
-
-fn spawn_child(
-    spec: &SpawnSpec,
-    program: &std::path::Path,
-    env: &[(OsString, OsString)],
-    slave: &std::os::fd::OwnedFd,
-) -> Result<std::process::Child, PtyError> {
-    let stdio = || slave.try_clone().map(std::process::Stdio::from).map_err(io_error("spawn"));
-    let mut command = std::process::Command::new(program);
-    command
-        .arg0(&spec.program)
-        .args(&spec.args)
-        .current_dir(&spec.cwd)
-        .env_clear()
-        .envs(env.iter().map(|(name, value)| (name.as_os_str(), value.as_os_str())))
-        .stdin(stdio()?)
-        .stdout(stdio()?)
-        .stderr(stdio()?);
-    sys::controlling_terminal(&mut command);
-    command.spawn().map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied => {
-            PtyError::ProgramNotFound
-        }
-        _ => PtyError::io("spawn", error),
-    })
+    rustix::termios::Winsize {
+        ws_row: size.rows.get(),
+        ws_col: size.cols.get(),
+        ws_xpixel: size.cols.get().saturating_mul(width),
+        ws_ypixel: size.rows.get().saturating_mul(height),
+    }
 }
 
 /// Locks without panicking: a poisoned lock only means another thread panicked while holding it,
@@ -187,14 +149,7 @@ impl PtyResize for UnixResize {
         if self.terminal.is_closed() {
             return Err(PtyError::Closed);
         }
-        let (width, height) = pixels(size);
-        let winsize = rustix::termios::Winsize {
-            ws_row: size.rows.get(),
-            ws_col: size.cols.get(),
-            ws_xpixel: width,
-            ws_ypixel: height,
-        };
-        rustix::termios::tcsetwinsize(self.terminal.master_fd(), winsize)
+        rustix::termios::tcsetwinsize(self.terminal.master_fd(), winsize(size))
             .map_err(|errno| PtyError::io("resize", errno.into()))?;
         *lock(&self.size) = size;
         Ok(())
@@ -218,6 +173,37 @@ struct UnixChild {
     terminal: Arc<Terminal>,
     tty: Tty,
     pid: u32,
+    has_ended: bool,
+}
+
+impl UnixChild {
+    /// Ends the child and what is attached to its terminal, and releases the terminal.
+    fn end(&mut self) -> Result<(), PtyError> {
+        self.end_listed(|child| child.terminal.with_slave(|_| child.tty.attached_processes()))
+    }
+
+    /// The same, with `list` naming the processes on the terminal.
+    fn end_listed(&mut self, list: impl FnOnce(&Self) -> Option<Vec<u32>>) -> Result<(), PtyError> {
+        // Listed before the child dies (its exit detaches the terminal from the session), and
+        // while the parent holds its slave descriptor, so no other session can reuse the terminal.
+        // The child itself is ended whatever happens to the list.
+        let attached = catch_unwind(AssertUnwindSafe(|| list(self))).ok().flatten();
+        ended::expect(&self.process, self.terminal.with_slave(Arc::clone));
+        let killed = kill(&self.process);
+        processes::kill_all(&attached.unwrap_or_default());
+        self.terminal.close();
+        self.has_ended = true;
+        ended::reap();
+        killed
+    }
+}
+
+impl Drop for UnixChild {
+    fn drop(&mut self) {
+        if !self.has_ended {
+            let _best_effort = self.end(); // nobody is left to be told
+        }
+    }
 }
 
 impl PtyChild for UnixChild {
@@ -226,7 +212,7 @@ impl PtyChild for UnixChild {
     }
 
     #[cfg(target_os = "linux")]
-    fn foreground_cwd(&self) -> Option<PathBuf> {
+    fn foreground_cwd(&self) -> Option<std::path::PathBuf> {
         processes::foreground_cwd(self.terminal.master_fd())
     }
 
@@ -253,14 +239,8 @@ impl PtyChild for UnixChild {
         Box::new(UnixKiller(Arc::clone(&self.process)))
     }
 
-    fn close(self: Box<Self>) -> Result<(), PtyError> {
-        // Listed before the child dies (its exit detaches the terminal from the session), and
-        // while the parent holds its slave descriptor, so no other session can reuse the terminal.
-        let attached = self.terminal.with_slave(|_| self.tty.attached_processes());
-        let killed = kill(&self.process);
-        processes::kill_all(&attached.unwrap_or_default());
-        self.terminal.close();
-        killed
+    fn close(mut self: Box<Self>) -> Result<(), PtyError> {
+        self.end()
     }
 }
 
@@ -285,10 +265,112 @@ fn kill(process: &Mutex<Process>) -> Result<(), PtyError> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::num::NonZeroU16;
+    use std::os::fd::OwnedFd;
+    use std::time::{Duration, Instant};
 
     use super::*;
+
+    pub(super) fn cat() -> SpawnSpec {
+        let one = NonZeroU16::MIN;
+        SpawnSpec {
+            program: "/bin/cat".into(),
+            args: Vec::new(),
+            cwd: "/".into(),
+            env: Vec::new(),
+            size: PtySize { cols: one, rows: one, cell: (0, 0) },
+        }
+    }
+
+    /// The parts of a session, before they are put together.
+    fn started(spec: &SpawnSpec, program: &str) -> (OwnedFd, OwnedFd, Tty, std::process::Child) {
+        let start = || {
+            let (master, slave, tty) = open_terminal(spec.size)?;
+            let child = spawn_child(spec, std::path::Path::new(program), &[], &slave)?;
+            Ok((master, slave, tty, child))
+        };
+        on_new_terminal(start).unwrap()
+    }
+
+    /// The last sessions that are closed leave no zombies: nothing but the exit watcher, which the
+    /// daemon sleeps on, says when they are dead. Neither has to have watched them.
+    #[test]
+    fn closed_children_are_reaped_when_they_die() {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut watch = crate::native_exit_watch().unwrap();
+        let Readiness::Fd(fd) = watch.readiness() else { unreachable!() };
+        let (mut poll, mut events) = (mio::Poll::new().unwrap(), mio::Events::with_capacity(1));
+        let (mut source, token) = (mio::unix::SourceFd(&fd), mio::Token(0));
+        poll.registry().register(&mut source, token, mio::Interest::READABLE).unwrap();
+        for count in [1, 8] {
+            let sessions: Vec<_> = (0..count).map(|_| UnixBackend.spawn(&cat()).unwrap()).collect();
+            let pid = |session: &PtySession| i32::try_from(session.child.pid().unwrap()).unwrap();
+            let mut left: Vec<i32> = sessions.iter().map(pid).collect();
+            watch.watch(0, sessions[0].child.exit_source()).unwrap();
+            watch.unwatch(0);
+            for session in sessions {
+                session.child.close().unwrap();
+            }
+            loop {
+                // A dead child that is not reaped still answers.
+                let is_there = |pid| rustix::process::test_kill_process(pid).is_ok();
+                left.retain(|&pid| rustix::process::Pid::from_raw(pid).is_some_and(is_there));
+                if left.is_empty() {
+                    break;
+                }
+                let wait = deadline.saturating_duration_since(Instant::now());
+                assert!(!wait.is_zero(), "never reaped: {left:?}");
+                poll.poll(&mut events, Some(wait)).unwrap();
+                let mut keys = Vec::new();
+                watch.take_exited(&mut keys).unwrap();
+                assert!(keys.is_empty(), "nobody watches them");
+            }
+        }
+    }
+
+    /// A terminal whose program is still dying keeps its number: its end would hang up the next
+    /// terminal with that number (see [`ended`]).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_closed_terminal_is_kept_until_its_program_is_reaped() {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let spec = SpawnSpec { program: "/usr/bin/yes".into(), ..cat() };
+        let (master, slave, tty, child) = started(&spec, "/usr/bin/yes");
+        let terminal = Arc::new(Terminal::new(master, slave).unwrap());
+        let slave = terminal.with_slave(Arc::downgrade).unwrap();
+        // Unread output holds the end of the program back until the terminal is dropped.
+        assert!(terminal.read(&mut [0; 1], Wait::Forever).unwrap() > Some(0));
+        let pid = child.id();
+        let process = Arc::new(Mutex::new(Process { child, killed: false }));
+        Box::new(UnixChild { process, terminal, tty, pid, has_ended: false }).close().unwrap();
+        let is_kept = slave.strong_count() > 0;
+        let leader = WaitId::Pid(Pid::from_raw(i32::try_from(pid).unwrap()).unwrap());
+        let (told, dead) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            told.send(waitid(leader, WaitIdOptions::EXITED | WaitIdOptions::NOWAIT).is_err())
+        });
+        let was_reaped =
+            dead.recv_timeout(Duration::from_secs(30)).expect("the program never died");
+        assert!(is_kept || was_reaped, "released before the program was reaped");
+        ended::reap();
+        assert_eq!(slave.strong_count(), 0, "kept after the program was reaped");
+    }
+
+    /// The program ends even if the processes on its terminal cannot be listed.
+    #[test]
+    fn a_child_is_ended_whatever_happens_to_the_list() {
+        let spec = cat();
+        let (master, slave, tty, child) = started(&spec, "/bin/cat");
+        let terminal = Arc::new(Terminal::new(master, slave).unwrap());
+        let pid = child.id();
+        let process = Arc::new(Mutex::new(Process { child, killed: false }));
+        let shared = Arc::clone(&process);
+        UnixChild { process, terminal, tty, pid, has_ended: false }
+            .end_listed(|_| unreachable!("the panic the test injected"))
+            .unwrap();
+        assert!(lock(&shared).killed);
+    }
 
     /// Programs that show images read the size of the terminal in pixels (`TIOCGWINSZ`).
     #[test]
@@ -298,10 +380,11 @@ mod tests {
             rows: NonZeroU16::new(24).unwrap(),
             cell,
         };
-        let (master, _slave, _tty) = open_terminal(size((10, 20))).unwrap();
+        let (master, _slave, _tty) = on_new_terminal(|| open_terminal(size((10, 20)))).unwrap();
         let winsize = rustix::termios::tcgetwinsize(&master).unwrap();
         assert_eq!((winsize.ws_xpixel, winsize.ws_ypixel), (800, 480));
-        assert_eq!(pixels(size((0, 0))), (0, 0), "not known");
-        assert_eq!(pixels(size((u16::MAX, 1))).0, u16::MAX);
+        let unknown = super::winsize(size((0, 0)));
+        assert_eq!((unknown.ws_xpixel, unknown.ws_ypixel), (0, 0));
+        assert_eq!(super::winsize(size((u16::MAX, 1))).ws_xpixel, u16::MAX);
     }
 }

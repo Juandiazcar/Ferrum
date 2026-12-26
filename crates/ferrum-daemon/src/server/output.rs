@@ -2,13 +2,17 @@
 //! reported (replies to the PTY, session events, history chunks to seal, a damage frame or an
 //! `Activity`); write waiting input when the PTY has room again.
 
-use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, Text};
+use std::time::{Duration, Instant};
+
+use ferrum_proto::{Percent, ProgressState, SessionEvent, SessionId, SessionStatus, Text};
 use ferrum_vt::ProgressState as VtProgress;
 
 use super::Daemon;
+use super::state::MINOR_WITH_FAILED;
+use crate::client::Client;
 use crate::session::sink::{Changes, Osc52};
 use crate::session::writer::InputRefused;
-use crate::session::{Pump, UpdateEnds, guarded};
+use crate::session::{Pump, Session, UpdateEnds, guarded};
 use crate::worker::Job;
 
 /// What a session failed in parsing reports (`SessionEvent::Failed`).
@@ -25,41 +29,33 @@ struct Produced {
 impl Daemon {
     /// One fairness quantum for every session with output waiting (`docs/02` §5).
     pub(super) fn pump_sessions(&mut self) {
-        let mut ready = std::mem::take(&mut self.scratch_ids);
-        ready.clear();
-        for session in self.sessions.values_mut() {
+        let is_ready = |session: &mut Session| {
             session.take_notifications();
-            if session.is_ready() {
-                ready.push(session.id);
+            session.is_ready()
+        };
+        self.each_session(is_ready, Self::pump_session);
+    }
+
+    fn pump_session(&mut self, id: SessionId) {
+        let ends = self.update_ends(id);
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        match session.pump(&mut self.read_buf, ends) {
+            Pump::Drained | Pump::More => {
+                self.after_output(id);
+                self.decode_image(id);
             }
-        }
-        for &id in &ready {
-            let ends = self.update_ends(id);
-            let Some(session) = self.sessions.get_mut(&id) else { continue };
-            match session.pump(&mut self.read_buf, ends) {
-                Pump::Drained | Pump::More => {
-                    self.after_output(id);
-                    self.decode_image(id);
-                }
-                Pump::Ended => {
-                    self.after_output(id);
-                    if let Some(mut session) = self.sessions.remove(&id) {
-                        self.drop_pty(&mut session);
-                        self.sessions.insert(id, session);
-                    }
-                }
-                Pump::Panicked => self.fail_session(id, FAILED_IN_PARSER),
+            Pump::Ended => {
+                self.after_output(id);
+                self.end_output(id);
             }
+            Pump::Panicked => self.fail_session(id, FAILED_IN_PARSER),
         }
-        self.scratch_ids = ready;
     }
 
     /// Whether the end of a synchronized update of session `id` can be shown at once.
     fn update_ends(&self, id: SessionId) -> UpdateEnds {
-        let last = self.sessions.get(&id).and_then(|session| session.last_frame);
-        let due = last.is_none_or(|last| {
-            self.ports.clock.now().duration_since(last) >= self.config.frame_interval()
-        });
+        let next = self.sessions.get(&id).and_then(|s| next_frame(s, self.config.frame_interval()));
+        let due = next.is_none_or(|next| next <= self.ports.clock.now());
         if due && self.is_visible(id) { UpdateEnds::Show } else { UpdateEnds::Pass }
     }
 
@@ -70,21 +66,16 @@ impl Daemon {
 
     /// Writes waiting input of every session whose PTY has room again.
     pub(super) fn flush_inputs(&mut self) {
-        let mut ids = std::mem::take(&mut self.scratch_ids);
-        ids.clear();
-        ids.extend(self.sessions.values().filter(|session| session.writable).map(|s| s.id));
-        for &id in &ids {
-            let Some(session) = self.sessions.get_mut(&id) else { continue };
-            session.writable = false;
-            let Some(input) = session.pty.as_mut().and_then(|pty| pty.input.as_mut()) else {
-                continue;
-            };
-            if input.flush() == Err(InputRefused::Closed) {
-                tracing::debug!(session = id.0, "input to a closed session was dropped");
-            }
-            self.watch_input(id);
+        self.each_session(|session| std::mem::take(&mut session.writable), Self::flush_input);
+    }
+
+    fn flush_input(&mut self, id: SessionId) {
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        let Some(input) = session.pty.as_mut().and_then(|pty| pty.input.as_mut()) else { return };
+        if input.flush() == Err(InputRefused::Closed) {
+            tracing::debug!(session = id.0, "input to a closed session was dropped");
         }
-        self.scratch_ids = ids;
+        self.watch_input(id);
     }
 
     /// Acts on what parsing the last output produced.
@@ -133,6 +124,16 @@ impl Daemon {
         }
     }
 
+    /// Tells the clients there are, else the next one that connects.
+    fn report_spill_disabled(&mut self, id: SessionId) {
+        let mut versions = self.clients.values().filter_map(Client::version);
+        if versions.any(|version| version.minor >= MINOR_WITH_FAILED) {
+            self.publish(id, SessionEvent::SpillDisabled);
+        } else if let Some(session) = self.sessions.get_mut(&id) {
+            session.is_spill_untold = true;
+        }
+    }
+
     fn report_changes(&mut self, id: SessionId, produced: Produced) {
         let Produced { changes, title, uri, clipboard } = produced;
         self.report_clipboard(id, clipboard);
@@ -150,16 +151,37 @@ impl Daemon {
         if changes.bell {
             self.publish(id, SessionEvent::Bell);
         }
-        if let Some((state, value)) = changes.progress {
-            let value = Percent::try_from(value.min(100)).unwrap_or_default();
-            self.publish(id, SessionEvent::Progress { state: progress(state), value });
-        }
+        self.report_work(id, changes);
         if changes.spill_disabled {
             // docs/02 §10: spill disabled for this session, oldest lines dropped, user notified
             // once (the scrollback reports it once).
             let _span = tracing::warn_span!("spill", session = id.0).entered();
             tracing::warn!("scrollback spill disabled; old lines are dropped");
-            self.publish(id, SessionEvent::SpillDisabled);
+            self.report_spill_disabled(id);
+        }
+    }
+
+    /// Tells the progress of the program and whether the shell runs a command, when they changed.
+    /// Of a program that ended, whose last output may be read after its exit, there is neither.
+    fn report_work(&mut self, id: SessionId, changes: Changes) {
+        let session = self.sessions.get_mut(&id);
+        let Some(session) = session.filter(|s| s.status == SessionStatus::Running) else { return };
+        let mut events = [None, None];
+        if let Some((state, value)) = changes.progress {
+            let value = Percent::try_from(value.min(100)).unwrap_or_default();
+            let state = progress(state);
+            let now = (state != ProgressState::Remove).then_some((state, value));
+            if std::mem::replace(&mut session.progress, now) != now {
+                events[0] = Some(SessionEvent::Progress { state, value });
+            }
+        }
+        if let Some(is_running) = changes.command
+            && std::mem::replace(&mut session.is_busy, is_running) != is_running
+        {
+            events[1] = Some(SessionEvent::Command { is_running });
+        }
+        for event in events.into_iter().flatten() {
+            self.publish(id, event);
         }
     }
 
@@ -183,8 +205,8 @@ impl Daemon {
     }
 
     /// Asks for a frame of session `id` at its next frame boundary (`docs/02` §4: coalesced per
-    /// frame interval, at most one frame per interval): at once when the last one went out at
-    /// least an interval ago, else when the interval ends. Input never shortens the interval.
+    /// frame interval, at most one frame per interval): at once when the interval of the last one
+    /// is over, else when it ends. Input never shortens the interval.
     pub(super) fn schedule_frame(&mut self, id: SessionId) {
         let now = self.ports.clock.now();
         let interval = self.config.frame_interval();
@@ -192,9 +214,15 @@ impl Daemon {
         if session.frame_due.is_some() {
             return;
         }
-        let next = session.last_frame.map_or(now, |last| last + interval);
-        session.frame_due = Some(next.max(now));
+        session.frame_due = Some(next_frame(session, interval).map_or(now, |next| next.max(now)));
     }
+}
+
+/// When the next frame of `session` may go out: in the next interval, and not right after a frame
+/// that was late in its own.
+fn next_frame(session: &Session, interval: Duration) -> Option<Instant> {
+    let next = session.last_frame.map(|last| last + interval);
+    next.max(session.frame_sent.map(|sent| sent + interval / 2))
 }
 
 fn progress(state: VtProgress) -> ProgressState {

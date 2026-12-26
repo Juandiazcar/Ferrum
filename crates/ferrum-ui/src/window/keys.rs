@@ -53,27 +53,26 @@ impl WindowView {
     }
 
     /// Whether `command` has nothing to act on, so its key is the program's: a search bar's with no
-    /// bar open, *Scroll to bottom* on the live screen.
+    /// bar open, *Scroll to bottom* on the live screen, *Restart* while the program runs,
+    /// those of the notification of files set aside while there is none.
     fn is_idle(&self, command: Command) -> bool {
         match command {
             Command::ScrollToBottom => self.terminal().is_none_or(|view| view.offset() == 0),
+            Command::RestartSession => !self.is_focused_ended(),
+            Command::OpenBackupFolder => self.model.set_aside.is_empty(),
+            Command::DismissNotice => self.set_aside.card.is_none(),
             command => self.is_search_only(command),
         }
     }
 
-    /// Runs the command of a shortcut.
-    pub(super) fn command(&mut self, command: Command, out: &mut Vec<Action>) {
+    /// Runs the command of a shortcut, or of a menu of the system.
+    pub fn command(&mut self, command: Command, out: &mut Vec<Action>) {
         match command {
             command if self.sidebar_command(command, out) => {}
             command if self.pane_command(command, out) => {}
             command if self.search_command(command, out) => {}
             command if self.scroll_command(command, out) => {}
-            Command::PassThrough => {
-                self.pass_through = match self.pass_through {
-                    PassThrough::On => PassThrough::Off,
-                    PassThrough::Off => PassThrough::On,
-                };
-            }
+            Command::PassThrough => self.toggle_pass_through(),
             Command::ScrollPageUp => self.page(ScrollDirection::Up, out),
             Command::ScrollPageDown => self.page(ScrollDirection::Down, out),
             Command::WindowMenu => {
@@ -91,6 +90,8 @@ impl WindowView {
                 let _copied = self.copy(ferrum_proto::ClipboardTarget::Clipboard, out);
             }
             Command::OpenLink => self.pick_link(),
+            Command::RestartSession => self.restart_focused(out),
+            Command::EditProfile => out.extend(self.model.focused.map(Action::EditProfile)),
             Command::Paste => self.paste_board(ferrum_proto::ClipboardTarget::Clipboard, out),
             command => out.push(Action::Command(command)),
         }

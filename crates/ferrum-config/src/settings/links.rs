@@ -3,6 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fields::read_fields;
+
 /// URL schemes that open on Ctrl/Cmd+click by default (`docs/10` §3 item 6).
 pub const DEFAULT_URL_SCHEMES: [&str; 4] = ["http", "https", "mailto", "file"];
 
@@ -96,8 +98,7 @@ impl From<LinkChars> for String {
 
 /// How a URL or `path:line[:col]` is cut out of the text under the pointer (`FR-TERM-016`;
 /// the spec does not fix these sets, `docs/14` Q-30). Whitespace always ends a word.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct LinkCharacters {
     /// Characters that end the word a link is looked for in. Default ``"'<>`|``: the quotes and
@@ -110,6 +111,8 @@ pub struct LinkCharacters {
     /// Characters trimmed from the start of the word. Default `([{`: opening brackets.
     pub leading: LinkChars,
 }
+
+read_fields!(LinkCharacters { delimiters, trailing, leading });
 
 impl Default for LinkCharacters {
     fn default() -> Self {

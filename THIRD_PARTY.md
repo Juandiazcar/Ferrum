@@ -2,6 +2,8 @@
 
 Code, fonts and data that Ferrum ships or tests with and did not write (`docs/10` §6). Rust
 dependencies are tracked by `Cargo.lock`, `cargo deny` and `docs/spec/docs/07-tech-stack-and-versions.md`.
+Each package of Ferrum has beside this file the license of its font, `OFL.txt`, and those of the crates in its
+programs, `LICENSES-CRATES.txt` (`cargo xtask dist licenses`).
 
 ## Fonts
 

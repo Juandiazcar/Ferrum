@@ -3,9 +3,10 @@
 //! what goes to the worker. It sleeps without a timeout when nothing is pending (NFR-PERF-06: no
 //! timer fires while idle); the only timers are the next damage frame of a visible session, a
 //! handshake deadline, the end of an image that a program is sending (`images.rs`), the idle exit
-//! (FR-SESS-003) and the day of a pasted image (`clips.rs`). When the loop is about to sleep with
-//! nothing pending, freed memory goes back to the OS (`docs/03` §3 rule 7), at most once per
-//! [`MEMORY_RELEASE_INTERVAL`].
+//! (FR-SESS-003), the day of a pasted image (`clips.rs`), the turn of a change that came too fast
+//! (`waiting.rs`), the status of a program that closed its terminal ([`EXIT_RETRY`]), another try
+//! of what failed ([`RETRY`]) and, once after large operations, the return of what they freed to
+//! the OS (`docs/03` §3 rule 7, [`ReleaseTimer`]).
 
 mod backlog;
 mod clients;
@@ -13,9 +14,11 @@ mod clipboard;
 mod clips;
 pub(crate) mod copy;
 mod cwd;
+mod ending;
 mod find;
 mod frames;
 pub(crate) mod images;
+mod isolation;
 mod lend;
 mod lifecycle;
 pub(crate) mod listing;
@@ -28,13 +31,15 @@ mod select;
 mod settings;
 mod state;
 mod transfer;
+mod waiting;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
 use ferrum_platform::ipc::Listener;
-use ferrum_platform::memory::MemoryRelease;
+use ferrum_platform::memory::{MemoryRelease, ReleaseTimer};
 use ferrum_platform::wake_timer::WakeTimer;
 use ferrum_proto::{DaemonMessage, SessionId};
 use ferrum_pty::{ExitWatch, PtyBackend};
@@ -53,7 +58,10 @@ use crate::projects::Projects;
 use crate::session::{READ_CHUNK_BYTES, Session};
 use crate::worker::Worker;
 use backlog::Backlog;
+use isolation::RETRY;
+use lifecycle::Exiting;
 use transfer::Transfers;
+use waiting::Waiting;
 
 /// Token of the IPC endpoint.
 const LISTENER: Token = Token(0);
@@ -72,10 +80,9 @@ const EVENTS_PER_POLL: usize = 256;
 /// Most clients at once. One UI per window plus a few tools fit; the cap bounds the client
 /// buffers (`client.rs`) against a local process that opens connections in a loop (`docs/10` §2).
 const MAX_CLIENTS: usize = 16;
-/// Least time between two returns of freed memory to the OS: a call walks the allocator's heaps
-/// (about a millisecond for a large heap), so typing, which makes the loop idle between keys,
-/// does not pay it at every key.
-const MEMORY_RELEASE_INTERVAL: Duration = Duration::from_secs(30);
+/// How soon the status of an exiting child is asked for again: macOS tells of an exit a moment
+/// before the status can be read. Each wait is as long as all before it, up to [`RETRY`].
+const EXIT_RETRY: Duration = Duration::from_millis(1);
 
 /// Creates the spill store of a session (`docs/03` §3 rule 11), owner-only in the run directory.
 pub trait SpillFactory: Send {
@@ -123,6 +130,10 @@ pub struct Daemon {
     replies: Vec<(u64, DaemonMessage)>,
     worker: Worker,
     backlog: Backlog,
+    /// Changes the clients asked for that wait their turn, and how many more they may ask for.
+    waiting: Waiting,
+    /// The clients that ended all sessions and wait for the answer, with their request numbers.
+    endings: Vec<(u64, u64)>,
     /// The export or import under way (`transfer.rs`).
     transfer: Transfers,
     bus: EventBus,
@@ -133,6 +144,8 @@ pub struct Daemon {
     /// Reused lists of sessions and clients to visit in a turn (no allocation per turn).
     scratch_ids: Vec<SessionId>,
     scratch_clients: Vec<u64>,
+    /// The number of the last claim of a session's size (`requests.rs`).
+    last_claim: u64,
     /// What is queued for all clients (`client/outputs.rs`).
     outputs: Arc<Outputs>,
     /// The number of the last OSC 52 read, unique in this daemon.
@@ -148,10 +161,19 @@ pub struct Daemon {
     image_evictions: u64,
     /// When the daemon became idle (no session, no client).
     idle_since: Option<Instant>,
-    /// When freed memory was last given back, and whether work happened since.
-    released_at: Option<Instant>,
+    /// When freed memory is given back.
+    release: ReleaseTimer,
     accept_ready: bool,
+    /// The exit watcher may have something to tell.
     exits_ready: bool,
+    /// Set by an exit watcher that notifies (Windows), from its own thread.
+    exits_told: Arc<AtomicBool>,
+    /// A step of the loop panicked in this turn (`isolation.rs`).
+    must_retry: bool,
+    /// Sessions whose child is exiting, but the system has no status for it yet.
+    exiting: Vec<Exiting>,
+    /// When every child is asked for its status, after the exit watcher failed.
+    ask_all_at: Option<Instant>,
 }
 
 impl Daemon {
@@ -165,7 +187,7 @@ impl Daemon {
         let worker = start_worker(&waker)?;
         crate::transfer::recover(&config.data_dir);
         let projects = Projects::load(&config.data_dir).map_err(DaemonError::Projects)?;
-        let set_aside = state::set_aside_messages(&projects);
+        let set_aside = state::set_aside_messages(&config.set_aside, &projects);
         let mut daemon = Self {
             poll,
             waker,
@@ -181,6 +203,8 @@ impl Daemon {
             replies: Vec::new(),
             worker,
             backlog: Backlog::default(),
+            waiting: Waiting::default(),
+            endings: Vec::new(),
             transfer: Transfers::new(&config.data_dir),
             bus: EventBus::default(),
             read_buf: vec![0; READ_CHUNK_BYTES],
@@ -188,15 +212,20 @@ impl Daemon {
             reload: settings::Reload::default(),
             scratch_ids: Vec::new(),
             scratch_clients: Vec::new(),
+            last_claim: 0,
             outputs: Arc::default(),
             last_read: 0,
             cell_size: None,
             image_room: ImageRoom::new(config.image_room()),
             image_evictions: 0,
             idle_since: None,
-            released_at: None,
+            release: ReleaseTimer::default(),
             accept_ready: true,
             exits_ready: false,
+            exits_told: Arc::default(),
+            must_retry: false,
+            exiting: Vec::new(),
+            ask_all_at: None,
             config,
         };
         daemon.begin()?;
@@ -223,28 +252,34 @@ impl Daemon {
     /// [`DaemonError::Poll`] when the poller fails.
     pub fn run(mut self) -> Result<(), DaemonError> {
         let mut events = Events::with_capacity(EVENTS_PER_POLL);
-        loop {
-            let deadline = self.deadline();
-            if deadline.is_none() {
-                self.release_memory(); // nothing to do for long: a clip's day does not count
-            }
-            let wait = deadline.map(|at| at.saturating_duration_since(self.ports.clock.now()));
-            let timeout = wait.into_iter().chain(self.clips_wait()).min();
-            match self.poll.poll(&mut events, timeout) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(error) => return Err(DaemonError::poll("wait for events")(error)),
-            }
-            for event in &events {
-                self.on_event(event);
-            }
-            self.turn();
-            if self.is_done() {
-                break;
-            }
-        }
+        while self.cycle(&mut events)? {}
         self.shutdown();
         Ok(())
+    }
+
+    /// Sleeps until there is something to do, and does it; false once the daemon is done.
+    fn cycle(&mut self, events: &mut Events) -> Result<bool, DaemonError> {
+        let timeout = self.attempt(Self::next_wait).unwrap_or(Some(RETRY));
+        match self.poll.poll(events, timeout) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => return Ok(true),
+            Err(error) => return Err(DaemonError::poll("wait for events")(error)),
+        }
+        for event in &*events {
+            self.on_event(event); // only sets flags: the turn does the work
+        }
+        self.turn();
+        Ok(!self.attempt(|daemon| daemon.is_done()).unwrap_or_default())
+    }
+
+    /// How long the poller may sleep. Freed memory is given back first if it is time, also when
+    /// there is more to do: a session may print for hours without a pause.
+    fn next_wait(&mut self) -> Option<Duration> {
+        self.release_memory();
+        let deadline = self.deadline().into_iter().chain(self.release.deadline()).min();
+        let wait = deadline.map(|at| at.saturating_duration_since(self.ports.clock.now()));
+        let retry = self.must_retry.then_some(RETRY);
+        wait.into_iter().chain(self.clips_wait()).chain(retry).min()
     }
 
     fn on_event(&mut self, event: &mio::event::Event) {
@@ -267,54 +302,57 @@ impl Daemon {
     fn on_client_event(&mut self, id: u64, event: &mio::event::Event) {
         let Some(client) = self.clients.get_mut(&id) else { return };
         client.readable = true;
-        if !(event.is_writable() && std::mem::take(&mut client.skipped_frames)) {
-            return;
-        }
-        // A client that was congested can take frames again, at the sessions' next boundary.
-        let mut ids = std::mem::take(&mut self.scratch_ids);
-        ids.clear();
-        ids.extend(client.views.keys().copied());
-        for &id in &ids {
-            self.schedule_frame(id);
-        }
-        self.scratch_ids = ids;
+        client.has_room |= event.is_writable() && client.skipped_frames;
     }
 
     /// One pass over everything that may have work.
     fn turn(&mut self) {
-        self.accept_clients();
-        self.drain_worker();
-        self.advance_transfer();
-        self.handle_exits();
-        self.pump_sessions();
-        self.serve_clients();
-        self.flush_inputs();
-        self.expire_handshakes();
-        self.expire_transfers();
-        self.sync_evicted();
-        // Frames first: a terminal back from a reflow that yielded shows its new size and the
-        // output read meanwhile before it is lent again.
-        self.send_frames();
-        self.dispatch_resizes();
-        self.deliver_events();
-        self.deliver_replies();
-        self.send_pieces();
-        self.flush_clients();
-        self.start_copies(); // the one before may just have been written out
-        self.start_listings();
-        self.sweep_clips();
-        self.send_backlog();
-        self.update_idle();
+        const STEPS: [fn(&mut Daemon); 24] = [
+            Daemon::accept_clients,
+            Daemon::drain_worker,
+            Daemon::advance_transfer,
+            Daemon::handle_exits,
+            Daemon::pump_sessions,
+            Daemon::serve_clients,
+            Daemon::run_waiting,
+            Daemon::finish_endings,
+            Daemon::flush_inputs,
+            Daemon::expire_handshakes,
+            Daemon::expire_transfers,
+            Daemon::sync_evicted,
+            Daemon::resume_frames,
+            // Frames first: a terminal back from a reflow that yielded shows its new size and the
+            // output read meanwhile before it is lent again.
+            Daemon::send_frames,
+            Daemon::dispatch_resizes,
+            Daemon::deliver_events,
+            Daemon::deliver_replies,
+            Daemon::send_pieces,
+            Daemon::flush_clients,
+            Daemon::start_copies, // the one before may just have been written out
+            Daemon::start_listings,
+            Daemon::sweep_clips,
+            Daemon::send_backlog,
+            Daemon::update_idle,
+        ];
+        self.must_retry = false;
+        for step in STEPS {
+            self.attempt(step);
+        }
     }
 
     /// Until when the poller may sleep: not at all while output or frames are pending, until the
     /// next frame, handshake or idle deadline otherwise, and forever when there is nothing to do.
+    /// What a step leaves to one before it in the turn counts as pending: nothing else wakes the
+    /// loop for it. A backlog is not: the worker wakes the loop when it has room.
     fn deadline(&self) -> Option<Instant> {
         let busy = self.sessions.values().any(Session::is_ready)
+            || self.exits_ready
             || self.sessions.values().any(|s| s.writable)
             || self.clients.values().any(|client| client.readable)
-            || !self.backlog.is_empty()
-            || self.transfer.has_sessions_to_start();
+            || self.transfer.has_sessions_to_start()
+            || self.sessions.values().any(Session::is_to_resize)
+            || self.bus.has_events();
         if busy {
             return Some(self.ports.clock.now());
         }
@@ -322,24 +360,43 @@ impl Daemon {
         let frames = self.sessions.values().filter_map(|session| session.frame_due);
         let transfers = self.sessions.values().filter_map(Session::transfer_deadline);
         let handshake = self.next_handshake_deadline();
-        frames.chain(idle_end).chain(transfers).chain(handshake).min()
+        frames
+            .chain(idle_end)
+            .chain(transfers)
+            .chain(handshake)
+            .chain(self.waiting_deadline())
+            .chain(self.exit_retry())
+            .chain(self.ask_all_at)
+            .min()
     }
 
-    /// Gives freed memory back before a sleep with nothing pending, unless that was done less
-    /// than [`MEMORY_RELEASE_INTERVAL`] ago (no timer: the next idle sleep does it).
+    /// Gives back what large operations freed, and the buffers they grew, once it is time.
     fn release_memory(&mut self) {
         let now = self.ports.clock.now();
-        if self.released_at.is_some_and(|at| now < at + MEMORY_RELEASE_INTERVAL) {
+        if !self.release.start(now) {
             return;
         }
+        self.each_session(
+            |_| true,
+            |daemon, id| {
+                let session = daemon.sessions.get_mut(&id);
+                if let Some(term) = session.and_then(|session| session.term.as_mut()) {
+                    term.release_spare();
+                }
+            },
+        );
+        self.clients.values_mut().for_each(Client::release_spare);
         self.ports.memory.release();
-        self.released_at = Some(now);
+        self.release.finish(now); // after a panic it is tried again
     }
 
     fn update_idle(&mut self) {
-        // An import whose client is gone ends first: what it held back is still written.
-        let is_idle =
-            self.sessions.is_empty() && self.clients.is_empty() && !self.transfer.is_importing();
+        // What a client that is gone asked for is done first: its import ends, and what that held
+        // back is still written.
+        let is_idle = self.sessions.is_empty()
+            && self.clients.is_empty()
+            && !self.transfer.is_importing()
+            && self.waiting.is_empty();
         self.idle_since = match (is_idle, self.idle_since) {
             (true, None) => Some(self.ports.clock.now()),
             (true, since) => since,

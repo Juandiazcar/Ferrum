@@ -30,7 +30,7 @@ impl Link {
     pub(super) fn open(runtime: &Path) -> Step<Self> {
         let mut connector = DaemonConnector {
             runtime: runtime.to_path_buf(),
-            daemon: PathBuf::new(),
+            daemon: (PathBuf::new(), &[]),
             started: None,
         };
         let (wire, nonce) = connector.connect().map_err(|_| TransferFailure::Stopped)?;

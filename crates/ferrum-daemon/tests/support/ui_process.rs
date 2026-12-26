@@ -79,9 +79,24 @@ pub fn wait_ui_exit(ui: &mut Guard, home: &Home, deadline: Duration) {
     assert!(status.success(), "the UI failed: {status}");
 }
 
+/// The times the UI's script wrote (`latency`, `scroll`, `frames`, `shown`), one a line.
+///
+/// # Panics
+/// The window was covered or minimized while they were taken: it paints nothing then, rightly, so
+/// a time can be that of the cover. Such a run is void, whatever its percentiles say.
+pub fn times_in_view(text: &str) -> Vec<u64> {
+    let (times, others): (Vec<_>, Vec<_>) =
+        text.lines().map(str::trim).partition(|line| *line != "covered");
+    assert!(
+        others.is_empty(),
+        "nothing was measured: the window was covered: run it again (before that: {times:?})"
+    );
+    times.into_iter().map(|line| line.parse().unwrap()).collect()
+}
+
 /// Prints what the test home holds (the script's outputs so far) and the UI's and the daemon's
 /// logs, for a run that timed out on a machine the developer cannot reach (CI).
-fn print_diagnostics(home: &Home) {
+pub fn print_diagnostics(home: &Home) {
     let mut files: Vec<_> = std::fs::read_dir(home.root.path())
         .into_iter()
         .flatten()

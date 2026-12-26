@@ -166,3 +166,66 @@ fn all_shortcuts_are_replaced_only_as_they_were_seen() {
     assert!(matches!(replace_keybindings(&path, &none, &one), Err(ConfigError::TooNew { .. })));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
 }
+
+/// Two Ferrums (here two threads: the lock is of the open file) change the files at once: every
+/// change that was accepted is there, and one that had to wait too long was refused.
+#[test]
+fn no_change_of_two_writers_at_once_is_lost() {
+    const ROUNDS: i64 = 40;
+    let dir = TempDir::new("edit").unwrap();
+    let (settings, keys) = (dir.path().join("settings.toml"), dir.path().join("keybindings.toml"));
+    let start = std::sync::Barrier::new(2);
+    let write = |writer: &str, name: &str, chord: &str| {
+        let _both = start.wait();
+        for round in 0..ROUNDS {
+            let change = [Change::set(format!("{writer}.{round}"), SettingValue::Int(round))];
+            while let Err(error) = patch_settings(&settings, &change) {
+                assert!(error.is_busy(), "{error:?}");
+            }
+        }
+        // The shortcuts are compared: a stale writer is refused, reads them and tries again.
+        let to = [(action(name), Rebind::To(Chord::parse(chord).unwrap()))];
+        let mut was = Keybindings::default();
+        while let Err(error) = patch_keybindings(&keys, &was, &to) {
+            assert!(matches!(error, ConfigError::Changed) || error.is_busy(), "{error:?}");
+            was = store::load(&keys, &KEYBINDINGS_SCHEMA).unwrap().value;
+        }
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| write("one", "copy", "Ctrl+K"));
+        write("two", "zoom_pane", "Ctrl+J");
+    });
+    let now: Table = std::fs::read_to_string(&settings).unwrap().parse().unwrap();
+    for writer in ["one", "two"] {
+        let kept = |round: &i64| path::get(&now, &format!("{writer}.{round}")).is_some();
+        assert_eq!((0..ROUNDS).filter(kept).count(), 40, "{writer}");
+    }
+    let bound: Keybindings = store::load(&keys, &KEYBINDINGS_SCHEMA).unwrap().value;
+    assert_eq!(bound.bindings.len(), 2);
+}
+
+/// While an import replaces the files, a change is refused at once, not lost in it.
+#[test]
+fn a_change_is_refused_while_an_import_holds_the_files() {
+    let dir = TempDir::new("edit").unwrap();
+    let path = dir.path().join("settings.toml");
+    let held = swap::lock(dir.path(), CONFIG_PART, Duration::ZERO).unwrap().unwrap();
+    let change = [Change::set("appearance.font_size", SettingValue::Int(20))];
+    assert!(patch_settings(&path, &change).unwrap_err().is_busy());
+    assert!(!path.exists());
+    drop(held);
+    assert_eq!(patch_settings(&path, &change).unwrap().appearance.font_size.get(), 20.0);
+}
+
+#[test]
+fn a_file_that_would_not_load_is_not_written() {
+    let dir = TempDir::new("edit-refused").unwrap();
+    let path = dir.path().join("settings.toml");
+    // A structure written as an array of its fields: `toml` itself takes it.
+    let list = "schema_version = 1\nupdates = []\n";
+    std::fs::write(&path, list).unwrap();
+    assert!(Settings::read(&path).is_err());
+    let change = Change::set("appearance.font_size", SettingValue::Int(20));
+    assert!(patch_settings(&path, &[change]).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), list);
+}

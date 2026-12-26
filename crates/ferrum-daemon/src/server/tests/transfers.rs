@@ -32,7 +32,7 @@ impl Rig {
     }
 
     /// Stages a project with one session of `profile` for import `transfer`.
-    fn stage_project(&self, transfer: u64, profile: &str) {
+    pub(super) fn stage_project(&self, transfer: u64, profile: &str) {
         stage_project(&self.dir, transfer, profile);
     }
 
@@ -168,8 +168,10 @@ fn transfer_requests_are_limited_and_what_an_import_holds_is_bounded() {
     }
     assert_eq!(rig.daemon.replies.len(), usize::try_from(FLOOD - 2).unwrap(), "no job for them");
     let now = rig.clock.now();
-    let asker = rig.daemon.clients.get_mut(&client.id).unwrap();
-    assert!(!asker.allow_mutation(now), "its burst is spent, for every other change too");
+    assert!(
+        !rig.daemon.waiting.allow(client.id, now),
+        "its burst is spent, for every other change too"
+    );
     rig.until("every answer", |_| {
         client.receive();
         let answers =

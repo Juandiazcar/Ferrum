@@ -7,7 +7,7 @@
 //! kept (a program cannot queue more) for the clients' policy (`docs/10` §3 item 4, WP-11).
 
 use ferrum_proto::ClipboardTarget;
-use ferrum_vt::{Event, EventSink, ProgressState};
+use ferrum_vt::{Event, EventSink, ProgressState, ShellMark};
 
 /// Most reply bytes kept between two flushes. Replies are a few bytes each; a program that asks
 /// for more than this in one read is flooding queries, and the excess is dropped and counted.
@@ -70,6 +70,7 @@ pub(crate) struct Sink {
     cwd: bool,
     bell: bool,
     progress: Option<(ProgressState, u8)>,
+    command: Option<bool>,
     spill_disabled: bool,
     osc52: Osc52,
     /// Set while the daemon frames the answer to an OSC 52 read the user allowed: that one reply
@@ -90,6 +91,8 @@ pub(crate) struct Changes {
     pub(crate) bell: bool,
     /// The latest progress report.
     pub(crate) progress: Option<(ProgressState, u8)>,
+    /// Whether the shell runs a command, when its marks (`OSC 133`) said so.
+    pub(crate) command: Option<bool>,
     /// Spilling was disabled for this session (disk full or cap).
     pub(crate) spill_disabled: bool,
 }
@@ -114,12 +117,14 @@ impl Sink {
             cwd: self.cwd,
             bell: self.bell,
             progress: self.progress,
+            command: self.command,
             spill_disabled: self.spill_disabled,
         };
         self.title = false;
         self.cwd = false;
         self.bell = false;
         self.progress = None;
+        self.command = None;
         self.spill_disabled = false;
         changes
     }
@@ -169,6 +174,10 @@ impl EventSink for Sink {
             Event::Cwd(_) => self.cwd = true,
             Event::Bell => self.bell = true,
             Event::Progress { state, value } => self.progress = Some((state, value)),
+            Event::ShellMark(ShellMark::CommandExecuted) => self.command = Some(true),
+            Event::ShellMark(ShellMark::PromptStart | ShellMark::CommandFinished { .. }) => {
+                self.command = Some(false);
+            }
             Event::Scrollback(_) => self.spill_disabled = true,
             Event::ClipboardStore { selection, bytes } => self.store(selection, bytes),
             Event::ClipboardLoad { selection } => {

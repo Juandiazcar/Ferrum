@@ -95,6 +95,13 @@ impl<S: EventSink> Core<S> {
         self.send(&push_color(head, color).text(ST));
     }
 
+    /// Every color as the theme has it.
+    pub(crate) fn reset_colors(&mut self) {
+        if self.palette.reset_all() {
+            self.palette_changed();
+        }
+    }
+
     /// OSC 110, 111, 112.
     pub(crate) fn reset_dynamic_color(&mut self, command: u16) {
         let which = match command {

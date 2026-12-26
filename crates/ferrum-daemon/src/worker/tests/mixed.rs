@@ -6,6 +6,8 @@ use ferrum_vt::ImageRoom;
 
 use super::*;
 
+mod panics;
+
 /// How often each of them ends before the test does.
 const ROUNDS: usize = 2;
 /// Real time for that; with nothing starving it takes a few seconds.
@@ -113,6 +115,54 @@ impl ClipSweep for WholeTurn {
     }
 }
 
+fn desk<'a>(
+    (inbox, wants_room): (&'a Receiver<Job>, &'a AtomicBool),
+    outbox: &'a SyncSender<Done>,
+    wake: &'a dyn Fn(),
+) -> Desk<'a> {
+    let (sealer, waiting) = (ChunkSealer::new(), searching::Waiting::default());
+    let images = decoding::Images::default();
+    Desk { inbox, wants_room, outbox, wake, sealer, waiting, images, is_closed: false }
+}
+
+/// `NFR-PERF-06`: a job without a result that is done in the middle of a search makes room too,
+/// and the I/O thread is told, once.
+#[test]
+fn jobs_done_during_a_search_tell_that_there_is_room() {
+    let (send, inbox) = sync_channel(2);
+    let (outbox, _done) = sync_channel(1);
+    for _ in 0..2 {
+        send.send(Job::Remove("/nonexistent/ferrum-test".into())).unwrap();
+    }
+    let (wants_room, woken) = (AtomicBool::new(true), std::cell::Cell::new(0));
+    desk((&inbox, &wants_room), &outbox, &|| woken.set(woken.get() + 1)).give_way();
+    assert_eq!((woken.get(), wants_room.load(Ordering::SeqCst)), (1, false));
+}
+
+/// `NFR-REL-01`: who waits for a job that panicked is answered: a session gets its terminal back as
+/// lost, an export fails, the settings stay.
+#[test]
+fn a_job_that_panicked_still_answers() {
+    let of = |job: Job| failed(&job);
+    let lent = resize(SessionId(1), history_of(0), 0);
+    let Job::Reflow(reflow) = &lent else { unreachable!() };
+    let loan = Arc::clone(&reflow.cancel);
+    let returned = of(lent);
+    assert!(
+        matches!(returned, Some(Done::Returned { session: SessionId(1), term: None, loan: l, .. })
+        if Arc::ptr_eq(&l, &loan))
+    );
+    let replay = Replay::new(MOVED, history_of(0), "/nonexistent".into());
+    let returned = of(Job::Replay(Box::new(replay)));
+    assert!(matches!(returned, Some(Done::Returned { session: MOVED, term: None, .. })));
+    let chunk = history_of(5_000).take_pending_chunk().unwrap();
+    let sealed = of(Job::Seal { session: MOVED, chunk });
+    assert!(matches!(sealed, Some(Done::Sealed { session: MOVED, blob: Err(_) })));
+    assert!(matches!(of(Job::Settings("/nonexistent".into())), Some(Done::Settings(None))));
+    let stage = Job::Stage { files: Vec::new(), dir: "/nonexistent".into() };
+    assert!(matches!(of(stage), Some(Done::Staged(Err(_)))));
+}
+
 /// A job never waits for a slice of an image and one of a search in a row: the one that had no
 /// turn before the image has it after, not after the next slice of the search.
 #[test]
@@ -123,15 +173,7 @@ fn jobs_have_a_turn_between_an_image_and_a_search() {
     for job in [image(), whole_turn(), whole_turn()] {
         send.send(job).unwrap();
     }
-    let mut desk = Desk {
-        inbox: &inbox,
-        outbox: &outbox,
-        wake: &|| {},
-        sealer: ChunkSealer::new(),
-        waiting: searching::Waiting::default(),
-        images: decoding::Images::default(),
-        is_closed: false,
-    };
-    desk.give_way();
+    let wants_room = AtomicBool::new(false);
+    desk((&inbox, &wants_room), &outbox, &|| {}).give_way();
     assert_eq!(done.try_iter().filter(|done| matches!(done, Done::Swept(_))).count(), 2);
 }

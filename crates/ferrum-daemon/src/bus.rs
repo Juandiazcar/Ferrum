@@ -4,6 +4,8 @@
 
 use ferrum_proto::{SessionEvent, SessionId};
 
+use crate::session::guarded;
+
 /// Receives the events of the bus on the daemon's I/O thread; it must return quickly.
 pub trait EventSubscriber: Send {
     /// A session changed.
@@ -28,12 +30,19 @@ impl EventBus {
         self.queue.push((session, event));
     }
 
+    /// Whether events wait for their delivery.
+    pub(crate) fn has_events(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
     /// Hands the queued events to the subscribers, then to `also` (the clients), in order.
     pub(crate) fn deliver(&mut self, mut also: impl FnMut(SessionId, &SessionEvent)) {
         let mut queue = std::mem::take(&mut self.queue);
         for (session, event) in &queue {
             for subscriber in &mut self.subscribers {
-                subscriber.session_event(*session, event);
+                if guarded(|| subscriber.session_event(*session, event)).is_none() {
+                    tracing::error!("a subscriber of the session events failed");
+                }
             }
             also(*session, event);
         }
@@ -54,6 +63,29 @@ mod tests {
         fn session_event(&mut self, session: SessionId, _event: &SessionEvent) {
             self.0.lock().unwrap_or_else(PoisonError::into_inner).push(session.0);
         }
+    }
+
+    struct Broken;
+
+    impl EventSubscriber for Broken {
+        fn session_event(&mut self, _: SessionId, _: &SessionEvent) {
+            unreachable!("injected");
+        }
+    }
+
+    /// `NFR-REL-01`: nobody misses an event for it.
+    #[test]
+    fn a_subscriber_that_panics_keeps_no_event_from_the_others() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut bus = EventBus::default();
+        bus.subscribe(Box::new(Broken));
+        bus.subscribe(Box::new(Log(Arc::clone(&seen))));
+        bus.publish(SessionId(1), SessionEvent::Bell);
+        bus.publish(SessionId(2), SessionEvent::Bell);
+        let mut clients = Vec::new();
+        bus.deliver(|session, _| clients.push(session.0));
+        assert_eq!(clients, [1, 2]);
+        assert_eq!(*seen.lock().unwrap_or_else(PoisonError::into_inner), [1, 2]);
     }
 
     #[test]

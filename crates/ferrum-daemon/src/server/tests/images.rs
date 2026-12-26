@@ -251,7 +251,7 @@ fn an_image_survives_a_restart_and_a_resize_of_its_session() {
     let viewport = Viewport { cols: 30, rows: 6 };
     rig.send(&client, &ClientMessage::Resize { session_id: id, viewport });
     rig.turn();
-    rig.send(&client, &ClientMessage::Restart { session_id: id });
+    restarting::restart(&mut rig, &mut client, id);
     rig.turn();
     assert_eq!((rig.held(id), client.images().unwrap().len()), (held, 1));
 }

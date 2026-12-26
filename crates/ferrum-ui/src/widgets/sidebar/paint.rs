@@ -2,18 +2,20 @@
 //! hovered header and the drop line of a drag. Nothing here allocates (`docs/03` §3 rule 8: the
 //! paint path), which `tests/alloc_sidebar.rs` checks.
 
-use ferrum_render::Rect;
+use ferrum_config::Chrome;
+use ferrum_render::{Rect, Rgb};
 
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
+use crate::geometry::Scale;
 use crate::icons::{self, Disclosure, Pen};
 use crate::layout::SidebarMode;
-use crate::model::{Model, SessionChips, SessionState};
+use crate::model::{Model, SessionChips, SessionEntry, SessionState};
 use crate::strings;
 use crate::theme::blend;
 use crate::tokens;
 use crate::widgets::form::{self, Focus};
 
-use super::{Place, Sidebar, SidebarRow, drag};
+use super::{Beat, Place, Sidebar, SidebarRow, drag};
 
 /// The rail shows a project's chip at this many times the status dot, so it reads as the
 /// project's icon (`docs/09` §1: "icon rail").
@@ -58,17 +60,9 @@ impl Sidebar {
             Rect { x: area.right().saturating_sub(hairline), width: hairline, ..area },
             chrome.border,
         );
-        let inner =
-            Place { area: Rect { width: area.width.saturating_sub(hairline), ..area }, ..place };
-        let metrics = canvas.metrics;
+        let inner = within_line(canvas, place);
         for (row, rect) in self.rows(model, inner.area, inner.height) {
-            if self.press.is_some_and(|p| p.row == row) {
-                let tint = metrics.selected_tint.get();
-                canvas.fill(rect, blend(chrome.accent, chrome.chrome_bg, tint));
-            } else if self.hovered == Some(row) && row != SidebarRow::Header {
-                let tint = metrics.row_hover_tint.get();
-                canvas.fill(rect, blend(chrome.text, chrome.chrome_bg, tint));
-            }
+            canvas.fill(rect, self.background(canvas, model, (row, mode)));
             match mode {
                 SidebarMode::Rail => paint_rail_row(canvas, rect, model, row),
                 SidebarMode::Expanded(_) => self.paint_row(canvas, rect, model, row),
@@ -78,6 +72,56 @@ impl Sidebar {
             }
         }
         self.paint_drop_line(canvas, model, inner);
+    }
+
+    /// Paints only the dots that beat and can be seen (`is_seen`), over what is behind them,
+    /// adding them to `damage`.
+    pub(crate) fn paint_beats(
+        &self,
+        canvas: &mut Canvas<'_, '_>,
+        (model, place): (&Model, Place),
+        is_seen: impl Fn(Rect) -> bool,
+        damage: &mut Vec<Rect>,
+    ) {
+        let (metrics, place) = (canvas.metrics, within_line(canvas, place));
+        for (row, rect, dot) in self.beating(model, place, (canvas.scale, &metrics)) {
+            let SidebarRow::Session(project, session) = row else { continue };
+            if !is_seen(dot) {
+                continue;
+            }
+            let entry = model.projects.get(project).and_then(|p| p.sessions.get(session));
+            let Some(entry) = entry else { continue };
+            canvas.fill(dot, self.background(canvas, model, (row, SidebarMode::Expanded(0))));
+            paint_dot(canvas, dot, entry, self.beat);
+            if self.focused == Some(row) {
+                canvas.focus_ring(rect); // the largest dot reaches it
+            }
+            damage.push(dot);
+        }
+    }
+
+    /// What is behind `row`: pressed, under the pointer or the focused session's.
+    fn background(
+        &self,
+        canvas: &Canvas<'_, '_>,
+        model: &Model,
+        (row, mode): (SidebarRow, SidebarMode),
+    ) -> Rgb {
+        let (chrome, metrics) = (canvas.theme.chrome, canvas.metrics);
+        let is_focused = || match row {
+            SidebarRow::Session(project, session) => {
+                let entry = model.projects.get(project).and_then(|p| p.sessions.get(session));
+                mode != SidebarMode::Rail && entry.is_some_and(|e| model.focused == Some(e.id))
+            }
+            _ => false,
+        };
+        if self.press.is_some_and(|p| p.row == row) || is_focused() {
+            blend(chrome.accent, chrome.chrome_bg, metrics.selected_tint.get())
+        } else if self.hovered == Some(row) && row != SidebarRow::Header {
+            blend(chrome.text, chrome.chrome_bg, metrics.row_hover_tint.get())
+        } else {
+            chrome.chrome_bg
+        }
     }
 
     fn paint_drop_line(&self, canvas: &mut Canvas<'_, '_>, model: &Model, place: Place) {
@@ -210,24 +254,10 @@ impl Sidebar {
         let Some(entry) = model.projects.get(at.0).and_then(|p| p.sessions.get(at.1)) else {
             return;
         };
-        let (chrome, scale, metrics) = (canvas.theme.chrome, canvas.scale, canvas.metrics);
-        if model.focused == Some(entry.id) {
-            canvas.fill(rect, blend(chrome.accent, chrome.chrome_bg, metrics.selected_tint.get()));
-        }
-        let diameter = u32::from(metrics.dot_size.get());
-        let dot = Rect {
-            x: rect.x.saturating_add(canvas.metric(metrics.item_indent.get())),
-            width: scale.px(diameter),
-            ..rect
-        };
-        let color = match entry.state {
-            SessionState::Running => chrome.muted,
-            SessionState::Activity => chrome.success,
-            SessionState::Bell => chrome.warning,
-            SessionState::Exited => chrome.border,
-            SessionState::Failed => chrome.danger,
-        };
-        canvas.dot(dot, diameter, color);
+        let (chrome, scale) = (canvas.theme.chrome, canvas.scale);
+        let dot = dot_rect((scale, &canvas.metrics), rect);
+        let is_cut = dot.bottom() > rect.bottom();
+        paint_dot(canvas, dot, entry, if is_cut { Beat::Full } else { self.beat });
         let x = dot.right().saturating_add(scale.px(tokens::SPACING * 2));
         let pad = scale.px(tokens::SPACING * 3);
         let area = Rect { width: rect.right().saturating_sub(pad).saturating_sub(x), x, ..rect };
@@ -241,6 +271,36 @@ impl Sidebar {
             paint_chips(canvas, area, x.saturating_add(advance), &entry.chips);
         }
     }
+}
+
+/// `place` without the line at the sidebar's edge: where the rows are painted.
+fn within_line(canvas: &Canvas<'_, '_>, place: Place) -> Place {
+    let width = place.area.width.saturating_sub(canvas.scale.line(1));
+    Place { area: Rect { width, ..place.area }, ..place }
+}
+
+/// The square of the dot of a session item in its row `rect`.
+pub(super) fn dot_rect((scale, metrics): (Scale, &Chrome), rect: Rect) -> Rect {
+    let side = scale.px(u32::from(metrics.dot_size.get())).max(1);
+    let x = rect.x.saturating_add(scale.px(u32::from(metrics.item_indent.get())));
+    let y = rect.y.saturating_add(rect.height.saturating_sub(side) / 2);
+    Rect::new(x, y, side, side)
+}
+
+/// The dot of the session `entry` in its square `dot`, at the step `beat` when it beats.
+fn paint_dot(canvas: &mut Canvas<'_, '_>, dot: Rect, entry: &SessionEntry, beat: Beat) {
+    let chrome = canvas.theme.chrome;
+    let diameter = u32::from(canvas.metrics.dot_size.get());
+    let color = match entry.state {
+        SessionState::Running if entry.chips.is_busy => chrome.accent,
+        SessionState::Running => chrome.muted,
+        SessionState::Activity => chrome.success,
+        SessionState::Bell => chrome.warning,
+        SessionState::Exited | SessionState::Killed => chrome.border,
+        SessionState::Failed => chrome.danger,
+    };
+    let is_small = entry.is_beating() && beat == Beat::Small;
+    canvas.dot(dot, if is_small { diameter / 2 } else { diameter }, color);
 }
 
 fn paint_rail_row(canvas: &mut Canvas<'_, '_>, rect: Rect, model: &Model, row: SidebarRow) {
@@ -281,7 +341,7 @@ fn paint_settings_icon(canvas: &mut Canvas<'_, '_>, around: Rect) {
     icons::settings(canvas.target, around, canvas.theme.chrome.muted, pen);
 }
 
-/// The chips after a session's name (from `x`, inside `area`): branch, command hint, exit code,
+/// The chips after a session's name (from `x`, inside `area`): branch, command hint, progress, exit code,
 /// in the small size; a failing exit code in the danger color.
 fn paint_chips(canvas: &mut Canvas<'_, '_>, area: Rect, x: u32, chips: &SessionChips) {
     let chrome = canvas.theme.chrome;
@@ -292,6 +352,12 @@ fn paint_chips(canvas: &mut Canvas<'_, '_>, area: Rect, x: u32, chips: &SessionC
     }
     if let Some(hint) = &chips.hint {
         x = chip(canvas, (area, x.saturating_add(gap)), hint, chrome.tertiary);
+    }
+    if let Some(percent) = chips.progress {
+        let mut digits = [0; COUNT_DIGITS];
+        let number = decimal(usize::from(percent), &mut digits);
+        x = chip(canvas, (area, x.saturating_add(gap)), number, chrome.accent);
+        x = chip(canvas, (area, x), strings::PERCENT, chrome.accent);
     }
     if let Some(code) = chips.exit_code {
         let color = if code == 0 { chrome.muted } else { chrome.danger };
@@ -306,12 +372,7 @@ fn paint_chips(canvas: &mut Canvas<'_, '_>, area: Rect, x: u32, chips: &SessionC
 }
 
 /// Paints `text` small at `x` (cut at the end of `area`); returns where it ends.
-fn chip(
-    canvas: &mut Canvas<'_, '_>,
-    (area, x): (Rect, u32),
-    text: &str,
-    color: ferrum_render::Rgb,
-) -> u32 {
+fn chip(canvas: &mut Canvas<'_, '_>, (area, x): (Rect, u32), text: &str, color: Rgb) -> u32 {
     if x >= area.right() {
         return x;
     }

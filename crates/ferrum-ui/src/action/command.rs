@@ -10,8 +10,14 @@ pub enum Command {
     NewSession,
     /// New project.
     NewProject,
+    /// New window, with a project that no other window shows (`FR-UI-018`).
+    NewWindow,
     /// Close the focused session.
     CloseSession,
+    /// Start the program of the focused session again, once it ended (`FR-SESS-006`).
+    RestartSession,
+    /// Open the settings at the profile of the focused session (`docs/09` §12).
+    EditProfile,
     /// Focus the next session.
     NextSession,
     /// Focus the previous session.
@@ -95,6 +101,8 @@ pub enum Command {
     MaximizeWindow,
     /// Close the window.
     CloseWindow,
+    /// Close every window and end the app.
+    Quit,
     /// Give the keyboard to the chrome (titlebar controls and sidebar rows, `docs/09` §10).
     FocusChrome,
     /// Open the menu of the focused project, else of the one shown (`docs/09` §2 header menu).
@@ -110,6 +118,10 @@ pub enum Command {
     ImportData,
     /// Stop a daemon that refused this UI's protocol version and start a new one (`docs/02` §4).
     RestartDaemon,
+    /// Open the folder of a configuration file that was set aside (`docs/09` §12).
+    OpenBackupFolder,
+    /// Close the notification of files set aside.
+    DismissNotice,
 }
 
 /// One entry of the command table.

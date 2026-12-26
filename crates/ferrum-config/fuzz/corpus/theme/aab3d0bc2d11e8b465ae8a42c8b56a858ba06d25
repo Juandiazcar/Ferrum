@@ -1,0 +1,36 @@
+# A theme written for the tests of the importers.
+[colors.primary]
+foreground = "#d0d5db"
+background = "0x14181c"
+
+[colors.cursor]
+cursor = "#e0b050"
+text = "#14181c"
+
+[colors.selection]
+background = "#2f3b47"
+text = "#eef1f5"
+
+[colors.normal]
+black = "#1b1f23"
+red = "#e0565b"
+green = "#5fbf7f"
+yellow = "#dcb25c"
+blue = "#5a93e6"
+magenta = "#b87ad6"
+cyan = "#4fb8c9"
+white = "#c8ced6"
+
+[colors.bright]
+black = "#6f7883"
+red = "#f27a7f"
+green = "#85dba1"
+yellow = "#f0cc84"
+blue = "#84b2f5"
+magenta = "#d29dea"
+cyan = "#7ed3e0"
+white = "#eef1f5"
+
+[[colors.indexed_colors]]
+index = 16
+color = "#ff9900"

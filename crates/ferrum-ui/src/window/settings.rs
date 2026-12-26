@@ -10,7 +10,6 @@ use crate::geometry::Scale;
 use crate::input::KittyKeyboard;
 use crate::keymap::Keymap;
 use crate::layout::{LayoutSpec, SidebarMode, WindowState};
-use crate::overlay::Overlay;
 use crate::panes::Panes;
 use crate::terminal::{BoldIsBright, Resolver};
 use crate::theme::{Theme, blend};
@@ -173,7 +172,7 @@ impl WindowView {
         self.terminal_metrics = None;
         self.tint_panes();
         self.layers.repaint_all = true;
-        if let Some(Overlay::Settings(panel)) = self.layers.overlay.as_mut() {
+        if let Some(panel) = self.layers.settings_panel() {
             panel.set_theme_fonts(&self.theme.fonts);
             panel.refresh(after, bindings);
         }
@@ -193,12 +192,29 @@ impl WindowView {
         );
     }
 
-    /// Takes what the user has open and the zoomed font of `old`, the window this one replaces.
-    pub fn take_over(&mut self, old: &mut Self) {
+    /// `windows` windows of the app hold images within the one limit of the settings.
+    pub fn share_images(&mut self, windows: usize, out: &mut Vec<crate::Action>) {
+        self.panes.share_images(windows, out);
+    }
+
+    /// Bytes of that limit the window takes, the pixels to come included; 0: it shows no images.
+    pub fn image_bytes(&self) -> usize {
+        self.panes.image_bytes()
+    }
+
+    /// Takes what the user has open and changed for this run in `old`, the window this one
+    /// replaces: the font size, the sidebar, the pass-through mode, the notice and the search.
+    pub fn take_over(&mut self, old: &mut Self, out: &mut Vec<crate::Action>) {
+        self.settings.sidebar_width = old.settings.sidebar_width;
+        self.spec.sidebar = old.spec.sidebar;
+        self.pass_through = old.pass_through;
+        self.notice = old.notice.take().or(self.notice.take());
         self.layers.overlay = old.layers.overlay.take();
+        self.layers.covered = std::mem::take(&mut old.layers.covered);
         self.set_home(std::mem::take(&mut old.home));
         self.set_font_size(old.font_size());
-        self.layout_overlay();
+        self.relayout();
+        self.take_search(old, out);
     }
 }
 

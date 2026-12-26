@@ -25,24 +25,24 @@ use crate::worker::{Done, Job, REFLOW_BUDGET, ReflowJob, ReflowTarget};
 const INLINE_REFLOW_LINES: usize = 1_000;
 /// What a failed reflow or install reports (`SessionEvent::Failed`).
 const FAILED_IN_REFLOW: &str = "internal error while reflowing the terminal";
+/// What a terminal that could not be handed to a restarted program reports.
+pub(super) const FAILED_IN_RESTART: &str = "internal error while restarting";
 /// What a failed install of a compressed history chunk reports.
 const FAILED_IN_INSTALL: &str = "internal error while storing history";
+
+/// Whether what the worker did takes large buffers: not its housekeeping.
+fn is_large(done: &Done) -> bool {
+    let is_small = matches!(
+        done,
+        Done::Swept(_) | Done::Settings(_) | Done::Announced(_) | Done::Replied { .. }
+    );
+    !is_small
+}
 
 impl Daemon {
     /// Applies the pending size of every session whose terminal is here.
     pub(super) fn dispatch_resizes(&mut self) {
-        let mut ids = std::mem::take(&mut self.scratch_ids);
-        ids.clear();
-        // A yielded reflow resumes once the frame showing the output read meanwhile went out.
-        let waiting = self.sessions.values().filter(|s| {
-            let resume = s.reflow_resume.is_some() && s.frame_due.is_none();
-            s.term.is_some() && (s.pending_size.is_some() || resume)
-        });
-        ids.extend(waiting.map(|s| s.id));
-        for &id in &ids {
-            self.dispatch_resize(id);
-        }
-        self.scratch_ids = ids;
+        self.each_session(|session| session.is_to_resize(), Self::dispatch_resize);
     }
 
     fn dispatch_resize(&mut self, id: SessionId) {
@@ -65,6 +65,7 @@ impl Daemon {
         }
         let applied = guarded(|| term.resize(size));
         session.term = Some(term);
+        self.release.work_ended();
         match applied {
             Some(Err(error)) => tracing::warn!(%error, "part of a session's history was lost"),
             Some(Ok(_)) => {}
@@ -110,38 +111,63 @@ impl Daemon {
     /// Acts on everything the worker finished.
     pub(super) fn drain_worker(&mut self) {
         while let Ok(done) = self.worker.done.try_recv() {
-            match done {
-                Done::Sealed { session, blob } => self.sealed(session, blob),
-                Done::Returned { session, term, reflowed } => {
-                    self.transfer.replayed(session);
-                    self.returned(session, term, reflowed);
+            if is_large(&done) {
+                self.release.work_ended();
+            }
+            match session_of(&done) {
+                Some(session) => self.isolate(session, |daemon| daemon.finished(done)),
+                None if guarded(|| self.finished(done)).is_none() => {
+                    tracing::error!("a result of the worker could not be used; it is lost");
                 }
-                Done::Searched { session, asker, found, cancel } => {
-                    self.searched(session, asker, found, &cancel);
-                }
-                Done::Prompts { client, session, ask, stamp, list } => {
-                    self.prompts_listed((client, session), ask, (stamp, list));
-                }
-                Done::Copied { client, request, copied } => {
-                    self.copied(client, request, copied);
-                }
-                Done::Walked { client, session, line, cancel } => {
-                    self.walked((client, session), line, &cancel);
-                }
-                Done::Decoded { session, result, cancel } => {
-                    self.decoded(session, result, &cancel);
-                }
-                Done::Swept(next) => self.swept(next),
-                Done::Settings(settings) => self.settings_read(settings),
-                Done::Staged(staged) => self.staged(staged),
-                Done::Dumped(dumped) => self.dumped(dumped),
-                Done::Importing(import) => self.importing(import),
-                Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
-                Done::Replaying(replay) => self.replaying(replay),
-                Done::Announced(message) => self.announced(*message),
-                Done::Replied { client, message } => self.replies.push((client, *message)),
+                None => {}
             }
         }
+    }
+
+    fn finished(&mut self, done: Done) {
+        match done {
+            Done::Sealed { session, blob } => self.sealed(session, blob),
+            Done::Returned { session, loan, term, reflowed } => {
+                self.transfer.replayed(session);
+                if self.is_on_loan(session, &loan) {
+                    self.returned(session, term, reflowed);
+                } else {
+                    let _dropped = guarded(|| drop(term)); // its session failed or closed
+                }
+            }
+            Done::Searched { session, asker, found, cancel } => {
+                self.searched(session, asker, found, &cancel);
+            }
+            Done::Prompts { client, session, ask, stamp, list } => {
+                self.prompts_listed((client, session), ask, (stamp, list));
+            }
+            Done::Copied { client, request, copied } => self.copied(client, request, copied),
+            Done::Walked { client, session, line, cancel } => {
+                self.walked((client, session), line, &cancel);
+            }
+            Done::Decoded { session, result, cancel } => self.decoded(session, result, &cancel),
+            Done::Swept(next) => self.swept(next),
+            Done::Settings(settings) => self.settings_read(settings),
+            Done::Staged(staged) => self.staged(staged),
+            Done::Dumped(dumped) => self.dumped(dumped),
+            Done::Importing(import) => self.importing(import),
+            Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
+            Done::Replaying(replay) => self.replaying(replay),
+            Done::Announced(message) => self.announced(*message),
+            Done::Replied { client, message } => {
+                // At once, after the session events before it: a project event that the worker
+                // finished later in this turn is broadcast at once too.
+                self.deliver_events();
+                self.replies.push((client, *message));
+                self.deliver_replies();
+            }
+        }
+    }
+
+    /// Whether session `id` still waits for the terminal it lent as `loan`: one that failed got
+    /// another terminal, which the old one must not replace, not even after a restart.
+    pub(super) fn is_on_loan(&self, id: SessionId, loan: &Arc<AtomicBool>) -> bool {
+        self.sessions.get(&id).is_some_and(|session| Arc::ptr_eq(&session.reflow_cancel, loan))
     }
 
     fn sealed(
@@ -183,6 +209,9 @@ impl Daemon {
         if installed.is_none() {
             return self.fail_session(id, FAILED_IN_INSTALL);
         }
+        if !session.begin_program() {
+            return self.fail_session(id, FAILED_IN_RESTART);
+        }
         self.renumbered(id);
         self.answer_reads(id);
         self.sync_images(id);
@@ -199,6 +228,19 @@ impl Daemon {
         }
         self.resized(id);
         self.start_search(id);
+    }
+}
+
+/// The session a result of the worker is about.
+fn session_of(done: &Done) -> Option<SessionId> {
+    match done {
+        Done::Sealed { session, .. }
+        | Done::Returned { session, .. }
+        | Done::Searched { session, .. }
+        | Done::Prompts { session, .. }
+        | Done::Walked { session, .. }
+        | Done::Decoded { session, .. } => Some(*session),
+        _ => None,
     }
 }
 

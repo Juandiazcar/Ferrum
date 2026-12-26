@@ -80,11 +80,12 @@ impl PtyBackend for ConptyBackend {
             environment: &environment,
             cwd: &nul_terminated(spec.cwd.as_os_str()),
         };
-        let process = sys::spawn(&console, &mut launch)
-            .map_err(|error| PtyError::io("create the process", error))?;
         let closed = Arc::new(AtomicBool::new(false));
         let writer = ConptyWriter::new(&driver, input, Arc::clone(&closed))
             .map_err(|error| PtyError::io("register the input", error))?;
+        // Last: an error after it would leave the program running with nobody to end it.
+        let process = sys::spawn(&console, &mut launch)
+            .map_err(|error| PtyError::io("create the process", error))?;
         let process = Arc::new(Child { process, killed: AtomicBool::new(false) });
         let console: SharedConsole = Arc::new(Mutex::new(Some(console)));
         Ok(PtySession {
@@ -187,6 +188,24 @@ struct ConptyChild {
     closed: Arc<AtomicBool>,
 }
 
+impl ConptyChild {
+    /// Ends the child, then every other process on its pseudoconsole; again does nothing.
+    fn end(&self) -> Result<(), PtyError> {
+        // Ending the child first does not depend on how far its startup got; closing the
+        // pseudoconsole then ends every other attached process, descendants included (W3).
+        let killed = self.process.kill();
+        self.closed.store(true, Ordering::Release);
+        drop(lock(&self.console).take());
+        killed
+    }
+}
+
+impl Drop for ConptyChild {
+    fn drop(&mut self) {
+        let _best_effort = self.end(); // nobody is left to be told
+    }
+}
+
 impl PtyChild for ConptyChild {
     fn pid(&self) -> Option<u32> {
         Some(self.process.process.pid())
@@ -211,12 +230,7 @@ impl PtyChild for ConptyChild {
     }
 
     fn close(self: Box<Self>) -> Result<(), PtyError> {
-        // Ending the child first does not depend on how far its startup got; closing the
-        // pseudoconsole then ends every other attached process, descendants included (W3).
-        let killed = self.process.kill();
-        self.closed.store(true, Ordering::Release);
-        drop(lock(&self.console).take());
-        killed
+        self.end()
     }
 }
 

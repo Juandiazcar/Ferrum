@@ -8,10 +8,10 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use serde::Deserialize as _;
 use serde::de::DeserializeOwned;
 use toml::{Table, Value};
 
+use crate::decode::decode;
 use crate::error::ConfigError;
 use crate::keybindings::{Binding, KEYBINDINGS_SCHEMA, Keybindings};
 use crate::schema::{Schema, VERSION_KEY};
@@ -62,7 +62,8 @@ pub fn incoming_keybindings(
             // The last binding of an action counts, in both files.
             items.reverse();
             items.retain(|item| {
-                let Ok(binding) = Binding::deserialize(item.clone()) else { return false };
+                let binding = item.as_table().cloned().map(decode::<Binding>);
+                let Some(Ok(binding)) = binding else { return false };
                 if !known.insert(binding.action.clone()) {
                     return false; // what is here stays
                 }
@@ -91,7 +92,7 @@ fn checked<T: DeserializeOwned>(text: &str, schema: &Schema) -> Result<Table, Co
 }
 
 fn valid<T: DeserializeOwned>(table: &Table) -> Result<T, ConfigError> {
-    T::deserialize(table.clone()).map_err(|error| ConfigError::Invalid(error.to_string()))
+    decode(table.clone())
 }
 
 fn store_text<T: DeserializeOwned>(
@@ -198,6 +199,19 @@ mod tests {
         assert!(matches!(newer, Err(ConfigError::TooNew { .. })));
         assert!(incoming_settings("[appearance]\nfont_size = \"big\"", None).is_err());
         assert!(incoming_settings(ARCHIVE, Some("not toml =")).is_err());
+    }
+
+    #[test]
+    fn a_file_that_would_not_load_is_refused() {
+        // A structure written as an array of its fields: `toml` itself takes it.
+        let list = "schema_version = 1\nupdates = []\n";
+        assert!(parse::<Settings>(list, &SETTINGS_SCHEMA).is_err());
+        assert!(incoming_settings(list, None).is_err());
+        let ours = "schema_version = 1\n[[bindings]]\naction = \"copy\"\nkeys = \"Ctrl+C\"\n";
+        let list = "schema_version = 1\nbindings = [[\"new_tab\", \"Ctrl+T\"]]\n";
+        assert!(parse::<Keybindings>(list, &KEYBINDINGS_SCHEMA).is_err());
+        assert!(incoming_keybindings(list, None, |_| true).is_err());
+        assert!(incoming_keybindings(list, Some(ours), |_| true).is_err());
     }
 
     #[test]

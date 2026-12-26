@@ -4,7 +4,6 @@
 //! given up (`docs/10` §3 item 8).
 
 use std::collections::VecDeque;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -14,6 +13,7 @@ use ferrum_vt::{ImageError, ImageJob, Picture};
 
 use super::searching::SLICE;
 use super::{Desk, Done};
+use crate::session::caught;
 
 /// Most time the worker spends on one image. The largest one allowed (64 megapixels) takes about a
 /// second on a slow machine.
@@ -70,7 +70,7 @@ impl Desk<'_> {
             return;
         }
         let started = Instant::now();
-        let result = catch_unwind(AssertUnwindSafe(|| work(&mut job.image)));
+        let result = caught(|| work(&mut job.image));
         spent += started.elapsed();
         let result = match result {
             Ok(Some(result)) => result,

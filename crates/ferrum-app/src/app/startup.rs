@@ -8,9 +8,11 @@ use std::time::SystemTime;
 use ferrum_config::{
     ConfigError, KEYBINDINGS_FILE, KEYBINDINGS_SCHEMA, Keybindings, SETTINGS_FILE, Settings,
     THEMES_DIR, Theme, WINDOW_STATE_FILE, WindowState,
+    store::{Loaded, Source},
 };
 use ferrum_platform::Dirs;
 
+use super::set_aside::Backup;
 use super::settings::Places;
 use crate::Options;
 use crate::script::Script;
@@ -27,6 +29,8 @@ pub(super) struct Startup {
     pub(super) desk: Desk,
     /// The theme of the settings; `None` only when the default one is unusable.
     pub(super) theme: Option<Theme>,
+    /// The files that could not be used (`set_aside.rs`).
+    pub(super) set_aside: Vec<Backup>,
 }
 
 /// What the clipboard, drops and links need from the system, read once (WP-11).
@@ -37,24 +41,30 @@ pub(super) struct Desk {
     pub(super) default_shell: String,
     /// This machine's host name.
     pub(super) host: String,
+    /// When the next automatic check for updates is.
+    pub(super) next_check: SystemTime,
 }
 
 impl Startup {
     /// Reads the files; an unusable one falls back to the defaults (`docs/02` §10).
     pub(super) fn load(dirs: &Dirs, options: Options) -> Self {
+        let mut set_aside = Vec::new();
+        let path = dirs.config.join(SETTINGS_FILE);
         let settings = or_default(
-            Settings::load(&dirs.config.join(SETTINGS_FILE), SystemTime::now()).map(|l| l.value),
+            Settings::load(&path, SystemTime::now())
+                .map(|loaded| value_of((&path, loaded), &mut set_aside)),
             "the settings could not be read; defaults are used",
         );
         let path = dirs.config.join(KEYBINDINGS_FILE);
         let keybindings = or_default(
             ferrum_config::store::load_or_recover(&path, &KEYBINDINGS_SCHEMA, SystemTime::now())
-                .map(|l| l.value),
+                .map(|loaded| value_of((&path, loaded), &mut set_aside)),
             "the keybindings could not be read; defaults are used",
         );
+        let path = dirs.state.join(WINDOW_STATE_FILE);
         let window_state = or_default(
-            WindowState::load(&dirs.state.join(WINDOW_STATE_FILE), SystemTime::now())
-                .map(|l| l.value),
+            WindowState::load(&path, SystemTime::now())
+                .map(|loaded| value_of((&path, loaded), &mut set_aside)),
             "the window state could not be read; the reference window is used",
         );
         let shell = ferrum_platform::default_shell().to_string_lossy().into_owned();
@@ -62,12 +72,31 @@ impl Startup {
             places: Places::of(dirs),
             default_shell: shell.clone(),
             host: ferrum_platform::launch::host_name().unwrap_or_default(),
+            next_check: ferrum_app::update::next_check(&dirs.state, SystemTime::now()),
         };
         let naming = Naming::of(&settings, &shell);
         let theme = theme_of(&settings, &dirs.config.join(THEMES_DIR));
         let script = Script::from_env();
-        Self { options, settings, keybindings, window_state, naming, script, desk, theme }
+        Self {
+            options,
+            settings,
+            keybindings,
+            window_state,
+            naming,
+            script,
+            desk,
+            theme,
+            set_aside,
+        }
     }
+}
+
+/// The value loaded from the file at `path`; an unusable one goes to `set_aside`.
+fn value_of<T>((path, loaded): (&Path, Loaded<T>), set_aside: &mut Vec<Backup>) -> T {
+    if let Source::Recovered { backup, .. } = loaded.source {
+        set_aside.push(Backup { path: path.to_path_buf(), backup });
+    }
+    loaded.value
 }
 
 /// `value`, or the default with `what` logged: the kind of failure only, never the file's path
@@ -106,7 +135,7 @@ pub(super) fn theme_of(settings: &Settings, dir: &Path) -> Option<Theme> {
 
 /// The file `name` next to this executable, if it is there.
 pub(super) fn beside_program(name: &str) -> Option<PathBuf> {
-    let file = std::env::current_exe().ok()?.parent()?.join(name);
+    let file = ferrum_app::update::own_program()?.parent()?.join(name);
     file.is_file().then_some(file)
 }
 
@@ -120,13 +149,46 @@ fn profile_name(settings: &Settings, shell: &str) -> String {
     })
 }
 
-/// Writes the window state after the event loop ended (nothing then waits for the main thread).
-pub(super) fn save_window_state(dirs: &Dirs, state: &WindowState) {
-    if let Err(error) = state.save(&dirs.state.join(WINDOW_STATE_FILE)) {
+/// Writes the window state to `file` as the event loop ends (nothing then waits for the main
+/// thread).
+pub(super) fn save_window_state(
+    file: &Path,
+    state: WindowState,
+    (most_recent, is_there): (usize, impl Fn(&str) -> bool),
+) {
+    if let Err(error) = state.keep(file, most_recent, is_there) {
         let kind = match &error {
             ConfigError::Io { .. } => "unwritable",
             _ => "invalid",
         };
         tracing::warn!(kind, "the window state could not be saved");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `docs/02` §10: each of them, the window's state too.
+    #[test]
+    fn every_corrupt_file_is_told_with_its_path_and_backup() {
+        let dir = ferrum_testkit::temp::TempDir::new("startup").unwrap();
+        let part = |name: &str| dir.join(name);
+        let (config, state) = (part("config"), part("state"));
+        let dirs = Dirs { config, state, data: part("data"), runtime: part("runtime") };
+        let paths = [
+            dirs.config.join(SETTINGS_FILE),
+            dirs.config.join(KEYBINDINGS_FILE),
+            dirs.state.join(WINDOW_STATE_FILE),
+        ];
+        for path in &paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "not = [toml").unwrap();
+        }
+        let startup = Startup::load(&dirs, Options::default());
+        let told: Vec<_> = startup.set_aside.iter().map(|file| file.path.clone()).collect();
+        assert_eq!(told, paths);
+        assert!(startup.set_aside.iter().all(|file| file.backup.is_file()));
+        assert_eq!(startup.settings, Settings::default());
     }
 }

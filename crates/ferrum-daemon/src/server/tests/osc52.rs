@@ -20,7 +20,7 @@ fn stores(client: &TestClient) -> Vec<(ClipboardTarget, String)> {
 }
 
 /// The program asks to read the clipboard; the number of its request.
-fn ask(rig: &mut Rig, client: &mut TestClient, session_id: SessionId) -> u64 {
+pub(super) fn ask(rig: &mut Rig, client: &mut TestClient, session_id: SessionId) -> u64 {
     ask_with(rig, client, (session_id, READ))
 }
 

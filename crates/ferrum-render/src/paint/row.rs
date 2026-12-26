@@ -39,6 +39,8 @@ pub(crate) fn paint_row<R: Rows + ?Sized>(
     let cell = |col| cell_of(row, col).unwrap_or(blank);
     resolve_colors(cx, y, &cell, overlay);
     fill_backgrounds(cx, y);
+    // Past the row's cells there is only background.
+    let cells = row.map_or(&[][..], |row| row.cells);
     rows.images(y, &mut |strip, picture| {
         if !strip.layer.is_over_text() {
             image::draw(cx, y, &cell, (strip, picture));
@@ -48,12 +50,12 @@ pub(crate) fn paint_row<R: Rows + ?Sized>(
     if cx.glyphs.has_ligatures(&cx.grid.metrics) {
         super::ligature::draw_text(cx, y, row, cursor);
     } else {
-        for col in 0..cx.grid.cols {
-            draw_text(cx, y, col, (cell(col), row));
+        for (col, &cell) in (0..cx.grid.cols).zip(cells) {
+            draw_text(cx, y, col, (cell, row));
         }
     }
-    for col in 0..cx.grid.cols {
-        draw_decorations(cx, y, col, &cell(col));
+    for (col, cell) in (0..cx.grid.cols).zip(cells) {
+        draw_decorations(cx, y, col, cell);
     }
     rows.images(y, &mut |strip, picture| {
         if strip.layer.is_over_text() {

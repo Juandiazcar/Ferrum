@@ -106,4 +106,6 @@ fn write_number(out: &mut Vec<u8>, value: u32) {
 }
 
 #[cfg(test)]
+mod terminfo_tests;
+#[cfg(test)]
 mod tests;

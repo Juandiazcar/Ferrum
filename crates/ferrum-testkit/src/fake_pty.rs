@@ -223,13 +223,18 @@ impl PtyChild for FakeChild {
     }
 
     fn close(self: Box<Self>) -> Result<(), PtyError> {
+        Ok(()) // dropping it closes the session
+    }
+}
+
+impl Drop for FakeChild {
+    fn drop(&mut self) {
         {
             let mut state = lock(&self.0);
             state.kill();
             state.closed = true;
         }
         self.0.readable.notify_all();
-        Ok(())
     }
 }
 

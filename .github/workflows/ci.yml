@@ -24,12 +24,13 @@ env:
 jobs:
   changes:
     # Whether this change touches what the slow jobs measure (docs/06 §3: memcheck and benches only
-    # when the measured code changed): code, fixtures, assets, manifests and CI count, docs do not;
-    # a diff that cannot be computed counts as everything.
+    # when the measured code changed): code, fixtures, assets, manifests, build settings and CI
+    # count, docs do not; a diff that cannot be computed counts as everything.
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
       pty: ${{ steps.diff.outputs.pty }}
+      packages: ${{ steps.diff.outputs.packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -40,8 +41,9 @@ jobs:
         run: |
           files=$(git diff --name-only "$BASE" HEAD 2>/dev/null) || files=.github/
           has() { if printf '%s\n' "$files" | grep -Eq "$1"; then echo true; else echo false; fi; }
-          echo "code=$(has '^(crates/|xtask/|fixtures/|assets/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
-          echo "pty=$(has '^(crates/ferrum-(pty|testkit)/|Cargo\.lock|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "code=$(has '^(crates/|xtask/|fixtures/|assets/|packaging/(minisign\.pub|windows/)|\.cargo/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "packages=$(has '^(crates/|xtask/|assets/|packaging/|\.cargo/|Cargo\.|LICENSE|THIRD_PARTY\.md|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
+          echo "pty=$(has '^(crates/ferrum-(pty|testkit)/|assets/(shell-integration|terminfo)/|\.cargo/|\.config/|Cargo\.|rust-toolchain\.toml|\.github/)')" >> "$GITHUB_OUTPUT"
 
   pr-title:
     if: github.event_name == 'pull_request'
@@ -98,12 +100,15 @@ jobs:
           repository: romkatv/powerlevel10k
           ref: 00919c410b0b831044202028b0d77caa1a3a2f5a
           path: .shells/powerlevel10k
-      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1920x1080x24"' || '' }} cargo nextest run --workspace --locked
+      - run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1920x1080x24"' || '' }} cargo nextest run --workspace --locked --no-fail-fast
         env:
           # A shell named here may not be missing: its tests fail instead of being skipped.
           FERRUM_TEST_BASH_PREEXEC: ${{ runner.os == 'Linux' && format('{0}/.shells/bash-preexec/bash-preexec.sh', github.workspace) || '' }}
           FERRUM_TEST_P10K: ${{ runner.os == 'Linux' && format('{0}/.shells/powerlevel10k', github.workspace) || '' }}
           FERRUM_TEST_SHELLS: ${{ runner.os == 'Linux' && 'zsh fish pwsh' || runner.os == 'macOS' && 'zsh pwsh' || 'pwsh' }}
+      # They open windows, which an ordinary run on a developer's desktop must not.
+      - name: Tests with a real window
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1920x1080x24"' || '' }} cargo nextest run --workspace --locked --run-ignored only -E 'binary(real_window)'
       - run: cargo test --workspace --doc --locked
 
   pty-stress:
@@ -160,20 +165,23 @@ jobs:
       - run: cargo hack check --workspace --each-feature --locked
 
   memcheck:
-    # One job per OS builds the release binaries once for the three measurements of docs/03 §6:
+    # One job per OS builds the release binaries of the change, and those of the base for each
+    # comparison, for the measurements of docs/03 §6:
     # memory (AC-MEM-01, ADR 0022: --daemon-only, then the reference scenario with the UI; PSS under
     # Xvfb on Linux, phys_footprint on macOS, Private Working Set on Windows; the UI-BASE line
-    # reports the process base), latency (NFR-PERF-01: 6 interleaved runs per revision against the
-    # base, +10 % with 95 % confidence, 2x ceiling, Q-45) and the daemon flood (NFR-PERF-04, p50
-    # against the base, p99 at most 10 ms, Q-34). Skipped, and green, when the change cannot affect
-    # them (docs only).
+    # reports the process base; then AC-MEM-02 and AC-MEM-03), latency (NFR-PERF-01: 6 interleaved runs per revision against the
+    # base, +10 % with 95 % confidence, 2x ceiling, Q-45), the flood (NFR-PERF-04, the daemon's p50
+    # against the base, p99 at most 10 ms, Q-34; the window at 60 fps where the base shows them, else
+    # within 10 % of the base and at least 30), the launch (NFR-PERF-05, +10 % and the median within
+    # 2x), the rest (NFR-PERF-06) and the scrolling (docs/03 §4: 3 pairs of runs, p50 and p99 as the
+    # latency, no frame over 2x). Skipped, and green, when the change cannot affect them (docs only).
     name: memcheck (${{ matrix.name }})
     needs: changes
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, name: linux, run: 'xvfb-run -a -s "-screen 0 1920x1080x24"' }
+          - { os: ubuntu-latest, name: linux, run: 'xvfb-run -a -s "-screen 0 1920x1080x24"', manager: "sh -c 'openbox & exec \"$@\"' sh" }
           - { os: macos-latest, name: macos, run: '' }
           - { os: windows-latest, name: windows, run: '' }
     runs-on: ${{ matrix.os }}
@@ -196,16 +204,173 @@ jobs:
         if: env.HOT == 'true' && matrix.name == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1
+          sudo apt-get install -y --no-install-recommends xvfb libxkbcommon-x11-0 libxcursor1 libxrandr2 libxi6 libx11-xcb1 openbox
+      # From here on a step that fails stays red and does not keep the next ones from measuring.
       - name: Daemon alone
         if: env.HOT == 'true'
         run: cargo xtask memcheck --daemon-only
       - name: Reference scenario with the UI (AC-MEM-01)
-        if: env.HOT == 'true'
+        if: ${{ !cancelled() && env.HOT == 'true' }}
         run: ${{ matrix.run }} cargo xtask memcheck
+      - name: One empty session (AC-MEM-02)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask memcheck --idle
+      - name: Memory returned by closed sessions (AC-MEM-03)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask memcheck --release
       - name: Latency, compared with the base commit (AC-PERF-01)
-        if: env.HOT == 'true'
+        if: ${{ !cancelled() && env.HOT == 'true' }}
         run: ${{ matrix.run }} cargo xtask latency --against "$BASE"
-      - name: Flood isolation, compared with the base commit (AC-PERF-04)
-        if: env.HOT == 'true'
-        run: cargo xtask flood --against "$BASE"
+      - name: Flood isolation and the window's frame rate, compared with the base commit (AC-PERF-04)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask flood --against "$BASE"
+      - name: Launch to first frame, compared with the base commit (AC-PERF-05)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask startup --against "$BASE"
+      # A window can be minimized, and lose the keyboard to another, only with a window manager.
+      - name: No wake-ups at rest (AC-PERF-06)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} ${{ matrix.manager }} cargo xtask idle
+      - name: Every frame of scrolling 10 000 lines, compared with the base commit (docs/03 §4)
+        if: ${{ !cancelled() && env.HOT == 'true' }}
+        run: ${{ matrix.run }} cargo xtask scroll --against "$BASE"
+
+  packaging-linux:
+    # Packaging smoke (docs/11 §6): every package is built, installed or unpacked, its programs run,
+    # and it is removed. On Debian 11, as in release.yml: the oldest glibc supported (docs/11 §2).
+    name: packaging (linux)
+    needs: changes
+    if: needs.changes.outputs.packages == 'true'
+    runs-on: ubuntu-latest
+    container: debian:bullseye-slim@sha256:e5b6442dd2e9684cf5e87d8338b5968f3b348636fc0be6d7850a381e3731a2bd
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build tools
+        run: |
+          # Debian 11 is past its support: its security packages are only in the archive now.
+          sed -i -E 's#http://(deb|security)\.debian\.org#http://archive.debian.org#' /etc/apt/sources.list
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git ncurses-bin pkg-config rpm squashfs-tools
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/packaging-tools
+      - run: cargo xtask dist
+      - run: cargo xtask dist manifest --partial
+      - name: Install, run and remove
+        run: |
+          set -x # a failed test says nothing by itself
+          runs() { test "$("$1" --version)" = "ferrum $VERSION"; }
+          VERSION=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          name="dist/ferrum-$VERSION-linux-x86_64"
+          # This image leaves the documentation of packages out, and with it the licenses.
+          apt-get install -y --no-install-recommends \
+            -o "Dpkg::Options::=--path-include=/usr/share/doc/ferrum/*" "./$name.deb"
+          runs /usr/bin/ferrum
+          # One test for each line: `bash -e` ignores a failure on the left of `&&`.
+          test -x /usr/bin/ferrumd
+          test -x /usr/bin/ferrum-update
+          test -s /usr/share/doc/ferrum/OFL.txt
+          test -s /usr/share/doc/ferrum/LICENSES-CRATES.txt
+          TERM=xterm-ferrum infocmp > /dev/null
+          apt-get remove -y ferrum
+          test ! -e /usr/bin/ferrum
+          rpm -qpl --nosignature "$name.rpm" > "$RUNNER_TEMP/rpm"
+          for file in /usr/bin/{ferrum,ferrumd,ferrum-update} /usr/share/applications/ferrum.desktop; do
+            grep -qx "$file" "$RUNNER_TEMP/rpm"
+          done
+          tar -xzf "$name.tar.gz" -C "$RUNNER_TEMP"
+          runs "$RUNNER_TEMP/ferrum-$VERSION-linux-x86_64/ferrum"
+          # A container has no FUSE.
+          export APPIMAGE_EXTRACT_AND_RUN=1
+          runs "$name.AppImage"
+      # On one system: the crates and their order are much the same on the others.
+      - name: The tool that attributes the size of the programs to crates (docs/03 §6)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        run: cargo install --locked cargo-bloat@0.12.1
+      - name: Sizes, compared with the base commit (docs/03 §6)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SIZE_OK: ${{ contains(github.event.pull_request.labels.*.name, 'size-ok') && '--size-ok' || '' }}
+        run: |
+          # In the container the checkout belongs to another user.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cargo xtask dist sizes --against "$BASE" $SIZE_OK
+
+  packaging:
+    # The same on the other systems.
+    name: packaging (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.packages == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, name: macos }
+          - { os: windows-latest, name: windows }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rust
+      - uses: ./.github/actions/packaging-tools
+      - run: cargo xtask dist
+      - run: cargo xtask dist manifest --partial
+      - name: Copy from the disk image, run and check the signature
+        if: matrix.name == 'macos'
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" dist/*.dmg
+          app="$RUNNER_TEMP/Ferrum.app"
+          ditto "$RUNNER_TEMP/image/Ferrum.app" "$app"
+          hdiutil detach -quiet "$RUNNER_TEMP/image"
+          codesign --verify --strict --deep "$app"
+          test "$("$app/Contents/MacOS/ferrum" --version)" = "ferrum $version"
+          for file in MacOS/ferrumd MacOS/ferrum-update Resources/OFL.txt Resources/LICENSES-CRATES.txt; do
+            test -s "$app/Contents/$file"
+          done
+      - name: Install, run and remove
+        if: matrix.name == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $match = Select-String -Path Cargo.toml -Pattern '^version = "(.*)"' | Select-Object -First 1
+          $version = $match.Matches[0].Groups[1].Value
+          # The programs have no console: their output goes to a file.
+          function Test-Folder($folder) {
+            foreach ($file in 'ferrum.exe', 'ferrumd.exe', 'ferrum-update.exe', 'OFL.txt', 'LICENSES-CRATES.txt') {
+              if (-not (Test-Path (Join-Path $folder $file))) { throw "$file is missing" }
+            }
+            $out = Join-Path $env:RUNNER_TEMP version.txt
+            Start-Process (Join-Path $folder ferrum.exe) --version -Wait -RedirectStandardOutput $out
+            $said = (Get-Content $out -Raw).Trim()
+            if ($said -ne "ferrum $version") { throw "it says '$said'" }
+          }
+          function Invoke-Msi($action) {
+            $msi = (Get-Item dist/*.msi).FullName
+            $end = Start-Process msiexec -ArgumentList $action, "`"$msi`"", '/qn' -Wait -PassThru
+            if ($end.ExitCode -ne 0) { throw "msiexec $action ended with $($end.ExitCode)" }
+          }
+          Expand-Archive dist/*.zip $env:RUNNER_TEMP
+          Test-Folder (Get-Item "$env:RUNNER_TEMP/ferrum-*-windows-*").FullName
+          Invoke-Msi '/i'
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs\Ferrum'
+          Test-Folder $folder
+          Invoke-Msi '/x'
+          if (Test-Path (Join-Path $folder ferrum.exe)) { throw 'ferrum.exe is still there' }
+      - name: Sizes, compared with the base commit (docs/03 §6)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          SIZE_OK: ${{ contains(github.event.pull_request.labels.*.name, 'size-ok') && '--size-ok' || '' }}
+        run: |
+          cargo xtask dist sizes --against "$BASE" $SIZE_OK

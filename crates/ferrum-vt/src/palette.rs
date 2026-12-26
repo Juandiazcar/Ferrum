@@ -207,6 +207,12 @@ impl Palette {
         changed
     }
 
+    pub(crate) fn reset_all(&mut self) -> bool {
+        let changed = self.current != self.theme;
+        self.current.clone_from(&self.theme);
+        changed
+    }
+
     pub(crate) fn dynamic(&self, which: DynamicColor) -> Rgb {
         match which {
             DynamicColor::Foreground => self.current.foreground,

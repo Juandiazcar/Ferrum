@@ -4,6 +4,7 @@
 
 use super::cell::Cell;
 use super::row::Context;
+use crate::color::Rgb;
 use crate::target::Rect;
 
 /// The pixels of an image: premultiplied RGBA bytes, row by row. Pixels past the end of `pixels`
@@ -16,6 +17,32 @@ pub struct Picture<'a> {
     pub size: (u32, u32),
     /// The size [`ImageStrip::source`] refers to: another one when the pixels were scaled down.
     pub original: (u32, u32),
+    /// Drawn paler than it is; `None`: as it is.
+    pub fade: Option<Fade>,
+}
+
+/// Mixes the colors of an image with another one, as a pane does whose program ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Fade {
+    /// The other color.
+    pub toward: Rgb,
+    /// How much of the image's own stays, in percent.
+    pub percent: u8,
+}
+
+impl Fade {
+    /// The premultiplied `pixel`, mixed; as opaque as before.
+    fn of(self, [red, green, blue, alpha]: [u8; 4]) -> [u8; 4] {
+        let [_, r, g, b] = self.toward.pixel().to_be_bytes();
+        let own = u32::from(self.percent.min(100));
+        let mix = |channel: u8, other: u8| {
+            let other = u32::from(other) * u32::from(alpha) / 255;
+            let mixed = (u32::from(channel) * own + other * (100 - own) + 50) / 100;
+            // INVARIANT: a weighted mean of two bytes is a byte.
+            u8::try_from(mixed).unwrap_or(u8::MAX)
+        };
+        [mix(red, r), mix(green, g), mix(blue, b), alpha]
+    }
 }
 
 /// What an image is drawn over, and what over it.
@@ -123,7 +150,8 @@ fn blend(
         let skipped = u32::try_from(start.saturating_sub(left)).unwrap_or(u32::MAX);
         for (column, pixel) in (skipped..).zip(span) {
             if let Some(over) = pixels.get(across.at(column)) {
-                *pixel = blended(*over, *pixel);
+                let over = picture.fade.map_or(*over, |fade| fade.of(*over));
+                *pixel = blended(over, *pixel);
             }
         }
     }

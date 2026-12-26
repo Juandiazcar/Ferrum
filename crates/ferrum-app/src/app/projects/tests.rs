@@ -21,6 +21,7 @@ use ferrum_ui::{Keymap, Theme, UiEvent, WindowStyle, WindowView};
 
 use super::actions::new_project;
 use super::*;
+use crate::app::set_aside::Backup;
 use crate::app::settings::Places;
 use crate::app::startup::Startup;
 use crate::app::{App, UserEvent};
@@ -32,8 +33,9 @@ use ferrum_ui::edit::{DraftArrangement, ProjectDraft, ProjectEdit};
 
 mod settings;
 mod transfer;
+mod updates;
 
-const MARK: SessionId = SessionId(u64::MAX);
+const MARK: u128 = u128::MAX;
 
 /// An app connected to a fake daemon that welcomed it with protocol 1.`minor`; the folder
 /// pickers started are recorded.
@@ -43,7 +45,7 @@ struct Harness {
     events: Receiver<UserEvent>,
     seen: usize,
     /// Marker frames sent so far.
-    marks: u64,
+    marks: u128,
     started: Arc<Mutex<Vec<(u64, crate::pick::Task)>>>,
     /// The clipboard the IPC thread reads and writes.
     clipboard: crate::ipc::fakes::FakeClipboard,
@@ -57,6 +59,15 @@ fn harness(minor: u16) -> Harness {
 
 /// [`harness`] with `settings`.
 fn harness_with(minor: u16, settings: Settings) -> Harness {
+    harness_of(minor, settings, |_| Vec::new())
+}
+
+/// [`harness_with`], the files that `set_aside` makes in the test's directory set aside at start.
+fn harness_of(
+    minor: u16,
+    settings: Settings,
+    set_aside: impl FnOnce(&Path) -> Vec<Backup>,
+) -> Harness {
     let wire = Arc::new(FakeWire::default());
     let version = ProtocolVersion { minor, ..PROTOCOL_VERSION };
     wire.push(&DaemonMessage::Welcome { protocol_version: version });
@@ -83,8 +94,10 @@ fn harness_with(minor: u16, settings: Settings) -> Harness {
             places: Places::of(&dirs),
             default_shell: "/bin/sh".into(),
             host: "test".into(),
+            next_check: std::time::SystemTime::now(),
         },
         theme: ferrum_ui::builtin_theme(ferrum_config::DEFAULT_THEME),
+        set_aside: set_aside(dir.path()),
     };
     let mut app = App::new(startup, ipc).unwrap();
     for _ in 0..2 {
@@ -106,7 +119,8 @@ impl Harness {
     /// they all arrived).
     fn sent(&mut self) -> Vec<ClientMessage> {
         self.marks += 1;
-        let mark = ClientMessage::Detach { session_id: SessionId(MARK.0 - self.marks) };
+        let project_id = ProjectId(Uuid::from_u128(MARK - self.marks));
+        let mark = ClientMessage::RemoveProject { project_id };
         self.app.send(&mark);
         let mut marker = Vec::new();
         ferrum_proto::encode_frame(&mark, &mut marker).unwrap();
@@ -226,6 +240,28 @@ fn a_request_shows_its_own_session_only() {
     assert_eq!(h.app.focused, Some(SessionId(8)), "a refused request waits for nothing more");
 }
 
+/// `FR-SESS-006`.
+#[test]
+fn an_ended_session_restarts() {
+    let mut h = harness(PROTOCOL_VERSION.minor);
+    h.daemon(&[project(1, "work"), session(1, 1), DaemonMessage::Synced]);
+    let _earlier = h.sent();
+    h.act(Action::RestartSession(SessionId(1)));
+    assert_eq!(h.sent(), [ClientMessage::Restart { session_id: SessionId(1) }]);
+}
+
+#[test]
+fn a_new_session_gets_the_focus() {
+    let mut h = harness(PROTOCOL_VERSION.minor);
+    h.daemon(&[project(1, "work"), session(1, 1), DaemonMessage::Synced]);
+    let _earlier = h.sent();
+    assert_eq!(h.app.dispatch(Action::Command(ferrum_ui::Command::NewSession)), None);
+    let sent = h.sent();
+    assert!(matches!(&sent[..], [ClientMessage::CreateSession { root: 0, .. }]), "{sent:?}");
+    h.daemon(&[session(2, 1)]);
+    assert_eq!(h.app.focused, Some(SessionId(2)));
+}
+
 #[test]
 fn one_folder_picker_at_a_time_with_unique_tokens() {
     let mut h = harness(PROJECTS_MINOR);
@@ -312,8 +348,16 @@ fn a_session_works_in_the_deepest_root_holding_its_cwd() {
 }
 
 mod animate;
+mod arriving;
 mod branches;
 mod clipboard;
+mod frames;
+mod joins;
+#[cfg(target_os = "macos")]
+mod menus;
 mod older;
+mod pacing;
 mod panes;
 mod search;
+mod seen;
+mod windows;

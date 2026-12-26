@@ -6,7 +6,6 @@
 //! their line through scrolling, eviction, spilling and reflow, and a flood of them changes the
 //! same bit. The list is made on request and holds at most [`MAX_LIST_ITEMS`] lines.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,6 +13,7 @@ use ferrum_proto::{MAX_LIST_ITEMS, SessionId};
 use ferrum_scrollback::{HistorySnapshot, LineCursor, LineFlags};
 use ferrum_vt::{EventSink, Mode, Terminal};
 
+use crate::session::caught;
 use crate::worker::{Done, Stamp};
 
 /// A `ListPrompts`.
@@ -107,7 +107,7 @@ pub fn prompts(input: &PromptInput, line: u64, cancel: &AtomicBool) -> Option<Pr
 pub(crate) fn list(job: PromptJob) -> Done {
     let PromptJob { client, session, input, ask, stamp, cancel } = job;
     let _span = tracing::debug_span!("prompts", session = session.0).entered();
-    let list = catch_unwind(AssertUnwindSafe(|| prompts(&input, ask.line, &cancel)));
+    let list = caught(|| prompts(&input, ask.line, &cancel));
     if list.is_err() {
         tracing::error!(session = session.0, "listing the prompts panicked");
     }

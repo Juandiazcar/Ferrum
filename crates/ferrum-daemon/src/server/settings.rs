@@ -41,11 +41,11 @@ impl Daemon {
     /// The worker read the file; `None` when it cannot be used: the settings in force stay.
     pub(super) fn settings_read(&mut self, settings: Option<Box<Settings>>) {
         let is_stale = std::mem::take(&mut self.reload) == Reload::ReadingThenAgain;
+        if is_stale {
+            self.read_settings(); // first: a panic below does not lose it
+        }
         if let Some(settings) = settings {
             self.adopt_settings(*settings);
-        }
-        if is_stale {
-            self.read_settings();
         }
     }
 

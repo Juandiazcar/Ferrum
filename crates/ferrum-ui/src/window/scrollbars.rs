@@ -10,6 +10,7 @@ use ferrum_proto::{DaemonMessage, SEARCH_MINOR, SessionId};
 use super::{Capture, Notice, WindowView};
 use crate::action::{Action, Command, Wake};
 use crate::geometry::Point;
+use crate::terminal::TerminalView;
 use crate::terminal::view::find::Toward;
 use crate::terminal::view::prompts::{Jumped, PromptList};
 use crate::terminal::view::scrollbar::Grab;
@@ -108,11 +109,12 @@ impl WindowView {
         Some(jumped != Jumped::Ignored)
     }
 
-    /// The pointer moved to `point`, or left; `true` when a bar or a chip has it.
+    /// The pointer moved to `point`, or left; `true` when a bar, a chip or the card of an ended
+    /// session has it.
     pub(super) fn hover_scrollbars(&mut self, point: Option<Point>, out: &mut Vec<Action>) -> bool {
         let pane = point.and_then(|point| self.pane_at(point));
         let scale = self.spec.scale;
-        let (mut changed, mut has_pointer) = (false, false);
+        let (mut changed, mut has_pointer) = (false, self.hover_ended(point, out));
         for (session, view) in self.panes.views_mut() {
             changed |= view.hover_scrollbar(point.filter(|_| pane == Some(session)), scale);
             has_pointer |= view.has_pointer_over();
@@ -155,8 +157,20 @@ impl WindowView {
         }
     }
 
-    /// Where the bars, the chips and the search are, as a hash: when one moves or goes, what it
-    /// covered is painted again.
+    /// Whether something lies over a part of a pane's text now, so that a row that moves would take
+    /// it along. The bars have the whole height of a pane and are painted in every frame; a border
+    /// that shakes stays in the padding.
+    pub(super) fn covers_text(&self) -> bool {
+        self.panes.shown().any(TerminalView::has_chip)
+            || self.search_area().is_some()
+            || self.ended_details().is_some()
+            || self.set_aside.card.is_some()
+            || self.pane_state.drop.is_some()
+    }
+
+    /// Where the bars, the chips, the search, the text of a card and the notification of files
+    /// set aside are, as a hash: when one moves or goes, what it covered is painted again. With
+    /// none of them nothing is hashed.
     pub(super) fn over_panes(&self) -> u64 {
         let mut look = std::hash::DefaultHasher::new();
         for view in self.panes.shown() {
@@ -164,6 +178,12 @@ impl WindowView {
         }
         if let Some(area) = self.search_area() {
             std::hash::Hash::hash(&area, &mut look);
+        }
+        if let Some((_, details)) = self.ended_details() {
+            std::hash::Hash::hash(&details.rect, &mut look);
+        }
+        if let Some(card) = &self.set_aside.card {
+            std::hash::Hash::hash(card, &mut look);
         }
         look.finish()
     }

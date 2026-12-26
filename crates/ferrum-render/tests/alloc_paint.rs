@@ -8,8 +8,8 @@
 use ferrum_render::font::{CellMetrics, Family, FontSpec, Fonts};
 use ferrum_render::{
     Cell, CellText, CellWidth, Cursor, CursorShape, Frame, Glyphs, Grid, Highlight, ImageLayer,
-    ImageStrip, Overlay, Painter, Picture, Rect, Row, Rows, Selection, SelectionKind, Strokes,
-    Target, Underline,
+    ImageStrip, MAX_BUFFER_AGE, Overlay, Painter, Picture, Rect, Row, Rows, Selection,
+    SelectionKind, Strokes, Target, Underline,
 };
 
 #[path = "support/screens.rs"]
@@ -20,8 +20,11 @@ mod screens;
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
 /// Frames measured: enough to move the cursor through all four shapes and the selection
-/// through both kinds many times, over both screens and every buffer age the history keeps.
+/// through both kinds many times, over both screens, every buffer age the history keeps and a screen
+/// scrolled by a row, whose rows are moved.
 const PASSES: u16 = 100;
+/// A color no theme paints.
+const MARK: u32 = 0x00FF_00FF;
 /// Frames painted before measuring, so every glyph is cached and every buffer has grown to its
 /// working size: the overlays repeat with a period of 8 (four cursor shapes × two kinds of
 /// selection).
@@ -79,11 +82,13 @@ fn rows(screen: &[Vec<Cell>]) -> Vec<Row<'_>> {
     screen.iter().map(|cells| Row { cells, clusters: "e\u{301}" }).collect()
 }
 
-/// A screen with search matches and a translucent image, scaled up, on every row, moving with the
-/// pass.
+/// A screen with search matches and a translucent image, scaled up, on every row. They scroll with
+/// the text, and are elsewhere for another `place`.
 struct Matches<'a> {
     rows: &'a [Row<'a>],
-    pass: u16,
+    /// The line of the text in the first row.
+    first: u16,
+    place: u16,
 }
 
 impl Rows for Matches<'_> {
@@ -92,7 +97,7 @@ impl Rows for Matches<'_> {
     }
 
     fn highlights(&self, y: u16, out: &mut Vec<Highlight>) {
-        let from = (self.pass + y) % 8;
+        let from = (self.place + self.first + y) % 8;
         let fg = Some(screens::BACKGROUND);
         out.extend((0..4).map(|index| {
             let from = from + index * 16;
@@ -106,14 +111,17 @@ impl Rows for Matches<'_> {
         for layer in layers {
             let strip = ImageStrip {
                 image: 1,
-                left: i64::from(self.pass),
-                top: i64::from(y) * 16,
+                left: i64::from(self.place),
+                top: i64::from(self.first + y) * 16,
                 size: (400, 600),
                 source: [0, 0, 64, 64],
                 columns: (0, screens::COLS),
                 layer,
             };
-            draw(&strip, Picture { pixels: &PIXELS, size: (64, 64), original: (64, 64) });
+            draw(
+                &strip,
+                Picture { pixels: &PIXELS, size: (64, 64), original: (64, 64), fade: None },
+            );
         }
     }
 }
@@ -168,24 +176,39 @@ fn paints_without_allocating(ligature_fonts: &[String]) {
     let mut glyphs = Glyphs::new(fonts, 3 << 20);
     glyphs.set_ligatures(ligature_fonts);
     let mut painter = Painter::new();
-    let mut paint = |rows: &[Row<'_>], pass: u16, buffer_age: u8| {
-        let (rows, overlay) = (&Matches { rows, pass }, overlay(pass));
+    let mut paint = |rows: &[Row<'_>], (first, place): (u16, u16), pass: u16, buffer_age: u8| {
+        let rows = rows.get(usize::from(first)..).unwrap();
+        let (rows, overlay) = (&Matches { rows, first, place }, overlay(pass));
+        // A mark no painted row leaves in the last pixel of a row below the selection.
+        let mark = usize::try_from(width * grid.metrics.height * 20).unwrap() - 1;
+        let above = mark - usize::try_from(width * grid.metrics.height).unwrap();
+        *pixels.get_mut(mark).unwrap() = MARK;
         let mut target = Target::new(&mut pixels, width, height).unwrap();
-        let frame = Frame { grid, rows, overlay, buffer_age };
-        painter.paint(&mut glyphs, &mut target, &frame).len()
+        let frame = Frame { grid, rows, overlay, buffer_age, is_covered: false };
+        let damaged = painter.paint(&mut glyphs, &mut target, &frame).len();
+        (damaged, pixels.get(above) == Some(&MARK))
     };
     // Warm-up: every glyph is rasterized and every buffer grows to its working size once.
     for pass in 0..WARM_UP {
-        let _ = (paint(&rows_a, pass, 0), paint(&rows_b, pass, 1));
+        let (a, b) = (paint(&rows_a, (0, pass), pass, 0), paint(&rows_b, (0, pass), pass, 1));
+        assert!(!a.1 && !b.1, "another screen: nothing is moved");
     }
 
     let _profiler = dhat::Profiler::builder().testing().build();
     let before = blocks();
-    let mut damaged = 0;
+    let (mut damaged, mut moved) = (0, 0);
     for pass in 0..PASSES {
         let rows = if pass.is_multiple_of(2) { &rows_a } else { &rows_b };
-        damaged += paint(rows, pass, u8::try_from(pass % 3).unwrap());
+        let age = u8::try_from(pass).unwrap() % (MAX_BUFFER_AGE + 1);
+        let (rects, is_moved) = match pass % 6 {
+            // Every third pair of frames is the same screen, scrolled by a row.
+            0 => paint(&rows_a, (0, pass), pass, age),
+            1 => paint(&rows_a, (1, pass - 1), pass, 1),
+            _ => paint(rows, (0, pass), pass, age),
+        };
+        (damaged, moved) = (damaged + rects, moved + usize::from(is_moved));
     }
+    assert!(moved > usize::from(PASSES / 8), "the rows that stay were moved: {moved}");
     assert!(damaged > 0, "frames were painted");
     assert_eq!(blocks() - before, 0, "steady-state painting allocates: {ligature_fonts:?}");
 }

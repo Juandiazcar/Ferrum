@@ -297,6 +297,42 @@ pub enum ClientMessage {
         /// The recipe now; none: the project opens with one session.
         recipe: Option<StoredRecipe>,
     },
+    /// End every session, as `CloseSession` of each, and those that what this client asked for
+    /// before still starts (protocol 1.9, `docs/09` §8 *Keep sessions running when the window
+    /// closes*). An import under way starts none; its sessions stay listed and start when a client
+    /// connects or opens a project. Answered with `Answered` once all that is done, after the last
+    /// `Closed`; of two requests of a client that are not answered yet only the later one is.
+    EndSessions {
+        /// The client's number for this request, echoed in `Answered`.
+        request: u64,
+    },
+}
+
+impl ClientMessage {
+    /// The session the message is about, if it is about one.
+    pub fn session_id(&self) -> Option<SessionId> {
+        match self {
+            Self::Attach { session_id, .. }
+            | Self::Detach { session_id }
+            | Self::Input { session_id, .. }
+            | Self::Resize { session_id, .. }
+            | Self::Scroll { session_id, .. }
+            | Self::Select { session_id, .. }
+            | Self::Search { session_id, .. }
+            | Self::Find { session_id, .. }
+            | Self::ListPrompts { session_id, .. }
+            | Self::RefreshCwd { session_id }
+            | Self::GetImage { session_id, .. }
+            | Self::SelectStable { session_id, .. }
+            | Self::CopySelection { session_id, .. }
+            | Self::ClipboardReply { session_id, .. }
+            | Self::CloseSession { session_id }
+            | Self::Restart { session_id }
+            | Self::RenameSession { session_id, .. }
+            | Self::MoveSession { session_id, .. } => Some(*session_id),
+            _ => None,
+        }
+    }
 }
 
 /// A project to create (protocol 1.3, `docs/09` §3). Answered with `Answered`.

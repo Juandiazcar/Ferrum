@@ -109,9 +109,54 @@ pub struct Sidebar {
     last_click: Option<(SidebarRow, Instant)>,
     /// The row with keyboard focus, which shows the focus ring (`docs/09` §10).
     focused: Option<SidebarRow>,
+    /// The step of the dots of sessions that run a command (`FR-UI-015`).
+    beat: Beat,
+}
+
+/// The size of the dots that beat.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Beat {
+    /// Their own, and at rest.
+    #[default]
+    Full,
+    /// Half of it.
+    Small,
+}
+
+impl std::hash::Hash for Beat {
+    /// Not a part of the sidebar's look: the dots have a damage history of their own, so a step
+    /// paints nothing else (`window/paint.rs`).
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
 }
 
 impl Sidebar {
+    /// Shows the dots of sessions that run a command as `beat`.
+    pub(crate) fn set_beat(&mut self, beat: Beat) {
+        self.beat = beat;
+    }
+
+    /// The step those dots are in.
+    pub(crate) fn beat(&self) -> Beat {
+        self.beat
+    }
+
+    /// The sessions whose dots beat in the expanded sidebar at `place`, with their rows and dots,
+    /// drawn at `size`. A dot its row has no room for keeps still.
+    pub(crate) fn beating<'a>(
+        &'a self,
+        model: &'a Model,
+        place: Place,
+        size: (Scale, &'a Chrome),
+    ) -> impl Iterator<Item = (SidebarRow, Rect, Rect)> + 'a {
+        let rows = self.rows(model, place.area, place.height);
+        rows.filter_map(move |(row, rect)| {
+            let SidebarRow::Session(project, session) = row else { return None };
+            let entry = model.projects.get(project)?.sessions.get(session)?;
+            let dot = paint::dot_rect(size, rect);
+            (entry.is_beating() && dot.bottom() <= rect.bottom()).then_some((row, rect, dot))
+        })
+    }
+
     /// The rows in order, as `(row, rect)`, for the sidebar rectangle `area` (no allocation:
     /// hit tests run on every pointer move).
     fn rows<'a>(

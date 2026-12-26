@@ -10,8 +10,9 @@ use std::io::Write as _;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use ferrum_config::THEME_EXTENSIONS;
+use ferrum_app::update::Answer;
 use ferrum_config::archive::ARCHIVE_EXTENSION;
+use ferrum_config::{Channel, THEME_EXTENSIONS};
 use ferrum_project::transfer::{TransferJob, TransferOutcome};
 use ferrum_ui::edit::settings::Installed;
 
@@ -32,8 +33,27 @@ pub(crate) enum Task {
     Keys,
     /// Export or import (`transfer.rs`).
     Transfer(TransferJob),
+    /// Remove what a transfer left (`TransferJob::Discard`), once the helpers `ends` of the same
+    /// window are ended. It is never refused: it waits for the helper of another window.
+    Discard {
+        /// The job.
+        job: TransferJob,
+        /// The tokens of the window's helpers.
+        ends: Vec<u64>,
+    },
     /// Find the fonts and shells of this computer (`installed.rs`).
     Installed,
+    /// Look for an update (`ferrum-update`, ADR 0030).
+    Update(Check),
+}
+
+/// A check for updates.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Check {
+    /// Which versions are offered.
+    pub(crate) channel: Channel,
+    /// The state directory.
+    pub(crate) state: PathBuf,
 }
 
 /// Which native dialog opens.
@@ -54,6 +74,10 @@ pub(crate) enum Picked {
     Transferred(TransferOutcome),
     /// The fonts and shells found.
     Installed(Installed),
+    /// What a check for updates found.
+    Update(Answer),
+    /// The updater could not start.
+    NoUpdater,
     /// No answer: the helper could not start, failed, or was ended.
     Failed,
 }
@@ -115,11 +139,8 @@ pub(crate) fn encode(paths: &[PathBuf]) -> Vec<u8> {
 #[cfg(windows)]
 pub(crate) fn decode(bytes: &[u8]) -> Vec<PathBuf> {
     use std::os::windows::ffi::OsStringExt as _;
-    let units: Vec<u16> = bytes
-        .chunks_exact(2)
-        .filter_map(|pair| <[u8; 2]>::try_from(pair).ok())
-        .map(u16::from_le_bytes)
-        .collect();
+    let units: Vec<u16> =
+        bytes.as_chunks::<2>().0.iter().map(|&pair| u16::from_le_bytes(pair)).collect();
     units
         .split(|&unit| unit == 0)
         .filter(|path| !path.is_empty())

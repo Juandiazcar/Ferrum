@@ -2,6 +2,36 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## What the first run of the manual checks found (branch `rc-fixes`)
+
+The findings R1-1 to R1-8 of run R1 on the maintainer's Mac (`docs/manual-verification.md`). Each has a test in the suite.
+
+| Finding | Cause | Now |
+|---|---|---|
+| R1-1 Pasted images stay after a signal | SIGTERM, SIGINT and SIGHUP ended `ferrumd` at once | the loop waits for the signals too and leaves as when idle; clips and spill files a SIGKILL leaves go at the next start |
+| R1-2 No ring after Enter in *Import theme* | the field stopped being edited but kept the keyboard | it stays edited; so do the fields of the shortcuts' import and export, and the lists of folders after their last *Remove* |
+| R1-3 `Tab` skips what is out of view | the dialogs keep only what is in view, and `Tab` walked that | one function takes the elements of import, export, new project and add directory, and remembers all |
+| R1-4 `compat.md` was not complete | nothing compared it with the terminal | xterm's list was gone through; `ferrum-vt` `tests/ignored.rs` sends each sequence and looks for it in the page |
+| R1-5 The 12th color is not visible | the label took part of the swatches' row | cells share the room when they do not fit; also the presets of the recipe in the narrowest dialog |
+| R1-6 A session of a second folder cannot move | it kept the number of its folder | the same folder of the other project, else its first |
+| R1-7 No pane has the focus after a move | the window kept the focus on the session that left | another session of the project it shows |
+| R1-8 *not a folder* is cut away | the note was drawn after the path | the note takes its room first, the path at least a third of the row |
+
+Found next to them: Enter in the field of *Import shortcuts* replaced the user's shortcuts without the second press its button asks for.
+
+`PROVISIONAL`, where the spec is silent:
+
+- A session moved to a project that has not its folder belongs to the first one (the default of `FR-PROJ-003`) and still starts again in the
+  folder it was in.
+- The window keeps the project it shows when the focused session moves to another one. When it was the last, the project stays with none, as
+  when it is closed.
+- A second signal while the daemon is ending kills it, as before; so its files may stay until the next start.
+
+Open: a move that the limit of sessions per project refuses is still only a line in the daemon's log, for the protocol has no answer to a
+refused change. The session stays where it was.
+
+To see again by a person: MV-09-1 (moves), and the steps of R1-1 to R1-8.
+
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 
 Traced stage by stage with a build that is not committed (each stage's time, processor time and core). Maintainer's Mac (Apple M2, 60 Hz,

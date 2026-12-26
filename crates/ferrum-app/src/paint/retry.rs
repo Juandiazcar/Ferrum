@@ -78,8 +78,11 @@ impl FrameRetry {
     pub(crate) fn shown(&mut self, now: Instant, interval: Duration) {
         let brought = self.brings;
         self.clear();
-        // Typed text may come before its turn again and again: what it takes is bounded.
-        let from = self.taken_until.map_or(now, |taken| taken.clamp(now, now + interval * 2));
+        // From when its turn came, not from when the app woke for it: the delays would add up. One
+        // much later, after a pause, starts anew. Typed text may come before its turn again and
+        // again: what it takes is bounded.
+        let turn = self.taken_until.filter(|taken| now < *taken + interval / 2);
+        let from = turn.map_or(now, |taken| taken.min(now + interval * 2));
         self.taken_until = from.checked_add(interval);
         let rows_at = match brought {
             Some(Brings::Rows) => self.rows_at.first_mut(),
@@ -278,6 +281,64 @@ mod tests {
         assert!(play(&mut FrameRetry::default(), start, &fast).len() <= 23, "20 intervals");
     }
 
+    /// When the frames of `rows`, one every 16.666 ms as the daemon sends them, are shown, with
+    /// `extra` ones between them and every wake-up up to 1 ms late. In microseconds.
+    fn flood(rows: Brings, extra: &[(u64, Brings)]) -> Vec<u64> {
+        let (start, interval) = (Instant::now(), Duration::from_micros(16_667));
+        let mut asked: Vec<_> = (1..=1_800).map(|n| (n * 16_666, rows)).collect();
+        asked.extend_from_slice(extra);
+        asked.sort_unstable();
+        let (mut retry, mut shown) = (FrameRetry::default(), Vec::new());
+        let mut asked = asked.into_iter().peekable();
+        while let Some(&(next, what)) = asked.peek() {
+            let late = shown.len() as u64 * 7_919 % 1_000;
+            let wake =
+                retry.deadline().map(|at| u64::try_from((at - start).as_micros()).unwrap() + late);
+            let at = wake.map_or(next, |wake| wake.min(next));
+            let now = start + Duration::from_micros(at);
+            let is_shown = if at == next {
+                asked.next();
+                retry.brings(what);
+                retry.has_turn(now, interval)
+            } else {
+                retry.due(now)
+            };
+            if is_shown {
+                retry.shown(now, interval);
+                shown.push(at);
+            }
+        }
+        shown
+    }
+
+    /// `NFR-PERF-04`: a pane is shown at 60 frames a second also without the focus: a wake-up that
+    /// comes late, or an echo in the focused pane, does not put off every frame after it.
+    #[test]
+    fn late_wake_ups_do_not_add_up() {
+        use Brings::{OtherRows, Rows};
+        let echo = (5_000_000 + 7_000, Rows); // in the middle of an interval
+        for (rows, extra) in [(OtherRows, &[][..]), (OtherRows, &[echo]), (Rows, &[])] {
+            let shown = flood(rows, extra);
+            assert!(shown.len() >= 1_799, "{rows:?} {extra:?}: {} of 1 800", shown.len());
+            let is_apart =
+                |pair: &[u64]| pair[1] - pair[0] >= 12_000 || extra.contains(&(pair[1], Rows));
+            assert!(shown.windows(2).all(is_apart), "{rows:?} {extra:?}: two in one interval");
+        }
+    }
+
+    /// Typed text takes turns of the output, but no more than two: many keys at once do not stop it.
+    #[test]
+    fn what_typed_text_takes_is_bounded() {
+        let (mut retry, now) = (FrameRetry::default(), Instant::now());
+        for _ in 0..50 {
+            retry.brings(Brings::Typed);
+            retry.shown(now, INTERVAL);
+        }
+        retry.brings(Brings::OtherRows);
+        assert!(!retry.has_turn(now, INTERVAL));
+        assert!(retry.deadline().unwrap() <= now + INTERVAL * 3);
+    }
+
     /// `NFR-PERF-04`: an echo does not wait for the output of another pane, which gives up a turn.
     #[test]
     fn an_echo_comes_between_the_frames_of_another_pane() {
@@ -321,7 +382,7 @@ mod tests {
         retry.shown(at(5), INTERVAL);
         retry.brings(Brings::Other);
         assert!(!retry.has_turn(at(9), INTERVAL));
-        assert_eq!(retry.deadline(), Some(at(11)), "one interval and a half later");
+        assert_eq!(retry.deadline(), Some(at(10)), "half an interval after its turn");
     }
 
     #[test]

@@ -146,6 +146,20 @@ fn the_interval_is_that_of_the_monitor() {
     assert_eq!(window(&mut h).interval().as_micros(), 6_944, "a change of the display's mode");
 }
 
+/// Nothing tells of another monitor on Wayland, nor of another rate anywhere: it is asked again.
+#[test]
+fn the_interval_is_asked_again_after_a_second() {
+    let (mut h, asked) = shown_window();
+    asked.interval.set(None);
+    asked.millihertz.set(Some(60_000));
+    let now = Instant::now() + MINUTE;
+    let mut after = |millis| window(&mut h).interval_at(now + Duration::from_millis(millis));
+    let first = after(0);
+    asked.millihertz.set(Some(120_000));
+    assert_eq!(after(900), first, "not at every frame");
+    assert_eq!(after(1_100), first / 2);
+}
+
 /// Nothing is painted in a covered window, so what is timed there is void, and says so.
 #[test]
 fn what_is_timed_in_a_covered_window_ends_at_once() {

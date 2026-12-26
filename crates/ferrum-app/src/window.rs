@@ -215,7 +215,11 @@ impl AppWindow {
     /// The refresh interval of the display the window is on: what the presenter knows, else what
     /// the system tells of the monitor.
     pub(crate) fn interval(&mut self) -> Duration {
-        let now = Instant::now();
+        self.interval_at(Instant::now())
+    }
+
+    /// The same at `now`: what was told a while before is asked again ([`INTERVAL_TRUST`]).
+    pub(crate) fn interval_at(&mut self, now: Instant) -> Duration {
         if let Some((interval, asked)) = self.interval
             && now.saturating_duration_since(asked) < INTERVAL_TRUST
         {

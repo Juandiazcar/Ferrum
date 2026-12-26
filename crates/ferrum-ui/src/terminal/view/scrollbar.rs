@@ -294,9 +294,9 @@ impl TerminalView {
         self.show_line(track.first.saturating_add(lines), 0, out);
     }
 
-    /// Whether the chip is shown.
-    pub(crate) fn has_chip(&self) -> bool {
-        self.scrollbar.chip.rect.is_some()
+    /// Where the chip is, when it is shown.
+    pub(crate) fn chip(&self) -> Option<Rect> {
+        self.scrollbar.chip.rect
     }
 
     /// Adds where the bar and the chip are to `look`: where they were is repainted.

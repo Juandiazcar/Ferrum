@@ -73,6 +73,7 @@ Every command, with its default keys. All of them are also in the command palett
 | Quit Ferrum | none | `Cmd+Q` | `quit` |
 | Focus the window controls and sidebar | `Ctrl+Shift+F6` | `Cmd+F6` | `focus_chrome` |
 | Open the project menu | `Shift+F10` | `Shift+F10` | `project_menu` |
+| Open the session menu | `Ctrl+Shift+F10` | `Cmd+Shift+F10` | `session_menu` |
 | Move the focused project or session up | `Alt+Shift+Up` | `Cmd+Opt+Shift+Up` | `move_item_up` |
 | Move the focused project or session down | `Alt+Shift+Down` | `Cmd+Opt+Shift+Down` | `move_item_down` |
 | Move the focused session to the previous project | `Alt+Shift+Left` | `Cmd+Opt+Shift+Left` | `move_to_previous_project` |

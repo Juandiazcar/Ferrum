@@ -23,6 +23,9 @@ mod pane_divider;
 mod pane_drop;
 mod pane_events;
 mod pane_input;
+mod pane_more;
+#[cfg(test)]
+mod pane_more_tests;
 mod pane_paint;
 mod pane_state;
 mod pass_through;

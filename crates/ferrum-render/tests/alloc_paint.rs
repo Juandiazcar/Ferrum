@@ -184,7 +184,7 @@ fn paints_without_allocating(ligature_fonts: &[String]) {
         let above = mark - usize::try_from(width * grid.metrics.height).unwrap();
         *pixels.get_mut(mark).unwrap() = MARK;
         let mut target = Target::new(&mut pixels, width, height).unwrap();
-        let frame = Frame { grid, rows, overlay, buffer_age, is_covered: false };
+        let frame = Frame { grid, rows, overlay, buffer_age, covered: Rect::default() };
         let damaged = painter.paint(&mut glyphs, &mut target, &frame).len();
         (damaged, pixels.get(above) == Some(&MARK))
     };

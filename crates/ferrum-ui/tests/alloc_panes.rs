@@ -1,7 +1,8 @@
 //! Splits allocate nothing per frame (`docs/03` §3 rule 8, `FR-UI-004`): with two panes attached
 //! and their glyphs cached, frames of a divider drag (the ratio follows the pointer, the grids and
 //! the session sizes with it), frames where the focus moves between the panes (`Focus pane`, the
-//! focus border and the cursors), frames of the pointer on and off a divider (its hover look),
+//! focus border and the cursors), frames of the pointer on and off a divider (its hover look)
+//! and from pane to pane (their `…`),
 //! frames of a sidebar session dragged over a pane (the drop zone moving between halves, a whole
 //! repaint each), and the refused-split shake's frames lay out and paint without one allocation.
 //! One test per binary: `dhat` profiles the process (`harness = false`, main thread).
@@ -152,7 +153,7 @@ fn left_click(point: Point, state: ButtonState) -> UiEvent<'static> {
 }
 
 /// Divider drag, focus changes, divider hover and a session dragged over a pane.
-fn gestures(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> [u64; 4] {
+fn gestures(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> [u64; 5] {
     let terminal = view.layout().terminal;
     let divider = Point::new(terminal.x + (terminal.width - 1) / 2, terminal.y + 100);
     frame(view, &left_click(divider, ButtonState::Pressed), paint);
@@ -172,6 +173,13 @@ fn gestures(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> [u64; 4] {
         let at = if index % 2 == 0 { divider } else { off };
         frame(view, &UiEvent::PointerMoved(at), paint);
     });
+    let beside = Point::new(divider.x + SWING, divider.y);
+    frame(view, &UiEvent::PointerMoved(beside), paint); // the `…` of a pane is drawn once
+    let cross = measure(|index| {
+        let at = if index % 2 == 0 { off } else { beside };
+        frame(view, &UiEvent::PointerMoved(at), paint);
+        assert!(paint.actions.contains(&Action::Redraw), "the `…` moved");
+    });
     frame(view, &left_click(Point::new(ROW_X, ROW_3), ButtonState::Pressed), paint);
     let (near, far) = (divider.x + SWING + SWING / 4, terminal.right() - SWING / 4);
     let drop = measure(|index| {
@@ -179,7 +187,7 @@ fn gestures(view: &mut WindowView, paint: &mut Paint<'_, '_>) -> [u64; 4] {
         frame(view, &UiEvent::PointerMoved(Point::new(x, divider.y + 200)), paint);
         assert!(paint.actions.contains(&Action::Redraw), "the zone moved");
     });
-    [drag, focus, hover, drop]
+    [drag, focus, hover, cross, drop]
 }
 
 /// Frames of the refused-split shake in a window too small for a split.
@@ -216,11 +224,12 @@ fn panes_allocate_nothing() {
     view.prepare(&glyphs, &mut actions).unwrap();
     view.paint(&mut glyphs, &mut target, 0);
     let mut paint = Paint { glyphs: &mut glyphs, target: &mut target, actions: &mut actions };
-    let [drag, focus, hover, drop] = gestures(&mut view, &mut paint);
+    let [drag, focus, hover, cross, drop] = gestures(&mut view, &mut paint);
     let shake = shake(&mut glyphs);
     assert_eq!(drag, 0, "{drag} allocations in {FRAMES} divider-drag frames");
     assert_eq!(focus, 0, "{focus} allocations in {FRAMES} focus-change frames");
     assert_eq!(hover, 0, "{hover} allocations in {FRAMES} divider-hover frames");
+    assert_eq!(cross, 0, "{cross} allocations in {FRAMES} frames from pane to pane");
     assert_eq!(drop, 0, "{drop} allocations in {FRAMES} drop-zone frames");
     assert_eq!(shake, 0, "{shake} allocations in {FRAMES} shake frames");
 }

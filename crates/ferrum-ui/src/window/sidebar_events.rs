@@ -169,6 +169,11 @@ impl WindowView {
             Command::ImportData => self.open_import(),
             Command::RenameSession => self.rename_command(),
             Command::ProjectMenu => self.open_focused_menu(),
+            Command::SessionMenu => {
+                if let Some(session) = self.model.focused {
+                    self.open_session_menu(session);
+                }
+            }
             Command::MoveItem(direction) => self.move_item(direction, out),
             Command::MoveToProject(direction) => self.move_to_project(direction, out),
             _ => return false,

@@ -102,6 +102,7 @@ impl WindowView {
                 self.move_pointer(None, out);
                 let _left = self.hover_set_aside(None, out);
                 self.unhover_others(None, out);
+                let _elsewhere = self.hover_more(None, out);
                 self.hover_divider(None, out);
                 let _elsewhere = self.hover_scrollbars(None, out);
                 if self.titlebar.hover(None, out) | self.sidebar.hover(None, out) {
@@ -169,6 +170,7 @@ impl WindowView {
     fn pointer_moved(&mut self, point: Point, out: &mut Vec<Action>) {
         self.move_pointer(Some(point), out);
         if self.pointer_taken(point, out) {
+            let _elsewhere = self.hover_more(None, out);
             return self.unhover_others(None, out);
         }
         let layout = self.layout;
@@ -183,6 +185,10 @@ impl WindowView {
             self.hover_tooltip(row, out);
         }
         self.hover_empty(point, out);
+        if self.hover_more(Some(point), out) {
+            out.push(Action::SetCursor(CursorIcon::Default));
+            return self.unhover_others(None, out);
+        }
         if point.is_in(layout.terminal) {
             out.push(Action::SetCursor(CursorIcon::Text));
             if let Some(session) = self.pane_at(point) {
@@ -221,7 +227,8 @@ impl WindowView {
             out.push(Action::SetCursor(CursorIcon::Resize(edge)));
             return true;
         }
-        let on_scrollbar = self.hover_scrollbars(Some(point), out);
+        let not_on_more = Some(point).filter(|point| !self.is_on_more(*point));
+        let on_scrollbar = self.hover_scrollbars(not_on_more, out);
         if on_scrollbar {
             out.push(Action::SetCursor(CursorIcon::Default));
         }
@@ -262,7 +269,7 @@ impl WindowView {
         if click.button == PointerButton::Left && self.edge_pressed(point, out) {
             return;
         }
-        if self.scrollbar_pressed(click, out) {
+        if self.more_pressed(click, out) || self.scrollbar_pressed(click, out) {
             return;
         }
         let layout = self.layout;

@@ -70,12 +70,9 @@ impl WindowView {
         }
     }
 
-    /// Takes the pane of `session` out of the layout; the last one stays. The first pane gets the
+    /// Takes the pane of `session` out of the layout; the last one stays (`without` leaves none). The first pane gets the
     /// keyboard from a hidden one, as after a close.
-    pub(super) fn hide_pane(&mut self, session: SessionId, out: &mut Vec<Action>) {
-        if self.panes_with(session) < 2 {
-            return;
-        }
+    fn hide_pane(&mut self, session: SessionId, out: &mut Vec<Action>) {
         let tree = self.panes.tree().cloned();
         let Some(rest) = tree.and_then(|tree| tree.without(SessionKey(session.0))) else { return };
         if self.model.focused == Some(session) {

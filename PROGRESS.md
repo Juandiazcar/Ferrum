@@ -10,7 +10,10 @@ Asked by the maintainer after daily use (Q-60): what could be done with a pane h
 - **Hide pane** stores the layout without that pane (`SaveLayout`, protocol 1.0), so the daemon did not change. Before, a click on a session without
   a pane already put it in the active pane, whose session then had none; that stays. *Show beside the others* is what `Ctrl/Cmd+Enter` of the quick
   switch does. A hidden pane gives the keyboard to the first one, as a closed one does.
-- PROVISIONAL (no chord in the request): `hide_pane` is `Ctrl+Shift+F5` (no letter is left) and `Cmd+Shift+H`.
+- **The `…` of a pane** opens the same menu. It lies over the text. With something over a pane every row was painted again in a scroll; the pointer is
+  nearly always over a pane, so now only the rows under the `…` are, and the others are moved as before (`Frame::covered`).
+- PROVISIONAL (no chord in the request): `hide_pane` is `Ctrl+Shift+F5` (no letter is left) and `Cmd+Shift+H`; `session_menu` is `Ctrl+Shift+F10` and
+  `Cmd+Shift+F10`.
 - In the rail, a click on the right half of a project's chip opened its menu, as if the `…` of the wide sidebar were there. It now does what the rest of the chip does.
 
 ## The size of `ferrumd` (branch `last-1`)

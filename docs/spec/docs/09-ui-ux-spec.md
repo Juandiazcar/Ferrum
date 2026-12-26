@@ -70,6 +70,7 @@ Phase 2 adds "Describe your project…" (natural language) to generate roots + r
 - Move pane: drag its header grip or its sidebar item onto another pane's edge zone.
 - Zoom pane (toggle): fills the area; sidebar remains.
 - Hide pane (Q-60): the session leaves the layout and the others take its space; its program goes on and it stays in the sidebar. The last pane does not hide.
+- The pane under the pointer shows a `…` at its top right, and a zoomed one shows it always; it opens the menu of its session (§2, Q-60). It lies over the text and takes no cell; below an open search bar, left of the scrollbar, and not where it would cover the card of an ended session. A click on it is not the program's.
 - Layout persisted per project; opening a project restores it.
 - Min pane size: 10 cols × 3 rows; below that the split refuses with a subtle shake feedback.
 
@@ -105,6 +106,7 @@ Principle: on Linux/Windows, app shortcuts use `Ctrl+Shift+…` so they never co
 | Focus pane | Alt+Arrows | Cmd+Opt+Arrows |
 | Zoom pane | Ctrl+Shift+Z | Cmd+Shift+Enter |
 | Hide pane | Ctrl+Shift+F5 | Cmd+Shift+H |
+| Open the session menu | Ctrl+Shift+F10 | Cmd+Shift+F10 |
 | Rename session | F2 | Enter (on focused sidebar item) / F2 |
 | Command palette | Ctrl+Shift+P | Cmd+Shift+P |
 | Quick switch | Ctrl+Shift+O | Cmd+P |

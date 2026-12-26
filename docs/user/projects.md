@@ -24,7 +24,8 @@ window.
 - **New**: `Ctrl+Shift+T` / `Cmd+T`, in the project's first folder. *New sessions start in* (Settings →
   Projects) can make it the folder of the active session.
 - **Go to one**: `Ctrl+Tab` for the next, `Alt+1` to `Alt+9` / `Cmd+1` to `Cmd+9` by its place.
-- **Session menu**: right-click it in the sidebar, or press its `...`. It has what can be done with that session
+- **Session menu**: right-click it in the sidebar, or press its `...` there or at the top right of its pane,
+  which shows while the pointer is over the pane (`Ctrl+Shift+F10` / `Cmd+Shift+F10` for the active one). It has what can be done with that session
   and its pane, with the shortcuts: *Zoom pane*, *Split right*, *Split down*, *Find*, *Rename*, *Hide pane* and
   *Close session*.
 - **Rename**: `F2` or a double-click. Until then a session has the title its program sets.
@@ -57,7 +58,8 @@ keys. Ferrum starts it again, and the sessions come back as after a restart of t
   session on the edge of a pane. Dropped on the center, it changes places with the one there.
 - **Resize**: drag the line between two panes, or `Ctrl+Shift+Left`, `Right`, `Home`, `End` /
   `Ctrl+Cmd+Shift+arrows`. `Ctrl+Shift+G` / `Ctrl+Cmd+Shift+E` makes them equal.
-- **Zoom** the pane with the keyboard, and back: `Ctrl+Shift+Z` / `Cmd+Shift+Enter`.
+- **Zoom** the pane with the keyboard, and back: `Ctrl+Shift+Z` / `Cmd+Shift+Enter`. While it is zoomed
+  its `...` stays on screen: *Show all panes* is there.
 - **Hide** a pane with `Ctrl+Shift+F5` / `Cmd+Shift+H` or its session's menu: the others take its space, its
   program goes on and it stays in the sidebar. To have it back, *Show beside the others* in that menu puts it
   right of the active pane, and a drag puts it where you like. A click shows it in place of the active pane,

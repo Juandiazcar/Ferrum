@@ -12,10 +12,11 @@ use super::ended::Ended;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::layout::SidebarMode;
 use crate::strings;
-use crate::terminal::Held;
+use crate::terminal::{Held, TerminalView};
 use crate::tokens;
 use crate::widgets::RegionHistory;
 use crate::widgets::ended::Details;
+use crate::widgets::form::{self, ButtonLook, Look, Pointer};
 use crate::widgets::sidebar::{Beat, Place, row_height};
 use crate::widgets::status_bar::StatusBar;
 
@@ -37,6 +38,8 @@ enum Region {
     Ended,
     /// The panel with the whole text of one of them.
     Details,
+    /// The `…` of a pane.
+    More,
     /// The notification of files set aside.
     SetAside,
 }
@@ -55,6 +58,7 @@ impl Region {
         Self::WindowBorder,
         Self::Ended,
         Self::Details,
+        Self::More,
         Self::SetAside,
     ];
 }
@@ -90,6 +94,7 @@ impl WindowView {
         let moved = self.layers.over_panes.record_over(buffer_age, over_panes, nothing);
         let buffer_age = if moved { 0 } else { buffer_age };
         let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
+        let more = self.more_button();
         self.paint_bars(glyphs, target, repaint);
         self.paint_window_border(target, repaint);
         if self.panes.geometry.frames.is_empty() {
@@ -100,7 +105,12 @@ impl WindowView {
         } else {
             // The shake moves the border over the padding, which is the pane's to paint.
             let has_borders = repaint.has(Region::PaneBorder) || self.pane_state.refusal.is_some();
-            let held = Held { age: buffer_age, is_covered: self.covers_text() };
+            let covered = if self.covers_text() {
+                self.layout.terminal
+            } else {
+                more.map_or(Rect::default(), |(_, rect)| rect)
+            };
+            let held = Held { age: buffer_age, covered };
             self.panes.paint(glyphs, target, held, &mut self.damage);
             if has_borders {
                 self.paint_pane_borders(target);
@@ -122,6 +132,7 @@ impl WindowView {
     ) {
         let empty = self.empty_card();
         let details = self.ended_details().map(|(card, details)| (card.session(), details));
+        let more = self.more_button();
         let mut canvas = Canvas {
             target,
             glyphs,
@@ -138,6 +149,21 @@ impl WindowView {
         if let Some(panel) = &self.search.bar {
             panel.paint(&mut canvas);
             self.damage.push(panel.rect());
+        }
+        if let Some((session, rect)) = more
+            && (repaint.has(Region::More) || is_touched(&self.damage, rect))
+        {
+            let background =
+                self.panes.view(session).map_or(self.panes.background(), TerminalView::background);
+            canvas.fill(rect, background); // for the round corners, painted again
+            let pointer = if self.pane_state.is_on_more { Pointer::Over } else { Pointer::Away };
+            form::button(
+                &mut canvas,
+                rect,
+                strings::MORE,
+                Look { base: ButtonLook::Plain, pointer },
+            );
+            self.damage.push(rect);
         }
         if let Some(card) = &self.set_aside.card
             && (repaint.has(Region::SetAside) || is_touched(&self.damage, card.rect()))
@@ -290,6 +316,7 @@ impl WindowView {
             Region::WindowBorder => hash_of((base, self.spec.state)),
             Region::Ended => hash_of((base, &self.ended.cards, self.ended.state)),
             Region::Details => hash_of((base, self.ended_details())),
+            Region::More => hash_of((base, self.more_button(), self.pane_state.is_on_more)),
             Region::SetAside => hash_of((base, &self.set_aside.card, self.set_aside.state)),
         }
     }

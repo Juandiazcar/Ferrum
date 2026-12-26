@@ -28,7 +28,7 @@ fn pane() -> Pane {
 }
 
 /// Chooses item number `item` of the open menu by keyboard.
-fn choose(pane: &mut Pane, item: usize) -> Vec<Action> {
+pub(super) fn choose(pane: &mut Pane, item: usize) -> Vec<Action> {
     assert!(matches!(pane.view.layers.overlay, Some(Overlay::Menu(_))), "a menu is open");
     for _ in 0..item {
         let _down = named(&mut pane.view, NamedKey::Down, Modifiers::NONE);

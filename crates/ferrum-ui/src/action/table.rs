@@ -41,7 +41,8 @@ const fn info(
 /// whose program ended, and that of `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`). So are those
 /// of `open_backup_folder` and `dismiss_notice` (`Ctrl+Shift+F7`/`F8`, `Cmd+Shift+F7`/`F8`),
 /// which act only while files set aside are told. So is that of `hide_pane` (`Ctrl+Shift+F5`, as no
-/// letter is left; `Cmd+Shift+H`, beside the `Cmd+H` that hides the app).
+/// letter is left; `Cmd+Shift+H`, beside the `Cmd+H` that hides the app), and that of `session_menu` (`Ctrl+Shift+F10`,
+/// `Cmd+Shift+F10`, by the one of `project_menu`).
 /// So are `quit` (`Cmd+Q`) and `minimize_window` (`Cmd+M`) on macOS, the platform's chords (`docs/07`
 /// §2, `muda`); elsewhere they have none, for the window manager has its own.
 /// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
@@ -254,6 +255,12 @@ pub const COMMANDS: &[CommandInfo] = &[
     info(Command::Quit, "quit", strings::menu::QUIT, ("", "Cmd+Q")),
     info(Command::FocusChrome, "focus_chrome", strings::FOCUS_CHROME, ("Ctrl+Shift+F6", "Cmd+F6")),
     info(Command::ProjectMenu, "project_menu", strings::PROJECT_MENU, ("Shift+F10", "Shift+F10")),
+    info(
+        Command::SessionMenu,
+        "session_menu",
+        strings::SESSION_MENU,
+        ("Ctrl+Shift+F10", "Cmd+Shift+F10"),
+    ),
     info(
         Command::MoveItem(Direction::Up),
         "move_item_up",

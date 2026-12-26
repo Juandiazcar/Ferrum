@@ -86,8 +86,8 @@ pub struct Frame<'a, R: Rows + ?Sized> {
     /// The target buffer's age: 0 when its contents are undefined, `n` when it holds the frame
     /// painted `n` frames ago.
     pub buffer_age: u8,
-    /// Something else is painted over the rows, so their pixels stay where they are.
-    pub is_covered: bool,
+    /// Where something else is painted over the rows: the pixels of a row there are not moved with it.
+    pub covered: Rect,
 }
 
 /// What a frame is painted with: when it changes, every pixel is repainted.
@@ -133,7 +133,8 @@ impl Painter {
         }
         self.hash_rows(frame);
         let age = (!full).then_some(frame.buffer_age);
-        let shift = if frame.is_covered { 0 } else { self.history.shift(age) };
+        let shift = self.history.shift(age);
+        let is_covered = |row| !grid.row_rect(row).intersect(&frame.covered).is_empty();
         let (colors, highlights) = (&mut self.colors, &mut self.highlights);
         let mut cx = row::Context { glyphs, target, grid: &grid, clip, colors, highlights };
         for index in 0..grid.rows {
@@ -142,7 +143,7 @@ impl Painter {
             match self.history.pixels(age, usize::from(y), shift) {
                 Pixels::Shown => continue,
                 Pixels::Held => {}
-                Pixels::At(from) if move_row(&mut cx, from, y) => {}
+                Pixels::At(from) if !is_covered(from) && move_row(&mut cx, from, y) => {}
                 Pixels::At(_) | Pixels::Nowhere => {
                     cx.highlights.clear();
                     frame.rows.highlights(y, cx.highlights);

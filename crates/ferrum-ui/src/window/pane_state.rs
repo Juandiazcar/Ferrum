@@ -35,6 +35,10 @@ pub(crate) struct PaneState {
     pub(super) ringing: Option<SessionId>,
     /// The divider under the pointer or dragged: drawn in the accent.
     pub(super) hot_divider: Option<usize>,
+    /// The pane under the pointer, which shows its `…` (`pane_more.rs`).
+    pub(super) over: Option<SessionId>,
+    /// The pointer is on that `…`.
+    pub(super) is_on_more: bool,
     /// A keyboard resize not stored yet (stored when its key is released).
     pub(super) resizing: bool,
     /// The sizes and cell layout of the last [`WindowView::prepare`].

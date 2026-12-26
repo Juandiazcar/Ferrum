@@ -109,6 +109,8 @@ pub enum Command {
     FocusChrome,
     /// Open the menu of the focused project, else of the one shown (`docs/09` §2 header menu).
     ProjectMenu,
+    /// Open the menu of the focused session (`docs/09` §4, the `…` of its pane).
+    SessionMenu,
     /// Move the focused project or session one place up or down (`FR-UI-003` by keyboard,
     /// `FR-UI-014`).
     MoveItem(Direction),

@@ -297,6 +297,8 @@ pub const PERCENT: &str = "%";
 pub const EXIT_CHIP: &str = "exit ";
 /// Command palette title.
 pub const PROJECT_MENU: &str = "Open the project menu";
+/// Command palette title, and the tooltip of a pane's `…`.
+pub const SESSION_MENU: &str = "Open the session menu";
 /// Command palette title.
 pub const MOVE_ITEM_UP: &str = "Move the focused project or session up";
 /// Command palette title.

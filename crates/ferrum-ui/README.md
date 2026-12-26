@@ -204,6 +204,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   a drag previews the ratio and stores it on release (`SaveLayout`), two clicks that did not
   move it equalize, as `equalize_panes` does; `resize_pane_*` moves a divider by
   `pane_resize_cells` and stores when the key is released; *Zoom pane* fills the area;
+  the pane under the pointer, or a zoomed one, shows a `…` for its session's menu
+  (`window/pane_more.rs`);
   `swap_pane_*`; `move_pane_*` puts the focused pane beside its neighbour; a sidebar session
   dragged over a pane outlines the half (within `drop_edge_percent` of an edge) or the whole pane
   it lands on (`PlacePane`), and a cancelled drag drops nothing. Divider drags, focus changes,

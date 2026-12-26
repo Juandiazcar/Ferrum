@@ -175,9 +175,11 @@ impl App {
             script.resume_at = Some(Instant::now() + script::SCROLL_START);
             return false;
         }
-        // Its time has come: left armed, the loop would not sleep until the frame is there.
-        script.resume_at = None;
-        script.keystroke = Some((Instant::now(), false));
+        let now = Instant::now();
+        // A time that has passed: the loop turns without a sleep until the echo is there, as in
+        // every version this one is compared with (`script.rs`). A notch finds the app asleep.
+        script.resume_at = (!scrolls).then_some(now);
+        script.keystroke = Some((now, false));
         let Some(window) = &mut self.window else { return false };
         let event = if scrolls {
             let size = window.window.inner_size();

@@ -11,6 +11,8 @@
 //! on the main thread, the daemon writing the fake PTY, the echo parsed and sent as damage, the
 //! IPC thread and the event-loop proxy, to the frame with the echo painted into the window
 //! buffer (frame-ready, without scan-out). Keys are typed 40 ms apart, as a person types, so each echo is its own frame.
+//! The app does not sleep while a timed key waits, as it does for a user's: the number is for
+//! comparing revisions and leaves out that wake-up (`ferrum-app` `script.rs`).
 //!
 //! The test prints the `LATENCY` line and writes `p50_us`/`p99_us` and every timed key
 //! (`samples_us`) to `FERRUM_LATENCY_REPORT`;

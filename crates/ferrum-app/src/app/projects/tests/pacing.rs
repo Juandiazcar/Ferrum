@@ -160,16 +160,23 @@ fn what_is_timed_in_a_covered_window_ends_at_once() {
     }
 }
 
-/// The loop sleeps while a timed key waits for its frame, as it does for a key of the user.
+/// The loop sleeps while a timed notch waits for its frame, as it does for one of the user, and
+/// turns while a timed key does, the first one too: revisions are compared by it (`script.rs`).
 #[test]
-fn a_timed_key_leaves_no_deadline_that_has_passed() {
-    let (mut h, _asked) = two(Settings::default());
-    let mut script = Script::new("latency 2 times");
-    let step = script.current().unwrap().clone();
-    script.resume_at = Some(Instant::now());
-    h.app.script = Some(script);
-    assert!(!h.app.timed_step(&step), "it waits for the frame");
-    assert!(h.app.script.as_ref().unwrap().keystroke.is_some());
-    let now = Instant::now();
-    assert!(h.app.timers().all(|at| at > now));
+fn a_timed_notch_waits_asleep_and_a_timed_key_awake() {
+    for (name, is_asleep, pause) in [
+        ("scroll 2 times", true, Some(Instant::now())),
+        ("latency 2 times", false, Some(Instant::now())),
+        ("latency 2 times", false, None),
+    ] {
+        let (mut h, _asked) = two(Settings::default());
+        let mut script = Script::new(name);
+        let step = script.current().unwrap().clone();
+        script.resume_at = pause;
+        h.app.script = Some(script);
+        assert!(!h.app.timed_step(&step), "it waits for the frame");
+        assert!(h.app.script.as_ref().unwrap().keystroke.is_some());
+        let now = Instant::now();
+        assert_eq!(h.app.timers().all(|at| at > now), is_asleep, "{name}");
+    }
 }

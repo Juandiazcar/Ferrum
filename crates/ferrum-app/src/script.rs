@@ -29,6 +29,12 @@
 //! | `quit` | ends the app |
 //! | `quick-terminal` | a quick terminal (the empty state's button), once the daemon's state arrived |
 //!
+//! While a key of `latency` waits for its echo the app turns without a sleep, so that `xtask latency`
+//! compares revisions measured the same way (`docs/08` §8). A key of the user finds the app asleep,
+//! and waking it takes longer: on Linux runners the p50 was 236 µs with the sleep and 211 without,
+//! and 410 and 331 on a slower one. The time is for comparing, not what a user waits. A notch of
+//! `scroll` finds the app asleep.
+//!
 //! `minimize` and `restore` give up after [`WINDOW_WAIT`] when the window manager does not act
 //! (a display without one), with no sample. The files and the memory samples are [`Chore`]s of
 //! the IPC thread (`docs/05` §5: no blocking call on the UI main thread), run in the order the

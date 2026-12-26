@@ -135,3 +135,14 @@ fn enter_in_the_path_field_asks_before_it_replaces_the_shortcuts() {
     let path = PathBuf::from(format!("{file}{more}"));
     assert_eq!(user.requests(), [SettingsRequest::ImportKeys(path)]);
 }
+
+/// macOS has no window menu: its row would be a shortcut for nothing.
+#[test]
+fn a_command_that_does_nothing_on_the_platform_has_no_row() {
+    for (platform, is_listed) in [(Platform::Other, true), (Platform::Mac, false)] {
+        let mut user = User::on(platform, &Settings::default());
+        user.section(Section::Keybindings);
+        assert_eq!(user.says(crate::strings::WINDOW_MENU), is_listed, "{platform:?}");
+        assert!(user.says(crate::strings::ZOOM_PANE));
+    }
+}

@@ -1,6 +1,7 @@
 //! The user-facing actions a shortcut or the palette runs (`docs/09` §7).
 
 use super::{COMMANDS, Direction};
+use crate::layout::Platform;
 
 /// A user-facing action with a shortcut (`docs/09` §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -141,6 +142,14 @@ pub struct CommandInfo {
     pub chord: &'static str,
     /// Default chord on macOS (`docs/09` §7); empty: none.
     pub chord_mac: &'static str,
+}
+
+impl CommandInfo {
+    /// Whether the command does something on `platform`: the lists leave out one that does not.
+    /// macOS has no window menu (winit's call does nothing there).
+    pub(crate) fn is_on(&self, platform: Platform) -> bool {
+        self.command != Command::WindowMenu || platform != Platform::Mac
+    }
 }
 
 impl Command {

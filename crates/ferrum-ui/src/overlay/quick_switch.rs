@@ -142,7 +142,7 @@ impl QuickSwitch {
         let is_offered = |info: &&CommandInfo| match info.command {
             Command::CommandPalette => false,
             Command::RenameSession => session.is_some(),
-            _ => true,
+            _ => info.is_on(platform),
         };
         let keys = |info: &'static CommandInfo| {
             (info, keymap.text_of(info.command, platform).unwrap_or_default())

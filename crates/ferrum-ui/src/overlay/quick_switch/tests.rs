@@ -104,6 +104,18 @@ fn the_palette_lists_every_command_and_runs_one() {
     assert!(matches!(reply, super::super::Reply::Run(Command::ZoomPane)));
 }
 
+/// The window menu is that of Windows and Linux: macOS has none to open.
+#[test]
+fn a_command_that_does_nothing_on_the_platform_is_not_offered() {
+    let offers = |platform| {
+        let keymap = Keymap::new(platform, &ferrum_config::Keybindings::default());
+        let mut palette = QuickSwitch::palette(platform, &keymap, None);
+        palette.layout(&crate::overlay::tests::frame(900), &model());
+        palette.hits.iter().any(|hit| hit.label == strings::WINDOW_MENU)
+    };
+    assert!(offers(Platform::Other) && !offers(Platform::Mac));
+}
+
 /// `docs/09` §6: "supports arguments via a second step (e.g., *Rename session* → text input)".
 #[test]
 fn rename_session_asks_for_the_name() {

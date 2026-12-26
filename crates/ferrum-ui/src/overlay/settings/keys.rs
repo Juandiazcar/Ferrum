@@ -158,7 +158,7 @@ impl SettingsPanel {
         let row = |(at, info): (usize, &CommandInfo)| {
             let keys = self.keymap.text_of(info.command, self.platform);
             let is_named = is_shown(info.title) || keys.as_deref().is_some_and(&is_shown);
-            is_named.then(|| self.shortcut_line(at, info, keys))
+            (is_named && info.is_on(self.platform)).then(|| self.shortcut_line(at, info, keys))
         };
         COMMANDS.iter().enumerate().filter_map(row).collect()
     }

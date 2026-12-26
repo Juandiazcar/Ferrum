@@ -1,7 +1,7 @@
 # Keyboard shortcuts
 
 Every command, with its default keys. All of them are also in the command palette (`Ctrl+Shift+P` /
-`Cmd+Shift+P`): type part of a name, `Enter` runs it.
+`Cmd+Shift+P`): type part of a name, `Enter` runs it. *Window menu* is not on macOS, which has none.
 
 | Command | Linux, Windows | macOS | Name in the file |
 |---|---|---|---|

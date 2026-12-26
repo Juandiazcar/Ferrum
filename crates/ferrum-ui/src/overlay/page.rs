@@ -128,12 +128,9 @@ impl<Id: Copy + PartialEq> Page<Id> {
                 self.buttons.push(button);
             }
             Row::Buttons(buttons) => {
-                let count = u32::try_from(buttons.len()).unwrap_or(u32::MAX).max(1);
-                let gaps = gap.saturating_mul(count.saturating_sub(1));
-                let width = rect.width.saturating_sub(gaps) / count;
-                let mut cells = Cells::new(rect, gap);
-                for button in buttons {
-                    body.push(Element::Control { rect: cells.take(width), id: button.id });
+                let cells = Cells::new(rect, gap).split(buttons.len(), rect.width);
+                for (button, rect) in buttons.into_iter().zip(cells) {
+                    body.push(Element::Control { rect, id: button.id });
                     self.buttons.push(button);
                 }
             }

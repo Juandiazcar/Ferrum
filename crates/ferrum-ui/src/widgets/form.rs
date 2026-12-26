@@ -199,6 +199,14 @@ impl Cells {
         cell
     }
 
+    /// `count` cells of `width` each, or of an equal share of the room left when that is less.
+    pub fn split(mut self, count: usize, width: u32) -> impl Iterator<Item = Rect> {
+        let cells = u32::try_from(count).unwrap_or(u32::MAX).max(1);
+        let gaps = self.gap.saturating_mul(cells - 1);
+        let width = width.min(self.rest.width.saturating_sub(gaps) / cells);
+        std::iter::repeat_with(move || self.take(width)).take(count)
+    }
+
     /// The room left.
     pub fn rest(&self) -> Rect {
         self.rest

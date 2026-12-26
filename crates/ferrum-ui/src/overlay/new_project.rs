@@ -167,10 +167,8 @@ impl NewProjectDialog {
         self.dirs.layout(frame, rows, (body, Id::Dir));
         let mut cells = Cells::new(rows.next_row(), frame.step(1));
         label_in(body, cells.take(label), strings::FIELD_COLOR);
-        body.extend(
-            (0..SWATCHES)
-                .map(|i| Element::Control { rect: cells.take(frame.row), id: Id::Swatch(i) }),
-        );
+        let swatches = cells.split(SWATCHES, frame.row).enumerate();
+        body.extend(swatches.map(|(at, rect)| Element::Control { rect, id: Id::Swatch(at) }));
         labeled(body, rows.next_row(), ("", label), Id::Hex);
         labeled(body, rows.next_row(), (strings::FIELD_ICON, label), Id::Icon);
         let recipe_label = self.recipe.layout((frame, label), rows, (body, Id::Recipe));

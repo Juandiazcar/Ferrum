@@ -2,6 +2,8 @@
 //! keyboard (swatches and `#rrggbb`), validation before it closes, and the body scrolling with
 //! the most directories and recipe sessions the limits allow.
 
+use ferrum_config::Chrome;
+
 use super::*;
 use crate::input::Modifiers;
 use crate::layout::Platform;
@@ -157,4 +159,26 @@ fn the_body_scrolls_with_the_most_directories_and_recipe_sessions() {
         Some(before),
         "the wheel scrolls"
     );
+}
+
+/// Every control has room: what `Tab` reaches and Enter chooses can be seen, also in the
+/// narrowest dialog the settings allow.
+#[test]
+fn every_control_has_room_in_its_row() {
+    let text = crate::overlay::tests::text();
+    let mut narrow = Chrome::default();
+    narrow.dialog_width = ferrum_config::DialogWidth::new(360).unwrap();
+    for metrics in [Chrome::default(), narrow] {
+        let mut out = Vec::new();
+        let mut dialog = dialog(2, 1200, &mut out);
+        let preset = RecipeId::Preset(super::super::recipe::Preset::FrontBack);
+        dialog.recipe.click(preset, &dialog.dirs.paths());
+        dialog.layout(&Frame { text: &text, metrics, ..frame(1200) });
+        let widths = (0..SWATCHES).map(|at| dialog.controls.rect_of(Id::Swatch(at)).unwrap().width);
+        let widths: Vec<u32> = widths.collect();
+        assert!(widths.iter().all(|width| *width == widths[0]), "{widths:?}");
+        for element in &dialog.controls.elements {
+            assert!(element.rect().width >= 12, "{element:?} in {:?}", dialog.rect);
+        }
+    }
 }

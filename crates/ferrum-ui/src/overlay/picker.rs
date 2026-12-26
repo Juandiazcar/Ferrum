@@ -139,10 +139,9 @@ impl Picker {
             frame.row,
             gap,
         );
-        let mut cells = Cells::new(rows.next_row(), gap);
-        let mut elements: Vec<Element<Id>> = (0..SWATCHES)
-            .map(|i| Element::Control { rect: cells.take(side), id: Id::Swatch(i) })
-            .collect();
+        let swatches = Cells::new(rows.next_row(), gap).split(SWATCHES, side).enumerate();
+        let mut elements: Vec<Element<Id>> =
+            swatches.map(|(at, rect)| Element::Control { rect, id: Id::Swatch(at) }).collect();
         for (id, label) in [(Id::Hex, strings::FIELD_COLOR), (Id::Icon, strings::FIELD_ICON)] {
             let mut cells = Cells::new(rows.next_row(), gap);
             let label_rect = cells.take(frame.button_width(strings::FIELD_COLOR));

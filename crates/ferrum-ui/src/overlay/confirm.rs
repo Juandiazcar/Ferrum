@@ -278,7 +278,6 @@ fn types_text(event: &KeyEvent<'_>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::UiText;
     use crate::layout::Platform;
     use crate::overlay::tests::frame;
 
@@ -341,13 +340,8 @@ mod tests {
     /// Long texts and session names wrap inside the dialog instead of being cut at its edge.
     #[test]
     fn a_long_body_wraps_inside_the_dialog() {
-        use ferrum_render::Glyphs;
-        use ferrum_render::font::{Family, Fonts};
-        let mut text = UiText::default();
-        let glyphs = Glyphs::new(Fonts::new(Family::Embedded, None).unwrap(), 1 << 20);
-        let frame = frame(800);
-        text.update(&glyphs, frame.scale).unwrap();
-        let frame = Frame { text: &text, ..frame };
+        let text = crate::overlay::tests::text();
+        let frame = Frame { text: &text, ..frame(800) };
         for body in [strings::PASTE_LINES_WHY.to_owned(), format!("{} asks", "n".repeat(128))] {
             let confirmed = Confirmed::ClipboardRead {
                 session: SessionId(1),

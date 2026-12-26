@@ -7,6 +7,14 @@ use super::*;
 /// The text of every [`frame`]: a static, because Miri reports a leaked box.
 static TEXT: LazyLock<UiText> = LazyLock::new(UiText::default);
 
+/// Text as wide as it is in the app.
+pub(crate) fn text() -> UiText {
+    let fonts = ferrum_render::font::Fonts::new(ferrum_render::font::Family::Embedded, None);
+    let mut text = UiText::default();
+    text.update(&ferrum_render::Glyphs::new(fonts.unwrap(), 1 << 20), frame(0).scale).unwrap();
+    text
+}
+
 /// A project named `name` with `sessions` sessions.
 pub(crate) fn project(name: &str, sessions: u64) -> crate::model::ProjectEntry {
     let session = |id| crate::model::SessionEntry {

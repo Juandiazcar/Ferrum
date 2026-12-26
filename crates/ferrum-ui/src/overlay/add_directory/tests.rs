@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use ferrum_project::MAX_TEXT_BYTES;
 
+use super::super::dirs::entry_cells;
 use super::*;
+use crate::draw::TextSize;
 #[cfg(unix)]
 use crate::edit::DirInfo;
 use crate::input::{Key, Modifiers, NamedKey};
@@ -103,4 +105,26 @@ fn tab_reaches_what_is_scrolled_out_of_view() {
         seen.push(id);
     }
     assert_eq!(seen.len(), 16 * 3 + 5, "every control once: {seen:?}");
+}
+
+/// The note beside a path says why *Add* is off: a long path leaves it its room.
+#[test]
+fn what_is_wrong_with_a_folder_shows_beside_a_long_path() {
+    let text = crate::overlay::tests::text();
+    let mut dialog = dialog();
+    let ctx = &mut Ctx { platform: Platform::Other, out: &mut Vec::new() };
+    dialog.dirs.add(&[PathBuf::from("/w")], ctx);
+    dialog.layout(&Frame { text: &text, ..crate::overlay::tests::frame(800) });
+    let up = dialog.controls.rect_of(Id::Dir(DirId::Up(0))).unwrap();
+    let row = dialog.dirs.entry_row(up);
+    let note = text.width(strings::NOT_A_FOLDER, TextSize::Small);
+    for path in [2, 40, 4096] {
+        let path = text.width(&"p".repeat(path), TextSize::Body);
+        let (path, beside) = entry_cells(row, (path, note), 8);
+        assert!(path.width >= 16 && beside.width >= note, "{path:?} {beside:?}");
+        assert!(path.right() < beside.x && beside.right() <= up.x);
+    }
+    let field = dialog.controls.rect_of(Id::Dir(DirId::Path)).unwrap();
+    let hint = text.width(strings::HINT_PICK_FAILED, TextSize::Body);
+    assert!(hint + 8 <= field.width, "{hint} {field:?}");
 }

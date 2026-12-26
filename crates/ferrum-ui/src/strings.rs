@@ -367,6 +367,8 @@ pub const NOT_USABLE: &str = "path not usable (not valid Unicode, or too long)";
 /// Shown in the dialogs when the folder picker gave no answer (ADR 0025: the path field is the
 /// fallback).
 pub const PICK_FAILED: &str = "The folder dialog is not available: type the path below";
+/// The same, in the path field itself: it has room for little more.
+pub const HINT_PICK_FAILED: &str = "No folder dialog: type the path";
 /// Shown after a menu item the running daemon is too old for (protocol 1.3).
 pub const NEEDS_NEWER_DAEMON: &str = "(needs a newer daemon)";
 /// Recipe preset: no recipe.

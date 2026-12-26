@@ -212,8 +212,11 @@ impl DirList {
             DirId::Path => {
                 form::input(canvas, rect, &self.path, focus);
                 if self.path.text().is_empty() && (focus == Focus::Blurred || self.picker_failed) {
-                    let hint =
-                        if self.picker_failed { strings::PICK_FAILED } else { strings::HINT_PATH };
+                    let hint = if self.picker_failed {
+                        strings::HINT_PICK_FAILED
+                    } else {
+                        strings::HINT_PATH
+                    };
                     let x = rect.x.saturating_add(canvas.scale.px(tokens::SPACING * 2));
                     canvas.text(hint, x, rect, form::body(chrome.tertiary));
                 }
@@ -222,20 +225,38 @@ impl DirList {
         }
     }
 
+    /// The room of a directory, left of its *Up* button at `up`.
+    pub(super) fn entry_row(&self, up: Rect) -> Rect {
+        Rect { x: self.left, width: up.x.saturating_sub(self.left), ..up }
+    }
+
     /// The path and its branch, left of its *Up* button at `up`.
     fn paint_entry(&self, canvas: &mut Canvas<'_, '_>, up: Rect, index: usize) {
         let Some(entry) = self.entries.get(index) else { return };
         let chrome = canvas.theme.chrome;
-        let row = Rect { x: self.left, width: up.x.saturating_sub(self.left), ..up };
-        let advance = canvas.text(&entry.shown, row.x, row, form::body(chrome.text));
+        let row = self.entry_row(up);
         let (note, color) = match &entry.info {
             DirInfo::Directory(Some(branch)) => (branch.as_str(), chrome.muted),
             DirInfo::NotADirectory => (strings::NOT_A_FOLDER, chrome.danger),
             DirInfo::NotUsable => (strings::NOT_USABLE, chrome.danger),
             DirInfo::Directory(None) | DirInfo::Unknown => ("", chrome.muted),
         };
-        let x = row.x.saturating_add(advance).saturating_add(canvas.scale.px(tokens::SPACING * 2));
+        let widths = (
+            canvas.text.width(&entry.shown, TextSize::Body),
+            canvas.text.width(note, TextSize::Small),
+        );
+        let (path, beside) = entry_cells(row, widths, canvas.scale.px(tokens::SPACING * 2));
+        canvas.text(&entry.shown, path.x, path, form::body(chrome.text));
         let style = TextStyleSpec { size: TextSize::Small, weight: tokens::WEIGHT_BODY, color };
-        canvas.text(note, x, row, style);
+        canvas.text(note, beside.x, beside, style);
     }
+}
+
+/// Where a path and its note go in `row`, `gap` apart, for texts that wide: a path too long
+/// for both is cut, down to a third of the row, for the note says why *Create* is off.
+pub(super) fn entry_cells(row: Rect, (path, note): (u32, u32), gap: u32) -> (Rect, Rect) {
+    let note = if note == 0 { 0 } else { note.saturating_add(gap) };
+    let mut cells = Cells::new(row, gap);
+    let path = cells.take(path.min(row.width.saturating_sub(note).max(row.width / 3)));
+    (path, cells.rest())
 }

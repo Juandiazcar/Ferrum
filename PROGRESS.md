@@ -168,6 +168,22 @@ as one of seven did before (`Q-57`); beside the focus those had 60.000 to 60.003
 
 `ferrum` on Linux x86_64 has 5 953 792 bytes, of 6 000 000. Not measured: a display above 60 Hz, and memory again.
 
+## Miri in the nightly (branch `nightly-miri`)
+
+The scheduled run on `main` 51932239921 failed in two Miri jobs.
+
+- **`ferrum-config`**: Miri cannot sync a directory, so the first swap test ended the job and
+  nothing after it had run since the swap came. The ten swap tests that sync one are left out, and
+  the one that starts `mkfifo`. Behind them, three tests took 12 minutes to over an hour each (all of
+  Unicode, every field of the settings, hostile theme files) and now have fewer cases under Miri.
+- **`ferrum-ui`**: 108 of 363 tests in the 60 minutes. The slowest have fewer cases or a smaller
+  screen under Miri; the two on pastes of megabytes and nine more that draw `tiny-skia` tiles are left
+  out. The tests run in three jobs, a third in each; the limit stays at 60 minutes.
+- **Proof**: run 51956180577 (those jobs only, on a temporary branch): `ferrum-config` in 16 minutes
+  (100 passed, 11 ignored), `ferrum-ui` in 17, 29 and 20 minutes (407 passed). The test of every
+  letter was shortened again after it (670 s to 28 s, run 51959483425). What is left out or shortened
+  under Miri runs whole in `ci.yml`.
+
 ## What the verification of those fixes found (branch `verify-fixes`)
 
 - **The daemon slept on what a late step of its turn left to do.** When one of two Ferrums on a session went, the other got its size

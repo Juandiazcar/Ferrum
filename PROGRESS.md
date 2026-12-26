@@ -107,6 +107,13 @@ with `tracing-subscriber` 0.3.24, `smallvec` 1.16.7, `swash` 0.2.11 and `unicode
 `cargo xtask bench --quick` against 97606da0 (#195): all 27 within the limit. The parser was up to 8.7 % slower there; the same benches with a
 build of each commit in turns, four rounds, show no difference, and Unicode text about 10 % faster. Not measured: sizes on Linux and Windows.
 
+## Manual checks on macOS by script (WP-20, branch `rc-checks`, 2026-12-26)
+
+Every macOS row of `docs/manual-verification.md` was gone through once on `a8d9caec`, on the maintainer's Mac, without a person: 22 passed,
+48 partial, 5 failed, 31 pending. The nine findings (R1-1 to R1-9) are in that file, *Run R1*, with the way to see each; none is fixed.
+Still without a person: the hour of fuzzing per target (MV-GATE-3), started that day. The rest needs a person, a second display, other
+systems or a published version. Next: fix the findings, then the rows left by a person.
+
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 
 Traced stage by stage with a build that is not committed (each stage's time, processor time and core). Maintainer's Mac (Apple M2, 60 Hz,

@@ -50,6 +50,29 @@ Also open, from the audit:
 
 To see again by a person: MV-09-1 (moves), and the steps of R1-1 to R1-8.
 
+## Dependencies of December (branch `deps-dec`)
+
+In place of Dependabot's #173. The latest stable versions on crates.io on 2026-12-26 that are at least 7 days old, one commit for each library:
+`mio` 1.2.6, `toml` 1.2.3, `memchr` 2.8.4, `rustc-hash` 2.1.5, `tar` 0.4.47, `zstd` 0.14.5, `getrandom` 0.4.4, `clap` 4.6.10, `tracing` 0.1.45
+with `tracing-subscriber` 0.3.24, `smallvec` 1.16.7, `swash` 0.2.11 and `unicode-segmentation` 1.14.0. The fuzz lock files follow.
+
+- **Security:** `zstd` brings the C library 1.6.0, which fixes CVE-2026-124851 (malformed data could expose uninitialized memory while
+  it is decompressed; an import decompresses files of others).
+- **Unicode 18:** `unicode-segmentation` 1.13.3 was the one library still at Unicode 17, and what broke `unicode_conformance`: rule GB9c now
+  joins a consonant to the linker before it, whatever comes before. No width changes. The test files are those of 18.0.0 and the table of emoji
+  drawn in color has nine more characters.
+- **Left where they are, too new:** `rustix` 1.1.7, `libc` 0.2.192, `zstd` 0.14.6, `uuid` 1.30.0, `thiserror` 2.0.24, `lz4_flex` 1.0.0, `smallvec`
+  2.0.0, `mimalloc` and `libmimalloc-sys` 3.7.3. **Left for a pull request of its own, a major version:** `windows-sys` 0.101.0.
+
+| macOS, release, bytes | before | after | contents of the sections |
+|---|---|---|---|
+| `ferrum` | 4 338 928 | 4 355 488 | +2 284 (the file grows by a page of 16 KiB) |
+| `ferrumd` | 2 581 216 | 2 581 152 | -1 432 |
+| `ferrum-update` | 1 817 264 | 1 817 280 | -716 |
+
+`cargo xtask bench --quick --against origin/main`: all 27 within the limit. The parser was up to 8.7 % slower there; the same benches with a
+build of each commit in turns, four rounds, show no difference, and Unicode text about 10 % faster. Not measured: sizes on Linux and Windows.
+
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 
 Traced stage by stage with a build that is not committed (each stage's time, processor time and core). Maintainer's Mac (Apple M2, 60 Hz,

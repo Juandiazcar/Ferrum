@@ -303,7 +303,7 @@ impl Daemon {
     pub(super) fn hold_for_import(&mut self, job: Job) -> Option<Job> {
         let Some(Stage::Import { held, .. }) = &mut self.transfer.stage else { return Some(job) };
         match job {
-            Job::Write(_) | Job::Remove(_) | Job::Announce(_) => {
+            Job::Write(_) | Job::Store(_) | Job::Remove(_) | Job::Announce(_) => {
                 held.push(job);
                 None
             }
@@ -318,7 +318,7 @@ impl Daemon {
         let is_replaced = imported.is_ok() && mode == ImportMode::Replace;
         while let Some(job) = held.pop() {
             // The files of the replaced projects are in the backup, as they were.
-            if !(is_replaced && matches!(job, Job::Write(_) | Job::Remove(_))) {
+            if !(is_replaced && matches!(job, Job::Write(_) | Job::Store(_) | Job::Remove(_))) {
                 self.submit(job);
             }
         }
@@ -344,6 +344,7 @@ impl Daemon {
     fn end_projects(&mut self) {
         let old: Vec<ProjectId> = self.projects.order().iter().map(|id| ProjectId(id.0)).collect();
         self.projects.clear(); // first: closing its sessions writes no file then
+        self.moving = None;
         let sessions: Vec<SessionId> = self.sessions.keys().copied().collect();
         for session in sessions {
             self.close_session(session);

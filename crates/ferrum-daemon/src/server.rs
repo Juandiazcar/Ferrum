@@ -22,6 +22,7 @@ mod isolation;
 mod lend;
 mod lifecycle;
 pub(crate) mod listing;
+mod moves;
 mod mutations;
 mod opening;
 mod output;
@@ -145,6 +146,8 @@ pub struct Daemon {
     backlog: Backlog,
     /// Changes the clients asked for that wait their turn, and how many more they may ask for.
     waiting: Waiting,
+    /// The move of a session whose new project is being stored.
+    moving: Option<moves::Move>,
     /// The clients that ended all sessions and wait for the answer, with their request numbers.
     endings: Vec<(u64, u64)>,
     /// The export or import under way (`transfer.rs`).
@@ -218,6 +221,7 @@ impl Daemon {
             worker,
             backlog: Backlog::default(),
             waiting: Waiting::default(),
+            moving: None,
             endings: Vec::new(),
             transfer: Transfers::new(&config.data_dir),
             bus: EventBus::default(),
@@ -431,6 +435,7 @@ impl Daemon {
         let is_idle = self.sessions.is_empty()
             && self.clients.is_empty()
             && !self.transfer.is_importing()
+            && self.moving.is_none()
             && self.waiting.is_empty();
         self.idle_since = match (is_idle, self.idle_since) {
             (true, None) => Some(self.ports.clock.now()),

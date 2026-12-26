@@ -1,6 +1,7 @@
 //! The limit on mutations (sessions and projects created, changed, closed; `docs/10` §2:
 //! per-connection rate and memory limits), and those that wait for it. None is dropped in silence:
-//! one that came too fast, while the backlog is full or while an import replaces the projects, runs
+//! one that came too fast, while the backlog is full, while an import replaces the projects or while a
+//! move is being stored, runs
 //! later, in the order its client sent them, also when that client is gone by then. What waits of a
 //! client is bounded; one that sends more is disconnected, connects again and is told what is
 //! true. What those that are gone left is bounded in all, apart from the others, so that a process
@@ -167,7 +168,7 @@ impl Daemon {
 
     /// Whether nothing but its rate holds a client back.
     fn takes_mutations(&self) -> bool {
-        !self.is_backlog_full() && !self.transfer.is_importing()
+        !self.is_backlog_full() && !self.transfer.is_importing() && self.moving.is_none()
     }
 
     /// Does the mutations whose turn has come.

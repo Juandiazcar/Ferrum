@@ -146,6 +146,8 @@ pub(crate) enum Job {
     /// Read a slice of an imported history into a lent terminal.
     Replay(Box<Replay>),
     Write(Write),
+    /// As `Write`, and tell whether it is stored: a move of a session waits for it.
+    Store(Write),
     /// Delete a project file (the project was removed).
     Remove(std::path::PathBuf),
     /// A message to broadcast once every job queued before it is done (an echo of a mutation
@@ -221,6 +223,8 @@ pub(crate) enum Done {
     Imported(Result<Box<Imported>, ImportError>),
     /// An imported history goes on after this slice; its end is `Returned`.
     Replaying(Box<Replay>),
+    /// The file is stored; `None` when it could not be.
+    Stored(Option<Write>),
     Announced(Box<DaemonMessage>),
     Replied {
         client: u64,
@@ -382,6 +386,7 @@ fn failed(job: &Job) -> Option<Done> {
         Job::Reflow(job) => Some(returned(job.session, &job.cancel)),
         Job::Replay(replay) => Some(returned(replay.session, &replay.loan)),
         Job::Settings(_) => Some(Done::Settings(None)),
+        Job::Store(_) => Some(Done::Stored(None)),
         Job::Stage { .. } => Some(Done::Staged(Err(std::io::ErrorKind::Other.into()))),
         _ => None,
     }
@@ -407,9 +412,10 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
             None
         }
         Job::Write(write) => {
-            save(&write);
+            let _logged = save(&write);
             None
         }
+        Job::Store(write) => Some(Done::Stored(save(&write).then_some(write))),
         Job::Remove(path) => {
             remove(&path);
             None

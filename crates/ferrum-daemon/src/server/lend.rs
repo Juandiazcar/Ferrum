@@ -153,6 +153,7 @@ impl Daemon {
             Done::Importing(import) => self.importing(import),
             Done::Imported(imported) => self.imported(imported.map(|imported| *imported)),
             Done::Replaying(replay) => self.replaying(replay),
+            Done::Stored(stored) => self.move_stored(stored),
             Done::Announced(message) => self.announced(*message),
             Done::Replied { client, message } => {
                 // At once, after the session events before it: a project event that the worker

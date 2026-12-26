@@ -21,16 +21,8 @@ use crate::session::restart::Continued;
 use crate::session::{SessionKind, guarded};
 use crate::worker::Job;
 
-fn key(id: ProjectId) -> ProjectKey {
+pub(super) fn key(id: ProjectId) -> ProjectKey {
     ProjectKey(id.0)
-}
-
-/// Makes `entry`, whose folder was `root`, one of a project with `roots`: it belongs to the same
-/// folder there, else to the first (`FR-PROJ-003`: the default), and starts again where it was.
-fn settle(entry: &mut SessionEntry, root: Option<PathBuf>, roots: &[PathBuf]) {
-    let same = roots.iter().position(|known| Some(known) == root.as_ref());
-    entry.root = same.and_then(|at| u16::try_from(at).ok()).unwrap_or_default();
-    entry.cwd = entry.cwd.take().or(root);
 }
 
 impl Daemon {
@@ -154,7 +146,7 @@ impl Daemon {
     }
 
     /// Removes a session from its project's list and layout.
-    fn forget_session(&mut self, project: ProjectId, id: SessionId) {
+    pub(super) fn forget_session(&mut self, project: ProjectId, id: SessionId) {
         let removed = self.change_project(project, |parts| {
             parts.sessions.retain(|entry| entry.key.0 != id.0);
             parts.layout = parts.layout.take().and_then(|tree| tree.without(SessionKey(id.0)));
@@ -288,39 +280,6 @@ impl Daemon {
                 event: SessionEvent::Renamed(name),
             });
         }
-    }
-
-    fn move_session(&mut self, id: SessionId, to: ProjectId, index: u32) {
-        let Some(from) = self.sessions.get(&id).map(|session| session.project) else { return };
-        let Some(project) = self.projects.get(key(from)) else { return };
-        let entry = project.sessions().iter().find(|e| e.key.0 == id.0).cloned();
-        let Some(mut entry) = entry else { return };
-        let root = project.roots().get(usize::from(entry.root)).cloned();
-        let index = usize::try_from(index).unwrap_or(usize::MAX);
-        let inserted = self.change_project(to, |parts| {
-            parts.sessions.retain(|known| known.key.0 != id.0);
-            let at = index.min(parts.sessions.len());
-            if from != to {
-                settle(&mut entry, root, &parts.roots);
-            }
-            parts.sessions.insert(at, entry);
-            Ok(())
-        });
-        if !inserted {
-            return;
-        }
-        if from != to {
-            self.forget_session(from, id);
-        }
-        if let Some(session) = self.sessions.get_mut(&id) {
-            session.project = to;
-        }
-        let index = u32::try_from(index).unwrap_or(u32::MAX);
-        self.announce(DaemonMessage::ProjectEvent(ProjectEvent::SessionMoved {
-            session_id: id,
-            project_id: to,
-            index,
-        }));
     }
 
     /// Stores a project's layout and announces it; a refused layout is answered to its sender

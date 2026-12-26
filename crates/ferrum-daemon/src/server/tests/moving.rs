@@ -58,6 +58,12 @@ impl Rig {
         project.sessions().iter().map(|entry| SessionId(entry.key.0)).collect()
     }
 
+    /// The file of `project`.
+    fn file(&self, project: ProjectId) -> PathBuf {
+        let name = ferrum_project::ProjectId(project.0).file_name();
+        self.dir.join("data").join(ferrum_project::PROJECTS_DIR).join(name)
+    }
+
     /// Lowers the limits to one session and one folder.
     fn lower_limits(&mut self) {
         let limits = &mut self.daemon.config.settings.projects.limits;
@@ -172,4 +178,95 @@ fn a_project_over_its_limits_gets_smaller() {
     rig.send(&client, &change(ProjectChange::SetRoots(fewer)));
     rig.settle(&mut client);
     assert_eq!(stored(&rig), ("new".to_owned(), 1));
+}
+
+/// The file of the other project cannot be written (a full disk), that of its own one can: the
+/// session stays where it is, also after a restart.
+#[test]
+fn a_move_that_cannot_be_stored_moves_nothing() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let from = rig.project_over(&mut client, &["front"]);
+    let to = rig.project_over(&mut client, &["other"]);
+    let session_id = rig.started(&mut client, from).unwrap();
+    let file = rig.file(to);
+    let before = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir_all(file.join("in the way")).unwrap(); // no file takes its place
+    rig.send(&client, &ClientMessage::MoveSession { session_id, project_id: to, index: 0 });
+    rig.settle(&mut client);
+    assert_eq!((rig.listed(from), rig.listed(to)), (vec![session_id], vec![]));
+    let is_move = |m: &DaemonMessage| {
+        matches!(m, DaemonMessage::ProjectEvent(ProjectEvent::SessionMoved { .. }))
+    };
+    assert!(!client.got.iter().any(is_move));
+
+    std::fs::remove_dir_all(&file).unwrap();
+    std::fs::write(&file, before).unwrap();
+    let mut rig = rig.restarted();
+    assert_eq!((rig.listed(from), rig.listed(to)), (vec![session_id], vec![]));
+    let mut client = rig.connect(PROTOCOL_VERSION); // and moves once there is room
+    rig.send(&client, &ClientMessage::MoveSession { session_id, project_id: to, index: 0 });
+    rig.wait(&mut client, "the move", is_move);
+    let rig = rig.restarted();
+    assert_eq!((rig.listed(from), rig.listed(to)), (vec![], vec![session_id]));
+}
+
+/// Closed while its move is being stored: it is in neither project.
+#[test]
+fn a_session_closed_during_its_move_is_gone() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let from = rig.project_over(&mut client, &["front"]);
+    let to = rig.project_over(&mut client, &["other"]);
+    let session_id = rig.started(&mut client, from).unwrap();
+    rig.send(&client, &ClientMessage::MoveSession { session_id, project_id: to, index: 0 });
+    rig.send(&client, &ClientMessage::CloseSession { session_id });
+    rig.settle(&mut client);
+    let rig = rig.restarted();
+    assert_eq!((rig.listed(from), rig.listed(to)), (vec![], vec![]));
+}
+
+/// A daemon killed between the two files of a move leaves the session in both projects: the next
+/// one keeps it in one, for good.
+#[test]
+fn a_session_in_two_projects_is_kept_in_one() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let from = rig.project_over(&mut client, &["front"]);
+    let to = rig.project_over(&mut client, &["other"]);
+    let [session_id, stays] = [(); 2].map(|()| rig.started(&mut client, from).unwrap());
+    let file = rig.file(from);
+    let before = std::fs::read(&file).unwrap();
+    rig.send(&client, &ClientMessage::MoveSession { session_id, project_id: to, index: 0 });
+    rig.settle(&mut client);
+    assert_eq!(rig.listed(to), [session_id]);
+    let Rig { daemon, dir, .. } = rig;
+    drop(daemon);
+    std::fs::write(&file, before).unwrap();
+
+    let mut rig = Rig::of(dir);
+    let all = |rig: &Rig| [rig.listed(from), rig.listed(to)].concat();
+    assert_eq!(all(&rig).iter().filter(|id| **id == session_id).count(), 1);
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    rig.send(&client, &ClientMessage::CloseSession { session_id });
+    rig.settle(&mut client);
+    assert_eq!(all(&rig.restarted()), [stays], "closed in one, it does not come back in the other");
+}
+
+/// A session of the other project closes while the move is being stored, which writes that file too:
+/// the moved one is in it all the same.
+#[test]
+fn a_close_during_a_move_loses_nothing() {
+    let mut rig = Rig::new();
+    let mut client = rig.connect(PROTOCOL_VERSION);
+    let from = rig.project_over(&mut client, &["front"]);
+    let to = rig.project_over(&mut client, &["other"]);
+    let session_id = rig.started(&mut client, from).unwrap();
+    let closed = rig.started(&mut client, to).unwrap();
+    rig.send(&client, &ClientMessage::MoveSession { session_id, project_id: to, index: 0 });
+    rig.send(&client, &ClientMessage::CloseSession { session_id: closed });
+    rig.settle(&mut client);
+    let rig = rig.restarted();
+    assert_eq!((rig.listed(from), rig.listed(to)), (vec![], vec![session_id]));
 }

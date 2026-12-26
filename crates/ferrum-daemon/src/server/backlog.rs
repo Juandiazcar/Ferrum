@@ -102,6 +102,9 @@ impl Daemon {
 
     /// Ends the worker once it did all that was asked of it.
     pub(super) fn shutdown(&mut self) {
+        if !self.waiting.is_empty() || self.transfer.held() > 0 {
+            tracing::warn!("the daemon ends before the changes that waited; they are not made");
+        }
         self.worker.stop(std::mem::take(&mut self.backlog.jobs));
     }
 }

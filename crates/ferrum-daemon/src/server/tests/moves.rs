@@ -58,7 +58,9 @@ impl Moving {
     }
 
     fn cwd(&mut self, id: SessionId, name: &str) {
-        let uri = crate::cwd::to_uri(&self.rig.dir.join(name));
+        // As shells send it: with `/`, also before the drive of Windows.
+        let path = self.rig.dir.join(name).to_str().unwrap().replace('\\', "/");
+        let uri = format!("file://h/{}", path.trim_start_matches('/'));
         self.rig.daemon.remember_cwd(id, &uri);
     }
 

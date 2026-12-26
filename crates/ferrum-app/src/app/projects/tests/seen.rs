@@ -85,6 +85,13 @@ fn a_window_edits_a_profile_and_hears_of_the_disconnect() {
     let (mut h, _windows) = two(Settings::default());
     assert_eq!(h.app.project_action(Action::EditProfile(SessionId(1))), None);
     assert!(h.app.window.as_mut().unwrap().view.is_in_settings());
+    // The profile it started with, not the default of now, which is only for an older daemon.
+    h.app.settings.shells.default_profile = Some("now".into());
+    assert_eq!(h.app.profile_to_edit(SessionId(1)), Some("now"));
+    let profile = Some(Text::new("mine"));
+    let event = SessionEvent::Started { pid: 7, started_at: 1, profile };
+    h.daemon(&[DaemonMessage::SessionEvent { session_id: SessionId(1), event }]);
+    assert_eq!(h.app.profile_to_edit(SessionId(1)), Some("mine"));
 
     let (mut h, _windows) = two(Settings::default());
     h.daemon(&[screen(1)]);
@@ -190,7 +197,7 @@ pub(super) fn screen(session: u64) -> DaemonMessage {
 }
 
 /// The keys `session` got since the last look.
-fn typed(h: &mut Harness, session: u64) -> String {
+pub(super) fn typed(h: &mut Harness, session: u64) -> String {
     let mut keys = String::new();
     for message in h.sent() {
         if let ClientMessage::Input { session_id, bytes } = message {

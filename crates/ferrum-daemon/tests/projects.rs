@@ -144,7 +144,7 @@ fn check_recipe_sessions(seen: &[DaemonMessage], back: &Path) {
     };
     let processes =
         [web, api].map(|session| event_of(session).filter_map(started).collect::<Vec<_>>());
-    let expected = [vec![None], vec![Some("helper".to_owned())]];
+    let expected = [(); 2].map(|()| vec![Some("helper".to_owned())]);
     assert_eq!(processes, expected, "each session reports its process and profile (tooltip)");
 }
 

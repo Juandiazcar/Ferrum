@@ -396,6 +396,7 @@ fn session_event() -> impl Strategy<Value = SessionEvent> {
             command
         }),
         any::<bool>().prop_map(|is_running| SessionEvent::Command { is_running }),
+        text().prop_map(SessionEvent::Program),
     ]
 }
 

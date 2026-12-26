@@ -23,10 +23,12 @@ struct Session {
     /// shown with `display`).
     cwd: Option<PathBuf>,
     state: SessionState,
-    /// Its process id and start (seconds since the Unix epoch), and its profile when not the
-    /// default (protocol 1.3 `Started`).
+    /// Its process id and start (seconds since the Unix epoch) while it runs, and the profile it
+    /// started with (protocol 1.3 `Started`); an older daemon leaves out the default one.
     process: Option<(u32, u64)>,
     profile: Option<String>,
+    /// The file name of the program it started with (protocol 1.10).
+    program: Option<String>,
     /// How its program exited, once it has.
     exit_code: Option<i32>,
     /// Why its program did not start, when it did not (protocol 1.8).
@@ -49,6 +51,7 @@ impl Session {
             state: state_of(&info.status),
             process: None,
             profile: None,
+            program: None,
             exit_code: match info.status {
                 SessionStatus::Exited { code } => code,
                 _ => None,
@@ -62,7 +65,7 @@ impl Session {
     /// Its program is over: nothing of it runs or progresses.
     fn end(&mut self, state: SessionState, exit_code: Option<i32>) {
         (self.state, self.exit_code) = (state, exit_code);
-        (self.is_busy, self.progress) = (false, None);
+        (self.process, self.is_busy, self.progress) = (None, false, None);
     }
 
     /// OSC 7 reports `file://host/path`: the path is shown and read.
@@ -96,7 +99,8 @@ pub(crate) enum ProgramTitle {
 /// What session names are made of besides the daemon's state (`docs/09` §2).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Naming {
-    /// The profile sessions start with: `shells.default_profile`, else the login shell's name.
+    /// The name of a session whose profile the daemon did not tell: `shells.default_profile`, else
+    /// the login shell's name.
     pub(crate) profile: String,
     /// Whether program titles name sessions.
     pub(crate) program_title: ProgramTitle,
@@ -271,9 +275,10 @@ impl ClientState {
             SessionEvent::Command { is_running } => session.is_busy = *is_running,
             SessionEvent::Progress { state, value } => session.progress = percent(*state, *value),
             SessionEvent::Started { pid, started_at, profile } => {
-                session.process = Some((*pid, *started_at));
+                session.process = (!session.state.is_over()).then_some((*pid, *started_at));
                 session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
             }
+            SessionEvent::Program(name) => session.program = Some(name.as_str().to_owned()),
             SessionEvent::Bell if session.state == SessionState::Running => {
                 session.state = SessionState::Bell;
             }
@@ -299,9 +304,14 @@ impl ClientState {
         self.projects.iter().find(|p| p.id == project).map_or(&[], |p| p.roots.as_slice())
     }
 
-    /// The profile `session` started with, when it is not the default one.
+    /// The profile `session` started with, when the daemon told it.
     pub(crate) fn profile_of(&self, session: SessionId) -> Option<&str> {
         self.sessions.get(&session)?.profile.as_deref()
+    }
+
+    /// The file name of the program `session` started with, when the daemon told it.
+    pub(crate) fn program_of(&self, session: SessionId) -> Option<&str> {
+        self.sessions.get(&session)?.program.as_deref()
     }
 
     /// The working directory of `session`, when known.

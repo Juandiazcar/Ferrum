@@ -2,6 +2,39 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## What the second run of the manual checks found (branch `session-label`)
+
+R1-1 to R1-8 were seen fixed. New: **R2-1**, a running session took the name of another default profile as soon as the settings (or an import)
+chose one. The daemon said "the default" of it, and the window looked up which that is each time. Now the daemon keeps the name of the profile
+that really started, or of the login shell, and tells it in the field `Started` and `StartFailed` already have; nothing new is stored.
+
+- A removed or renamed profile and an import change no name of what runs. A window opened later is told it too, also of a session that has
+  exited. *Edit profile* follows the same name.
+- The tooltip of a session that is over no longer counts its uptime on, and shows no process id.
+- **L1** (audit): the name told is only a label. After a rename or a removal of the profile, dropped files and pasted images were quoted for the login
+  shell, so a crafted file name could run a command in fish. Protocol 1.10 adds `SessionEvent::Program`, the file name of the program that really
+  started, told to every client, and the quoting follows only that.
+- A program that is no known shell gets the POSIX quoting, now in a form that fish reads the same (`env fish`, `wsl.exe`).
+- The other uses of a profile's name were looked at: a recipe's command is typed as the user wrote it, a start takes its directory and its program
+  from one look at the settings, and *Edit profile* only opens a page. None quotes anything.
+- An older window (before 1.10) that connects is no longer told the process of a session that is over, which it showed as running.
+- `PROVISIONAL`: with a daemon before 1.10 the shell is not known. Paths of letters, digits, spaces and `/ \ : . _ -` are pasted in double quotes,
+  which every shell reads the same; for any other, and for two `\` together (a Windows network path), the status bar says that nothing was pasted.
+- `PROVISIONAL`: a session started with the default profile still starts again (*Restart*, a restart of the daemon, an import of its project) with
+  the default of that moment, and is named after that one. Its project file and an export say "the default", as before.
+
+Open:
+
+- In a window 300 wide the labels *One terminal* and *Front + back* are cut in *New project*: the three presets share one row. They need rows of
+  their own there, and the dialog counts its rows before it knows its width.
+- The quoting is for the program the session was started with, not for another shell run inside it: with PowerShell or `cmd` started from another
+  shell, or by a wrapper (`env pwsh`, `cmd /c powershell`), a crafted file name can still run there.
+- *Edit profile* after a failed start opens the profile that failed, while *Retry* starts the default of now if the session named none. After a
+  rename of that profile it opens the list of profiles.
+- With a daemon of an older version the name still follows the default.
+
+To see again by a person: R2-1, with *zsh · home* running and another default profile chosen.
+
 ## What the first run of the manual checks found (branch `rc-fixes`)
 
 The findings R1-1 to R1-8 of run R1 on the maintainer's Mac (`docs/manual-verification.md`). Each has a test in the suite.
@@ -73,6 +106,16 @@ with `tracing-subscriber` 0.3.24, `smallvec` 1.16.7, `swash` 0.2.11 and `unicode
 
 `cargo xtask bench --quick` against 97606da0 (#195): all 27 within the limit. The parser was up to 8.7 % slower there; the same benches with a
 build of each commit in turns, four rounds, show no difference, and Unicode text about 10 % faster. Not measured: sizes on Linux and Windows.
+
+## Manual checks on macOS by script (WP-20, branch `rc-checks`, 2026-12-26)
+
+Every macOS row of `docs/manual-verification.md` was gone through once on `a8d9caec`, on the maintainer's Mac, without a person: 22 passed,
+48 partial, 5 failed, 31 pending. The nine findings (R1-1 to R1-9) are in that file, *Run R1*, with the way to see each; none was fixed then.
+Still without a person: the hour of fuzzing per target (MV-GATE-3), started that day. The rest needs a person, a second display, other
+systems or a published version.
+
+Run R2, the same day on `deecc36c`: R1-1 to R1-8 are fixed, R1-9 (scrolling) stays. One new small finding, R2-1. Now 23 passed, 52 partial,
+1 failed (MV-GATE-2) and 30 pending. R2-1 is fixed since (above); the rest needs a person.
 
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 

@@ -99,14 +99,19 @@ impl App {
         }
     }
 
-    /// Opens the settings at the profile `session` starts with.
+    /// Opens the settings at the profile `session` started with.
     pub(super) fn edit_profile(&mut self, session: SessionId) {
-        let name = self.state.profile_of(session);
-        let name = name.or(self.settings.shells.default_profile.as_deref());
+        let name = self.profile_to_edit(session).map(str::to_owned);
         if let Some(window) = &mut self.window {
             let settings = (&self.settings, &self.keybindings);
-            window.view.open_profile(settings, name, &mut self.actions);
+            window.view.open_profile(settings, name.as_deref(), &mut self.actions);
         }
+    }
+
+    /// The profile `session` started with; not told (an older daemon), the default one.
+    pub(super) fn profile_to_edit(&self, session: SessionId) -> Option<&str> {
+        let default = self.settings.shells.default_profile.as_deref();
+        self.state.profile_of(session).or(default)
     }
 
     /// Does what the settings pages ask.

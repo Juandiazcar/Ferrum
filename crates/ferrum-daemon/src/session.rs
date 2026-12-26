@@ -138,6 +138,13 @@ pub(crate) struct Session {
     pub(crate) starts_program: bool,
     /// Its history on disk was switched off when no client was there to be told of it.
     pub(crate) is_spill_untold: bool,
+    /// The name of the profile it was started with (`docs/09` §2), which the settings may no longer
+    /// have or call the default.
+    pub(crate) profile: Text,
+    /// The file name of the program it was started with (`SessionEvent::Program`).
+    pub(crate) program: Text,
+    /// The process id and start of its program, also once that is over.
+    pub(crate) started: Option<(u32, u64)>,
     /// Why it has no process, when that could not be started.
     pub(crate) start_failure: Option<StartFailure>,
     pub(crate) notified: Arc<Notified>,
@@ -192,7 +199,6 @@ pub(crate) struct Session {
 pub(crate) struct StartFailure {
     pub(crate) reason: Text,
     pub(crate) command: Text,
-    pub(crate) profile: Option<Text>,
 }
 
 /// An OSC 52 read of a program.
@@ -215,6 +221,8 @@ pub(crate) struct Parts {
     pub(crate) id: SessionId,
     pub(crate) project: ProjectId,
     pub(crate) kind: SessionKind,
+    pub(crate) profile: Text,
+    pub(crate) program: Text,
     pub(crate) term: Box<Term>,
 }
 
@@ -233,6 +241,9 @@ impl Session {
             kind: parts.kind,
             size: parts.term.size(),
             term: Some(parts.term),
+            profile: parts.profile,
+            program: parts.program,
+            started: pty.as_ref().and_then(|pty| pty.started),
             pty,
             status,
             announced: false,
@@ -447,6 +458,8 @@ mod tests {
             id: SessionId(1),
             project: ProjectId(ferrum_project::ProjectId::new_random().0),
             kind: SessionKind::Terminal,
+            profile: Text::new("sh"),
+            program: Text::new("sh"),
             term,
         };
         let mut session = Session::new(parts, None);

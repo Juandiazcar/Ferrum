@@ -180,3 +180,34 @@ fn a_name_over_the_limit_is_refused_in_its_field() {
     assert_eq!(why, Some(text::NAME_TOO_LONG.replace(text::A, "16")));
     assert_eq!(user.requests(), []);
 }
+
+/// A name that is too long since the limit was lowered can be made shorter, not longer.
+#[test]
+fn a_name_over_the_limit_can_be_shortened() {
+    for (length, is_taken) in [(20, true), (31, false)] {
+        let mut user = page(Some(recipe(&[start(&"x".repeat(30))])));
+        user.panel.settings.projects.limits.max_name_chars =
+            ferrum_config::MaxNameChars::new(16).unwrap();
+        let _keep = user.act(Id::Field(Place::Start(0, 0)));
+        user.typed(&"y".repeat(length));
+        let _keep = user.press(ENTER);
+        assert_eq!(user.panel.refused.is_none(), is_taken, "{length}");
+        assert_eq!(user.requests().len(), usize::from(is_taken), "{length}");
+    }
+}
+
+/// The name that *Add* gives is that of the folder, as much of it as a name may have.
+#[test]
+fn an_added_session_has_a_name_within_the_limit() {
+    let mut model = model();
+    model.projects[0].roots = vec![format!("/src/{}", "x".repeat(40))];
+    let mut user = user(&model);
+    user.panel.settings.projects.limits.max_name_chars =
+        ferrum_config::MaxNameChars::new(16).unwrap();
+    let _keep = user.act(Id::EditRecipe(SHOP));
+    let _read = user.requests();
+    tell(&mut user, SHOP, None);
+    let _keep = user.act(Id::AddStart);
+    let added = asked(&mut user).recipe.unwrap();
+    assert_eq!(added.sessions.as_slice()[0].name.as_str(), "x".repeat(16));
+}

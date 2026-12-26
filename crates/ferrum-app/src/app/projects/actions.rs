@@ -132,6 +132,9 @@ impl App {
             }
             ProjectEdit::AddRoots(new) if newer => self.add_roots(project_id, new),
             ProjectEdit::NewSessionIn(root) => self.create_session(project_id, root),
+            ProjectEdit::NewSession => {
+                self.create_session(project_id, self.new_session_root(project_id));
+            }
             ProjectEdit::DuplicateLayout(name) if newer => {
                 let request = self.starting(Starts::Copy(self.state.project_ids().count()));
                 let name = Text::new(name);

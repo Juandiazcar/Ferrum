@@ -9,7 +9,7 @@ use super::{Capture, Notice, WindowView, known_limits};
 use crate::action::{Action, Command, Direction};
 use crate::geometry::Point;
 use crate::input::KeyEvent;
-use crate::layout::Platform;
+use crate::layout::{Platform, SidebarMode};
 use crate::widgets::sidebar::{Gestures, Release, Released, RenameTarget, Sidebar, SidebarRow};
 use crate::widgets::{Click, PointerButton};
 
@@ -20,23 +20,24 @@ impl WindowView {
     }
 
     /// A press on a sidebar row: the left button presses (a click, a double-click or a drag)
-    /// or opens a header's `…` menu; the right one opens a header's menu; the middle one closes
-    /// a session (`docs/09` §2).
+    /// or opens a row's `…` menu (the rail shows none); the right one opens a row's menu; the
+    /// middle one closes a session (`docs/09` §2).
     pub(super) fn sidebar_pressed(&mut self, row: SidebarRow, click: Click, out: &mut Vec<Action>) {
         let place = self.sidebar_place();
         let rect = self.sidebar.rect_of(&self.model, place, row).unwrap_or_default();
+        let has_more = self.spec.sidebar != SidebarMode::Rail;
         match (click.button, row) {
-            (PointerButton::Left, SidebarRow::Project(index))
-                if Sidebar::on_more(rect, click.point) =>
+            (PointerButton::Left, SidebarRow::Project(_) | SidebarRow::Session(..))
+                if has_more && Sidebar::on_more(rect, click.point) =>
             {
-                self.open_menu(index, Point::new(rect.right(), rect.bottom()));
+                self.open_menu(row, Point::new(rect.right(), rect.bottom()));
             }
             (PointerButton::Left, _) => {
                 self.capture = Some(Capture::Sidebar);
                 self.sidebar.press(row, click.point);
             }
-            (PointerButton::Right, SidebarRow::Project(index)) => {
-                self.open_menu(index, click.point);
+            (PointerButton::Right, SidebarRow::Project(_) | SidebarRow::Session(..)) => {
+                self.open_menu(row, click.point);
             }
             (PointerButton::Middle, SidebarRow::Session(project, index)) => {
                 let entry = self.model.projects.get(project).and_then(|p| p.sessions.get(index));

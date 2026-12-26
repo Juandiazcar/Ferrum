@@ -11,9 +11,9 @@ window.
 - **Switch**: click it, `Ctrl+P` / `Cmd+P` for the quick switch, or `Ctrl+Alt+Down` / `Ctrl+Cmd+Down` for
   the next one. A project without sessions opens with its recipe, or with one session in its first
   folder.
-- **Project menu**: right-click it, press its `...`, or `Shift+F10`. It has *Rename*, *Change color/icon*,
-  *Add directory*, *Open directories in new session*, *Duplicate layout*, *Close all sessions* and *Remove
-  project*. Removing a project ends its sessions and never touches its folders.
+- **Project menu**: right-click it, press its `...`, or `Shift+F10`. It has *New session*, *Rename*, *Change
+  color/icon*, *Add directory*, *Open directories in new session*, *Duplicate layout*, *Close all sessions* and
+  *Remove project*. Removing a project ends its sessions and never touches its folders.
 - **Git branch**: the status bar shows the branch of the active session's folder. Ferrum reads it from
   the repository's files and runs no `git`.
 - **Without a project**: *Quick terminal* keeps its sessions in a project called *Scratch*, in your home
@@ -24,6 +24,9 @@ window.
 - **New**: `Ctrl+Shift+T` / `Cmd+T`, in the project's first folder. *New sessions start in* (Settings →
   Projects) can make it the folder of the active session.
 - **Go to one**: `Ctrl+Tab` for the next, `Alt+1` to `Alt+9` / `Cmd+1` to `Cmd+9` by its place.
+- **Session menu**: right-click it in the sidebar, or press its `...`. It has what can be done with that session
+  and its pane, with the shortcuts: *Zoom pane*, *Split right*, *Split down*, *Find*, *Rename*, *Hide pane* and
+  *Close session*.
 - **Rename**: `F2` or a double-click. Until then a session has the title its program sets.
 - **Move**: drag it to another place, to another project or into a pane.
 - **Close**: `Ctrl+Shift+W` / `Cmd+W`, or a middle click in the sidebar. This ends its program.
@@ -55,6 +58,10 @@ keys. Ferrum starts it again, and the sessions come back as after a restart of t
 - **Resize**: drag the line between two panes, or `Ctrl+Shift+Left`, `Right`, `Home`, `End` /
   `Ctrl+Cmd+Shift+arrows`. `Ctrl+Shift+G` / `Ctrl+Cmd+Shift+E` makes them equal.
 - **Zoom** the pane with the keyboard, and back: `Ctrl+Shift+Z` / `Cmd+Shift+Enter`.
+- **Hide** a pane with `Ctrl+Shift+F5` / `Cmd+Shift+H` or its session's menu: the others take its space, its
+  program goes on and it stays in the sidebar. To have it back, *Show beside the others* in that menu puts it
+  right of the active pane, and a drag puts it where you like. A click shows it in place of the active pane,
+  which is then the hidden one. The last pane does not hide.
 - A pane has at least 10 columns and 3 rows. One too small to split shakes instead.
 
 ## Startup recipes

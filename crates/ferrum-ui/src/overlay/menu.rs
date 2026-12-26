@@ -1,13 +1,15 @@
-//! The project header's menu (`docs/09` §2): *Rename*, *Change color/icon*, *Add directory*,
-//! *Open directories in new session*, *Duplicate layout*, *Close all sessions*, *Remove
-//! project*. Opening a directory with several roots shows one item per root; the two items that
-//! end processes ask for a confirmation first. Against a daemon older than protocol 1.3 the
-//! items it cannot do are shown disabled with the reason. `Up`/`Down`, `Tab`/`Shift+Tab` move
-//! the keyboard, `Enter`/`Space` choose, `Esc` closes.
+//! The menu of a session (`docs/09` §2, Q-60): what can be done with its pane and with it, each with
+//! its shortcut, *Close session* apart from the rest. And the project header's: *New session*,
+//! *Rename*, *Change color/icon*, *Add directory*, *Open directories in new session*, *Duplicate
+//! layout*, *Close all sessions*, *Remove project*. Opening a directory with several roots shows one
+//! item per root; the two items that end processes ask for a confirmation first. Against a daemon
+//! older than protocol 1.3 the items it cannot do are shown disabled with the reason. `Up`/`Down`,
+//! `Tab`/`Shift+Tab` move the keyboard, `Enter`/`Space` choose, `Esc` closes.
 
+use ferrum_proto::SessionId;
 use ferrum_render::Rect;
 
-use crate::action::Action;
+use crate::action::{Action, Command};
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::edit::ProjectEdit;
 use crate::geometry::Point;
@@ -24,6 +26,7 @@ use super::{AddDirectory, Ctx, Frame, Overlay, Picker, Protocol, Reply};
 /// One item.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
+    New,
     Rename,
     ColorIcon,
     AddDirectory,
@@ -35,17 +38,36 @@ enum Item {
     Remove,
     ConfirmRemove,
     Cancel,
+    /// A command on the menu's session.
+    Session(Command),
+    ShowBeside,
 }
 
-impl Item {
-    /// Whether a daemon speaking `protocol` can do it (the 1.3 messages: `docs/02` §4).
-    fn is_available(self, protocol: Protocol) -> bool {
-        protocol != Protocol::Older
-            || !matches!(self, Self::AddDirectory | Self::Duplicate | Self::Remove)
-    }
+/// The pane of a menu's session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MenuPane {
+    /// One of several.
+    Shown,
+    /// It fills the area over the others.
+    Zoomed,
+    /// The only one.
+    Alone,
+    /// None, while its project is shown.
+    Hidden,
+    /// None: another project is shown.
+    Elsewhere,
 }
 
-const MAIN: [Item; 7] = [
+/// One row: what it does, its text and its shortcut.
+#[derive(Debug)]
+struct Row {
+    item: Item,
+    label: String,
+    keys: String,
+}
+
+const MAIN: [Item; 8] = [
+    Item::New,
     Item::Rename,
     Item::ColorIcon,
     Item::AddDirectory,
@@ -55,12 +77,24 @@ const MAIN: [Item; 7] = [
     Item::Remove,
 ];
 
-/// The menu of one project.
+const SESSION: [Item; 7] = [
+    Item::Session(Command::ZoomPane),
+    Item::Session(Command::SplitRight),
+    Item::Session(Command::SplitDown),
+    Item::Session(Command::Find),
+    Item::Session(Command::RenameSession),
+    Item::Session(Command::HidePane),
+    Item::Session(Command::CloseSession),
+];
+
+/// The menu of one project, or of one of its sessions.
 #[derive(Debug)]
 pub(crate) struct Menu {
     project: ProjectEntry,
+    /// The session it is of, and its pane.
+    session: Option<(SessionId, MenuPane)>,
     protocol: Protocol,
-    items: Vec<(Item, String)>,
+    items: Vec<Row>,
     anchor: Point,
     pub(super) rect: Rect,
     /// Controls by item index; disabled items are labels.
@@ -75,6 +109,7 @@ impl Menu {
     pub(crate) fn new(project: ProjectEntry, anchor: Point, protocol: Protocol) -> Self {
         let mut menu = Self {
             project,
+            session: None,
             protocol,
             items: Vec::new(),
             anchor,
@@ -86,8 +121,48 @@ impl Menu {
         menu
     }
 
+    /// The menu of `session`, with that `pane`, instead; `keys` tells a command's shortcut.
+    pub(crate) fn of_session(
+        mut self,
+        (session, pane): (SessionId, MenuPane),
+        keys: impl Fn(Command) -> Option<String>,
+    ) -> Self {
+        self.session = Some((session, pane));
+        self.show(&SESSION.map(|item| match item {
+            Item::Session(Command::HidePane) if pane == MenuPane::Hidden => Item::ShowBeside,
+            item => item,
+        }));
+        for row in &mut self.items {
+            if let Item::Session(command) = row.item {
+                row.keys = keys(command).unwrap_or_default();
+            }
+        }
+        self
+    }
+
+    /// The session it is of.
+    pub(crate) fn session(&self) -> Option<SessionId> {
+        self.session.map(|(session, _)| session)
+    }
+
+    /// Whether `item` can be done: by the daemon (the 1.3 messages, `docs/02` §4), or with the pane.
+    fn is_available(&self, item: Item) -> bool {
+        let pane = self.session.map_or(MenuPane::Elsewhere, |(_, pane)| pane);
+        match item {
+            Item::AddDirectory | Item::Duplicate | Item::Remove => self.protocol != Protocol::Older,
+            Item::Session(Command::ZoomPane | Command::HidePane) => {
+                matches!(pane, MenuPane::Shown | MenuPane::Zoomed)
+            }
+            Item::Session(Command::SplitRight | Command::SplitDown | Command::Find) => {
+                !matches!(pane, MenuPane::Hidden | MenuPane::Elsewhere)
+            }
+            _ => true,
+        }
+    }
+
     fn show(&mut self, items: &[Item]) {
-        self.items = items.iter().map(|&item| (item, self.label(item))).collect();
+        let row = |&item| Row { item, label: self.label(item), keys: String::new() };
+        self.items = items.iter().map(row).collect();
         self.controls.ui = form::Interaction::default();
         self.dirty = true;
     }
@@ -96,7 +171,10 @@ impl Menu {
         let sessions = self.project.sessions.len();
         let mut text = String::new();
         match item {
-            Item::Rename => strings::MENU_RENAME.clone_into(&mut text),
+            Item::New => strings::NEW_SESSION.clone_into(&mut text),
+            Item::Rename | Item::Session(Command::RenameSession) => {
+                strings::MENU_RENAME.clone_into(&mut text);
+            }
             Item::ColorIcon => strings::MENU_COLOR_ICON.clone_into(&mut text),
             Item::AddDirectory => strings::MENU_ADD_DIRECTORY.clone_into(&mut text),
             Item::OpenDirectories => strings::MENU_OPEN_DIRECTORIES.clone_into(&mut text),
@@ -110,8 +188,18 @@ impl Menu {
             Item::Remove => strings::MENU_REMOVE.clone_into(&mut text),
             Item::ConfirmRemove => strings::fill(strings::CONFIRM_REMOVE, sessions, &mut text),
             Item::Cancel => strings::CANCEL.clone_into(&mut text),
+            Item::ShowBeside => strings::MENU_SHOW_BESIDE.clone_into(&mut text),
+            Item::Session(Command::Find) => strings::MENU_FIND.clone_into(&mut text),
+            Item::Session(Command::ZoomPane)
+                if self.session.is_some_and(|(_, pane)| pane == MenuPane::Zoomed) =>
+            {
+                strings::MENU_SHOW_ALL_PANES.clone_into(&mut text);
+            }
+            Item::Session(command) => {
+                command.info().map_or("", |info| info.title).clone_into(&mut text);
+            }
         }
-        if !item.is_available(self.protocol) {
+        if !self.is_available(item) && self.session.is_none() {
             text.push(' ');
             text.push_str(strings::NEEDS_NEWER_DAEMON);
         }
@@ -120,41 +208,50 @@ impl Menu {
 
     pub(super) fn layout(&mut self, frame: &Frame<'_>) {
         let pad = frame.step(3);
-        let widest = self.items.iter().map(|(_, l)| frame.text.width(l, TextSize::Body)).max();
-        let width = widest.unwrap_or_default().saturating_add(pad.saturating_mul(2));
+        let width = |row: &Row| {
+            let keys = if row.keys.is_empty() {
+                0
+            } else {
+                frame.text.width(&row.keys, TextSize::Body).saturating_add(pad.saturating_mul(2))
+            };
+            frame.text.width(&row.label, TextSize::Body).saturating_add(keys)
+        };
+        let widest = self.items.iter().map(width).max().unwrap_or_default();
+        let width = widest.saturating_add(pad.saturating_mul(2));
         let count = u32::try_from(self.items.len()).unwrap_or(u32::MAX);
-        let height = frame.row.saturating_mul(count).saturating_add(frame.step(2));
+        let apart = if self.session.is_some() { frame.step(2) } else { 0 };
+        let height =
+            frame.row.saturating_mul(count).saturating_add(frame.step(2)).saturating_add(apart);
         self.rect = super::anchored(frame.area, (width, height), self.anchor);
-        if !self.dirty && self.controls.elements.len() == self.items.len() {
-            let mut rows = self.rows(frame);
-            for element in &mut self.controls.elements {
-                let rect = rows.next_row();
-                match element {
-                    Element::Control { rect: at, .. } | Element::Label { rect: at, .. } => {
-                        *at = rect;
-                    }
-                }
-            }
-            return;
+        if self.dirty || self.controls.elements.len() != self.items.len() {
+            self.controls.elements = self.elements();
+            self.dirty = false;
         }
         let mut rows = self.rows(frame);
-        let protocol = self.protocol;
-        self.controls.elements = self
-            .items
-            .iter()
-            .enumerate()
-            .map(|(id, (item, label))| {
-                let rect = rows.next_row();
-                if item.is_available(protocol) {
-                    Element::Control { rect, id }
-                } else {
-                    // Painted in the theme's tertiary text color (`paint`).
-                    let style = form::body(ferrum_render::Rgb::BLACK);
-                    Element::Label { rect, text: label.clone(), style }
-                }
-            })
-            .collect();
-        self.dirty = false;
+        let last = self.items.len().saturating_sub(1);
+        for (index, element) in self.controls.elements.iter_mut().enumerate() {
+            let mut rect = rows.next_row();
+            if index == last {
+                rect.y = rect.y.saturating_add(apart);
+            }
+            match element {
+                Element::Control { rect: at, .. } | Element::Label { rect: at, .. } => *at = rect,
+            }
+        }
+    }
+
+    /// The items as elements without a place yet.
+    fn elements(&self) -> Vec<Element<usize>> {
+        let element = |(id, row): (usize, &Row)| {
+            let rect = Rect::default();
+            if self.is_available(row.item) {
+                return Element::Control { rect, id };
+            }
+            // Painted in the theme's tertiary text color (`paint`).
+            let style = form::body(ferrum_render::Rgb::BLACK);
+            Element::Label { rect, text: row.label.clone(), style }
+        };
+        self.items.iter().enumerate().map(element).collect()
     }
 
     fn rows(&self, frame: &Frame<'_>) -> form::Rows {
@@ -199,8 +296,8 @@ impl Menu {
     }
 
     fn choose(&mut self, index: usize, ctx: &mut Ctx<'_>) -> Reply {
-        let Some(&(item, _)) = self.items.get(index) else { return Reply::Keep };
-        if !item.is_available(self.protocol) {
+        let Some(item) = self.items.get(index).map(|row| row.item) else { return Reply::Keep };
+        if !self.is_available(item) {
             return Reply::Keep;
         }
         let id = self.project.id;
@@ -234,6 +331,11 @@ impl Menu {
             Item::Remove => self.confirm(Item::ConfirmRemove),
             Item::ConfirmRemove => edit(ProjectEdit::Remove),
             Item::Cancel => Reply::Close,
+            Item::New => edit(ProjectEdit::NewSession),
+            Item::ShowBeside => self.session().map_or(Reply::Close, Reply::ShowBeside),
+            Item::Session(command) => {
+                self.session().map_or(Reply::Close, |session| Reply::OnSession(command, session))
+            }
         }
     }
 
@@ -247,135 +349,37 @@ impl Menu {
         let chrome = canvas.theme.chrome;
         let pad = canvas.scale.px(tokens::SPACING * 3);
         let ui = &self.controls.ui;
-        for element in &self.controls.elements {
-            let (rect, label, color) = match element {
-                Element::Control { rect, id } => {
-                    let Some((item, label)) = self.items.get(*id) else { continue };
-                    let lit = ui.hovered == Some(*id) || ui.focused == Some(*id);
-                    let tint = if ui.pressed == Some(*id) {
-                        Some(canvas.metrics.selected_tint.get())
-                    } else if lit {
-                        Some(canvas.metrics.hover_tint.get())
-                    } else {
-                        None
-                    };
-                    if let Some(tint) = tint {
-                        canvas.fill(*rect, blend(chrome.accent, chrome.chrome_bg, tint));
-                    }
-                    let danger = matches!(item, Item::ConfirmRemove | Item::ConfirmCloseAll);
-                    (*rect, label.as_str(), if danger { chrome.danger } else { chrome.text })
+        for (element, row) in self.controls.elements.iter().zip(&self.items) {
+            let rect = element.rect();
+            let (color, keys_color) = if let Element::Control { id, .. } = element {
+                let tint = if ui.pressed == Some(*id) {
+                    Some(canvas.metrics.selected_tint.get())
+                } else if ui.hovered == Some(*id) || ui.focused == Some(*id) {
+                    Some(canvas.metrics.hover_tint.get())
+                } else {
+                    None
+                };
+                if let Some(tint) = tint {
+                    canvas.fill(rect, blend(chrome.accent, chrome.chrome_bg, tint));
                 }
-                Element::Label { rect, text, .. } => (*rect, text.as_str(), chrome.tertiary),
+                let danger = matches!(row.item, Item::ConfirmRemove | Item::ConfirmCloseAll);
+                (if danger { chrome.danger } else { chrome.text }, chrome.muted)
+            } else {
+                (chrome.tertiary, chrome.tertiary)
             };
             let style = TextStyleSpec { size: TextSize::Body, weight: tokens::WEIGHT_LABEL, color };
-            canvas.text(label, rect.x.saturating_add(pad), rect, style);
+            canvas.text(&row.label, rect.x.saturating_add(pad), rect, style);
+            let keys = canvas.text.width(&row.keys, TextSize::Body).saturating_add(pad);
+            canvas.text(&row.keys, rect.right().saturating_sub(keys), rect, form::body(keys_color));
+        }
+        if let Some(last) = self.controls.elements.last().filter(|_| self.session.is_some()) {
+            let y = last.rect().y.saturating_sub(canvas.scale.px(tokens::SPACING));
+            let line = Rect { y, height: canvas.scale.line(1), ..self.rect };
+            canvas.fill(crate::geometry::inset(line, pad, 0), chrome.border);
         }
         self.controls.paint_ring(canvas, |_| false);
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::input::Modifiers;
-    use crate::layout::Platform;
-    use ferrum_proto::{ProjectId, Uuid};
-
-    fn entry(roots: usize) -> ProjectEntry {
-        ProjectEntry {
-            id: ProjectId(Uuid::from_u128(7)),
-            name: "shop".into(),
-            color: ferrum_render::Rgb::BLACK,
-            icon: None,
-            roots: (0..roots).map(|r| format!("/r{r}")).collect(),
-            sessions: Vec::new(),
-        }
-    }
-
-    fn menu(roots: usize) -> Menu {
-        Menu::new(entry(roots), Point::new(0, 0), Protocol::Projects)
-    }
-
-    fn choose(menu: &mut Menu, item: Item, out: &mut Vec<Action>) -> Reply {
-        let index = menu.items.iter().position(|(i, _)| *i == item).unwrap();
-        let mut ctx = Ctx { platform: Platform::Other, out };
-        menu.choose(index, &mut ctx)
-    }
-
-    fn press(menu: &mut Menu, key: Key, modifiers: Modifiers, out: &mut Vec<Action>) -> Reply {
-        menu.key(&KeyEvent::press(key, modifiers), &mut Ctx { platform: Platform::Other, out })
-    }
-
-    #[test]
-    fn items_ask_for_their_edit() {
-        let mut out = Vec::new();
-        let mut menu = menu(1);
-        assert_eq!(menu.items.len(), MAIN.len());
-        assert!(matches!(choose(&mut menu, Item::Rename, &mut out), Reply::RenameProject(_)));
-        assert!(matches!(choose(&mut menu, Item::Duplicate, &mut out), Reply::Close));
-        assert!(matches!(choose(&mut menu, Item::OpenDirectories, &mut out), Reply::Close));
-        let id = ProjectId(Uuid::from_u128(7));
-        assert_eq!(
-            out,
-            [
-                Action::EditProject(id, ProjectEdit::DuplicateLayout("shop copy".into())),
-                Action::EditProject(id, ProjectEdit::NewSessionIn(0)),
-            ]
-        );
-    }
-
-    #[test]
-    fn several_roots_and_destructive_items_take_a_second_step() {
-        let mut out = Vec::new();
-        let mut menu = menu(2);
-        assert!(matches!(choose(&mut menu, Item::OpenDirectories, &mut out), Reply::Keep));
-        assert_eq!(
-            menu.items.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(),
-            ["New session in /r0", "New session in /r1"]
-        );
-        assert!(matches!(choose(&mut menu, Item::OpenIn(1), &mut out), Reply::Close));
-        let mut menu = self::menu(1);
-        assert!(matches!(choose(&mut menu, Item::Remove, &mut out), Reply::Keep));
-        assert!(matches!(choose(&mut menu, Item::Cancel, &mut out), Reply::Close));
-        let mut menu = self::menu(1);
-        let _reply = choose(&mut menu, Item::Remove, &mut out);
-        let _reply = choose(&mut menu, Item::ConfirmRemove, &mut out);
-        assert_eq!(
-            out.last(),
-            Some(&Action::EditProject(ProjectId(Uuid::from_u128(7)), ProjectEdit::Remove))
-        );
-    }
-
-    #[test]
-    fn an_older_daemon_gets_the_items_it_cannot_do_disabled_and_explained() {
-        let mut out = Vec::new();
-        let mut menu = Menu::new(entry(1), Point::new(0, 0), Protocol::Older);
-        for item in [Item::AddDirectory, Item::Duplicate, Item::Remove] {
-            assert!(matches!(choose(&mut menu, item, &mut out), Reply::Keep));
-            let (_, label) = menu.items.iter().find(|(i, _)| *i == item).unwrap();
-            assert!(label.ends_with(strings::NEEDS_NEWER_DAEMON), "{label}");
-        }
-        assert!(out.is_empty(), "nothing is asked of the daemon");
-        assert!(matches!(choose(&mut menu, Item::CloseAll, &mut out), Reply::Keep), "available");
-    }
-
-    #[test]
-    fn the_keyboard_walks_the_items_both_ways_and_chooses() {
-        let mut out = Vec::new();
-        let mut menu = Menu::new(entry(1), Point::new(0, 0), Protocol::Older);
-        menu.controls.elements = (0..menu.items.len())
-            .filter(|i| menu.items[*i].0.is_available(Protocol::Older))
-            .map(|id| Element::Control { rect: Rect::default(), id })
-            .collect();
-        let tab = Key::Named(NamedKey::Tab);
-        let _keep = press(&mut menu, tab, Modifiers::NONE, &mut out);
-        assert_eq!(menu.controls.ui.focused, Some(0), "Rename first");
-        let _keep = press(&mut menu, tab, Modifiers::SHIFT, &mut out);
-        let last = menu.items.iter().rposition(|(i, _)| i.is_available(Protocol::Older));
-        assert_eq!(menu.controls.ui.focused, last, "Shift+Tab goes back, skipping disabled items");
-        let _keep = press(&mut menu, Key::Named(NamedKey::Down), Modifiers::NONE, &mut out);
-        assert_eq!(menu.controls.ui.focused, Some(0), "wrapping");
-        let reply = press(&mut menu, Key::Char(' '), Modifiers::NONE, &mut out);
-        assert!(matches!(reply, Reply::RenameProject(_)), "Space chooses");
-    }
-}
+mod tests;

@@ -36,6 +36,8 @@ pub enum Command {
     FocusPane(Direction),
     /// Zoom the focused pane.
     ZoomPane,
+    /// Take the focused pane out of the layout; its session goes on (`docs/09` §4, Q-60).
+    HidePane,
     /// Move the focused pane's divider that way (`docs/09` §4 "keyboard resize").
     ResizePane(Direction),
     /// Share the space evenly between the panes (`docs/09` §4, the divider's double-click).

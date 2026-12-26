@@ -40,7 +40,8 @@ const fn info(
 /// So is that of `restart_session` (`Ctrl+Shift+Enter`, `Cmd+Shift+R`), which acts only on a session
 /// whose program ended, and that of `edit_profile` (`Ctrl+Shift+F9`, `Cmd+Shift+O`). So are those
 /// of `open_backup_folder` and `dismiss_notice` (`Ctrl+Shift+F7`/`F8`, `Cmd+Shift+F7`/`F8`),
-/// which act only while files set aside are told.
+/// which act only while files set aside are told. So is that of `hide_pane` (`Ctrl+Shift+F5`, as no
+/// letter is left; `Cmd+Shift+H`, beside the `Cmd+H` that hides the app).
 /// So are `quit` (`Cmd+Q`) and `minimize_window` (`Cmd+M`) on macOS, the platform's chords (`docs/07`
 /// §2, `muda`); elsewhere they have none, for the window manager has its own.
 /// `Ctrl+Shift+U` is left out: Linux input methods take it for Unicode entry.
@@ -116,6 +117,7 @@ pub const COMMANDS: &[CommandInfo] = &[
         ("Alt+Down", "Cmd+Opt+Down"),
     ),
     info(Command::ZoomPane, "zoom_pane", strings::ZOOM_PANE, ("Ctrl+Shift+Z", "Cmd+Shift+Enter")),
+    info(Command::HidePane, "hide_pane", strings::HIDE_PANE, ("Ctrl+Shift+F5", "Cmd+Shift+H")),
     info(
         Command::ResizePane(Direction::Left),
         "resize_pane_left",

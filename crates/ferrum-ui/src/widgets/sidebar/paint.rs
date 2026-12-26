@@ -214,11 +214,7 @@ impl Sidebar {
         };
         let mut end = rect.right().saturating_sub(pad);
         if self.hovered == Some(SidebarRow::Project(index)) {
-            let width = canvas.text.width(strings::MORE, TextSize::Small);
-            let more = rect.right().saturating_sub(rect.height);
-            let x = more.saturating_add(rect.height.saturating_sub(width) / 2);
-            canvas.text(strings::MORE, x, rect, TextStyleSpec { color: chrome.text, ..muted });
-            end = more;
+            end = paint_more(canvas, rect);
         }
         let mut buffer = [0; COUNT_DIGITS];
         let count = decimal(project.sessions.len(), &mut buffer);
@@ -260,7 +256,12 @@ impl Sidebar {
         paint_dot(canvas, dot, entry, if is_cut { Beat::Full } else { self.beat });
         let x = dot.right().saturating_add(scale.px(tokens::SPACING * 2));
         let pad = scale.px(tokens::SPACING * 3);
-        let area = Rect { width: rect.right().saturating_sub(pad).saturating_sub(x), x, ..rect };
+        let end = if self.hovered == Some(SidebarRow::Session(at.0, at.1)) {
+            paint_more(canvas, rect)
+        } else {
+            rect.right().saturating_sub(pad)
+        };
+        let area = Rect { width: end.saturating_sub(x), x, ..rect };
         if !self.paint_rename(canvas, area, super::RenameTarget::Session(entry.id)) {
             let style = TextStyleSpec {
                 size: TextSize::Body,
@@ -271,6 +272,17 @@ impl Sidebar {
             paint_chips(canvas, area, x.saturating_add(advance), &entry.chips);
         }
     }
+}
+
+/// The `…` button at the right end of a hovered row; returns where it starts.
+fn paint_more(canvas: &mut Canvas<'_, '_>, rect: Rect) -> u32 {
+    let width = canvas.text.width(strings::MORE, TextSize::Small);
+    let more = rect.right().saturating_sub(rect.height);
+    let x = more.saturating_add(rect.height.saturating_sub(width) / 2);
+    let (size, weight) = (TextSize::Small, tokens::WEIGHT_BODY);
+    let color = canvas.theme.chrome.text;
+    canvas.text(strings::MORE, x, rect, TextStyleSpec { size, weight, color });
+    more
 }
 
 /// `place` without the line at the sidebar's edge: where the rows are painted.

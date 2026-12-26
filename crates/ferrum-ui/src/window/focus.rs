@@ -7,7 +7,7 @@
 //! empty state's buttons, those of ended sessions and those of the notification of files set
 //! aside, wrapping), Enter or Space acts on the focused stop as a click does (on
 //! macOS Enter renames a focused project or session, `docs/09` §7), the Menu key or `Shift+F10`
-//! opens the focused project's menu, and `Esc` or any pointer press gives the keyboard back to
+//! opens the focused project's or session's menu, and `Esc` or any pointer press gives the keyboard back to
 //! the terminal. The focused stop shows the focus ring.
 
 use super::WindowView;
@@ -125,21 +125,22 @@ impl WindowView {
         };
     }
 
-    /// The project whose menu the keyboard opens: the focused row's, else the shown one's.
-    pub(super) fn menu_project(&self) -> Option<usize> {
-        if let Some(FocusStop::Row(SidebarRow::Project(index) | SidebarRow::Session(index, _))) =
+    /// The row whose menu the keyboard opens: the focused one, else the shown project's.
+    fn menu_row(&self) -> Option<SidebarRow> {
+        if let Some(FocusStop::Row(row @ (SidebarRow::Project(_) | SidebarRow::Session(..)))) =
             self.focus
         {
-            return Some(index);
+            return Some(row);
         }
         let shown = self.model.shown?;
-        self.model.projects.iter().position(|project| project.id == shown)
+        let index = self.model.projects.iter().position(|project| project.id == shown);
+        index.map(SidebarRow::Project)
     }
 
-    /// Opens the menu of [`menu_project`](Self::menu_project).
+    /// Opens the menu of [`menu_row`](Self::menu_row).
     pub(super) fn open_focused_menu(&mut self) {
-        if let Some(index) = self.menu_project() {
-            self.open_menu_at_header(index);
+        if let Some(row) = self.menu_row() {
+            self.open_menu_at_row(row);
         }
     }
 

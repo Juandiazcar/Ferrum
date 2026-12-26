@@ -144,8 +144,9 @@ pattern) and gives `WindowView::paint` the window buffer.
 - **Sidebar interaction** (WP-09, `widgets::sidebar`): a click toggles a group or focuses a
   session; a double-click (or `F2` on the focused session, or the menu's *Rename*) renames in
   place; a press that moves past `window.drag_threshold` drags a header (reorder) or a session
-  (reorder or move to another project) with the 2 px accent drop line; a header's `…` button or
-  a right-click opens its menu; a middle-click closes a session; a session item resting under
+  (reorder or move to another project) with the 2 px accent drop line; the `…` button or a
+  right-click opens the menu of a header or a session (`window/session_menu.rs`); a middle-click
+  closes a session; a session item resting under
   the pointer for `window.tooltip_delay_ms` shows its tooltip (name, cwd, profile, PID, uptime).
   The paint path allocates nothing (`tests/alloc_sidebar.rs`).
 - **Overlays** (WP-09, `overlay`): the project menu (with a second step for several roots and a

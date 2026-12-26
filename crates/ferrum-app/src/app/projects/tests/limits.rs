@@ -38,6 +38,7 @@ fn what_a_full_project_cannot_take_is_told_and_not_asked_for() {
         (Action::Command(Command::NewSession), sessions),
         (Action::SplitPane { session, axis }, sessions),
         (more(ProjectEdit::NewSessionIn(0)), sessions),
+        (more(ProjectEdit::NewSession), sessions),
         (more(ProjectEdit::AddRoots(vec!["/more".into()])), strings::TOO_MANY_FOLDERS),
     ] {
         let mut h = full(SETTINGS_MINOR);

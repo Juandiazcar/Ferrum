@@ -2,6 +2,17 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## A menu for each session, and *Hide pane* (branch `feat/ui-session-menu`)
+
+Asked by the maintainer after daily use (Q-60): what could be done with a pane had only a key or the palette.
+
+- **Session menu**: right-click, the `…` on hover or `Shift+F10` on a row of the sidebar. It acts on the session of the row, not on the focused one.
+- **Hide pane** stores the layout without that pane (`SaveLayout`, protocol 1.0), so the daemon did not change. Before, a click on a session without
+  a pane already put it in the active pane, whose session then had none; that stays. *Show beside the others* is what `Ctrl/Cmd+Enter` of the quick
+  switch does. A hidden pane gives the keyboard to the first one, as a closed one does.
+- PROVISIONAL (no chord in the request): `hide_pane` is `Ctrl+Shift+F5` (no letter is left) and `Cmd+Shift+H`.
+- In the rail, a click on the right half of a project's chip opened its menu, as if the `…` of the wide sidebar were there. It now does what the rest of the chip does.
+
 ## The size of `ferrumd` (branch `last-1`)
 
 `ferrumd` went over the 3 000 000 bytes of `NFR-SIZE-01` with #201 and further with the moves; the job that measures it (`packaging`) is not one

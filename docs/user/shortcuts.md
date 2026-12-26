@@ -31,6 +31,7 @@ Every command, with its default keys. All of them are also in the command palett
 | Focus pane up | `Alt+Up` | `Cmd+Opt+Up` | `focus_pane_up` |
 | Focus pane down | `Alt+Down` | `Cmd+Opt+Down` | `focus_pane_down` |
 | Zoom pane | `Ctrl+Shift+Z` | `Cmd+Shift+Enter` | `zoom_pane` |
+| Hide pane | `Ctrl+Shift+F5` | `Cmd+Shift+H` | `hide_pane` |
 | Resize pane left | `Ctrl+Shift+Left` | `Ctrl+Cmd+Shift+Left` | `resize_pane_left` |
 | Resize pane right | `Ctrl+Shift+Right` | `Ctrl+Cmd+Shift+Right` | `resize_pane_right` |
 | Resize pane up | `Ctrl+Shift+Home` | `Ctrl+Cmd+Shift+Up` | `resize_pane_up` |

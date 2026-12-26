@@ -204,6 +204,14 @@ pub const FOCUS_PANE_DOWN: &str = "Focus pane down";
 /// Command title.
 pub const ZOOM_PANE: &str = "Zoom pane";
 /// Command title.
+pub const HIDE_PANE: &str = "Hide pane";
+/// A session's menu: *Zoom pane* while it is zoomed.
+pub const MENU_SHOW_ALL_PANES: &str = "Show all panes";
+/// A session's menu: *Find in scrollback*.
+pub const MENU_FIND: &str = "Find";
+/// A session's menu, when no pane shows it.
+pub const MENU_SHOW_BESIDE: &str = "Show beside the others";
+/// Command title.
 pub const RESIZE_PANE_LEFT: &str = "Resize pane left";
 /// Command title.
 pub const RESIZE_PANE_RIGHT: &str = "Resize pane right";

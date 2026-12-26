@@ -28,6 +28,9 @@ mod pane_state;
 mod pass_through;
 mod scrollbars;
 mod search;
+mod session_menu;
+#[cfg(test)]
+mod session_menu_tests;
 mod set_aside;
 mod settings;
 mod sidebar_events;

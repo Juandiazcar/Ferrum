@@ -28,6 +28,8 @@ pub enum ProjectEdit {
     AddRoots(Vec<PathBuf>),
     /// A new session in root `n` (*Open directories in new session*, `FR-PROJ-003`).
     NewSessionIn(u16),
+    /// A new session where new ones start (`projects.new_session_root`).
+    NewSession,
     /// *Duplicate layout*, the copy named so.
     DuplicateLayout(String),
     /// *Close all sessions*.

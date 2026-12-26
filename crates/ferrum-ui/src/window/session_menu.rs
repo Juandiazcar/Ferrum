@@ -41,10 +41,7 @@ impl WindowView {
         out: &mut Vec<Action>,
     ) {
         match command {
-            Command::RenameSession => {
-                let chars = self.settings.name_chars;
-                let _renaming = self.sidebar.rename_session(&self.model, session, chars);
-            }
+            Command::RenameSession => self.rename_session(session),
             Command::CloseSession => out.push(Action::CloseSession(session)),
             // The layout may have changed since the menu opened.
             _ if self.panes_with(session) == 0 => {}

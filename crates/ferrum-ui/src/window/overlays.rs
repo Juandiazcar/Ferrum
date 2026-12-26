@@ -130,9 +130,7 @@ impl WindowView {
                 self.close_overlay();
                 let index = self.model.projects.iter().position(|p| p.id == project);
                 if let Some(index) = index {
-                    let chars = self.settings.name_chars;
-                    let _renaming =
-                        self.sidebar.start_rename(&self.model, SidebarRow::Project(index), chars);
+                    let _renaming = self.start_rename(SidebarRow::Project(index));
                 }
             }
         }

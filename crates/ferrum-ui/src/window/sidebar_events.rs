@@ -66,7 +66,7 @@ impl WindowView {
         let before = out.len();
         if let Released::DoubleClicked(row) = self.sidebar.release(&self.model, place, release, out)
         {
-            let _renaming = self.sidebar.start_rename(&self.model, row, self.settings.name_chars);
+            let _renaming = self.start_rename(row);
         }
         if let Some(&Action::MoveSession { session, project, .. }) = out.get(before)
             && self.refuse_move(session, project)
@@ -185,12 +185,32 @@ impl WindowView {
     /// `F2` renames the row with the keyboard (a project or a session), else the active
     /// session (`docs/09` §2, FR-UI-002).
     fn rename_command(&mut self) {
-        let chars = self.settings.name_chars;
         if let Some(FocusStop::Row(row)) = self.focus {
-            let _renaming = self.sidebar.start_rename(&self.model, row, chars);
+            let _renaming = self.start_rename(row);
         } else if let Some(session) = self.model.focused {
-            let _renaming = self.sidebar.rename_session(&self.model, session, chars);
+            self.rename_session(session);
         }
+    }
+
+    /// Renames `row` in place; `false` for a row without a name.
+    pub(super) fn start_rename(&mut self, row: SidebarRow) -> bool {
+        let is_renaming = self.sidebar.start_rename(&self.model, row, self.settings.name_chars);
+        self.show_rename(is_renaming)
+    }
+
+    /// Renames `session` in its row.
+    pub(super) fn rename_session(&mut self, session: SessionId) {
+        let chars = self.settings.name_chars;
+        let is_renaming = self.sidebar.rename_session(&self.model, session, chars);
+        let _shown = self.show_rename(is_renaming);
+    }
+
+    /// The rail has no room for a name: it expands for a rename that started, and stays so.
+    fn show_rename(&mut self, is_renaming: bool) -> bool {
+        if is_renaming && self.spec.sidebar == SidebarMode::Rail {
+            self.toggle_sidebar();
+        }
+        is_renaming
     }
 
     /// The focused project or session one place up or down (the keyboard's drag, FR-UI-003);
@@ -247,8 +267,6 @@ impl WindowView {
         if self.platform != Platform::Mac {
             return false;
         }
-        let Some(row) = self.sidebar.focused_row() else { return false };
-        let chars = self.settings.name_chars;
-        self.sidebar.start_rename(&self.model, row, chars)
+        self.sidebar.focused_row().is_some_and(|row| self.start_rename(row))
     }
 }

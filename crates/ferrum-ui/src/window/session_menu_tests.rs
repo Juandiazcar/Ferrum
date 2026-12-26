@@ -219,3 +219,30 @@ fn a_zoomed_pane_that_is_alone_shows_all_panes_and_does_not_hide() {
     let _shown = choose(&mut pane, ZOOM);
     assert_eq!(pane.view.panes.zoomed(), None);
 }
+
+/// The rail shows no names: a rename there would take the keyboard and show nothing.
+#[test]
+fn a_rename_expands_the_rail() {
+    let renames: [fn(&mut Pane); 3] = [
+        |pane| {
+            let _opened = pane.command(Command::SessionMenu);
+            let _chosen = choose(pane, RENAME);
+        },
+        |pane| {
+            let _renaming = pane.command(Command::RenameSession);
+        },
+        |pane| {
+            pane.view.set_focus(Some(FocusStop::Row(SidebarRow::Project(0))));
+            let _renaming = pane.command(Command::RenameSession);
+        },
+    ];
+    for rename in renames {
+        let mut pane = pane();
+        let wide = pane.view.spec.sidebar;
+        let _rail = pane.command(Command::ToggleSidebar);
+        assert_ne!(pane.view.spec.sidebar, wide);
+        rename(&mut pane);
+        assert!(pane.view.sidebar.renaming().is_some());
+        assert_eq!(pane.view.spec.sidebar, wide);
+    }
+}

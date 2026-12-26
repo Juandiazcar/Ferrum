@@ -10,7 +10,7 @@ use ferrum_pty::{
 };
 
 use super::lifecycle::Start;
-use super::restarting::events;
+use super::restarting::{events, restart};
 use super::*;
 use crate::echo_pty::EchoBackend;
 
@@ -366,6 +366,7 @@ fn a_program_whose_exit_cannot_be_watched_does_not_start() {
 fn a_failed_start_has_the_reason_of_the_system_and_its_profile() {
     let (mut rig, _client, session, program) = running();
     program.state().fault = Some(Fault::Start);
+    rig.daemon.config.settings.shells.profiles = vec![ferrum_config::Profile::new("work", "none")];
     let start = Start {
         id: SessionId(77),
         project: rig.daemon.sessions[&session].project,
@@ -374,7 +375,46 @@ fn a_failed_start_has_the_reason_of_the_system_and_its_profile() {
         cwd: "/".into(),
         size: ferrum_vt::Size::default(),
     };
-    let failure = rig.daemon.start_session(&start).start_failure.unwrap();
+    let session = rig.daemon.start_session(&start);
+    assert_eq!(session.profile.as_str(), "work");
+    let failure = session.start_failure.unwrap();
     assert_eq!(failure.reason.as_str(), "open a terminal failed: no terminal left");
-    assert_eq!(failure.profile.as_ref().map(Text::as_str), Some("work"));
+}
+
+/// The profile a new client is told `session` started with.
+fn profile_told(rig: &mut Rig, session: SessionId) -> Option<String> {
+    let client = rig.connect(PROTOCOL_VERSION); // with the whole state
+    client.got.iter().find_map(|message| match message {
+        DaemonMessage::SessionEvent {
+            session_id,
+            event: SessionEvent::Started { profile, .. } | SessionEvent::StartFailed { profile, .. },
+        } if *session_id == session => profile.as_ref().map(|name| name.as_str().to_owned()),
+        _ => None,
+    })
+}
+
+/// `docs/09` §2 names a session after its profile: the one of the program it runs, or ran, whatever
+/// the settings say since.
+#[test]
+fn a_session_keeps_the_profile_it_started_with() {
+    let (mut rig, mut client, session, _program) = running();
+    let told = |rig: &mut Rig| profile_told(rig, session);
+    let set = |rig: &mut Rig, name: &str| {
+        let shells = &mut rig.daemon.config.settings.shells;
+        shells.profiles = vec![ferrum_config::Profile::new(name, "echo")];
+        shells.default_profile = Some(name.to_owned());
+    };
+    assert_eq!(told(&mut rig).as_deref(), Some("echo"), "the login shell");
+    set(&mut rig, "mine");
+    assert_eq!(told(&mut rig).as_deref(), Some("echo"), "another default for the next ones");
+    restart(&mut rig, &mut client, session);
+    assert_eq!(told(&mut rig).as_deref(), Some("mine"), "it runs the default of now");
+    set(&mut rig, "other");
+    assert_eq!(told(&mut rig).as_deref(), Some("mine"), "removed or renamed");
+    rig.daemon.end_pty(session);
+    rig.daemon.sessions.get_mut(&session).unwrap().status = SessionStatus::Exited { code: Some(0) };
+    assert_eq!(told(&mut rig).as_deref(), Some("mine"), "it has exited");
+    rig.daemon.config.settings.shells.default_profile = Some("gone".into());
+    restart(&mut rig, &mut client, session);
+    assert_eq!(told(&mut rig).as_deref(), Some("echo"), "without that profile: the login shell");
 }

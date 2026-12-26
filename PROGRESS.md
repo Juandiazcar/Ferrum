@@ -2,6 +2,27 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## What the second run of the manual checks found (branch `session-label`)
+
+R1-1 to R1-8 were seen fixed. New: **R2-1**, a running session took the name of another default profile as soon as the settings (or an import)
+chose one. The daemon said "the default" of it, and the window looked up which that is each time. Now the daemon keeps the name of the profile
+that really started, or of the login shell, and tells it in the field `Started` and `StartFailed` already have; nothing new is stored.
+
+- A removed or renamed profile and an import change no name of what runs. A window opened later is told it too, also of a session that has
+  exited. The quoting of dropped files and *Edit profile* follow the same name.
+- The tooltip of a session that is over no longer counts its uptime on.
+- `PROVISIONAL`: a session started with the default profile still starts again (*Restart*, a restart of the daemon, an import of its project) with
+  the default of that moment, and is named after that one. Its project file and an export say "the default", as before.
+
+Open:
+
+- In a window 300 wide the labels *One terminal* and *Front + back* are cut in *New project*: the three presets share one row. They need rows of
+  their own there, and the dialog counts its rows before it knows its width.
+- Files dropped on a session whose profile was removed or renamed while it runs are quoted for the login shell, as before.
+- With a daemon of an older version the name still follows the default.
+
+To see again by a person: R2-1, with *zsh · home* running and another default profile chosen.
+
 ## What the first run of the manual checks found (branch `rc-fixes`)
 
 The findings R1-1 to R1-8 of run R1 on the maintainer's Mac (`docs/manual-verification.md`). Each has a test in the suite.

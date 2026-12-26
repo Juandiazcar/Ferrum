@@ -21,7 +21,7 @@ use crate::encode::Term;
 use crate::error::DaemonError;
 use crate::os_source::{self, Slot};
 use crate::session::sink::Sink;
-use crate::session::spawn::{Launch, command_line, spawn_spec};
+use crate::session::spawn::{Launch, command_line, profile_name, spawn_spec};
 use crate::session::{Parts, Pty, Session, SessionKind, StartFailure, guarded};
 
 /// Why a session whose terminal or exit cannot be watched did not start.
@@ -142,7 +142,8 @@ impl Daemon {
             Ok(pty) => (Some(pty), None),
             Err(reason) => (None, Some(reason)),
         };
-        let parts = Parts { id: start.id, project: start.project, kind: start.kind, term };
+        let profile = Text::new(profile_name(&self.config, start.profile.as_deref()));
+        let parts = Parts { id: start.id, project: start.project, kind: start.kind, profile, term };
         let mut session = Session::new(parts, pty);
         let is_connected = guarded(|| self.connect_pty(&mut session)).unwrap_or_default();
         if !is_connected && let Some(pty) = session.pty.take() {
@@ -153,7 +154,6 @@ impl Daemon {
         session.start_failure = failure.map(|reason| StartFailure {
             reason: Text::new(reason),
             command: Text::new(command_line(&self.config, start.profile.as_deref())),
-            profile: start.profile.as_deref().map(Text::new),
         });
         session
     }

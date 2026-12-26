@@ -41,6 +41,15 @@ fn command_of(config: &DaemonConfig, profile: Option<&Profile>) -> (OsString, Ve
     }
 }
 
+/// The name of the profile that `name` starts now (`docs/09` §2): its own, else the login shell's.
+pub(crate) fn profile_name(config: &DaemonConfig, name: Option<&str>) -> String {
+    let shell = Path::new(&config.default_shell);
+    find_profile(config, name).map_or_else(
+        || shell.file_stem().unwrap_or(shell.as_os_str()).to_string_lossy().into_owned(),
+        |profile| profile.name.clone(),
+    )
+}
+
 /// The command of the profile named `profile` as the user wrote it, to show (never to run).
 pub(crate) fn command_line(config: &DaemonConfig, profile: Option<&str>) -> String {
     let (program, args) = command_of(config, find_profile(config, profile));

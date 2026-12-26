@@ -109,17 +109,15 @@ impl Daemon {
         }
     }
 
-    /// How a session's process started: `SessionEvent::Started` with its pid, start and profile
-    /// while it runs, or `StartFailed`.
+    /// How a session's process started: `SessionEvent::Started` with its pid, start and profile,
+    /// also once it is over, or `StartFailed`.
     fn started_event(&self, id: SessionId) -> Option<SessionEvent> {
         let session = self.sessions.get(&id)?;
-        if let Some(StartFailure { reason, command, profile }) = session.start_failure.clone() {
+        let profile = Some(session.profile.clone());
+        if let Some(StartFailure { reason, command }) = session.start_failure.clone() {
             return Some(SessionEvent::StartFailed { reason, command, profile });
         }
-        let (pid, started_at) = session.pty.as_ref()?.started?;
-        let project = self.projects.get(ferrum_project::ProjectId(session.project.0));
-        let entry = project.and_then(|p| p.sessions().iter().find(|entry| entry.key.0 == id.0));
-        let profile = entry.and_then(|entry| entry.profile.as_deref()).map(Text::new);
+        let (pid, started_at) = session.started?;
         Some(SessionEvent::Started { pid, started_at, profile })
     }
 

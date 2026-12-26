@@ -351,13 +351,14 @@ pub enum SessionEvent {
     /// are dropped from now on (protocol 1.1, `docs/02` §10: "user notified once").
     SpillDisabled,
     /// The session's process started (protocol 1.3, `docs/09` §2 tooltip: profile, PID and
-    /// uptime).
+    /// uptime). A client that connects later is told it too, also of a process that is over.
     Started {
         /// Its process id.
         pid: u32,
         /// When it started, in seconds since the Unix epoch.
         started_at: u64,
-        /// The shell profile it started with; none: the default profile.
+        /// The name of the shell profile it started with, or of the login shell. An older daemon
+        /// leaves out that of the default profile.
         profile: Option<Text>,
     },
     /// The session's process could not be started (protocol 1.8, `docs/09` §12): it stays listed as
@@ -367,7 +368,7 @@ pub enum SessionEvent {
         reason: Text,
         /// The command that did not start.
         command: Text,
-        /// The profile it starts with, when that is not the default one.
+        /// As in `Started`.
         profile: Option<Text>,
     },
     /// The session's shell began to run a command, or is back at its prompt (protocol 1.8, from

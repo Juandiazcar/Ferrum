@@ -23,6 +23,7 @@ use ferrum_config::{SETTINGS_FILE, Settings};
 use ferrum_daemon::echo_pty::{ECHO_PTY_VAR, EchoBackend};
 use ferrum_daemon::logging::RotatingFile;
 use ferrum_daemon::{ClipSweep, Daemon, DaemonConfig, Ports, SpillFactory, SystemClock};
+use ferrum_platform::end_signal::EndSignals;
 use ferrum_platform::instance::{self, InstanceLock, LockError};
 use ferrum_platform::memory::SystemMemory;
 use ferrum_platform::{Dirs, clips, ipc, wake_timer};
@@ -60,9 +61,11 @@ fn run() -> anyhow::Result<()> {
         Err(LockError::Held) => return Ok(()),
         Err(error) => return Err(error).context("the instance lock failed"),
     };
+    let (settings, set_aside) = load_settings(&dirs);
+    let clips = Arc::new(OldClips::new(&dirs, &settings));
+    wipe(&dirs, &clips); // what a killed daemon left, before a UI can save a clip
     let nonce = instance::write_nonce(&dirs.runtime).context("the nonce could not be written")?;
     let listener = ipc::listen(&dirs.runtime).context("the IPC endpoint could not be opened")?;
-    let (settings, set_aside) = load_settings(&dirs);
     let config = DaemonConfig {
         data_dir: dirs.data.clone(),
         runtime_dir: dirs.runtime.clone(),
@@ -72,24 +75,30 @@ fn run() -> anyhow::Result<()> {
         settings_file: dirs.config.join(SETTINGS_FILE),
         set_aside,
     };
-    let spill = RunDirSpill { dir: dirs.runtime.clone() };
-    spill.remove_leftovers();
-    let clips = Arc::new(OldClips::new(&dirs, &config.settings));
     let ports = Ports {
         pty: pty_backend(),
         exits: ferrum_pty::native_exit_watch().context("the exit watcher could not start")?,
         listener,
-        spill: Box::new(spill),
+        spill: Box::new(RunDirSpill { dir: dirs.runtime.clone() }),
         memory: Box::new(SystemMemory),
         clips: Arc::clone(&clips) as Arc<dyn ClipSweep>,
         clock: Box::new(SystemClock),
         timer: wake_timer::wake_timer().context("the timer could not be created")?,
     };
-    let result = Daemon::new(config, ports).context("the daemon could not start")?.run();
+    let daemon = Daemon::new(config, ports).context("the daemon could not start")?;
+    let signals = EndSignals::watch().context("the signals could not be watched")?;
+    daemon.end_on(&signals).context("the signals could not be watched")?;
+    let result = daemon.run();
     remove_run_files(&dirs);
-    // `docs/09` §5: pasted images are removed on daemon exit (`docs/10` §4: best effort).
-    clips.remove_all();
+    wipe(&dirs, &clips);
     result.context("the event loop failed")
+}
+
+/// Removes the spill files and pasted images, which do not outlive the daemon (`docs/10` §4: best
+/// effort). It holds the instance lock, so they are no other daemon's.
+fn wipe(dirs: &Dirs, clips: &OldClips) {
+    remove_spills(&dirs.runtime);
+    clips.remove_all();
 }
 
 /// The OS backend; the fake PTY echo when the latency test asks for it (read once, here).
@@ -109,18 +118,17 @@ impl RunDirSpill {
     fn path(&self, session: u64) -> PathBuf {
         self.dir.join(format!("{SPILL_PREFIX}{session}.{SPILL_EXTENSION}"))
     }
+}
 
-    /// Removes spill files a crashed daemon left behind (this daemon holds the instance lock, so
-    /// they are nobody's).
-    fn remove_leftovers(&self) {
-        let Ok(entries) = std::fs::read_dir(&self.dir) else { return };
-        for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
-            let is_spill = path.file_name().and_then(|name| name.to_str()).is_some_and(|name| {
-                name.starts_with(SPILL_PREFIX) && name.ends_with(SPILL_EXTENSION)
-            });
-            if is_spill {
-                let _removed = std::fs::remove_file(&path); // a leftover only costs disk space
-            }
+fn remove_spills(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for path in entries.filter_map(Result::ok).map(|entry| entry.path()) {
+        let is_spill = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(SPILL_PREFIX) && name.ends_with(SPILL_EXTENSION));
+        if is_spill {
+            let _removed = std::fs::remove_file(&path); // a leftover only costs disk space
         }
     }
 }
@@ -144,8 +152,10 @@ impl OldClips {
     fn new(dirs: &Dirs, settings: &Settings) -> Self {
         let default_dir = dirs.runtime.join(clips::CLIPS_DIR);
         let dir = clips_dir(settings, &default_dir);
+        let mut all = vec![default_dir.clone()]; // the settings may have been others before
+        all.extend((dir != default_dir).then_some(dir));
         let settings = dirs.config.join(SETTINGS_FILE);
-        Self { settings, default_dir, dirs: Mutex::new(vec![dir]) }
+        Self { settings, default_dir, dirs: Mutex::new(all) }
     }
 
     /// Removes the clips `max_age` old at `now`; when to look again, if any is left.

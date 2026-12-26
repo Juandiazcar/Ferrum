@@ -38,6 +38,7 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant, SystemTime};
 
+use ferrum_platform::end_signal::EndSignals;
 use ferrum_platform::ipc::Listener;
 use ferrum_platform::memory::{MemoryRelease, ReleaseTimer};
 use ferrum_platform::wake_timer::WakeTimer;
@@ -54,6 +55,7 @@ use crate::clock::Clock;
 use crate::config::DaemonConfig;
 use crate::error::DaemonError;
 use crate::frame::FrameEncoder;
+use crate::os_source;
 use crate::projects::Projects;
 use crate::session::{READ_CHUNK_BYTES, Session};
 use crate::worker::Worker;
@@ -71,6 +73,8 @@ const WAKER: Token = Token(1);
 const EXITS: Token = Token(2);
 /// Token of the timer of the next clip sweep (Unix).
 const TIMER: Token = Token(3);
+/// Token of the signals that end the daemon (Unix).
+const SIGNALS: Token = Token(4);
 /// Tokens of sessions carry this bit and their id; ids never reach it.
 const SESSION_BIT: usize = 1 << 61;
 /// Tokens of clients carry this bit and their connection number.
@@ -110,6 +114,15 @@ pub struct Ports {
     pub clock: Box<dyn Clock>,
     /// Ends the loop's wait at a wall-clock time, sleep included (`ferrum_platform::wake_timer`).
     pub timer: Box<dyn WakeTimer>,
+}
+
+/// When the daemon ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// Once it was idle for the grace period.
+    WhenIdle,
+    /// A signal asked it to.
+    Now,
 }
 
 /// The daemon: sessions, projects and clients, driven by [`Daemon::run`].
@@ -174,6 +187,7 @@ pub struct Daemon {
     exiting: Vec<Exiting>,
     /// When every child is asked for its status, after the exit watcher failed.
     ask_all_at: Option<Instant>,
+    end: End,
 }
 
 impl Daemon {
@@ -226,6 +240,7 @@ impl Daemon {
             must_retry: false,
             exiting: Vec::new(),
             ask_all_at: None,
+            end: End::WhenIdle,
             config,
         };
         daemon.begin()?;
@@ -245,8 +260,17 @@ impl Daemon {
         self.bus.subscribe(subscriber);
     }
 
+    /// Has [`Self::run`] end when one of `signals` comes; the caller keeps them until then.
+    ///
+    /// # Errors
+    /// [`DaemonError::Poll`] when they cannot be waited for.
+    pub fn end_on(&self, signals: &EndSignals) -> Result<(), DaemonError> {
+        os_source::register_signals(self.poll.registry(), signals, SIGNALS)
+            .map_err(DaemonError::poll("register the signals"))
+    }
+
     /// Runs until the daemon has had no session and no client for the grace period
-    /// (FR-SESS-003).
+    /// (FR-SESS-003), or a signal ends it ([`Self::end_on`]).
     ///
     /// # Errors
     /// [`DaemonError::Poll`] when the poller fails.
@@ -254,6 +278,8 @@ impl Daemon {
         let mut events = Events::with_capacity(EVENTS_PER_POLL);
         while self.cycle(&mut events)? {}
         self.shutdown();
+        // Not killed: their terminals hang up as this process ends, and shells save their history.
+        std::mem::forget(std::mem::take(&mut self.sessions));
         Ok(())
     }
 
@@ -267,6 +293,9 @@ impl Daemon {
         }
         for event in &*events {
             self.on_event(event); // only sets flags: the turn does the work
+        }
+        if self.end == End::Now {
+            return Ok(false); // no turn: it could take a new client in
         }
         self.turn();
         Ok(!self.attempt(|daemon| daemon.is_done()).unwrap_or_default())
@@ -287,6 +316,7 @@ impl Daemon {
             LISTENER => self.accept_ready = true,
             EXITS => self.exits_ready = true,
             TIMER => self.clip_timer_at = None,
+            SIGNALS => self.end = End::Now,
             WAKER => {}
             Token(raw) if raw & SESSION_BIT != 0 => {
                 let id = SessionId(token_id(raw, SESSION_BIT));

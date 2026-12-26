@@ -261,13 +261,17 @@ fn wait_removed(clip: &std::path::Path) {
     }
 }
 
-/// `docs/09` §5: a clip over a day old goes when the daemon starts, the others when it exits; the
-/// user's own files in a directory they chose stay.
+/// A clip saved in `dir` now.
+fn young_clip(dir: &std::path::Path) -> std::path::PathBuf {
+    let image = ferrum_platform::clipboard::Image { width: 1, height: 1, rgba: vec![0; 4] };
+    ferrum_platform::clips::save(dir, &image, std::time::SystemTime::now()).unwrap()
+}
+
+/// `docs/10` §4: the clips are wiped when the daemon exits, and those of a killed one when the
+/// next starts; the user's own files in a directory they chose stay.
 #[test]
 fn clips_are_removed_when_the_daemon_starts_and_exits() {
-    use std::time::SystemTime;
-
-    use ferrum_platform::{clipboard::Image, clips};
+    use ferrum_platform::clips;
 
     let home = Home::new("clips");
     // Nobody connects: the daemon exits after this grace, long after its first sweep.
@@ -276,18 +280,68 @@ fn clips_are_removed_when_the_daemon_starts_and_exits() {
         settings.performance.daemon_exit_grace_secs = grace;
     });
     let dir = home.run_dir().join(clips::CLIPS_DIR);
-    let image = Image { width: 1, height: 1, rgba: vec![0; 4] };
-    let now = SystemTime::now();
-    let old = old_clip(&dir);
-    let young = clips::save(&dir, &image, now).unwrap();
+    let left = [old_clip(&dir), young_clip(&dir)];
     let foreign = dir.join("1.png");
     std::fs::write(&foreign, b"not a clip").unwrap();
     let mut daemon = home.start_daemon();
-    wait_removed(&old);
+    let start = std::time::Instant::now();
+    while ferrum_platform::ipc::connect(&home.run_dir()).is_err() {
+        assert!(start.elapsed() < harness::DEADLINE, "the daemon never listened");
+        std::thread::yield_now();
+    }
+    assert!(!left.iter().any(|clip| clip.exists()), "a UI could have saved one by now");
+    let young = young_clip(&dir);
     assert!(young.exists(), "removed before its day and before the exit");
     harness::wait_success(&mut daemon, "the idle daemon");
     assert!(!young.exists(), "the daemon left a clip behind");
     assert!(foreign.exists());
+}
+
+/// `docs/10` §4: a daemon that a signal ends wipes the clips and the spill files too, and leaves
+/// neither socket nor nonce. Its sessions are listed for the next one.
+#[cfg(unix)]
+#[test]
+fn a_signal_that_ends_the_daemon_wipes_what_an_exit_does() {
+    use ferrum_platform::{clips, instance::NONCE_FILE, ipc::SOCKET_FILE};
+
+    let home = Home::new("sig");
+    home.write_settings(|settings| {
+        settings.performance.spill_threshold_lines =
+            ferrum_config::SpillThresholdLines::new(1_024).unwrap();
+    });
+    let is_run_file =
+        |name: &str| name.starts_with("spill-") || [NONCE_FILE, SOCKET_FILE].contains(&name);
+    let run_files = || {
+        let entries = std::fs::read_dir(home.run_dir()).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        names.filter(|name| is_run_file(name)).collect::<Vec<_>>()
+    };
+    for (round, signal) in ["TERM", "INT", "HUP"].into_iter().enumerate() {
+        let mut daemon = home.start_daemon();
+        let mut client = home.connect();
+        let is_session = |message: &&DaemonMessage| {
+            matches!(
+                message,
+                DaemonMessage::SessionEvent { event: ferrum_proto::SessionEvent::Created(_), .. }
+            )
+        };
+        assert_eq!(client.state.iter().filter(is_session).count(), round, "{signal}: restored");
+        let project = client.create_project(&home.dir("data"));
+        let session = client.create_session(project);
+        client.attach(session, 0);
+        client.wait_text(session, "READY", |text| text.contains("READY"));
+        client.type_line(session, "lines 9000");
+        client.wait_text(session, "the lines", |text| text.contains("DONE9000"));
+        assert!(run_files().iter().any(|name| name.starts_with("spill-")), "nothing spilled");
+        let clip = young_clip(&home.run_dir().join(clips::CLIPS_DIR));
+        let sent = std::process::Command::new("kill")
+            .args([&format!("-{signal}"), &daemon.id().to_string()])
+            .status();
+        assert!(sent.unwrap().success());
+        harness::wait_success(&mut daemon, signal);
+        assert!(!clip.exists(), "{signal}: the clip stays");
+        assert_eq!(run_files(), [""; 0], "{signal}");
+    }
 }
 
 /// The UI saves its clips where the settings it read at its start say. A daemon that runs on with

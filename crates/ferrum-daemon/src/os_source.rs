@@ -3,11 +3,12 @@
 //! `ferrum-pty` reports a pollable descriptor on Unix ([`Readiness::Fd`], which only exists
 //! there) and a notification on Windows ([`Readiness::Notify`]); this is the one place that turns
 //! either into a wake-up of the loop, so the rest of the daemon is the same on every OS
-//! (NFR-PORT-01). The same for the timer of `ferrum-platform`.
+//! (NFR-PORT-01). The same for the timer and the signals of `ferrum-platform`.
 
 use std::io;
 use std::time::SystemTime;
 
+use ferrum_platform::end_signal::EndSignals;
 use ferrum_platform::wake_timer::WakeTimer;
 use ferrum_pty::{ExitWatch, Notify, Readiness};
 use mio::{Interest, Registry, Token};
@@ -77,6 +78,21 @@ pub(crate) fn register_timer(
 ) -> io::Result<()> {
     #[cfg(unix)]
     registry.register(&mut mio::unix::SourceFd(&timer.source()), token, Interest::READABLE)?;
+    Ok(())
+}
+
+/// Registers `signals` at `token`. There are none on Windows.
+#[cfg_attr(
+    windows,
+    allow(unused_variables, clippy::unnecessary_wraps, reason = "nothing to register there")
+)]
+pub(crate) fn register_signals(
+    registry: &Registry,
+    signals: &EndSignals,
+    token: Token,
+) -> io::Result<()> {
+    #[cfg(unix)]
+    registry.register(&mut mio::unix::SourceFd(&signals.source()), token, Interest::READABLE)?;
     Ok(())
 }
 

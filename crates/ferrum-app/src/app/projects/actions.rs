@@ -15,9 +15,10 @@ use ferrum_proto::{
 };
 use ferrum_ui::edit::settings::SettingsNews;
 use ferrum_ui::edit::{DraftArrangement, PickPurpose, ProjectDraft, ProjectEdit};
-use ferrum_ui::{Action, strings};
+use ferrum_ui::{Action, Notice, strings};
 
 use super::Awaiting;
+use super::limits::Starts;
 use crate::app::App;
 use crate::pick::{Picked, Task};
 
@@ -101,7 +102,7 @@ impl App {
 
     fn create_project(&mut self, draft: &ProjectDraft) {
         if self.is_projects_daemon() {
-            let request = self.request();
+            let request = self.starting(Starts::One);
             if let Some(spec) = new_project(draft, request) {
                 self.send(&ClientMessage::NewProject(spec));
             } else {
@@ -132,7 +133,7 @@ impl App {
             ProjectEdit::AddRoots(new) if newer => self.add_roots(project_id, new),
             ProjectEdit::NewSessionIn(root) => self.create_session(project_id, root),
             ProjectEdit::DuplicateLayout(name) if newer => {
-                let request = self.request();
+                let request = self.starting(Starts::Copy(self.state.project_ids().count()));
                 let name = Text::new(name);
                 self.send(&ClientMessage::DuplicateLayout { project_id, name, request });
             }
@@ -155,10 +156,15 @@ impl App {
     fn add_roots(&mut self, project_id: ProjectId, new: Vec<PathBuf>) {
         let mut roots: Vec<PathBuf> =
             self.state.roots_of(project_id).iter().map(PathBuf::from).collect();
+        let before = roots.len();
         for path in new {
             if !roots.contains(&path) {
                 roots.push(path);
             }
+        }
+        let most = self.limits().max_roots.get();
+        if roots.len() > before.max(usize::from(most)) {
+            return self.notify(&Notice::TooManyFolders(most));
         }
         let Some(roots) = path_texts(&roots) else {
             return tracing::warn!("a directory is not UTF-8; refused");
@@ -178,7 +184,7 @@ impl App {
         };
         let name = Text::new(strings::SCRATCH);
         if self.is_projects_daemon() {
-            let request = self.request();
+            let request = self.starting(Starts::One);
             return self.send(&ClientMessage::QuickTerminal { name, root, request });
         }
         if let Some(scratch) = self.state.project_named(strings::SCRATCH) {

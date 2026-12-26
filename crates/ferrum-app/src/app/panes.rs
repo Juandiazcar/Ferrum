@@ -144,6 +144,9 @@ impl App {
     /// (`docs/09` §4 *Split right / down*).
     fn split(&mut self, beside: SessionId, axis: Axis) {
         let Some(project_id) = self.shown else { return };
+        if self.refuse_session(project_id) {
+            return;
+        }
         let root = self.new_session_root(project_id);
         self.wait_for(Awaiting::Split { project: project_id, beside, axis });
         self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });

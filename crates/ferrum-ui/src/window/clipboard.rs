@@ -81,6 +81,16 @@ pub enum Notice {
     PromptsUnsupported,
     /// A dropped or pasted path is not valid text, so it is not pasted (`docs/11` §4).
     PathNotText,
+    /// A session was not moved: the project has the most sessions the settings allow, this many.
+    ProjectFull(u16),
+    /// A session was not started for that reason.
+    NoRoomForSession(u16),
+    /// Folders were not added, or a project not made: it would have more than this many.
+    TooManyFolders(u16),
+    /// A project was not made: its startup recipe has more sessions than this.
+    RecipeTooLong(u16),
+    /// The daemon started nothing for a project, and did not say why.
+    NothingStarted,
     /// A dropped or pasted path cannot be quoted, as the session's shell is not known.
     ShellNotKnown,
     /// The export is done; the files in the archive.
@@ -126,6 +136,11 @@ impl WindowView {
             Notice::NoPrompts => strings::NO_PROMPTS.to_owned(),
             Notice::PromptsUnsupported => strings::PROMPTS_UNSUPPORTED.to_owned(),
             Notice::NoLink => strings::NO_LINK.to_owned(),
+            Notice::ProjectFull(most) => filled(strings::PROJECT_FULL, most),
+            Notice::NoRoomForSession(most) => filled(strings::NO_ROOM_FOR_SESSION, most),
+            Notice::TooManyFolders(most) => filled(strings::TOO_MANY_FOLDERS, most),
+            Notice::RecipeTooLong(most) => filled(strings::RECIPE_TOO_LONG, most),
+            Notice::NothingStarted => strings::NOTHING_STARTED.to_owned(),
             Notice::PathNotText => strings::PATH_NOT_TEXT.to_owned(),
             Notice::ShellNotKnown => strings::SHELL_NOT_KNOWN.to_owned(),
             Notice::Exported(files) => filled(strings::transfer::EXPORTED, files),

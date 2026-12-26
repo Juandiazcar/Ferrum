@@ -65,6 +65,8 @@ pub const RECIPE_CHANGED: &str = "Not saved: the recipe was changed elsewhere, o
 /// The daemon is of an older Ferrum.
 pub const DAEMON_TOO_OLD: &str =
     "The sessions still run in an older version of Ferrum, which cannot change recipes.";
+/// A name that is too long; [`A`](super::A) stands for the limit.
+pub const NAME_TOO_LONG: &str = "Use at most {a} characters.";
 /// A path that is not below a project folder.
 pub const NOT_BELOW: &str = "Use a folder inside the project's folder, such as src.";
 /// No project was opened, or none is remembered.

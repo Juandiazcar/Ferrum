@@ -8,8 +8,10 @@
 
 use std::path::PathBuf;
 
+use ferrum_config::ProjectLimits;
 use ferrum_render::{Rect, Rgb};
 
+use crate::Notice;
 use crate::action::Action;
 use crate::draw::{Canvas, TextSize, TextStyleSpec};
 use crate::edit::{DirInfo, ProjectDraft};
@@ -55,7 +57,7 @@ fn is_input(id: Id) -> bool {
 #[derive(Debug)]
 pub(crate) struct NewProjectDialog {
     name: TextInput,
-    name_chars: usize,
+    limits: ProjectLimits,
     name_typed: bool,
     pub(super) dirs: DirList,
     color: Rgb,
@@ -72,19 +74,20 @@ pub(crate) struct NewProjectDialog {
 
 impl NewProjectDialog {
     /// An empty dialog; projects get `color` unless another is chosen. The name has the keyboard.
-    pub(crate) fn new(color: Rgb, name_chars: usize) -> Self {
+    pub(crate) fn new(color: Rgb, limits: ProjectLimits) -> Self {
+        let name_chars = usize::from(limits.max_name_chars.get());
         let mut controls = Controls::default();
         controls.ui.focused = Some(Id::Name);
         Self {
             name: TextInput::new("", name_chars),
-            name_chars,
+            limits,
             name_typed: false,
             dirs: DirList::default(),
             color,
             swatches: [Rgb::BLACK; SWATCHES],
             hex: TextInput::new(&hex_of(color), HEX_CHARS),
             icon: icon_input(""),
-            recipe: RecipeEditor::default(),
+            recipe: RecipeEditor::new(name_chars),
             root_names: Vec::new(),
             rect: Rect::default(),
             controls,
@@ -115,7 +118,8 @@ impl NewProjectDialog {
         }
         let first =
             self.dirs.entries.first().map(|entry| ferrum_project::suggest_name(&entry.path));
-        self.name = TextInput::new(&first.unwrap_or_default(), self.name_chars);
+        let chars = usize::from(self.limits.max_name_chars.get());
+        self.name = TextInput::new(&first.unwrap_or_default(), chars);
     }
 
     pub(super) fn inspected(&mut self, path: &std::path::Path, info: &DirInfo) {
@@ -146,6 +150,8 @@ impl NewProjectDialog {
         self.recipe.clamp_roots(self.dirs.entries.len());
         self.root_names =
             self.dirs.entries.iter().map(|e| ferrum_project::suggest_name(&e.path)).collect();
+        let width = Sheet::new(frame, 0, 0).body.width;
+        self.recipe.fit(frame, (width, frame.button_width(strings::FIELD_RECIPE)));
         let body_rows = FIXED_ROWS
             .saturating_add(self.dirs.entries.len())
             .saturating_add(CONTROL_ROWS)
@@ -224,11 +230,29 @@ impl NewProjectDialog {
         Reply::Keep
     }
 
+    /// What to say when the daemon would refuse the project, with `recipe` sessions in its recipe.
+    fn over_limit(&self, recipe: usize) -> Option<Notice> {
+        let ProjectLimits { max_roots, max_sessions, max_recipe_sessions, .. } = self.limits;
+        let is_over = |count: usize, most: u16| count > usize::from(most);
+        if is_over(self.dirs.entries.len(), max_roots.get()) {
+            Some(Notice::TooManyFolders(max_roots.get()))
+        } else if is_over(recipe, max_recipe_sessions.get()) {
+            Some(Notice::RecipeTooLong(max_recipe_sessions.get()))
+        } else if is_over(recipe, max_sessions.get()) {
+            Some(Notice::RecipeTooLong(max_sessions.get())) // it is the project that is not made
+        } else {
+            None
+        }
+    }
+
     fn create(&mut self, ctx: &mut Ctx<'_>) -> Reply {
         if !self.is_ready() {
             return Reply::Keep;
         }
         let (recipe, arrangement) = self.recipe.draft();
+        if let Some(notice) = self.over_limit(recipe.len()) {
+            return Reply::Refuse(notice); // with what was typed
+        }
         ctx.out.push(Action::CreateProject(ProjectDraft {
             name: self.name.text().trim().to_owned(),
             roots: self.dirs.paths(),

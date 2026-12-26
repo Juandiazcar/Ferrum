@@ -82,6 +82,16 @@ pub const LIMIT: &str = "{limit}";
 /// Status bar: a dropped or pasted path is not valid text in this system's encoding, so it
 /// cannot be quoted for the shell without changing it (`docs/11` §4: never lossy).
 pub const PATH_NOT_TEXT: &str = "Not pasted: a file name is not valid text and cannot be quoted.";
+/// Status bar: a session was not moved to a project; [`COUNT`] stands for the limit.
+pub const PROJECT_FULL: &str = "Not moved: the session limit is {n} (Settings, Projects).";
+/// Status bar: a session was not started in a project; [`COUNT`] stands for the limit.
+pub const NO_ROOM_FOR_SESSION: &str = "Not started: the session limit is {n} (Settings, Projects).";
+/// Status bar: a project would have too many folders; [`COUNT`] stands for the limit.
+pub const TOO_MANY_FOLDERS: &str = "Too many folders: the limit is {n} (Settings, Projects).";
+/// Status bar: a new project's recipe is too long; [`COUNT`] stands for the limit.
+pub const RECIPE_TOO_LONG: &str = "Too many sessions: the limit is {n} (Settings, Projects).";
+/// Status bar: the daemon started no session where one was asked for.
+pub const NOTHING_STARTED: &str = "Nothing started: over a limit? (Settings, Projects)";
 /// Status bar: the daemon did not tell what shell the session runs (an older one), and a dropped or
 /// pasted path has characters that a shell could run (`docs/10` §3 item 5).
 pub const SHELL_NOT_KNOWN: &str =

@@ -89,16 +89,18 @@ impl Daemon {
         }
     }
 
-    /// Applies `change` to a project and persists it; false when refused.
+    /// Applies `change` to a project and persists it; false when refused: by the model, or by the
+    /// user's limits where it adds.
     pub(super) fn change_project(
         &mut self,
         project: ProjectId,
         change: impl FnOnce(&mut ferrum_project::ProjectParts) -> Result<(), ProjectError>,
     ) -> bool {
         let limits = self.config.settings.projects.limits;
+        let Some(before) = self.projects.get(key(project)).cloned() else { return false };
         let checked = |parts: &mut ferrum_project::ProjectParts| {
             change(parts)?;
-            Project::try_from(parts.clone())?.check_limits(&limits)
+            Project::try_from(parts.clone())?.check_growth(&before, &limits)
         };
         match self.projects.update(key(project), checked) {
             Ok(Some(write)) => {

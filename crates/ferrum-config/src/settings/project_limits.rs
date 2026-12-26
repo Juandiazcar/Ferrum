@@ -1,9 +1,9 @@
 //! Settings → Projects → limits (`FR-PROJ-001`, maintainer decision Q-30).
 //!
-//! The user's limits on a project's size. `ferrum-project` applies them when the user edits a
-//! project (`Project::check_limits`); the upper bound of each range is also the hard cap checked
-//! on every project file, which is untrusted input. Defaults and bounds are recorded in
-//! `docs/14` Q-30.
+//! The user's limits on a project's size. `ferrum-project` applies them to a new project
+//! (`Project::check_limits`) and to what a change adds (`Project::check_growth`); the upper bound
+//! of each range is also the hard cap checked on every project file, which is untrusted input.
+//! Defaults and bounds are recorded in `docs/14` Q-30.
 
 use serde::Serialize;
 

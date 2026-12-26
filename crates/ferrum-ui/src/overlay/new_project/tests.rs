@@ -2,7 +2,7 @@
 //! keyboard (swatches and `#rrggbb`), validation before it closes, and the body scrolling with
 //! the most directories and recipe sessions the limits allow.
 
-use ferrum_config::Chrome;
+use ferrum_config::{Chrome, MaxNameChars, MaxRecipeSessions, MaxRoots, MaxSessions};
 
 use super::*;
 use crate::input::Modifiers;
@@ -28,7 +28,7 @@ const LOW: u32 = 400;
 
 /// A dialog with `roots` usable directories, laid out in a `height` px tall window.
 fn dialog(roots: usize, height: u32, out: &mut Vec<Action>) -> NewProjectDialog {
-    let mut dialog = NewProjectDialog::new(Rgb::new(1, 2, 3), 64);
+    let mut dialog = NewProjectDialog::new(Rgb::new(1, 2, 3), ProjectLimits::default());
     let paths: Vec<PathBuf> = (0..roots).map(|i| PathBuf::from(format!("/w/r{i}"))).collect();
     dialog.add_paths(&paths, &mut Ctx { platform: Platform::Other, out });
     for path in &paths {
@@ -181,4 +181,78 @@ fn every_control_has_room_in_its_row() {
             assert!(element.rect().width >= 12, "{element:?} in {:?}", dialog.rect);
         }
     }
+}
+
+/// The presets' labels are never cut: they share a row where they fit, as at the normal size,
+/// and get one each in a window 300 wide.
+#[test]
+fn the_presets_have_room_for_their_labels() {
+    use super::super::recipe::Preset;
+    let text = crate::overlay::tests::text();
+    let presets = [
+        (Preset::None, strings::PRESET_NONE),
+        (Preset::One, strings::PRESET_ONE),
+        (Preset::FrontBack, strings::PRESET_FRONT_BACK),
+    ];
+    for (width, rows) in [(1440, 1), (300, 3)] {
+        let mut out = Vec::new();
+        let mut dialog = dialog(1, 1200, &mut out);
+        let frame = Frame { text: &text, area: Rect::new(0, 0, width, 1200), ..frame(1200) };
+        dialog.layout(&frame);
+        let rects = presets.map(|(preset, label)| {
+            let id = Id::Recipe(RecipeId::Preset(preset));
+            let rect = dialog.controls.rect_of(id).unwrap();
+            assert_eq!(rect.width, frame.button_width(label), "{label} in {width}");
+            assert!(rect.right() <= dialog.rect.right(), "{label} in {width}");
+            rect
+        });
+        let mut ys = rects.map(|rect| rect.y).to_vec();
+        ys.dedup();
+        assert_eq!(ys.len(), rows, "in {width}: {rects:?}");
+        let add = dialog.controls.rect_of(Id::Recipe(RecipeId::AddSession)).unwrap();
+        assert!(add.y >= rects[2].bottom(), "the next row is below them");
+        let create = dialog.controls.rect_of(Id::Create).unwrap();
+        assert!(create.y >= add.bottom(), "the dialog grew with them");
+    }
+}
+
+/// A project the daemon would refuse is not asked for: the dialog says why and stays, with what was
+/// typed.
+#[test]
+fn a_project_over_a_limit_keeps_the_dialog() {
+    let mut out = Vec::new();
+    let mut dialog = dialog(2, LOW, &mut out);
+    let paths = dialog.dirs.paths();
+    dialog.recipe.click(RecipeId::Preset(super::super::recipe::Preset::FrontBack), &paths);
+    let mut create = |dialog: &mut NewProjectDialog, set: &dyn Fn(&mut ProjectLimits)| {
+        dialog.limits = ProjectLimits::default();
+        set(&mut dialog.limits);
+        out.clear();
+        let reply =
+            dialog.activate(Id::Create, &mut Ctx { platform: Platform::Other, out: &mut out });
+        (reply, out.len())
+    };
+    let one_root = create(&mut dialog, &|l| l.max_roots = MaxRoots::new(1).unwrap());
+    assert!(matches!(one_root, (Reply::Refuse(Notice::TooManyFolders(1)), 0)), "{one_root:?}");
+    let recipe =
+        create(&mut dialog, &|l| l.max_recipe_sessions = MaxRecipeSessions::new(1).unwrap());
+    assert!(matches!(recipe, (Reply::Refuse(Notice::RecipeTooLong(1)), 0)), "{recipe:?}");
+    let sessions = create(&mut dialog, &|l| l.max_sessions = MaxSessions::new(1).unwrap());
+    assert!(matches!(sessions, (Reply::Refuse(Notice::RecipeTooLong(1)), 0)), "{sessions:?}");
+    let within = create(&mut dialog, &|_| ());
+    assert!(matches!(within, (Reply::Close, 1)), "{within:?}");
+}
+
+/// The names a preset gives, and what is typed after them.
+#[test]
+fn a_recipe_name_takes_no_more_characters_than_a_name_may_have() {
+    let mut out = Vec::new();
+    let mut dialog = dialog(1, LOW, &mut out);
+    let mut limits = ProjectLimits::default();
+    limits.max_name_chars = MaxNameChars::new(16).unwrap();
+    dialog.recipe = NewProjectDialog::new(Rgb::new(1, 2, 3), limits).recipe;
+    dialog.recipe.click(RecipeId::AddSession, &["/w/a".into()]);
+    let name = dialog.recipe.input(0, super::super::recipe::Column::Name).unwrap();
+    name.paste(&"x".repeat(40));
+    assert_eq!(name.text().chars().count(), 16);
 }

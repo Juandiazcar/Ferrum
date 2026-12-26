@@ -2,8 +2,10 @@
 //! middle-click to close), releases (drop, double-click to rename) and the end of a rename by a
 //! press elsewhere (`docs/09` §2).
 
+use ferrum_proto::{ProjectId, SessionId};
+
 use super::focus::FocusStop;
-use super::{Capture, WindowView};
+use super::{Capture, Notice, WindowView, known_limits};
 use crate::action::{Action, Command, Direction};
 use crate::geometry::Point;
 use crate::input::KeyEvent;
@@ -49,18 +51,43 @@ impl WindowView {
         if let Some((session, target, placement)) = self.pane_state.drop.take() {
             // Dropped on a pane (`docs/09` §2, §4): the sidebar's own drop does not happen.
             self.cancel_sidebar_press();
-            out.push(Action::PlacePane { session, target, placement });
+            let to = self.model.projects.iter().find(|p| p.sessions.iter().any(|s| s.id == target));
+            let to = to.map(|project| project.id);
+            if !to.is_some_and(|project| self.refuse_move(session, project)) {
+                out.push(Action::PlacePane { session, target, placement });
+            }
             out.push(Action::Redraw);
             return;
         }
         let place = self.sidebar_place();
         let row = self.sidebar.hit(&self.model, place.area, place.height, click.point);
         let release = Release { row, at: click.at, gestures: self.gestures() };
+        let before = out.len();
         if let Released::DoubleClicked(row) = self.sidebar.release(&self.model, place, release, out)
         {
             let _renaming = self.sidebar.start_rename(&self.model, row, self.settings.name_chars);
         }
+        if let Some(&Action::MoveSession { session, project, .. }) = out.get(before)
+            && self.refuse_move(session, project)
+        {
+            out.truncate(before);
+        }
         out.push(Action::Redraw);
+    }
+
+    /// Whether the daemon would refuse `session`, of another project, in `project`, which has as
+    /// many sessions as it may: it has no answer for that, so the window says it.
+    fn refuse_move(&mut self, session: SessionId, project: ProjectId) -> bool {
+        let most = known_limits(self.settings.limits, self.minor).max_sessions.get();
+        let target = self.model.projects.iter().find(|p| p.id == project);
+        let is_full = target.is_some_and(|target| {
+            target.sessions.len() >= usize::from(most)
+                && target.sessions.iter().all(|s| s.id != session)
+        });
+        if is_full {
+            self.notify(&Notice::ProjectFull(most));
+        }
+        is_full
     }
 
     /// A press outside the row being renamed keeps the new name (`docs/09` §2).
@@ -200,7 +227,11 @@ impl WindowView {
         };
         let end = target.sessions.len();
         let index = u32::try_from(end).unwrap_or(u32::MAX);
-        out.push(Action::MoveSession { session: session.id, project: target.id, index });
+        let (session, project) = (session.id, target.id);
+        if self.refuse_move(session, project) {
+            return;
+        }
+        out.push(Action::MoveSession { session, project, index });
         self.set_focus(Some(FocusStop::Row(SidebarRow::Session(to, end))));
     }
 

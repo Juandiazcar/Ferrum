@@ -17,8 +17,10 @@ use ferrum_ui::Wake;
 use ferrum_ui::edit::PickPurpose;
 
 use super::App;
+use limits::Starts;
 
 mod actions;
+mod limits;
 #[cfg(test)]
 mod tests;
 
@@ -45,6 +47,8 @@ pub(super) enum Awaiting {
 pub(crate) struct Pending {
     /// The one request whose session is shown when it arrives (a newer one replaces it).
     pub(super) awaiting: Option<Awaiting>,
+    /// The last request that starts something.
+    starts: Option<(u64, Starts)>,
     /// [`App::choices`] when it was asked for, and at the last choice this window was part of.
     asked_at: u64,
     chosen_at: u64,
@@ -203,6 +207,7 @@ impl App {
     }
 
     fn answered(&mut self, request: u64, session: Option<SessionId>) {
+        self.tell_nothing_started(request, session);
         if self.pending.awaiting != Some(Awaiting::Request(request)) {
             return; // an older request, or another window's
         }
@@ -296,7 +301,7 @@ impl App {
     /// session in its first root.
     fn open_project(&mut self, project_id: ProjectId) {
         if self.is_projects_daemon() {
-            let request = self.request();
+            let request = self.starting(Starts::In(project_id));
             self.send(&ClientMessage::OpenProject { project_id, request });
         } else {
             self.create_session(project_id, 0);
@@ -305,6 +310,9 @@ impl App {
 
     /// A session in root `root` of `project_id` (1.0), shown when it is created.
     pub(super) fn create_session(&mut self, project_id: ProjectId, root: u16) {
+        if self.refuse_session(project_id) {
+            return;
+        }
         self.wait_for(Awaiting::SessionIn(project_id));
         self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });
     }

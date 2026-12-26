@@ -255,3 +255,25 @@ fn enter_on_a_focused_sidebar_item_renames_on_macos() {
     let name = "logs2".to_owned();
     assert!(out.contains(&Action::RenameSession { session: SessionId(2), name }), "{out:?}");
 }
+
+/// *Create* on a project over a limit says so in the status bar and leaves the dialog open. A
+/// daemon before 1.7 may have another limit, so it is asked.
+#[test]
+fn a_project_over_a_limit_is_told_in_the_window() {
+    let now = ferrum_proto::SETTINGS_MINOR;
+    for (minor, is_refused) in [(now, true), (now - 1, false)] {
+        let mut view = window(model());
+        view.set_protocol_minor(minor);
+        view.settings.limits.max_roots = ferrum_config::MaxRoots::new(1).unwrap();
+        view.open_new_project();
+        let asked = choose(&mut view);
+        let paths: [PathBuf; 2] = ["/w/a".into(), "/w/b".into()];
+        view.folders_picked(asked, &paths, &mut Vec::new());
+        view.paths_inspected(&paths.map(|path| (path, DirInfo::Directory(None))));
+        let out = named(&mut view, NamedKey::Enter, Modifiers::NONE);
+        assert_eq!(view.notice().is_some(), is_refused, "1.{minor}: {:?}", view.notice());
+        assert_eq!(view.layers.overlay.is_some(), is_refused, "1.{minor}");
+        let is_asked = out.iter().any(|action| matches!(action, Action::CreateProject(_)));
+        assert_eq!(is_asked, !is_refused, "1.{minor}");
+    }
+}

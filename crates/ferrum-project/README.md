@@ -30,8 +30,8 @@ The authoritative edge table is `docs/spec/docs/04-repository-structure.md` §2,
   whole path for `/` or `C:\`, `FR-PROJ-002`).
 - **Limits** (Q-30): files are held to hard caps, the upper bounds of the `[projects.limits]`
   settings (64 roots, 1 024-character names, 1 024 sessions, 256 recipe sessions);
-  `Project::check_limits` applies the user's own limits (defaults 16, 128, 256, 32) when the
-  user edits a project.
+  `Project::check_limits` holds a new project to the user's own limits (defaults 16, 128, 256,
+  32), and `Project::check_growth` holds a change to them where it adds.
 - **`Layout`** (`FR-PROJ-005`): `Pane { session }` or `Split { axis, ratio, first, second }` with
   the ratio in per mille (1–999). `Layout::equal` builds a balanced tree (any number of sessions,
   depth ⌈log2 n⌉). Validation checks depth (≤ 32), ratios, and that every pane shows a distinct

@@ -86,6 +86,8 @@ impl Frame<'_> {
 pub(crate) enum Reply {
     /// Keep it open.
     Keep,
+    /// Keep it open and say this in the status bar.
+    Refuse(crate::Notice),
     /// Close it.
     Close,
     /// Close it and open this one.

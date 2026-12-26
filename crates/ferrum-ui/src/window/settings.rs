@@ -2,7 +2,11 @@
 
 use std::time::Duration;
 
-use ferrum_config::{Chrome, Keybindings, Settings, SidebarState, StatusBar as StatusSettings};
+use ferrum_config::{
+    Chrome, Keybindings, MaxRecipeSessions, MaxRoots, MaxSessions, ProjectLimits, Settings,
+    SidebarState, StatusBar as StatusSettings,
+};
+use ferrum_proto::SETTINGS_MINOR;
 use ferrum_render::font::FontSpec;
 
 use super::{WindowStyle, WindowView};
@@ -35,6 +39,8 @@ pub(super) struct WindowSettings {
     pub(super) drag_threshold: u32,
     /// Longest project or session name (`projects.limits.max_name_chars`).
     pub(super) name_chars: usize,
+    /// What a project may have (`projects.limits`).
+    pub(super) limits: ProjectLimits,
     /// Cells a keyboard resize moves a divider (`window.pane_resize_cells`).
     pub(super) pane_resize_cells: u32,
     /// Whether transitions move (`appearance.animations` on, `reduced_motion` off).
@@ -110,6 +116,7 @@ impl WindowSettings {
             tooltip_delay: Duration::from_millis(u64::from(settings.window.tooltip_delay_ms.get())),
             drag_threshold: u32::from(settings.window.drag_threshold.get()),
             name_chars: usize::from(settings.projects.limits.max_name_chars.get()),
+            limits: settings.projects.limits,
             pane_resize_cells: u32::from(settings.window.pane_resize_cells.get()),
             motion: if appearance.animations && !appearance.reduced_motion {
                 Motion::Full
@@ -229,4 +236,16 @@ pub(super) fn resolver_of(settings: &Settings, theme: &Theme) -> Resolver {
 
 pub(super) fn kitty_of(settings: &Settings) -> KittyKeyboard {
     if settings.terminal.kitty_keyboard { KittyKeyboard::Enabled } else { KittyKeyboard::Disabled }
+}
+
+/// The limits a daemon of protocol 1.`minor` holds projects to, `limits` being those of the
+/// settings: one before 1.7 keeps the settings it started with, so only the bounds are sure.
+pub fn known_limits(mut limits: ProjectLimits, minor: u16) -> ProjectLimits {
+    if minor < SETTINGS_MINOR {
+        limits.max_roots = MaxRoots::new(MaxRoots::MAX).unwrap_or_default();
+        limits.max_sessions = MaxSessions::new(MaxSessions::MAX).unwrap_or_default();
+        limits.max_recipe_sessions =
+            MaxRecipeSessions::new(MaxRecipeSessions::MAX).unwrap_or_default();
+    }
+    limits
 }

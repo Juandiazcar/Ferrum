@@ -16,8 +16,12 @@ use crate::widgets::form::{self, ButtonLook, Cells, Element, Focus, Look, Rows};
 
 use super::Frame;
 
-/// Rows of the editor besides its sessions: the presets and *+ Add session*.
-const EXTRA_ROWS: usize = 2;
+/// The presets and their labels.
+const PRESETS: [(Preset, &str); 3] = [
+    (Preset::None, strings::PRESET_NONE),
+    (Preset::One, strings::PRESET_ONE),
+    (Preset::FrontBack, strings::PRESET_FRONT_BACK),
+];
 /// Equal-width cells of a session row before *Remove*: name, profile, root and command.
 const COLUMNS: u32 = 4;
 
@@ -56,12 +60,10 @@ struct Row {
 }
 
 impl Row {
-    fn new(name: &str, root: u16) -> Self {
-        // The hard name cap of the project model; the daemon checks the user's limit again.
-        let name_chars = usize::from(ferrum_config::MaxNameChars::MAX);
+    fn new(name: &str, root: u16, name_chars: usize) -> Self {
         Self {
             name: TextInput::new(name, name_chars),
-            profile: TextInput::new("", name_chars),
+            profile: TextInput::new("", usize::from(ferrum_config::MaxNameChars::MAX)),
             root,
             command: TextInput::with_cap("", Cap::Bytes(MAX_TEXT_BYTES)),
         }
@@ -72,16 +74,19 @@ impl Row {
 #[derive(Debug)]
 pub(super) struct RecipeEditor {
     preset: Preset,
+    /// Rows the presets take: one, or one each where they do not fit beside each other.
+    preset_rows: usize,
+    /// Longest name of a session.
+    name_chars: usize,
     rows: Vec<Row>,
 }
 
-impl Default for RecipeEditor {
-    fn default() -> Self {
-        Self { preset: Preset::None, rows: Vec::new() }
-    }
-}
-
 impl RecipeEditor {
+    /// An empty recipe, whose sessions have names of at most `name_chars` characters.
+    pub(super) fn new(name_chars: usize) -> Self {
+        Self { preset: Preset::None, preset_rows: 1, name_chars, rows: Vec::new() }
+    }
+
     /// Applies a preset over `roots`.
     pub(super) fn set_preset(&mut self, preset: Preset, roots: &[PathBuf]) {
         self.preset = preset;
@@ -92,7 +97,7 @@ impl RecipeEditor {
             Preset::FrontBack => Recipe::front_and_back(roots),
         };
         let sessions = recipe.map(|r| r.sessions).unwrap_or_default();
-        self.rows = sessions.iter().map(|s| Row::new(&s.name, s.root)).collect();
+        self.rows = sessions.iter().map(|s| Row::new(&s.name, s.root, self.name_chars)).collect();
     }
 
     /// The rows, as a draft.
@@ -136,9 +141,17 @@ impl RecipeEditor {
         self.rows.iter_mut().for_each(|row| row.root = row.root.min(last));
     }
 
+    /// Places the presets in rows `width` wide, `label` of it for the dialog's label.
+    pub(super) fn fit(&mut self, frame: &Frame<'_>, (width, label): (u32, u32)) {
+        let used = PRESETS.iter().fold(label, |sum, (_, text)| {
+            sum.saturating_add(frame.step(1)).saturating_add(frame.button_width(text))
+        });
+        self.preset_rows = if used > width { PRESETS.len() } else { 1 };
+    }
+
     /// Rows this editor takes: the presets, the sessions, *+ Add session*.
     pub(super) fn row_count(&self) -> usize {
-        self.rows.len().saturating_add(EXTRA_ROWS)
+        self.rows.len().saturating_add(self.preset_rows).saturating_add(1)
     }
 
     /// Lays out the rows into `elements`, each id wrapped by `wrap`; returns the cell left of
@@ -152,21 +165,12 @@ impl RecipeEditor {
         let gap = frame.step(1);
         let mut cells = Cells::new(rows.next_row(), gap);
         let label_rect = cells.take(label);
-        let presets = [
-            (Preset::None, strings::PRESET_NONE),
-            (Preset::One, strings::PRESET_ONE),
-            (Preset::FrontBack, strings::PRESET_FRONT_BACK),
-        ];
-        let widths = presets.map(|(_, text)| frame.button_width(text));
-        let used = widths.iter().fold(0_u32, |sum, width| sum.saturating_add(*width + gap));
-        // Too narrow for their labels: they share the row, so none is left out.
-        let most = if used > cells.rest().width.saturating_add(gap) {
-            cells.split(presets.len(), u32::MAX).next().map_or(0, |cell| cell.width)
-        } else {
-            u32::MAX
-        };
-        for ((preset, _), width) in presets.into_iter().zip(widths) {
-            let rect = cells.take(width.min(most));
+        for (at, (preset, text)) in PRESETS.into_iter().enumerate() {
+            if at > 0 && self.preset_rows > 1 {
+                cells = Cells::new(rows.next_row(), gap);
+                let _below_the_label = cells.take(label);
+            }
+            let rect = cells.take(frame.button_width(text));
             elements.push(Element::Control { rect, id: wrap(RecipeId::Preset(preset)) });
         }
         let remove = frame.button_width(strings::REMOVE);
@@ -198,7 +202,7 @@ impl RecipeEditor {
             }
             RecipeId::AddSession => {
                 let name = roots.first().map(|r| ferrum_project::suggest_name(r));
-                self.rows.push(Row::new(&name.unwrap_or_default(), 0));
+                self.rows.push(Row::new(&name.unwrap_or_default(), 0, self.name_chars));
             }
             RecipeId::Field(..) | RecipeId::Remove(_) => {}
         }
@@ -218,11 +222,7 @@ impl RecipeEditor {
                 // The preset in use is selected; the pointer's look applies over it.
                 let base = if preset == self.preset { ButtonLook::Selected } else { look.base };
                 let look = Look { base, ..look };
-                let label = match preset {
-                    Preset::None => strings::PRESET_NONE,
-                    Preset::One => strings::PRESET_ONE,
-                    Preset::FrontBack => strings::PRESET_FRONT_BACK,
-                };
+                let label = PRESETS.iter().find(|(p, _)| *p == preset).map_or("", |(_, l)| *l);
                 form::button(canvas, rect, label, look);
             }
             RecipeId::Field(index, column) => {
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn presets_fill_the_sessions_and_their_arrangement() {
         let roots = [PathBuf::from("/w/front"), PathBuf::from("/w/back")];
-        let mut recipe = RecipeEditor::default();
+        let mut recipe = RecipeEditor::new(64);
         recipe.set_preset(Preset::FrontBack, &roots);
         let (sessions, arrangement) = recipe.draft();
         let names: Vec<_> = sessions.iter().map(|s| (s.name.as_str(), s.root)).collect();

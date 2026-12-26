@@ -35,6 +35,8 @@ pub(super) struct WindowSettings {
     pub(super) drag_threshold: u32,
     /// Longest project or session name (`projects.limits.max_name_chars`).
     pub(super) name_chars: usize,
+    /// Most sessions of one project (`projects.limits.max_sessions`).
+    pub(super) max_sessions: usize,
     /// Cells a keyboard resize moves a divider (`window.pane_resize_cells`).
     pub(super) pane_resize_cells: u32,
     /// Whether transitions move (`appearance.animations` on, `reduced_motion` off).
@@ -110,6 +112,7 @@ impl WindowSettings {
             tooltip_delay: Duration::from_millis(u64::from(settings.window.tooltip_delay_ms.get())),
             drag_threshold: u32::from(settings.window.drag_threshold.get()),
             name_chars: usize::from(settings.projects.limits.max_name_chars.get()),
+            max_sessions: usize::from(settings.projects.limits.max_sessions.get()),
             pane_resize_cells: u32::from(settings.window.pane_resize_cells.get()),
             motion: if appearance.animations && !appearance.reduced_motion {
                 Motion::Full

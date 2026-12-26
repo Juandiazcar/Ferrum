@@ -81,6 +81,8 @@ pub enum Notice {
     PromptsUnsupported,
     /// A dropped or pasted path is not valid text, so it is not pasted (`docs/11` §4).
     PathNotText,
+    /// A session was not moved: the project has the most sessions the settings allow, this many.
+    ProjectFull(usize),
     /// A dropped or pasted path cannot be quoted, as the session's shell is not known.
     ShellNotKnown,
     /// The export is done; the files in the archive.
@@ -126,6 +128,7 @@ impl WindowView {
             Notice::NoPrompts => strings::NO_PROMPTS.to_owned(),
             Notice::PromptsUnsupported => strings::PROMPTS_UNSUPPORTED.to_owned(),
             Notice::NoLink => strings::NO_LINK.to_owned(),
+            Notice::ProjectFull(most) => filled(strings::PROJECT_FULL, most),
             Notice::PathNotText => strings::PATH_NOT_TEXT.to_owned(),
             Notice::ShellNotKnown => strings::SHELL_NOT_KNOWN.to_owned(),
             Notice::Exported(files) => filled(strings::transfer::EXPORTED, files),

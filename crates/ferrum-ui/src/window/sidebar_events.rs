@@ -2,6 +2,8 @@
 //! middle-click to close), releases (drop, double-click to rename) and the end of a rename by a
 //! press elsewhere (`docs/09` §2).
 
+use ferrum_proto::{ProjectId, SETTINGS_MINOR, SessionId};
+
 use super::focus::FocusStop;
 use super::{Capture, WindowView};
 use crate::action::{Action, Command, Direction};
@@ -49,18 +51,47 @@ impl WindowView {
         if let Some((session, target, placement)) = self.pane_state.drop.take() {
             // Dropped on a pane (`docs/09` §2, §4): the sidebar's own drop does not happen.
             self.cancel_sidebar_press();
-            out.push(Action::PlacePane { session, target, placement });
+            let to = self.model.projects.iter().find(|p| p.sessions.iter().any(|s| s.id == target));
+            // Within its project it only changes the layout.
+            let other = to.filter(|p| p.sessions.iter().all(|s| s.id != session)).map(|p| p.id);
+            if !other.is_some_and(|project| self.refuse_move(session, project)) {
+                out.push(Action::PlacePane { session, target, placement });
+            }
             out.push(Action::Redraw);
             return;
         }
         let place = self.sidebar_place();
         let row = self.sidebar.hit(&self.model, place.area, place.height, click.point);
         let release = Release { row, at: click.at, gestures: self.gestures() };
+        let before = out.len();
         if let Released::DoubleClicked(row) = self.sidebar.release(&self.model, place, release, out)
         {
             let _renaming = self.sidebar.start_rename(&self.model, row, self.settings.name_chars);
         }
+        if let Some(&Action::MoveSession { session, project, .. }) = out.get(before)
+            && self.refuse_move(session, project)
+        {
+            out.truncate(before);
+        }
         out.push(Action::Redraw);
+    }
+
+    /// Whether the daemon would refuse `session` in `project`, which then has more sessions than
+    /// the settings allow: it has no answer for that, so the window says it.
+    fn refuse_move(&mut self, session: SessionId, project: ProjectId) -> bool {
+        // An older daemon keeps the settings it started with, so its limit is not known here.
+        if self.minor < SETTINGS_MINOR {
+            return false;
+        }
+        let most = self.settings.max_sessions;
+        let Some(target) = self.model.projects.iter().find(|p| p.id == project) else {
+            return false;
+        };
+        let is_full = target.sessions.iter().filter(|s| s.id != session).count() >= most;
+        if is_full {
+            self.notify(&super::Notice::ProjectFull(most));
+        }
+        is_full
     }
 
     /// A press outside the row being renamed keeps the new name (`docs/09` §2).
@@ -180,7 +211,11 @@ impl WindowView {
                 let Some(project) = self.model.projects.get(project_at) else { return };
                 let Some(to) = next(at, project.sessions.len()) else { return };
                 let Some(session) = project.sessions.get(at).map(|s| s.id) else { return };
-                out.push(Action::MoveSession { session, project: project.id, index: index(to) });
+                let project = project.id;
+                if self.refuse_move(session, project) {
+                    return; // the limit was lowered below what it has
+                }
+                out.push(Action::MoveSession { session, project, index: index(to) });
                 self.set_focus(Some(FocusStop::Row(SidebarRow::Session(project_at, to))));
             }
             SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => {}
@@ -200,7 +235,11 @@ impl WindowView {
         };
         let end = target.sessions.len();
         let index = u32::try_from(end).unwrap_or(u32::MAX);
-        out.push(Action::MoveSession { session: session.id, project: target.id, index });
+        let (session, project) = (session.id, target.id);
+        if self.refuse_move(session, project) {
+            return;
+        }
+        out.push(Action::MoveSession { session, project, index });
         self.set_focus(Some(FocusStop::Row(SidebarRow::Session(to, end))));
     }
 

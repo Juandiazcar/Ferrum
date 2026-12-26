@@ -151,6 +151,34 @@ fn an_overlay_opened_during_a_drag_over_a_pane_drops_nothing() {
     assert!(out.iter().all(|a| !matches!(a, Action::PlacePane { .. })), "{out:?}");
 }
 
+/// A session of another project cannot come to a pane of a project that has the most sessions;
+/// one of its own still can.
+#[test]
+fn a_pane_of_a_full_project_takes_only_its_own_sessions() {
+    let mut pane = Pane::new(SIZE, Some(side_by_side()));
+    pane.view.set_protocol_minor(ferrum_proto::SETTINGS_MINOR);
+    let mut model = pane.view.model().clone();
+    pane.view.settings.max_sessions = model.projects[0].sessions.len();
+    let mut other = model.projects[0].clone();
+    other.id = ferrum_proto::ProjectId(ferrum_proto::Uuid::from_u128(2));
+    other.sessions.truncate(1);
+    other.sessions[0].id = SessionId(90);
+    model.projects.push(other);
+    pane.view.set_model(model);
+    let right = pane.frame(2).rect;
+    let edge = Point::new(right.right() - 5, right.y + right.height / 2);
+    let now = Instant::now();
+    for (row, is_placed) in [(SidebarRow::Session(1, 0), false), (SidebarRow::Session(0, 2), true)]
+    {
+        let item = row_center(&pane.view, row);
+        let _pressed = pane.button(item, ButtonState::Pressed, now);
+        let _moved = pane.event(&UiEvent::PointerMoved(edge));
+        let out = pane.button(edge, ButtonState::Released, now);
+        let has_place = out.iter().any(|a| matches!(a, Action::PlacePane { .. }));
+        assert_eq!((has_place, pane.view.notice().is_none()), (is_placed, is_placed), "{row:?}");
+    }
+}
+
 #[test]
 fn a_drag_then_a_click_is_not_a_double_click() {
     let mut pane = Pane::new(SIZE, Some(side_by_side()));

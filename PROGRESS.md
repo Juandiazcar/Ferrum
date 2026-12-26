@@ -2,6 +2,23 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## Before the daily use (branch `ready-1`)
+
+- *New project* in a narrow window: the recipe presets that do not fit beside each other get a row each, with their whole label. Where they
+  fit nothing changed.
+- A session that would go over `projects.limits.max_sessions` is not moved, and the status bar says why: by the keys, by a drop in the sidebar
+  and by a drop on a pane. The window counts the sessions the daemon told it and takes the limit of the settings, which the daemon reads from the
+  same file. A daemon before protocol 1.7 keeps the limit it started with, so it is asked as before.
+- If `settings.toml` is edited by hand while Ferrum runs, window and daemon can have another limit until one of the settings is changed or both
+  start again. The window goes by its own, the one that its page shows.
+
+Open, found by reading the code:
+
+- A limit lowered below what a project has (sessions, folders or length of a name) makes the daemon refuse every change of that project, also those
+  that make it smaller. A session closed there is not taken from its file and is back after a restart of the daemon; one moved out of it is in
+  both projects. `forget_session` should not be held to the limits.
+- A new session over the limit is refused with a line in the log only.
+
 ## What the second run of the manual checks found (branch `session-label`)
 
 R1-1 to R1-8 were seen fixed. New: **R2-1**, a running session took the name of another default profile as soon as the settings (or an import)
@@ -25,8 +42,6 @@ that really started, or of the login shell, and tells it in the field `Started` 
 
 Open:
 
-- In a window 300 wide the labels *One terminal* and *Front + back* are cut in *New project*: the three presets share one row. They need rows of
-  their own there, and the dialog counts its rows before it knows its width.
 - The quoting is for the program the session was started with, not for another shell run inside it: with PowerShell or `cmd` started from another
   shell, or by a wrapper (`env pwsh`, `cmd /c powershell`), a crafted file name can still run there.
 - *Edit profile* after a failed start opens the profile that failed, while *Retry* starts the default of now if the session named none. After a
@@ -72,8 +87,8 @@ Found next to them: Enter in the field of *Import shortcuts* replaced the user's
 - Pasted images in a folder the user chose (`terminal.clips_dir`) go when they are a day old, not when the daemon starts or ends: nothing tells
   whose they are. If no daemon runs then, they go at the next start.
 
-Open: a move that the limit of sessions per project refuses is still only a line in the daemon's log, for the protocol has no answer to a
-refused change. The session stays where it was.
+A move that the limit of sessions per project refuses is told by the window since `ready-1`, above.
+
 Also open, from the audit:
 
 - A signal drops the changes that still waited for their turn (over 32 in a burst, or during an import), with a line in the log. None had been

@@ -318,6 +318,11 @@ impl WindowView {
         self.panes.view(session)
     }
 
+    /// The terminal views of the panes on screen.
+    pub fn shown_panes(&self) -> impl Iterator<Item = &TerminalView> {
+        self.panes.shown()
+    }
+
     fn focused_view(&mut self) -> Option<&mut TerminalView> {
         self.panes.view_mut(self.model.focused?)
     }

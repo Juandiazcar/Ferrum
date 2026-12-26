@@ -288,9 +288,9 @@ fn the_window_shows_the_flood() {
     let mut client = home.connect();
     // With the focus, then beside the focused pane of a quiet session: those frames wait their turn.
     let times = [home.dir("frames.txt"), home.dir("frames-beside.txt")];
-    let [focused, beside] = times
-        .each_ref()
-        .map(|path| format!("frames {} {}", FIRST_FRAMES + PARTS * FRAMES + 1, path.display()));
+    let [focused, beside] = times.each_ref().map(|path| {
+        format!("pane-frames {} {}", FIRST_FRAMES + PARTS * FRAMES + 1, path.display())
+    });
     let steps = [
         "quick-terminal".to_owned(),
         "wait-text READY".to_owned(),

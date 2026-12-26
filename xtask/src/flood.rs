@@ -77,7 +77,7 @@ pub(crate) fn run(against: Option<&str>) -> Result<bool> {
     build(&previous)?;
     let echo = compare(rev, &previous, &current)?;
     let steps = std::fs::read_to_string(tree.path.join(STEPS)).unwrap_or_default();
-    if !steps.contains("\"frames\"") {
+    if !steps.contains("\"pane-frames\"") {
         out::info(&format!("flood: the window of {rev} cannot be timed; only the 2x ceiling"));
         return Ok(window_alone(&current, MIN_FPS / CEILING_FACTOR)? && echo);
     }

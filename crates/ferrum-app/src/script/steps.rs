@@ -95,7 +95,7 @@ impl Step {
                 let (count, path) = rest.split_once(' ')?;
                 Self::Scroll { count: count.parse().ok()?, path: PathBuf::from(path) }
             }
-            "frames" => {
+            "pane-frames" => {
                 let (count, path) = rest.split_once(' ')?;
                 Self::Frames { count: count.parse().ok()?, path: PathBuf::from(path) }
             }
@@ -141,7 +141,7 @@ mod tests {
         assert_eq!(latency, Some(Step::Latency { count: 30, path: "/tmp/l".into() }));
         let scroll = Step::parse("scroll 9 /tmp/w");
         assert_eq!(scroll, Some(Step::Scroll { count: 9, path: "/tmp/w".into() }));
-        let frames = Step::parse("frames 2 /tmp/f");
+        let frames = Step::parse("pane-frames 2 /tmp/f");
         assert_eq!(frames, Some(Step::Frames { count: 2, path: "/tmp/f".into() }));
         let shown = Step::parse("shown /tmp/s a b");
         assert_eq!(shown, Some(Step::Shown { path: "/tmp/s".into(), text: "a b".into() }));

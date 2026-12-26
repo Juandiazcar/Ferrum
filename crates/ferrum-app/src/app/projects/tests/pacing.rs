@@ -163,7 +163,7 @@ fn the_interval_is_asked_again_after_a_second() {
 /// Nothing is painted in a covered window, so what is timed there is void, and says so.
 #[test]
 fn what_is_timed_in_a_covered_window_ends_at_once() {
-    for step in ["latency 2 {}", "scroll 2 {}", "frames 2 {}", "shown {} READY"] {
+    for step in ["latency 2 {}", "scroll 2 {}", "pane-frames 2 {}", "shown {} READY"] {
         let (mut h, _asked) = two(Settings::default());
         let times = h.dir.join("times").display().to_string();
         h.app.script = Some(Script::new(&step.replace("{}", &times)));

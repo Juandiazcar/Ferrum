@@ -14,7 +14,7 @@
 //! | `snapshot PATH` | the next frame's pixels as a 24-bit BMP |
 //! | `latency N PATH` | `N` keystrokes [`TYPING_INTERVAL`] apart, each timed until the frame with its echo is ready |
 //! | `scroll N PATH` | `N` notches of the wheel up over the pane, [`SCROLL_INTERVAL`] apart, each timed until the frame with all its rows is ready |
-//! | `frames N PATH` | when each of the next `N` frames with another text in the pane was presented, one line each, in microseconds since the Unix epoch |
+//! | `pane-frames N PATH` | when each of the next `N` frames with another text in any pane on screen was presented, one line each, in microseconds since the Unix epoch |
 //! | `shown PATH TEXT` | the same for the app's first frame, and for the first one with `TEXT` in the pane since the step began |
 //! | `ready PATH` | an empty file, as a signal to the test |
 //! | `report PATH` | the process memory at startup stages, with its breakdown |
@@ -106,7 +106,7 @@ pub(crate) struct Script {
     first_frame: Option<SystemTime>,
     /// When the first frame with the text of the `shown` step was.
     pub(crate) text_frame: Option<SystemTime>,
-    /// When each frame of the `frames` step under way was.
+    /// When each frame of the `pane-frames` step under way was.
     frames: Option<Vec<SystemTime>>,
     /// The pane's text in the last of them.
     shown_text: String,
@@ -206,12 +206,12 @@ impl Script {
         times
     }
 
-    /// Whether the `frames` step is under way.
+    /// Whether the `pane-frames` step is under way.
     pub(crate) fn times_frames(&self) -> bool {
         self.frames.is_some()
     }
 
-    /// A frame with `text` in the pane was presented at `now`: it counts when the text is another
+    /// A frame with `text` in the panes was presented at `now`: it counts when the text is another
     /// one, not when only something beside it moved.
     pub(crate) fn pane_shown(&mut self, now: SystemTime, text: String) {
         if let Some(frames) = &mut self.frames
@@ -322,7 +322,8 @@ mod tests {
 
     #[test]
     fn the_times_of_a_covered_window_say_so() {
-        let mut script = Script::new("wait-text a\nlatency 1 a\nscroll 1 b\nframes 1 c\nshown d e");
+        let mut script =
+            Script::new("wait-text a\nlatency 1 a\nscroll 1 b\npane-frames 1 c\nshown d e");
         script.covered();
         script.advance();
         script.latencies.push(7);

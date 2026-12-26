@@ -214,7 +214,7 @@ impl App {
         if script.times_frames()
             && let Some(window) = &self.window
         {
-            script.pane_shown(now, screen_text(window));
+            script.pane_shown(now, panes_text(window));
         }
         if let Some(Step::Shown { text, .. }) = script.current()
             && script.text_frame.is_none()
@@ -365,6 +365,16 @@ fn screen_text(window: &AppWindow) -> String {
         view.screen_text(&mut screen);
     }
     screen
+}
+
+/// The text of every pane on screen in `window`.
+fn panes_text(window: &AppWindow) -> String {
+    let (mut all, mut screen) = (String::new(), String::new());
+    for view in window.view.shown_panes() {
+        view.screen_text(&mut screen);
+        all.push_str(&screen);
+    }
+    all
 }
 
 /// Whether the pane of `window` has `text` on its screen.

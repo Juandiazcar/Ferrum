@@ -9,8 +9,17 @@ chose one. The daemon said "the default" of it, and the window looked up which t
 that really started, or of the login shell, and tells it in the field `Started` and `StartFailed` already have; nothing new is stored.
 
 - A removed or renamed profile and an import change no name of what runs. A window opened later is told it too, also of a session that has
-  exited. The quoting of dropped files and *Edit profile* follow the same name.
-- The tooltip of a session that is over no longer counts its uptime on.
+  exited. *Edit profile* follows the same name.
+- The tooltip of a session that is over no longer counts its uptime on, and shows no process id.
+- **L1** (audit): the name told is only a label. After a rename or a removal of the profile, dropped files and pasted images were quoted for the login
+  shell, so a crafted file name could run a command in fish. Protocol 1.10 adds `SessionEvent::Program`, the file name of the program that really
+  started, told to every client, and the quoting follows only that.
+- A program that is no known shell gets the POSIX quoting, now in a form that fish reads the same (`env fish`, `wsl.exe`).
+- The other uses of a profile's name were looked at: a recipe's command is typed as the user wrote it, a start takes its directory and its program
+  from one look at the settings, and *Edit profile* only opens a page. None quotes anything.
+- An older window (before 1.10) is no longer told the process of a session that is over, which it showed as running.
+- `PROVISIONAL`: with a daemon before 1.10 the shell is not known. Paths of letters, digits, spaces and `/ \ : . _ -` are pasted in double quotes,
+  which every shell reads the same; for any other the status bar says that nothing was pasted.
 - `PROVISIONAL`: a session started with the default profile still starts again (*Restart*, a restart of the daemon, an import of its project) with
   the default of that moment, and is named after that one. Its project file and an export say "the default", as before.
 
@@ -18,7 +27,10 @@ Open:
 
 - In a window 300 wide the labels *One terminal* and *Front + back* are cut in *New project*: the three presets share one row. They need rows of
   their own there, and the dialog counts its rows before it knows its width.
-- Files dropped on a session whose profile was removed or renamed while it runs are quoted for the login shell, as before.
+- The quoting is for the program the session was started with, not for another shell run inside it: with PowerShell or `cmd` started from another
+  shell, or by a wrapper (`env pwsh`, `cmd /c powershell`), a crafted file name can still run there.
+- *Edit profile* after a failed start opens the profile that failed, while *Retry* starts the default of now if the session named none. After a
+  rename of that profile it opens the list of profiles.
 - With a daemon of an older version the name still follows the default.
 
 To see again by a person: R2-1, with *zsh · home* running and another default profile chosen.

@@ -27,6 +27,8 @@ struct Session {
     /// started with (protocol 1.3 `Started`); an older daemon leaves out the default one.
     process: Option<(u32, u64)>,
     profile: Option<String>,
+    /// The file name of the program it started with (protocol 1.10).
+    program: Option<String>,
     /// How its program exited, once it has.
     exit_code: Option<i32>,
     /// Why its program did not start, when it did not (protocol 1.8).
@@ -49,6 +51,7 @@ impl Session {
             state: state_of(&info.status),
             process: None,
             profile: None,
+            program: None,
             exit_code: match info.status {
                 SessionStatus::Exited { code } => code,
                 _ => None,
@@ -275,6 +278,7 @@ impl ClientState {
                 session.process = (!session.state.is_over()).then_some((*pid, *started_at));
                 session.profile = profile.as_ref().map(|profile| profile.as_str().to_owned());
             }
+            SessionEvent::Program(name) => session.program = Some(name.as_str().to_owned()),
             SessionEvent::Bell if session.state == SessionState::Running => {
                 session.state = SessionState::Bell;
             }
@@ -303,6 +307,11 @@ impl ClientState {
     /// The profile `session` started with, when the daemon told it.
     pub(crate) fn profile_of(&self, session: SessionId) -> Option<&str> {
         self.sessions.get(&session)?.profile.as_deref()
+    }
+
+    /// The file name of the program `session` started with, when the daemon told it.
+    pub(crate) fn program_of(&self, session: SessionId) -> Option<&str> {
+        self.sessions.get(&session)?.program.as_deref()
     }
 
     /// The working directory of `session`, when known.

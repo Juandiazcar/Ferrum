@@ -9,16 +9,13 @@
 
 mod legacy;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use ferrum_config::store::{self, Loaded, Source};
 use ferrum_config::{ConfigError, Schema};
-use ferrum_project::{
-    PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectError, ProjectId, ProjectKind, ProjectParts,
-    SessionKey,
-};
+use ferrum_project::{PROJECT_SCHEMA, PROJECTS_DIR, Project, ProjectId, ProjectKind, ProjectParts};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use ferrum_project::ORDER_FILE;
@@ -99,36 +96,7 @@ impl Projects {
             rest.insert(at, project);
         }
         order.extend(rest.into_iter().map(Project::id));
-        let mut projects = Self { dir, order_path, order, items, set_aside };
-        projects.keep_one_of_each();
-        Ok(projects)
-    }
-
-    /// A session in two projects stays in the first: a daemon was killed between the two files of a
-    /// move.
-    fn keep_one_of_each(&mut self) {
-        let mut seen = HashSet::new();
-        for id in self.order.clone() {
-            let Some(project) = self.items.get(&id) else { continue };
-            let is_twice = |key: &SessionKey| !seen.insert(*key);
-            let twice: Vec<SessionKey> =
-                project.sessions().iter().map(|entry| entry.key).filter(is_twice).collect();
-            if twice.is_empty() {
-                continue;
-            }
-            let dropped = self.update(id, |parts| {
-                parts.sessions.retain(|entry| !twice.contains(&entry.key));
-                for &key in &twice {
-                    parts.layout = parts.layout.take().and_then(|tree| tree.without(key));
-                }
-                Ok::<(), ProjectError>(())
-            });
-            tracing::warn!("a session was in two projects; it stays in the first");
-            let Ok(Some(write)) = dropped else { continue };
-            if let Err(error) = store::write_atomic(&write.path, write.text.as_bytes()) {
-                tracing::error!(kind = error.kind(), "a project file could not be saved");
-            }
-        }
+        Ok(Self { dir, order_path, order, items, set_aside })
     }
 
     /// The projects in sidebar order.
@@ -163,7 +131,7 @@ impl Projects {
     ///
     /// # Errors
     /// The error `change` returns, or the validation error of the changed parts.
-    pub(crate) fn update<E: From<ProjectError>>(
+    pub(crate) fn update<E: From<ferrum_project::ProjectError>>(
         &mut self,
         id: ProjectId,
         change: impl FnOnce(&mut ProjectParts) -> Result<(), E>,
@@ -174,11 +142,6 @@ impl Projects {
         let updated = Project::try_from(parts)?;
         self.items.insert(id, updated);
         Ok(self.file_of(id))
-    }
-
-    /// Replaces a project by `changed`, whose file is on disk already.
-    pub(crate) fn put(&mut self, changed: Project) {
-        self.items.insert(changed.id(), changed);
     }
 
     /// The synthetic project of quick terminals, if there is one (`docs/09` §2).
@@ -219,12 +182,8 @@ impl Projects {
     }
 
     pub(crate) fn file_of(&self, id: ProjectId) -> Option<Write> {
-        self.write_of(self.items.get(&id)?)
-    }
-
-    /// What storing `project` writes.
-    pub(crate) fn write_of(&self, project: &Project) -> Option<Write> {
-        let path = self.path_of(project.id());
+        let project = self.items.get(&id)?;
+        let path = self.path_of(id);
         match store::to_toml_string(project, &PROJECT_SCHEMA) {
             Ok(text) => Some(Write { path, text }),
             Err(error) => {

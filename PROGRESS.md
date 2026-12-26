@@ -18,16 +18,14 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
   whose dialog stays open with what was typed. The notices begin with what happened and the limit, so a window 300 wide shows that much.
 - The name of a recipe's session is held to `max_name_chars` where it is written: *New project* takes no more characters, the *Settings* say so in
   the field, and the daemon refuses it from any client and from an import.
-- A move to another project stores the file of that project first, and only then takes the session out of its own. With a full disk nothing is moved;
-  before, the session could be in neither after a restart. If the daemon is killed between the two files, the next start keeps the session in
-  the first of the two projects and stores that.
 - **PROVISIONAL:** the window cannot count what a quick terminal, the stored recipe of a project it opens or *Duplicate layout* start. When the
   daemon answers those without a session it says that nothing was started and that the limits may be why; the daemon's log has the reason.
 
 Open:
 
 - A daemon before protocol 1.7 keeps the limits it started with, and what it refuses without an answer is still only in its log.
-- A move that cannot be stored is in the daemon's log only; in the window the session stays where it was.
+- A move to another project whose file cannot be written, while that of the session's own project can (a full disk), loses the session: after a
+  restart of the daemon it is in neither. The daemon only logs it. It was so before this branch; the fix is to come on its own.
 - The window counts what it was told: of two requests sent at once, or from two windows, the daemon can refuse the second with a line in its log only (N2).
 - Only the last request that starts something is remembered, so the refusal of the one before it is not told (N3).
 - *Duplicate layout* is judged by the number of projects: if another window adds or removes one at that moment, the notice can be missing or wrong (N1).
@@ -108,7 +106,7 @@ Also open, from the audit:
 - A signal drops the changes that still waited for their turn (over 32 in a burst, or during an import), with a line in the log. None had been
   done, stored or answered.
 - A long job in progress when the signal comes is finished first, so the end can take a moment.
-- A move writes two files. A SIGKILL between them leaves the session in both projects; since `ready-1` the next start keeps it in one.
+- A move writes two files. A SIGKILL between them leaves the session in both projects, as before.
 
 To see again by a person: MV-09-1 (moves), and the steps of R1-1 to R1-8.
 

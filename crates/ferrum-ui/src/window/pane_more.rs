@@ -22,7 +22,7 @@ impl WindowView {
     }
 
     /// Where the `…` of the pane of `session` goes: left of the scrollbar, below an open search
-    /// bar. `None` where it does not fit or would lie over a card or a chip (its shortcut stays).
+    /// bar. `None` where it does not fit or would lie over a card, its panel or a chip (its shortcut stays).
     fn more_rect(&self, session: SessionId) -> Option<Rect> {
         let pane = self.panes.geometry.frame_of(session)?.rect;
         let (scale, chrome) = (self.spec.scale, &self.settings.chrome);
@@ -36,7 +36,9 @@ impl WindowView {
             rect.y = search.bottom().saturating_add(step);
         }
         let chip = self.panes.view(session).and_then(TerminalView::chip);
-        let mut others = chip.into_iter().chain(self.ended.shown().map(EndedCard::rect));
+        let panel = self.ended_details().map(|(_, details)| details.rect);
+        let cards = self.ended.shown().map(EndedCard::rect);
+        let mut others = chip.into_iter().chain(panel).chain(cards);
         let is_free = others.all(|other| !touches(rect, other));
         (is_free && rect.intersect(&pane) == rect).then_some(rect)
     }

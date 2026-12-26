@@ -69,7 +69,7 @@ fn grapheme_cases() -> Vec<(String, Vec<String>)> {
 #[test]
 fn the_grapheme_break_test_file_is_fully_loaded() {
     // Unicode 18.0.0 ships 853 test lines; a short parse means the loader is wrong.
-    assert!(grapheme_cases().len() > 700);
+    assert_eq!(grapheme_cases().len(), 853);
 }
 
 #[test]

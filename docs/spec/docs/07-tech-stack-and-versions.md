@@ -154,7 +154,7 @@ Used only by throwaway packages under `spikes/` (own workspace and lockfile, exc
 | `cargo-dist` | 0.34.0 | evaluate for release automation (name/state may have changed; fallback is a hand-written matrix workflow) |
 | `cargo-packager` | 0.11.8 | alternative packager to evaluate for .deb/.msi/.dmg |
 | `vttest` | system package | manual VT conformance runs |
-| GitHub Actions | resolved at WP-00 (2026-11-21), pinned by SHA in `.github/workflows/ci.yml` | `actions/checkout` v7.0.1, `Swatinem/rust-cache` v2.9.3, `taiki-e/install-action` v2.91.8, `dtolnay/rust-toolchain` (default-branch SHA, no releases); `actions/upload-artifact` v7.0.2 is resolved but unused until a job needs it; Dependabot keeps them current |
+| GitHub Actions | resolved at WP-00 (2026-11-21), `install-action` and `rust-toolchain` on 2026-12-26, pinned by SHA in `.github/workflows/ci.yml` | `actions/checkout` v7.0.1, `Swatinem/rust-cache` v2.9.3, `taiki-e/install-action` v2.91.8, `dtolnay/rust-toolchain` (default-branch SHA, no releases); `actions/upload-artifact` v7.0.2 is resolved but unused until a job needs it; Dependabot keeps them current |
 
 ## 5. Fonts and assets
 

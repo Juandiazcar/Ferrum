@@ -58,19 +58,20 @@ with `tracing-subscriber` 0.3.24, `smallvec` 1.16.7, `swash` 0.2.11 and `unicode
 
 - **Security:** `zstd` brings the C library 1.6.0, which fixes CVE-2026-124851 (malformed data could expose uninitialized memory while
   it is decompressed; an import decompresses files of others).
-- **Unicode 18:** `unicode-segmentation` 1.13.3 was the one library still at Unicode 17, and what broke `unicode_conformance`: rule GB9c now
-  joins a consonant to the linker before it, whatever comes before. No width changes. The test files are those of 18.0.0 and the table of emoji
-  drawn in color has nine more characters.
+- **Unicode 18:** of the three `unicode-*` crates `unicode-segmentation` was the one still at 17, and 1.14.0 needs the test files of 18.0.0.
+  Rule GB9c now joins a consonant to the linker before it, whatever comes before. The width of single characters does not change; a chain of
+  conjuncts after something other than a consonant is now one cluster, so at most two columns. The table of emoji drawn in color has nine
+  more characters.
 - **Left where they are, too new:** `rustix` 1.1.7, `libc` 0.2.192, `zstd` 0.14.6, `uuid` 1.30.0, `thiserror` 2.0.24, `lz4_flex` 1.0.0, `smallvec`
   2.0.0, `mimalloc` and `libmimalloc-sys` 3.7.3. **Left for a pull request of its own, a major version:** `windows-sys` 0.101.0.
 
-| macOS, release, bytes | before | after | contents of the sections |
+| macOS, release, bytes | before (57917f01) | after (6171cc16) | contents of the sections |
 |---|---|---|---|
-| `ferrum` | 4 338 928 | 4 355 488 | +2 284 (the file grows by a page of 16 KiB) |
-| `ferrumd` | 2 581 216 | 2 581 152 | -1 432 |
+| `ferrum` | 4 355 456 | 4 355 520 | +2 220 |
+| `ferrumd` | 2 614 464 | 2 614 400 | -1 608 |
 | `ferrum-update` | 1 817 264 | 1 817 280 | -716 |
 
-`cargo xtask bench --quick --against origin/main`: all 27 within the limit. The parser was up to 8.7 % slower there; the same benches with a
+`cargo xtask bench --quick` against 97606da0 (#195): all 27 within the limit. The parser was up to 8.7 % slower there; the same benches with a
 build of each commit in turns, four rounds, show no difference, and Unicode text about 10 % faster. Not measured: sizes on Linux and Windows.
 
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)

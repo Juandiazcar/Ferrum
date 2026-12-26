@@ -33,6 +33,7 @@ DECSC memory across alternate-screen visits and the character sets are shared by
 - **Source:** the Unicode Consortium, Unicode 18.0.0 (the version of the `unicode-segmentation`
   1.14.0 tables the crate uses):
   `https://www.unicode.org/Public/18.0.0/ucd/auxiliary/GraphemeBreakTest.txt`,
+  `https://www.unicode.org/Public/18.0.0/ucd/emoji/emoji-data.txt`,
   `https://www.unicode.org/Public/18.0.0/emoji/emoji-sequences.txt` and
   `https://www.unicode.org/Public/18.0.0/emoji/emoji-zwj-sequences.txt`.
 - **License:** Unicode License v3 (`fixtures/unicode/LICENSE-UNICODE.txt`, from

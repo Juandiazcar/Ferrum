@@ -239,7 +239,7 @@ impl NewProjectDialog {
         } else if is_over(recipe, max_recipe_sessions.get()) {
             Some(Notice::RecipeTooLong(max_recipe_sessions.get()))
         } else if is_over(recipe, max_sessions.get()) {
-            Some(Notice::NoRoomForSession(max_sessions.get()))
+            Some(Notice::RecipeTooLong(max_sessions.get())) // it is the project that is not made
         } else {
             None
         }

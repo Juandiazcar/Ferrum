@@ -2,7 +2,7 @@
 //! keyboard (swatches and `#rrggbb`), validation before it closes, and the body scrolling with
 //! the most directories and recipe sessions the limits allow.
 
-use ferrum_config::{Chrome, MaxRecipeSessions, MaxRoots, MaxSessions};
+use ferrum_config::{Chrome, MaxNameChars, MaxRecipeSessions, MaxRoots, MaxSessions};
 
 use super::*;
 use crate::input::Modifiers;
@@ -238,7 +238,21 @@ fn a_project_over_a_limit_keeps_the_dialog() {
         create(&mut dialog, &|l| l.max_recipe_sessions = MaxRecipeSessions::new(1).unwrap());
     assert!(matches!(recipe, (Reply::Refuse(Notice::RecipeTooLong(1)), 0)), "{recipe:?}");
     let sessions = create(&mut dialog, &|l| l.max_sessions = MaxSessions::new(1).unwrap());
-    assert!(matches!(sessions, (Reply::Refuse(Notice::NoRoomForSession(1)), 0)), "{sessions:?}");
+    assert!(matches!(sessions, (Reply::Refuse(Notice::RecipeTooLong(1)), 0)), "{sessions:?}");
     let within = create(&mut dialog, &|_| ());
     assert!(matches!(within, (Reply::Close, 1)), "{within:?}");
+}
+
+/// The names a preset gives, and what is typed after them.
+#[test]
+fn a_recipe_name_takes_no_more_characters_than_a_name_may_have() {
+    let mut out = Vec::new();
+    let mut dialog = dialog(1, LOW, &mut out);
+    let mut limits = ProjectLimits::default();
+    limits.max_name_chars = MaxNameChars::new(16).unwrap();
+    dialog.recipe = NewProjectDialog::new(Rgb::new(1, 2, 3), limits).recipe;
+    dialog.recipe.click(RecipeId::AddSession, &["/w/a".into()]);
+    let name = dialog.recipe.input(0, super::super::recipe::Column::Name).unwrap();
+    name.paste(&"x".repeat(40));
+    assert_eq!(name.text().chars().count(), 16);
 }

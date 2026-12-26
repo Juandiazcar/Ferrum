@@ -57,6 +57,11 @@ fn every_control_is_reachable_by_keyboard_both_ways() {
     assert_eq!(dialog.controls.ui.focused, Some(Id::Dir(DirId::Remove(0))), "Shift+Tab goes back");
     let _keep = key(&mut dialog, Key::Char(' '), Modifiers::NONE, &mut out);
     assert!(dialog.dirs.entries.is_empty(), "Space acts on Remove");
+    assert_eq!(
+        dialog.controls.ui.focused,
+        Some(Id::Dir(DirId::Path)),
+        "the control pressed is gone: the path field has the keyboard"
+    );
 }
 
 #[cfg(unix)]

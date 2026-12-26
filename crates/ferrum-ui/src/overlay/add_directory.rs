@@ -14,7 +14,7 @@ use crate::text_input::{TextInput, TextOutcome};
 use crate::widgets::form::{self, ButtonLook, Element};
 
 use super::controls::{Controls, KeyUse, Scroll};
-use super::dirs::{CONTROL_ROWS, DirId, DirList};
+use super::dirs::{CONTROL_ROWS, DirClick, DirId, DirList};
 use super::sheet::Sheet;
 use super::{Ctx, Frame, Reply};
 
@@ -98,7 +98,9 @@ impl AddDirectory {
     fn activate(&mut self, id: Id, ctx: &mut Ctx<'_>) -> Reply {
         match id {
             Id::Dir(dir) => {
-                let _click = self.dirs.click(dir, ctx);
+                if self.dirs.click(dir, ctx) == DirClick::FocusPath {
+                    self.controls.ui.focused = Some(Id::Dir(DirId::Path));
+                }
                 Reply::Keep
             }
             Id::Cancel => Reply::Close,

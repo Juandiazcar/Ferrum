@@ -40,7 +40,7 @@ pub(super) enum DirId {
 pub(super) enum DirClick {
     /// Handled by the list.
     Done,
-    /// The path field was clicked: give it the keyboard.
+    /// Give the path field the keyboard: it was clicked, or the control pressed is gone.
     FocusPath,
 }
 
@@ -178,6 +178,9 @@ impl DirList {
             DirId::Down(index) if index < last => self.entries.swap(index, index + 1),
             DirId::Remove(index) if index <= last && !self.entries.is_empty() => {
                 let _removed = self.entries.remove(index);
+                if index == last {
+                    return DirClick::FocusPath;
+                }
             }
             DirId::Choose => {
                 self.picker_failed = false;

@@ -78,3 +78,24 @@ fn everything_is_inside_the_panel() {
         }
     }
 }
+
+/// `docs/09` §10: the focus is visible. Enter uses the path, and the field keeps the keyboard.
+#[test]
+fn a_path_field_keeps_the_keyboard_after_enter() {
+    let file = if cfg!(windows) { r"C:\t\a.toml" } else { "/t/a.toml" };
+    for act in [Act::ImportTheme, Act::ExportKeys] {
+        let mut user = User::new(&Settings::default());
+        let field = Id::Field(button(act));
+        user.section(if act == Act::ImportTheme {
+            Section::Transfer
+        } else {
+            Section::Keybindings
+        });
+        let _keep = user.act(field);
+        user.typed(file);
+        let _keep = user.press(ENTER);
+        assert_eq!(user.requests().len(), 1);
+        assert_eq!(user.focused(), Some(field));
+        assert_eq!(user.panel.focused_input().map(|input| input.text()), Some(file), "{act:?}");
+    }
+}

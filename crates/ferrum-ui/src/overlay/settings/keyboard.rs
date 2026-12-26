@@ -166,10 +166,9 @@ impl SettingsPanel {
         if !self.commit(ctx) {
             return;
         }
+        self.edit(place); // the field keeps the keyboard, and shows it
         if let Some(Kind::File(..)) = Self::setting(place).map(|setting| setting.kind) {
             let _keep = self.button(place, ctx);
-        } else {
-            self.edit(place);
         }
     }
 

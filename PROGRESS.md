@@ -190,14 +190,14 @@ build of each commit in turns, four rounds, show no difference, and Unicode text
 
 Every macOS row of `docs/manual-verification.md` was gone through once on `a8d9caec`, on the maintainer's Mac, without a person: 22 passed,
 48 partial, 5 failed, 31 pending. The nine findings (R1-1 to R1-9) are in that file, *Run R1*, with the way to see each; none was fixed then.
-Still without a person: the hour of fuzzing per target (MV-GATE-3), started that day. The rest needs a person, a second display, other
+The hour of fuzzing per target (MV-GATE-3) is in run R3. The rest needs a person, a second display, other
 systems or a published version.
 
 Run R2, the same day on `deecc36c`: R1-1 to R1-8 are fixed, R1-9 (scrolling) stays. One new small finding, R2-1. Now 23 passed, 52 partial,
 1 failed (MV-GATE-2) and 30 pending. R2-1 is fixed since (above); the rest needs a person.
 
-Run R3, the same day on `44156ed1`: R2-1 is fixed, and a pasted path is quoted for the program that runs. The fuzzing (MV-GATE-3) started again
-on that commit. Now 23 passed, 53 partial, 1 failed (MV-GATE-2) and 29 pending.
+Run R3, the same day on `44156ed1`: R2-1 is fixed, and a pasted path is quoted for the program that runs. An hour of fuzzing of each of
+the six targets (MV-GATE-3) found nothing. Now 24 passed, 53 partial, 1 failed (MV-GATE-2) and 28 pending.
 
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 

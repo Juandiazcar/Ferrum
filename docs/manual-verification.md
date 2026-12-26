@@ -58,7 +58,19 @@ New:
 | R2-1 | Fixed. With *zsh · home* running, another default profile chosen in the settings, and one brought by an import (*Merge*), leave its name; a window opened later shows it too. A new session has the name of the new default |
 | Quoting | By the program that runs, not by the default profile. The test script cannot drop a file, so an image was pasted: its path goes through the same function. Its folder was named `a'b \'(touch PWNED1) $(touch PWNED2);touch PWNED3 c`. In `zsh` with a default of `fish`, in `fish` with a default of `bash`, and in `env fish`, `cat <` that path gave the whole image and no `PWNED` file appeared. A profile renamed or removed meanwhile was not tried here: the tests have it |
 
-Fuzzing (MV-GATE-3): started again on this commit for the six targets, with the inputs of the first attempt as the seed. That one, on `a8d9caec`,
+Fuzzing (MV-GATE-3): an hour of each of the six targets on this commit, two at a time, with the inputs of the first attempt as the seed. No
+crash, no input over 10 s and no memory over 2 048 MB:
+
+| Target | Inputs run | Coverage | Corpus | Peak memory |
+|---|---|---|---|---|
+| `parse` | 1 296 198 | 10 568 | 9 050 | 1 071 MB |
+| `payload` | 3 061 761 | 10 349 | 8 861 | 1 044 MB |
+| `decode` | 132 961 077 | 5 487 | 7 876 | 780 MB |
+| `decode_chunk` | 665 354 354 | 370 | 217 | 604 MB |
+| `load` | 54 862 049 | 5 521 | 4 982 | 1 141 MB |
+| `theme` | 60 051 155 | 5 750 | 6 435 | 1 031 MB |
+
+`load` and `theme` ran in two parts, with a pause between them. The first attempt, on `a8d9caec`,
 was stopped when the code changed. It had no crash, hang or memory over the limit: an hour of `parse`, of `payload` and of `decode` (287
 million inputs), 59 minutes of `decode_chunk` (603 million), nothing of `load` and `theme`.
 
@@ -393,7 +405,7 @@ row above.
 |---|---|---|---|---|
 | MV-GATE-1 | `AC-MEM-04`: `cargo xtask memcheck --hidpi` on a display at 1.5 or more, with the window in view until it ends | pending | passed, run R1: scale 2.0, `cargo xtask memcheck --hidpi`: 48 416 280 bytes in total, 27 680 280 without the surface (limit 42 MB) | pending |
 | MV-GATE-2 | `AC-PERF-01`, `AC-PERF-04`, `AC-PERF-05` and the scrolling of `docs/03` §4 at their targets: `cargo xtask latency`, `flood`, `startup` without `--against` and `scroll` without `--against`, on a computer on mains power that does nothing else, with a load below half its number of cores and the pointer outside the window. Hosted runners hold the comparison with the base and twice the target; the 60 frames a second also there, where the base shows them | pending | **fails**, run R1 (R1-9), only by scrolling: 3, 1 and 5 of 3 334 frames over 4 ms in three runs, the slowest 4.39, 5.42 and 6.09 ms, load 4.9, 3.1 and 2.6. The rest holds, although the load was 5 to 10: keys p50 0.165 ms, p99 1.955 ms; echo p99 0.288 ms beside a flood, 60.0 frames a second; start cold 193 ms at most of 250, warm 116 ms at most of 120 | pending |
-| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes. `docs/08` §5 wants the line on the three systems | pending | pending: run R3, started 2026-12-26 on `44156ed1` | pending |
+| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes. `docs/08` §5 wants the line on the three systems | pending | passed, run R3: an hour of each of the six targets on `44156ed1`, no crash, hang or memory over the limit | pending |
 | MV-GATE-4 | `vttest`, the menus 1, 2, 3, 6, 8 and 11 of `docs/08` §6; the result goes to the release notes | pending | partial, run R1: vttest 2.7 at 80×24, the menus typed by a script and their screens read: 1, 2, 3, 6, 8 and 11 are right, except what `docs/user/compat.md` lists (132 columns, protected fields, DA3) and what it leaves out (R1-4). Not run: SRM, S8C1T, SL and SR. By eye pending. Run R2: `compat.md` now lists those of R1-4 | pending |
 | MV-GATE-5 | The application list of `docs/08` §6: each one started, used for 2 minutes, resized, scrolled and closed | pending | partial, run R1: `vim`, `nvim`, `emacs -nw`, `nano` (pico here), `tmux`, `less`, `htop`, `btop`, `fzf`, `lazygit`, `mc`, `ncdu`, `cmatrix`, `man`, `git log --graph --color`, `bat` and `rg`: started, used by keys, resized twice and closed, and the shell was back each time. Seconds, not 2 minutes. `ssh`, `claude` and `codex` pending | pending |
 | MV-GATE-6 | `AC-MEM-02` where ADR 0031 was not measured: `cargo xtask memcheck --idle` on macOS 12 and on an Intel Mac, with the window in view until it ends; the `MEMCHECK` line has the window below 22 000 000 bytes | not needed | pending | not needed |

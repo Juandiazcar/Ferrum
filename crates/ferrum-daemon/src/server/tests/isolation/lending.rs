@@ -118,7 +118,16 @@ fn every_row_has_the_width_of_the_last_snapshot() {
 /// A session that fails while a size waits gets a terminal of that size, which no client was told.
 #[test]
 fn a_session_that_failed_in_a_resize_tells_its_size() {
+    let Viewport { cols, rows } = SCREEN;
+    tells_its_size_after_a_failure(Viewport { cols: 30, rows: 6 });
+    tells_its_size_after_a_failure(Viewport { cols: 30, rows });
+    tells_its_size_after_a_failure(Viewport { cols, rows: 6 });
+}
+
+fn tells_its_size_after_a_failure(viewport: Viewport) {
     let (mut rig, faults, mut client, [session_id, _], _release) = lent();
+    rig.send(&client, &ClientMessage::Resize { session_id, viewport });
+    rig.turn();
     client.receive();
     client.got.clear();
     faults.set(Fault::Write);
@@ -132,6 +141,8 @@ fn a_session_that_failed_in_a_resize_tells_its_size() {
     rig.until("the new size", |_| {
         let new = client.receive();
         check_widths(&client, new, &mut widths);
-        widths.last() == Some(&30)
+        let is_told =
+            |m: &DaemonMessage| matches!(m, DaemonMessage::Snapshot(s) if s.viewport == viewport);
+        client.got[new..].iter().any(is_told)
     });
 }

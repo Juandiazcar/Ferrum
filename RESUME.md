@@ -111,11 +111,10 @@ UI process base stays 4.5 MB on all three OS (WP-08 must meet it).
 - Open fix PR #115 (Miri nightly, one job per crate): its render golden scenes must run under Miri now that each
   crate has its own 60-minute job.
 
-## 6. What remains (21 WPs total; 13 left: WP-08..WP-20)
+## 6. What remains
 
-- Stage 3: WP-08 `ferrum-ui` + `ferrum-app`.
-- Stage 4: WP-09 to WP-15. Stage 5: WP-16 to WP-20 (release candidate; WP-20 needs the maintainer).
-- Known nit: the vt and scrollback fuzz crates' path deps lack `version = "0.1.0"`.
+WP-00 to WP-19 are in `main` since #194 (2026-12-26). Left: WP-20, the release candidate. `PROGRESS.md`
+has the state and the open points, `docs/manual-verification.md` what needs a person.
 
 ## 7. Initial maintainer instructions (translated from Spanish, intent preserved)
 

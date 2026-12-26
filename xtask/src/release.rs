@@ -25,7 +25,6 @@ pub(crate) fn prepare(version: &str, mode: Mode) -> Result<bool> {
     dist::enter_root()?;
     let new = Version::parse(version).context("the version is not one")?;
     let (files, old) = bump_all(Path::new(""), &new)?;
-    ensure!(new > old, "{new} is not newer than {old}");
     let tag = format!("v{new}");
     if mode == Mode::DryRun {
         for Bumped { path, before, after } in &files {
@@ -67,6 +66,7 @@ fn bump_all(root: &Path, new: &Version) -> Result<(Vec<Bumped>, Version)> {
     let path = root.join(MANIFEST);
     let before = std::fs::read_to_string(&path)?;
     let (after, old) = bump(&before, new)?;
+    ensure!(*new > old, "{new} is not newer than {old}");
     let mut files = vec![Bumped { path, before, after }];
     for entry in std::fs::read_dir(root.join("crates"))? {
         // A workspace of its own, which cargo does not raise with the others.
@@ -167,6 +167,15 @@ mod tests {
             assert!(versions.len() >= 2, "{package}");
             assert!(versions.iter().all(|one| one.as_str() == Some("9.9.9")), "{package}, {old}");
         }
+    }
+
+    /// Also when a run that stopped half-way has set it already.
+    #[test]
+    fn a_version_that_is_not_newer_is_told_as_such() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let (_, now) = bump_all(root, &Version::new(9, 9, 9)).unwrap();
+        let error = bump_all(root, &now).err().unwrap();
+        assert_eq!(error.to_string(), format!("{now} is not newer than {now}"));
     }
 
     #[test]

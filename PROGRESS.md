@@ -42,9 +42,9 @@ work for the `ipc` thread, measured again on the slow cores, gained nothing (p99
 title of the flood, about 50 a second, had a frame of its own between two of the daemon's, and 14 to 31 a second were refused. `docs/02` §6
 allows one frame per refresh of the display. Now a shown frame takes one interval, and what comes in it waits for the next or goes with the
 next rows: 60.00 painted and 0.04 refused. That holds for all of the window: the rows of a second pane wait too (`smooth` painted them at
-once; tested with a clock of its own, not measured on a display). Only what is typed never waits, also text being composed with an input
+once; tested with a clock of its own, and measured in the next section). Only what is typed never waits, also text being composed with an input
 method or typed into the search, a dialog or the palette. The interval is the display's: of the window's monitor where the presenter does
-not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell. Two panes: the next section.
+not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell.
 
 | Frames a second, three rounds in turns | | | |
 |---|---|---|---|
@@ -115,12 +115,14 @@ Measured the same way on both sides, the p50 is within the 10 %. The pooled rati
 | the same, with the daemon's savings below | 51872658247 | 1.054 (0.859), 1.009 (0.991), 1.047 (0.992), 1.137 (0.830) | 0.851 to 1.107 |
 | the same, the last code | 51874355899 | 1.214 (0.800), 1.051 (1.041), 1.070 (1.015), 1.250 (0.987) | 0.848 to 1.012 |
 
-The gate passes in all twelve against `main` as it is; the slowest key of any run took 2.8 ms. Where the p50 is above 1.10 the machine was
-noisy, which the wide bound shows; on the others it is 1 to 7 % slower than `main`, and that was not explained to the end.
+The gate passes in all twelve against `main` as it is; the slowest key of any run took 2.8 ms. Where the p50 is above 1.10 the bound
+is far below it, which fits a noisy machine but does not prove one (1.250 with 0.987 least of all). On the others it is 1 to 7 % slower than
+`main`, and that was not explained to the end.
 
 **So the timed key turns again, and the number is not what a user gets.** A real key finds the app asleep and pays for the wake-up too, by
-the figures above 25 µs more on one machine and 79 on the other. The gate compares two revisions; it does not tell that. `scroll` keeps
-the sleep: `main` cannot time it, so it is compared with nothing.
+the figures above 25 µs more on one machine and 79 on the other. The comparison of two revisions does not
+tell that. Without a revision `xtask latency` holds the same number against 4 and 10 ms, and the wake-up is far below what is left to either.
+`scroll` keeps the sleep: `main` cannot time it, so it is compared with nothing.
 
 **What was ours, and what was taken back.** With both asleep, our p50 was 11, 7 and 14 µs above that of `main` on three machines and 11 below on one, in
 the window and the daemon alike. Counted, a key cost the daemon 262 258 instructions, and 247 786 in `main`. It is 52 656 now (run
@@ -150,12 +152,14 @@ The gates on the last code, on the Mac, no build beside them (the first run of e
 | `xtask latency` | p50 4, p99 10 ms | 0.58 and 6.95 ms; 0.48 and 6.74 ms |
 | `xtask startup`, warm, slowest of 10 | 120 ms | 107, 107, 107 (the 114 to 131 of the verification were the load) |
 | `xtask startup`, cold | 250 ms | 180, 178, 179 |
-| `xtask idle` | no wake-ups | **no result**, see below |
+| `xtask idle` | no wake-ups | 0 in every state; **failed** once before, with the user at work, see below |
 
-**`xtask idle` did not finish on that day.** The window in view was woken 1 to 10 times in most spans of 6 to 33 s and never rested for long
-enough. The build of `smooth-fixes`, run after it for 100 s, was woken as often (79, 7, 1, 2 and 4 times in its spans, against 79, 10, 2,
-3 and 1), so it does not come from this branch; what woke them was not found. The new build, minimized, did rest: 0 in 33 s. The
-gate has to be repeated.
+**`xtask idle` failed once, most likely because someone used the Mac.** The window in view had no 120 s without a wake-up in 365 s: 560 of
+them came within 116 s. The system's log has six changes of the keyboard's focus in that run, and the trackpad in use. Repeated on the same day (branch
+`echo-tests`) with nobody at the machine for half an hour, it passes: 0 in 121 s in view, 0 in 33 s without the keyboard. In the minimized
+state the user came back, as the time of the last input shows; there were 42 and 143 wake-ups in 22 s, then 0 in 33 s once the input
+stopped. A traced build at rest had no timer of Ferrum's set, and no event for the window came with the wake-ups that were left. Those come
+about 30 and 60 s after the start, a few each time, probably from `AppKit`; which part of it was not found. The gate needs a Mac that nobody uses.
 
 **The margin of the flood gate is thin.** 60.000 is no lost frame: in a trace of 1 479 turns none was missed, each frame at most 2.0 ms after
 its turn. macOS wakes the app in step with the display, 60.000 a second, and not at the turn, 60.002. So a run of the gate can end
@@ -163,6 +167,23 @@ at 59.999 with every frame shown. One of eleven more runs outside the gate did, 
 as one of seven did before (`Q-57`); beside the focus those had 60.000 to 60.003.
 
 `ferrum` on Linux x86_64 has 5 953 792 bytes, of 6 000 000. Not measured: a display above 60 Hz, and memory again.
+
+## Miri in the nightly (branch `nightly-miri`)
+
+The scheduled run on `main` 51932239921 failed in two Miri jobs.
+
+- **`ferrum-config`**: Miri cannot sync a directory, so the first swap test ended the job and
+  nothing after it had run since the swap came. The ten swap tests that sync one are left out, and
+  the one that starts `mkfifo`. Behind them, four tests took from 12 minutes to more than the 58 at
+  which two were cut off (all of Unicode, every field of the settings; two writers at once, hostile
+  theme files) and now have fewer cases under Miri.
+- **`ferrum-ui`**: 108 of 363 tests in the 60 minutes. The slowest have fewer cases or a smaller
+  screen under Miri; the two on pastes of megabytes and nine more that draw `tiny-skia` tiles are left
+  out. The tests run in three jobs, a third in each; the limit stays at 60 minutes.
+- **Proof**: run 51956180577 (those jobs only, on a temporary branch): `ferrum-config` in 16 minutes
+  (100 passed, 11 ignored), `ferrum-ui` in 17, 29 and 20 minutes (407 passed). The test of every
+  letter was shortened again after it (670 s to 28 s, run 51959483425). What is left out or shortened
+  under Miri runs whole in `ci.yml`.
 
 ## What the verification of those fixes found (branch `verify-fixes`)
 

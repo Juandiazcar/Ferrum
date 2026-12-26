@@ -138,7 +138,8 @@ mod tests {
     fn every_letter_that_is_captured_is_found_again() {
         let action = ferrum_config::ActionName::try_from("zoom_pane".to_owned()).unwrap();
         let mods = Modifiers::CTRL.with(Modifiers::ALT);
-        for ch in ('\u{21}'..='\u{ffff}').filter(|ch| ch.is_alphanumeric()) {
+        let step = if cfg!(miri) { 2_999 } else { 1 }; // all of them take Miri hours
+        for ch in ('\u{21}'..='\u{ffff}').step_by(step).filter(|ch| ch.is_alphanumeric()) {
             let event = KeyEvent::press(Key::Char(ch), mods);
             let Captured::Chord(chord) = capture(&event) else { panic!("{ch} is not captured") };
             let mut user = Keybindings::default();

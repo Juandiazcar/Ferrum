@@ -55,6 +55,7 @@ fn assert_untouched(root: &TempDir, swap: &Swap) {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_commit_replaces_everything_and_keeps_a_backup() {
     let (root, swap, entries) = prepared("swap-commit");
     swap.apply(&entries).unwrap();
@@ -70,6 +71,7 @@ fn a_commit_replaces_everything_and_keeps_a_backup() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_failure_in_the_middle_moves_everything_back() {
     let (root, swap, mut entries) = prepared("swap-fail");
     entries.push("missing".into());
@@ -79,6 +81,7 @@ fn a_failure_in_the_middle_moves_everything_back() {
 
 /// A crash after any number of moves, also half-way through one, is undone at the next start.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_crash_at_any_point_before_the_commit_is_undone() {
     for steps in 0..=3 {
         for half in [false, true] {
@@ -103,6 +106,7 @@ fn a_crash_at_any_point_before_the_commit_is_undone() {
 
 /// A crash while a finished roll back removes its files must not undo it.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_crash_in_the_clean_up_changes_nothing() {
     let (root, swap, entries) = prepared("swap-clean");
     fs::remove_dir_all(swap.new_dir().join("dir")).unwrap(); // half removed, the plan first
@@ -120,6 +124,7 @@ fn a_crash_in_the_clean_up_changes_nothing() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_crash_after_the_commit_keeps_the_new_files() {
     let (root, swap, entries) = prepared("swap-late");
     swap.apply(&entries).unwrap();
@@ -142,6 +147,7 @@ fn an_entry_outside_the_root_is_refused() {
 /// The commit's rename is done, the rest of it is not: the old files are the backup, so
 /// whoever ends the swap keeps the new ones.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_roll_back_after_the_commits_rename_keeps_the_new_files() {
     let (root, swap, entries) = prepared("swap-renamed");
     swap.apply(&entries).unwrap();
@@ -156,6 +162,7 @@ fn a_roll_back_after_the_commits_rename_keeps_the_new_files() {
 /// A root that cannot be read takes the rename but not the sync after it.
 #[cfg(unix)]
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_commit_that_cannot_be_synced_is_still_one() {
     use std::os::unix::fs::PermissionsExt as _;
     let (root, swap, entries) = prepared("swap-unsynced");
@@ -218,6 +225,7 @@ fn texts(root: &Path) -> Vec<String> {
 /// Whichever operation fails, once or from then on: either all is as it was, or the swap says
 /// that it is not, and what the user changes or makes until it is undone is not lost.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn a_failure_at_any_operation_is_undone_or_told_and_loses_nothing() {
     let mut told = 0;
     for fault in [Fault::Once, Fault::FromThenOn] {
@@ -261,6 +269,7 @@ fn a_failure_at_any_operation_is_undone_or_told_and_loses_nothing() {
 /// An undo that is itself cut short at any operation goes on where it was, a file that the user
 /// changed and one the user deleted included.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn an_undo_cut_short_anywhere_is_ended_by_the_next_one() {
     for operation in 0.. {
         let (root, swap, entries) = prepared("swap-undo");
@@ -284,6 +293,7 @@ fn an_undo_cut_short_anywhere_is_ended_by_the_next_one() {
 /// Undone, a file as it was put in place goes; one written since is the user's, whatever its
 /// length, and a second one does not replace the first.
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot sync a directory (fsync)")]
 fn an_undo_keeps_what_was_changed_and_nothing_else() {
     let (root, swap, entries) = prepared("swap-same");
     swap.apply(&entries).unwrap();

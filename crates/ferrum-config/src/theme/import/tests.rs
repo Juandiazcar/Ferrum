@@ -125,15 +125,17 @@ fn display_p3_colors_become_srgb() {
 
 #[test]
 fn hostile_nesting_and_counts_are_refused() {
-    let deep = "[".repeat(MAX_THEME_BYTES);
+    // Over the 16 384 values and tags a file may have; more would take Miri minutes.
+    let (depth, count) = if cfg!(miri) { (1_000, 17_000) } else { (MAX_THEME_BYTES, 40_000) };
+    let deep = "[".repeat(depth);
     assert_eq!(import_themes("a.json", deep.as_bytes()), Err(ThemeImportError::Syntax));
-    let wide = format!("[{}0]", "0,".repeat(100_000));
+    let wide = format!("[{}0]", "0,".repeat(count));
     assert_eq!(import_themes("a.json", wide.as_bytes()), Err(ThemeImportError::Syntax));
     let nested = (0..200).map(|n| " ".repeat(n)).collect::<Vec<_>>().join("a:\n");
     assert_eq!(import_themes("a.yml", nested.as_bytes()), Err(ThemeImportError::Syntax));
-    let tags = format!("<plist>{}", "<dict>".repeat(40_000));
+    let tags = format!("<plist>{}", "<dict>".repeat(count));
     assert_eq!(import_themes("a.itermcolors", tags.as_bytes()), Err(ThemeImportError::Syntax));
-    let many = "a: b\n".repeat(50_000);
+    let many = "a: b\n".repeat(count);
     assert_eq!(import_themes("a.yaml", many.as_bytes()), Err(ThemeImportError::Syntax));
 }
 

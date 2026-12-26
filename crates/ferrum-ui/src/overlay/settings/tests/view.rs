@@ -15,7 +15,9 @@ fn what_the_row_says_is_in_view_with_its_control() {
     let taken = KeyEvent::press(Key::Char('t'), Modifiers::CTRL.with(Modifiers::SHIFT));
     let mut user = User::new(&Settings::default());
     user.section(Section::Keybindings);
-    for at in 0..crate::COMMANDS.len() {
+    // Every row natively; under Miri each takes 20 seconds and runs the same code.
+    let rows = if cfg!(miri) { 8 } else { crate::COMMANDS.len() };
+    for at in 0..rows {
         if crate::COMMANDS[at].name == "new_session" {
             continue;
         }
@@ -38,7 +40,8 @@ fn what_the_row_says_is_in_view_with_its_control() {
 #[test]
 fn a_list_that_opens_is_in_view() {
     let fonts: Vec<String> = (0..40).map(|number| format!("Font {number}")).collect();
-    for height in (400..900).step_by(50) {
+    let step = if cfg!(miri) { 250 } else { 50 }; // each takes Miri minutes
+    for height in (400..900).step_by(step) {
         let mut user = User { height, ..User::new(&Settings::default()) };
         let installed = Installed { fonts: fonts.clone(), ..Installed::default() };
         user.panel.news(SettingsNews::Installed(installed));

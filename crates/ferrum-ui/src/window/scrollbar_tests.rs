@@ -109,6 +109,7 @@ fn the_bar_that_appears_repaints_only_its_pane() {
 
 /// `docs/09` §5: it appears on scroll, asks for its marks once, and one timer takes it away.
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn the_bar_appears_on_scroll_and_goes_after_a_while() {
     let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
     assert!(!is_shown(&mut window));
@@ -133,6 +134,7 @@ fn the_bar_appears_on_scroll_and_goes_after_a_while() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn output_does_not_show_the_bar_and_a_hover_does() {
     let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
     page_up(&mut window);
@@ -152,6 +154,7 @@ fn output_does_not_show_the_bar_and_a_hover_does() {
 
 /// The pointer finds the bar of a session that never scrolled: what it needs is asked for.
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn a_hover_shows_the_bar_before_any_scroll() {
     let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
     let area = strip(&window);
@@ -202,6 +205,7 @@ fn the_marks_follow_the_output_at_a_bounded_pace() {
 
 /// A mark whose line went out of the history is not painted at the top of the bar.
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn an_evicted_prompt_has_no_mark() {
     let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
     let request = listed(&page_up(&mut window))[0].0;
@@ -212,6 +216,7 @@ fn an_evicted_prompt_has_no_mark() {
 
 /// A new screen (a resize, a reflow, a program that comes back) keeps the bar of an open search.
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn the_bar_comes_back_after_a_snapshot() {
     let mut window = Window::searching("a");
     let request = listed(&window.answer(FindOutcome::Complete, &[TOP + 1]))[0].0;
@@ -226,6 +231,7 @@ fn the_bar_comes_back_after_a_snapshot() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn the_search_shows_its_matches_on_the_bar() {
     let mut window = Window::searching("a");
     window.daemon(&prompts(0, None, &[])); // not asked for: ignored
@@ -267,6 +273,7 @@ fn the_thumb_is_dragged_and_a_press_never_selects_text() {
 /// `docs/09` §5: the chip comes with output while the view is scrolled back; a click or its
 /// shortcut returns to the live screen, and there the key is the program's.
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn the_chip_brings_the_view_back() {
     let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
     let is_input = |out: &[Action]| out.iter().any(|a| matches!(a, Action::Input { .. }));

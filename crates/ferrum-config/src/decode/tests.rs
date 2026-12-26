@@ -68,10 +68,13 @@ fn same_as_toml<T: DeserializeOwned + fmt::Debug>(value: &Value) {
 
 #[test]
 fn it_decodes_what_toml_decodes_with_the_same_errors() {
-    same_as_toml::<Settings>(&Value::try_from(Settings::default()).unwrap());
+    if !cfg!(miri) {
+        // Did not end in 58 minutes under Miri, for more fields of the kinds `Shapes` has.
+        same_as_toml::<Settings>(&Value::try_from(Settings::default()).unwrap());
+        let theme = include_str!("../../../../assets/themes/ferrum-dark.toml");
+        same_as_toml::<Theme>(&Value::Table(theme.parse().unwrap()));
+    }
     same_as_toml::<Keybindings>(&Value::try_from(Keybindings::default()).unwrap());
-    let theme: Table = include_str!("../../../../assets/themes/ferrum-dark.toml").parse().unwrap();
-    same_as_toml::<Theme>(&Value::Table(theme));
     let many = Shape::Many { on: true, names: vec!["a".into()] };
     let variants = vec![Shape::Unit, Shape::One(0.5), many];
     let shapes = Shapes { letter: 'x', maybe: Some(1), variants, ..Shapes::default() };

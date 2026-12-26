@@ -160,7 +160,8 @@ mod tests {
     #[test]
     fn two_ferrums_that_end_at_once_keep_the_projects_of_both() {
         let dir = ferrum_testkit::temp::TempDir::new("window-state").unwrap();
-        for round in 0..20 {
+        let rounds = if cfg!(miri) { 3 } else { 20 }; // each takes Miri seven seconds
+        for round in 0..rounds {
             let path = dir.join(format!("{round}.toml"));
             let start = std::sync::Barrier::new(2);
             let end = |id: &str| {

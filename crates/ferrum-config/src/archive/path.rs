@@ -103,7 +103,8 @@ mod tests {
     #[test]
     fn names_are_normalized_as_the_crate_does() {
         let marks = ['\u{301}', '\u{323}', '\u{345}', '\u{5b0}', '\u{11a8}', '\u{1161}', 'a'];
-        for c in '\0'..=char::MAX {
+        let step = if cfg!(miri) { 4_999 } else { 1 }; // all of Unicode takes Miri hours
+        for c in ('\0'..=char::MAX).step_by(step) {
             let mut text = String::from(c);
             assert_eq!(nfc(&text), text.nfc().collect::<String>(), "{text:?}");
             if c.nfd().eq([c]) && canonical_combining_class(c) == 0 && !c.is_alphabetic() {

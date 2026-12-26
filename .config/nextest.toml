@@ -26,9 +26,3 @@ test-group = 'ipc-endpoint'
 [[profile.default.overrides]]
 filter = 'package(ferrum-daemon) & test(=a_flooding_session_does_not_delay_the_other_nineteen)'
 threads-required = "num-test-threads"
-
-# The nightly runs ferrum-ui under Miri, where these take 15 to 26 minutes each: first, so that the
-# job does not end with one of them on one core.
-[[profile.default.overrides]]
-filter = 'package(ferrum-ui) & (test(=window::clipboard_tests::paste::pastes_follow_the_policy) | test(=terminal::viewport::tests::four_sessions_scrolled_back_stay_within_the_viewport_allowance) | test(=paste::tests::large_pastes_ask_with_their_size_and_huge_ones_are_refused))'
-priority = 100

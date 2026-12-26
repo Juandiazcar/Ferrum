@@ -19,7 +19,20 @@ fn pastes_follow_the_policy() {
     let enter = UiEvent::Key(KeyEvent::press(Key::Named(NamedKey::Enter), Modifiers::NONE));
     term.wait(PASTE_QUIET);
     assert_eq!(inputs(&term.event(&enter)), [b"one\rtwo".to_vec()]);
+    let mut bracketed =
+        Term::new(&Settings::default(), Modes::BRACKETED_PASTE, ClipboardExtras::None);
     out.clear();
+    bracketed.view.paste(SESSION, "a\x1b[201~b\nc", &mut out);
+    assert_eq!(inputs(&out), [b"\x1b[200~ab\nc\x1b[201~".to_vec()], "no question, sanitized");
+}
+
+/// B-3, `docs/09` §12, through the window.
+#[test]
+#[cfg_attr(miri, ignore = "megabytes of text, 43 minutes; no unsafe code, runs in ci.yml")]
+fn large_pastes_follow_the_policy() {
+    let mut term = term();
+    let mut out = Vec::new();
+    let enter = UiEvent::Key(KeyEvent::press(Key::Named(NamedKey::Enter), Modifiers::NONE));
     // B-3, `docs/09` §12: over 1 MB asks with the size, up to the limit (3 MB by default).
     let large = "x".repeat(3_000_000);
     term.view.paste(SESSION, &large, &mut out);
@@ -37,11 +50,6 @@ fn pastes_follow_the_policy() {
     small.view.paste(SESSION, &"x".repeat(1_000_001), &mut out);
     assert_eq!(inputs(&out), Vec::<Vec<u8>>::new());
     assert!(small.view.notice.as_deref().is_some_and(|n| n.contains("over the 1 MB limit")));
-    let mut bracketed =
-        Term::new(&Settings::default(), Modes::BRACKETED_PASTE, ClipboardExtras::None);
-    out.clear();
-    bracketed.view.paste(SESSION, "a\x1b[201~b\nc", &mut out);
-    assert_eq!(inputs(&out), [b"\x1b[200~ab\nc\x1b[201~".to_vec()], "no question, sanitized");
 }
 
 #[test]

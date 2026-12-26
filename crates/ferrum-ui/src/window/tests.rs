@@ -359,6 +359,7 @@ mod focus;
 
 /// `docs/11` §4.1: in fullscreen on macOS the title is drawn where the traffic lights were.
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn the_title_is_painted_at_the_edge_in_fullscreen_on_macos() {
     let (mut view, mut glyphs) = window(Platform::Mac);
     let mut is_drawn = |state| {

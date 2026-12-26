@@ -103,8 +103,8 @@ cargo_metadata    = "0.23.1"                                                    
 serde_json        = { version = "1.0.157", default-features = false, features = ["std"] }                                      # xtask only (bench baselines)
 thiserror         = { version = "2.0.21", default-features = false, features = ["std"] }
 anyhow            = { version = "1.0.105", default-features = false, features = ["std"] }
-tracing           = { version = "0.1.44", default-features = false, features = ["std", "release_max_level_warn"] }
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }
+tracing           = { version = "0.1.45", default-features = false, features = ["std", "release_max_level_warn"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["fmt", "std"] }
 mimalloc          = { version = "0.1.52", default-features = false }                                                  # ferrumd and ferrum on macOS only (ADR 0016)
 libmimalloc-sys   = { version = "0.1.49", default-features = false, features = ["extended"] }                # ferrum-platform on macOS: mi_collect (ADR 0016)
 

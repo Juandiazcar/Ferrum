@@ -197,6 +197,21 @@ mod guarded {
             nothing_is_left(before);
         }
 
+        #[test]
+        fn a_late_thread_is_joined_by_the_next_opening() {
+            let _alone = alone();
+            pair_with(SIZE, never).unwrap_err();
+            let start = Instant::now();
+            while !lock(&LATE).iter().all(JoinHandle::is_finished) {
+                assert!(start.elapsed() < Duration::from_secs(30), "the late thread never ended");
+                std::thread::yield_now();
+            }
+            assert_eq!(lock(&LATE).len(), 1);
+            // No real terminal, whose opening macOS may refuse before it gets here.
+            granted(open_device("/dev/null").unwrap(), |_| Ok(())).unwrap();
+            assert!(lock(&LATE).is_empty(), "the late thread was not joined");
+        }
+
         /// Whatever number of descriptors is left when it starts.
         #[test]
         fn a_grant_that_never_returns_ends_without_descriptors_left() {

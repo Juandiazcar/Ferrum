@@ -42,6 +42,7 @@ fn names_never_leave_the_directory_and_never_replace_a_file() {
 /// Opening a pipe waits for somebody who writes into it, and the settings with it.
 #[cfg(unix)]
 #[test]
+#[cfg_attr(miri, ignore = "Miri starts no process (mkfifo)")]
 fn a_pipe_among_the_themes_is_left_out() {
     let dir = TempDir::new("themes").unwrap();
     add_user_theme(dir.path(), theme("Mine"), &[]).unwrap();

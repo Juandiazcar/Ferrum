@@ -171,7 +171,7 @@ fn all_shortcuts_are_replaced_only_as_they_were_seen() {
 /// change that was accepted is there, and one that had to wait too long was refused.
 #[test]
 fn no_change_of_two_writers_at_once_is_lost() {
-    const ROUNDS: i64 = 40;
+    const ROUNDS: i64 = if cfg!(miri) { 4 } else { 40 }; // each takes Miri 20 seconds
     let dir = TempDir::new("edit").unwrap();
     let (settings, keys) = (dir.path().join("settings.toml"), dir.path().join("keybindings.toml"));
     let start = std::sync::Barrier::new(2);
@@ -198,7 +198,7 @@ fn no_change_of_two_writers_at_once_is_lost() {
     let now: Table = std::fs::read_to_string(&settings).unwrap().parse().unwrap();
     for writer in ["one", "two"] {
         let kept = |round: &i64| path::get(&now, &format!("{writer}.{round}")).is_some();
-        assert_eq!((0..ROUNDS).filter(kept).count(), 40, "{writer}");
+        assert!((0..ROUNDS).all(|round| kept(&round)), "{writer}");
     }
     let bound: Keybindings = store::load(&keys, &KEYBINDINGS_SCHEMA).unwrap().value;
     assert_eq!(bound.bindings.len(), 2);

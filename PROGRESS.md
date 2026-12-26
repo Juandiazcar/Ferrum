@@ -86,7 +86,7 @@ second, so the gate has a margin of 1 in 25 000, and frames that come half a mil
 up. In five rounds in turns, the window of `smooth` and that of `smooth-fixes` had 60.002 in every run. Six more runs are left out, one of `scroll` with no frame over
 and five of the flood: another job loaded the machine during them, and they were repeated.
 
-A soak of 9 minutes passes (the memory goes up and down with the size of the window, 41 to 84 MB). One of 3 minutes fails its growth check, as
+A soak of 9 minutes passed, before a soak had to measure for 24 minutes (the memory goes up and down with the size of the window, 41 to 84 MB). One of 3 minutes fails its growth check, as
 before: the histories still fill. The hour of `AC-MEM-05` was not run.
 
 In CI the slowest frame of `scroll` with `smooth` was 1.69 ms on Linux and 1.66 ms on Windows. Not measured: a display above 60 Hz, a flood
@@ -566,7 +566,7 @@ What changed:
 
 | Gate | Before | After |
 |---|---|---|
-| `AC-MEM-03`, returned | 17 % (51802941363), 33, 34, 32, 25 % (51808512039, 51813734816, 51815518203) | 88, 90, 90 % (51815518203), 87 % with the final code (51827967588) |
+| `AC-MEM-03`, returned | 17 % (51802941363), 33, 34, 32, 25 % (51808512039, 51813734816) | 88, 90, 90 % (51815518203), 87 % with the final code (51827967588) |
 | Daemon in the reference scenario (18 MB allowed) | 9.89 to 9.95 MB | 10.09 to 10.14 MB, **about 0.2 MB more**; 9.98 MB in the run with the final code |
 | Both programs in it | 21.19 to 21.36 MB | 21.32 to 21.39 MB; 21.28 MB |
 | Idle daemon | 3.45 to 3.49 MB | 3.43 to 3.51 MB; 3.29 MB |

@@ -175,7 +175,9 @@ fn a_replace_names_what_is_lost_and_starts_on_cancel() {
 /// review can be passed over, whatever is above it.
 #[test]
 fn page_down_shows_every_line_of_the_review() {
-    for above in 0..12 {
+    // Every place a page can end at; under Miri, whose time goes with the lines, two are enough.
+    let (places, lines) = if cfg!(miri) { (2, 20) } else { (12, 60) };
+    for above in 0..places {
         let mut window = Window::new(Protocol::Transfers);
         let line = |of: String, value: &str| Concern {
             kind: ConcernKind::StartupCommand,
@@ -185,15 +187,15 @@ fn page_down_shows_every_line_of_the_review() {
         };
         window.open(&[]);
         let mut listed: Vec<Concern> = (0..above).map(|_| line("p".into(), "make")).collect();
-        listed.extend((0..60).map(|n| line(format!("session{n}."), "x y z")));
+        listed.extend((0..lines).map(|n| line(format!("session{n}."), "x y z")));
         window.dialog.preview.merge = Concerns { more: 0, listed };
         window.layout();
         let mut seen = window.shown();
-        for _ in 0..60 {
+        for _ in 0..lines {
             let _moved = window.press(Key::Named(NamedKey::PageDown));
             seen.push_str(&window.shown());
         }
-        for n in 0..60 {
+        for n in 0..lines {
             assert!(seen.contains(&format!("session{n}. types: x y z")), "{above}: {n}");
         }
     }

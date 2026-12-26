@@ -201,7 +201,9 @@ fn drawn(images: &Images) -> Vec<u32> {
 #[test]
 fn a_row_is_covered_a_bounded_number_of_times() {
     let whole = (0, COLS, 9);
-    assert_eq!(drawn(&stacked(&[whole; 1_100])), [1_096, 1_097, 1_098, 1_099], "the top ones");
+    let hidden = if cfg!(miri) { 16 } else { 1_096 }; // eight minutes under Miri, the same code
+    let top: Vec<_> = (0..).skip(hidden).take(4).collect();
+    assert_eq!(drawn(&stacked(&vec![whole; hidden + 4])), top, "the top ones");
     let third = |at: u16| (at % 3 * 4, 4, 9);
     let mosaic: Vec<_> = (0..12).map(third).collect();
     assert_eq!(drawn(&stacked(&mosaic)).len(), 12, "as much as four whole ones");

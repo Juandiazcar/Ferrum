@@ -214,7 +214,8 @@ fn four_sessions_scrolled_back_stay_within_the_viewport_allowance() {
     // `docs/03` §2: viewport caches 1.5 MB for 4 visible sessions, at the reference grid.
     const ALLOWANCE: usize = 1_500_000;
     const SESSIONS: usize = 4;
-    let (cols, rows) = (200, 55);
+    // The size only matters for the bytes counted; under Miri it takes 20 minutes.
+    let (cols, rows) = if cfg!(miri) { (20, 8) } else { (200, 55) };
     let mut r = resolver();
     let mut total = 0;
     for _ in 0..SESSIONS {
@@ -223,8 +224,8 @@ fn four_sessions_scrolled_back_stay_within_the_viewport_allowance() {
         let mut cache = ViewportCache::from_snapshot(&reference, &mut r).unwrap();
         let live = cache.heap_bytes();
         // Half a screen back (history and screen rows on view), then a whole one.
-        for back in [30, 60] {
-            cache.scroll_by(back, &r).unwrap();
+        for back in [rows / 2 + 1, rows] {
+            cache.scroll_by(i64::from(back), &r).unwrap();
             let offset = cache.offset();
             let start = offset.saturating_sub(u32::from(rows));
             let history = full_rows(0, rows, cols);

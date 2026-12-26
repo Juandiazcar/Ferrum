@@ -124,7 +124,10 @@ fn place_of(id: Id) -> Option<Place> {
 /// every row of every page, and the one it reaches is in view, also in a low window.
 #[test]
 fn the_keyboard_reaches_every_setting() {
-    for height in [320, 900] {
+    // All of it takes Miri over an hour: one section in the low window, which scrolls.
+    let (heights, sections): (&[u32], _) =
+        if cfg!(miri) { (&[320], 1) } else { (&[320, 900], Section::ALL.len()) };
+    for &height in heights {
         let mut user = User { height, ..User::new(&Settings::default()) };
         let theme = ferrum_config::Theme::clone(&crate::builtin_theme("Nord").unwrap());
         let themes = vec![ThemeChoice::of(&theme)];
@@ -133,7 +136,7 @@ fn the_keyboard_reaches_every_setting() {
         user.panel.follow(&model);
         user.panel.news(SettingsNews::Recent(model.projects.iter().map(|p| p.id).collect()));
         let _moved = user.press(TAB);
-        for section in Section::ALL {
+        for section in Section::ALL.into_iter().take(sections) {
             assert_eq!(user.focused(), Some(Id::Section(section)));
             let mut reached = vec![Id::Section(section)];
             loop {
@@ -225,13 +228,16 @@ fn a_reset_needs_two_presses_and_covers_its_section() {
 #[test]
 fn the_search_looks_in_every_section() {
     let mut user = User::new(&Settings::default());
-    for (query, label) in [
+    let queries = [
         ("SCROLLBACK lines", "Scrollback lines"),
         ("osc", "Clipboard access"),
         ("fps", "Max FPS"),
         ("ctrl+shift+t", "New session"),
         ("spill_disk", "Disk per session"),
-    ] {
+    ];
+    // Each takes Miri minutes; the words differ, not the code.
+    let count = if cfg!(miri) { 2 } else { queries.len() };
+    for (query, label) in queries.into_iter().take(count) {
         user.typed(query);
         assert!(user.says(label), "{query}");
         assert!(!user.says("Sidebar grip"), "{query}");

@@ -406,6 +406,7 @@ fn the_bar_closes_when_another_session_gets_the_keyboard() {
 /// The bar is damage while it is open, and what it covered is repainted once it is gone, in every
 /// buffer of the window.
 #[test]
+#[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]
 fn the_bar_paints_over_the_pane_and_leaves_nothing_behind() {
     let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
     let (clean, _) = window.paint(0);

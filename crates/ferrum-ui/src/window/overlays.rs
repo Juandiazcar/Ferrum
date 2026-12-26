@@ -99,6 +99,7 @@ impl WindowView {
     fn reply(&mut self, reply: Reply, out: &mut Vec<Action>) {
         match reply {
             Reply::Keep => self.layout_overlay(),
+            Reply::Refuse(notice) => self.notify(&notice),
             Reply::Close => self.close_overlay(),
             Reply::Replace(next) => {
                 self.layers.overlay = None;
@@ -210,7 +211,7 @@ impl WindowView {
         let color = self.theme.chrome.accent;
         self.open(Overlay::NewProject(Box::new(NewProjectDialog::new(
             color,
-            self.settings.name_chars,
+            super::known_limits(self.settings.limits, self.minor),
         ))));
     }
 

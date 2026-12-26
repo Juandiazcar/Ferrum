@@ -52,5 +52,5 @@ pub use text_input::{Cap, InputId, Preedit, TextInput, TextOutcome};
 pub use theme::{ChromeColors, PALETTE_LEN, TerminalColors, Theme, builtin_theme, builtin_themes};
 pub use window::{
     BELL_PULSE, ButtonState, ClipboardExtras, Edit, FocusStop, Notice, SettingsChange, UiEvent,
-    WheelDelta, WindowStyle, WindowView,
+    WheelDelta, WindowStyle, WindowView, known_limits,
 };

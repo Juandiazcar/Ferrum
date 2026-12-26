@@ -161,6 +161,8 @@ profiles. Each profile, a `[[shells.profiles]]` entry, has:
 | Sessions | `projects.limits.max_sessions` | 256 | 1 to 1024 | Most sessions of one project. |
 | Name length | `projects.limits.max_name_chars` | 128 | 16 to 1024 | Most characters of a project or session name. |
 
+A limit below what a project has takes nothing from it: only adding is refused, and the status bar says why.
+
 The same section lists the recent projects and the [startup recipes](projects.md#startup-recipes).
 
 ## Keybindings

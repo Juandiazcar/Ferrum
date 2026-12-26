@@ -84,7 +84,7 @@ fn limited(sessions: usize, minor: u16) -> WindowView {
     other.sessions.truncate(sessions);
     model.projects.push(other);
     let mut view = window(model);
-    view.settings.max_sessions = 2;
+    view.settings.limits.max_sessions = ferrum_config::MaxSessions::new(2).unwrap();
     view.set_protocol_minor(minor);
     view
 }
@@ -118,6 +118,16 @@ fn a_full_project_takes_no_session_and_says_so() {
         assert_eq!(has_move(&out), !is_refused, "drag, {sessions} there, 1.{minor}");
         assert_eq!(view.notice().is_some(), is_refused);
     }
+}
+
+/// Its own sessions still change their order, also when the limit is below what it has.
+#[test]
+fn a_project_over_its_limit_keeps_its_order_to_change() {
+    let mut view = limited(2, ferrum_proto::SETTINGS_MINOR);
+    view.settings.limits.max_sessions = ferrum_config::MaxSessions::new(1).unwrap();
+    view.set_focus(Some(FocusStop::Row(SidebarRow::Session(1, 0))));
+    let out = named(&mut view, NamedKey::Down, Modifiers::ALT.with(Modifiers::SHIFT));
+    assert!(has_move(&out) && view.notice().is_none(), "{out:?}");
 }
 
 #[test]

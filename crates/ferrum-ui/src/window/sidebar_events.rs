@@ -2,10 +2,10 @@
 //! middle-click to close), releases (drop, double-click to rename) and the end of a rename by a
 //! press elsewhere (`docs/09` §2).
 
-use ferrum_proto::{ProjectId, SETTINGS_MINOR, SessionId};
+use ferrum_proto::{ProjectId, SessionId};
 
 use super::focus::FocusStop;
-use super::{Capture, WindowView};
+use super::{Capture, Notice, WindowView, known_limits};
 use crate::action::{Action, Command, Direction};
 use crate::geometry::Point;
 use crate::input::KeyEvent;
@@ -52,9 +52,8 @@ impl WindowView {
             // Dropped on a pane (`docs/09` §2, §4): the sidebar's own drop does not happen.
             self.cancel_sidebar_press();
             let to = self.model.projects.iter().find(|p| p.sessions.iter().any(|s| s.id == target));
-            // Within its project it only changes the layout.
-            let other = to.filter(|p| p.sessions.iter().all(|s| s.id != session)).map(|p| p.id);
-            if !other.is_some_and(|project| self.refuse_move(session, project)) {
+            let to = to.map(|project| project.id);
+            if !to.is_some_and(|project| self.refuse_move(session, project)) {
                 out.push(Action::PlacePane { session, target, placement });
             }
             out.push(Action::Redraw);
@@ -76,20 +75,17 @@ impl WindowView {
         out.push(Action::Redraw);
     }
 
-    /// Whether the daemon would refuse `session` in `project`, which then has more sessions than
-    /// the settings allow: it has no answer for that, so the window says it.
+    /// Whether the daemon would refuse `session`, of another project, in `project`, which has as
+    /// many sessions as it may: it has no answer for that, so the window says it.
     fn refuse_move(&mut self, session: SessionId, project: ProjectId) -> bool {
-        // An older daemon keeps the settings it started with, so its limit is not known here.
-        if self.minor < SETTINGS_MINOR {
-            return false;
-        }
-        let most = self.settings.max_sessions;
-        let Some(target) = self.model.projects.iter().find(|p| p.id == project) else {
-            return false;
-        };
-        let is_full = target.sessions.iter().filter(|s| s.id != session).count() >= most;
+        let most = known_limits(self.settings.limits, self.minor).max_sessions.get();
+        let target = self.model.projects.iter().find(|p| p.id == project);
+        let is_full = target.is_some_and(|target| {
+            target.sessions.len() >= usize::from(most)
+                && target.sessions.iter().all(|s| s.id != session)
+        });
         if is_full {
-            self.notify(&super::Notice::ProjectFull(most));
+            self.notify(&Notice::ProjectFull(most));
         }
         is_full
     }
@@ -211,11 +207,7 @@ impl WindowView {
                 let Some(project) = self.model.projects.get(project_at) else { return };
                 let Some(to) = next(at, project.sessions.len()) else { return };
                 let Some(session) = project.sessions.get(at).map(|s| s.id) else { return };
-                let project = project.id;
-                if self.refuse_move(session, project) {
-                    return; // the limit was lowered below what it has
-                }
-                out.push(Action::MoveSession { session, project, index: index(to) });
+                out.push(Action::MoveSession { session, project: project.id, index: index(to) });
                 self.set_focus(Some(FocusStop::Row(SidebarRow::Session(project_at, to))));
             }
             SidebarRow::Header | SidebarRow::NewProject | SidebarRow::Settings => {}

@@ -2,7 +2,7 @@
 //! keyboard (swatches and `#rrggbb`), validation before it closes, and the body scrolling with
 //! the most directories and recipe sessions the limits allow.
 
-use ferrum_config::Chrome;
+use ferrum_config::{Chrome, MaxRecipeSessions, MaxRoots, MaxSessions};
 
 use super::*;
 use crate::input::Modifiers;
@@ -28,7 +28,7 @@ const LOW: u32 = 400;
 
 /// A dialog with `roots` usable directories, laid out in a `height` px tall window.
 fn dialog(roots: usize, height: u32, out: &mut Vec<Action>) -> NewProjectDialog {
-    let mut dialog = NewProjectDialog::new(Rgb::new(1, 2, 3), 64);
+    let mut dialog = NewProjectDialog::new(Rgb::new(1, 2, 3), ProjectLimits::default());
     let paths: Vec<PathBuf> = (0..roots).map(|i| PathBuf::from(format!("/w/r{i}"))).collect();
     dialog.add_paths(&paths, &mut Ctx { platform: Platform::Other, out });
     for path in &paths {
@@ -214,4 +214,31 @@ fn the_presets_have_room_for_their_labels() {
         let create = dialog.controls.rect_of(Id::Create).unwrap();
         assert!(create.y >= add.bottom(), "the dialog grew with them");
     }
+}
+
+/// A project the daemon would refuse is not asked for: the dialog says why and stays, with what was
+/// typed.
+#[test]
+fn a_project_over_a_limit_keeps_the_dialog() {
+    let mut out = Vec::new();
+    let mut dialog = dialog(2, LOW, &mut out);
+    let paths = dialog.dirs.paths();
+    dialog.recipe.click(RecipeId::Preset(super::super::recipe::Preset::FrontBack), &paths);
+    let mut create = |dialog: &mut NewProjectDialog, set: &dyn Fn(&mut ProjectLimits)| {
+        dialog.limits = ProjectLimits::default();
+        set(&mut dialog.limits);
+        out.clear();
+        let reply =
+            dialog.activate(Id::Create, &mut Ctx { platform: Platform::Other, out: &mut out });
+        (reply, out.len())
+    };
+    let one_root = create(&mut dialog, &|l| l.max_roots = MaxRoots::new(1).unwrap());
+    assert!(matches!(one_root, (Reply::Refuse(Notice::TooManyFolders(1)), 0)), "{one_root:?}");
+    let recipe =
+        create(&mut dialog, &|l| l.max_recipe_sessions = MaxRecipeSessions::new(1).unwrap());
+    assert!(matches!(recipe, (Reply::Refuse(Notice::RecipeTooLong(1)), 0)), "{recipe:?}");
+    let sessions = create(&mut dialog, &|l| l.max_sessions = MaxSessions::new(1).unwrap());
+    assert!(matches!(sessions, (Reply::Refuse(Notice::NoRoomForSession(1)), 0)), "{sessions:?}");
+    let within = create(&mut dialog, &|_| ());
+    assert!(matches!(within, (Reply::Close, 1)), "{within:?}");
 }

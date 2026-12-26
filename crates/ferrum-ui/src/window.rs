@@ -69,7 +69,7 @@ pub use clipboard::{ClipboardExtras, Notice};
 pub use events::{ButtonState, UiEvent, WheelDelta};
 pub use focus::FocusStop;
 pub use menu_bar::Edit;
-pub use settings::SettingsChange;
+pub use settings::{SettingsChange, known_limits};
 use settings::{WindowSettings, first_layout, panes_of};
 
 /// Whether every key goes to the terminal (`docs/09` §7 pass-through toggle).

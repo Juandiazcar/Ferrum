@@ -60,12 +60,10 @@ struct Row {
 }
 
 impl Row {
-    fn new(name: &str, root: u16) -> Self {
-        // The hard name cap of the project model; the daemon checks the user's limit again.
-        let name_chars = usize::from(ferrum_config::MaxNameChars::MAX);
+    fn new(name: &str, root: u16, name_chars: usize) -> Self {
         Self {
             name: TextInput::new(name, name_chars),
-            profile: TextInput::new("", name_chars),
+            profile: TextInput::new("", usize::from(ferrum_config::MaxNameChars::MAX)),
             root,
             command: TextInput::with_cap("", Cap::Bytes(MAX_TEXT_BYTES)),
         }
@@ -78,16 +76,17 @@ pub(super) struct RecipeEditor {
     preset: Preset,
     /// Rows the presets take: one, or one each where they do not fit beside each other.
     preset_rows: usize,
+    /// Longest name of a session.
+    name_chars: usize,
     rows: Vec<Row>,
 }
 
-impl Default for RecipeEditor {
-    fn default() -> Self {
-        Self { preset: Preset::None, preset_rows: 1, rows: Vec::new() }
-    }
-}
-
 impl RecipeEditor {
+    /// An empty recipe, whose sessions have names of at most `name_chars` characters.
+    pub(super) fn new(name_chars: usize) -> Self {
+        Self { preset: Preset::None, preset_rows: 1, name_chars, rows: Vec::new() }
+    }
+
     /// Applies a preset over `roots`.
     pub(super) fn set_preset(&mut self, preset: Preset, roots: &[PathBuf]) {
         self.preset = preset;
@@ -98,7 +97,7 @@ impl RecipeEditor {
             Preset::FrontBack => Recipe::front_and_back(roots),
         };
         let sessions = recipe.map(|r| r.sessions).unwrap_or_default();
-        self.rows = sessions.iter().map(|s| Row::new(&s.name, s.root)).collect();
+        self.rows = sessions.iter().map(|s| Row::new(&s.name, s.root, self.name_chars)).collect();
     }
 
     /// The rows, as a draft.
@@ -203,7 +202,7 @@ impl RecipeEditor {
             }
             RecipeId::AddSession => {
                 let name = roots.first().map(|r| ferrum_project::suggest_name(r));
-                self.rows.push(Row::new(&name.unwrap_or_default(), 0));
+                self.rows.push(Row::new(&name.unwrap_or_default(), 0, self.name_chars));
             }
             RecipeId::Field(..) | RecipeId::Remove(_) => {}
         }
@@ -283,7 +282,7 @@ mod tests {
     #[test]
     fn presets_fill_the_sessions_and_their_arrangement() {
         let roots = [PathBuf::from("/w/front"), PathBuf::from("/w/back")];
-        let mut recipe = RecipeEditor::default();
+        let mut recipe = RecipeEditor::new(64);
         recipe.set_preset(Preset::FrontBack, &roots);
         let (sessions, arrangement) = recipe.draft();
         let names: Vec<_> = sessions.iter().map(|s| (s.name.as_str(), s.root)).collect();

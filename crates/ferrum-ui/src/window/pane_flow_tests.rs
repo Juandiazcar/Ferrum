@@ -158,7 +158,8 @@ fn a_pane_of_a_full_project_takes_only_its_own_sessions() {
     let mut pane = Pane::new(SIZE, Some(side_by_side()));
     pane.view.set_protocol_minor(ferrum_proto::SETTINGS_MINOR);
     let mut model = pane.view.model().clone();
-    pane.view.settings.max_sessions = model.projects[0].sessions.len();
+    let count = u16::try_from(model.projects[0].sessions.len()).unwrap();
+    pane.view.settings.limits.max_sessions = ferrum_config::MaxSessions::new(count).unwrap();
     let mut other = model.projects[0].clone();
     other.id = ferrum_proto::ProjectId(ferrum_proto::Uuid::from_u128(2));
     other.sessions.truncate(1);

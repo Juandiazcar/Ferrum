@@ -14,8 +14,12 @@ Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear h
 - A limit lowered below what a project has (sessions, folders, length of a name, sessions of its recipe) made the daemon refuse every change of that
   project: a session closed there was back after a restart, and one moved out of it was in both projects. Now a change is held to the limits only
   where it adds. A project read at the start was never held to them; a new project, a copy and an import are held to all of them, as before.
+- What a limit refuses is said in the status bar, and not asked for: a new session (keys, palette, buttons, split), a folder and a new project,
+  whose dialog stays open with what was typed. A name in a recipe takes no more characters than a name may have.
+- **PROVISIONAL:** the window cannot count what a quick terminal, the stored recipe of a project it opens or *Duplicate layout* start. When the
+  daemon answers those without a session it says that nothing was started and that the limits may be why; the daemon's log has the reason.
 
-Open: a new session over the limit is refused with a line in the log only.
+Open: a daemon before protocol 1.7 keeps the limits it started with, and what it refuses without an answer is still only in its log.
 
 ## What the second run of the manual checks found (branch `session-label`)
 

@@ -12,9 +12,15 @@ of the required checks, so #201 was merged over the limit. From CI:
 | #201 | 3 005 040 | 3 003 392 |
 | with the moves | 3 016 488 | 3 014 656 |
 
-`ferrum-config` and `ferrum-project`, which read and write files, are built at `"z"` now: 26 584 bytes less code on macOS arm64. Linux and Windows
-are measured by `packaging` in the pull request. `readable`, which the painting calls only when `appearance.minimum_contrast` is set, is in the
-first of them; its speed was not measured.
+- What every change of a project shares is in the program once (`keep_change`), not once for each of the eight changes.
+- `regex-syntax` and `regex-automata` are built at `"z"`. Search bench on Apple M2, in turns, 3 rounds: 5.80 to 5.90 ms by expression, 6.71 ms by
+  text in both.
+- Linux x86_64 is linked with `--icf=all`: functions that are the same are there once, as in every release for Windows. `--icf=safe`, tried
+  before, folds next to nothing, since `rustc` does not say which addresses matter.
+- Tried and not kept: `ferrum-config` and `ferrum-project` at `"z"`, 27 KB smaller on macOS arm64 and 10 KB larger on Windows.
+
+`cargo xtask dist` on the runners without `regex-automata` at `"z"`: `ferrumd` 2 973 704 bytes on Linux (3 004 312 without the folding) and
+2 998 784 on Windows. In a plain build `regex-automata` took 13 824 bytes more off on Windows. The final sizes are those of `packaging`.
 
 ## A line without an answer in Windows PowerShell, and the stack of `pty-io` (branch `pwsh-prompt`)
 

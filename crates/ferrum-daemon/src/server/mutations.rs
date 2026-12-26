@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use ferrum_project::{Project, ProjectError, ProjectId as ProjectKey, SessionEntry, SessionKey};
+use ferrum_project::{
+    Project, ProjectError, ProjectId as ProjectKey, ProjectParts, SessionEntry, SessionKey,
+};
 use ferrum_proto::{
     ClientMessage, DaemonMessage, Layout, ProjectChange, ProjectEvent, ProjectId, SessionEvent,
     SessionId, SessionStatus, Text,
@@ -87,20 +89,28 @@ impl Daemon {
     pub(super) fn change_project(
         &mut self,
         project: ProjectId,
-        change: impl FnOnce(&mut ferrum_project::ProjectParts) -> Result<(), ProjectError>,
+        change: impl FnOnce(&mut ProjectParts) -> Result<(), ProjectError>,
     ) -> bool {
+        let Some(before) = self.projects.get(key(project)) else { return false };
+        let mut parts = before.clone().into_parts();
+        let changed = change(&mut parts).map(|()| parts);
+        self.keep_change(key(project), changed)
+    }
+
+    /// What every change shares, once in the program and not once for each of them.
+    fn keep_change(&mut self, id: ProjectKey, to: Result<ProjectParts, ProjectError>) -> bool {
         let limits = self.config.settings.projects.limits;
-        let Some(before) = self.projects.get(key(project)).cloned() else { return false };
-        let checked = |parts: &mut ferrum_project::ProjectParts| {
-            change(parts)?;
-            Project::try_from(parts.clone())?.check_growth(&before, &limits)
-        };
-        match self.projects.update(key(project), checked) {
-            Ok(Some(write)) => {
-                self.submit(Job::Write(write));
-                true
+        let Some(before) = self.projects.get(id) else { return false };
+        let checked = to.and_then(Project::try_from).and_then(|project| {
+            project.check_growth(before, &limits)?;
+            Ok(project)
+        });
+        match checked {
+            Ok(project) => {
+                self.projects.put(Some(project));
+                let write = self.projects.stored_file(id);
+                write.map(|write| self.submit(Job::Write(write))).is_some()
             }
-            Ok(None) => false,
             Err(error) => {
                 tracing::warn!(%error, "a project change was refused");
                 false

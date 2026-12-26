@@ -79,6 +79,11 @@ const WINDOWS_RUNTIME: &[&str] = &[
     "-Clink-arg=/DEFAULTLIB:ucrt.lib",
 ];
 
+/// One copy of the functions that are the same, as the linker of Windows does for every release
+/// (`NFR-SIZE-01`). For the linker that `rustc` brings for this system; the one used on Linux arm64
+/// has no such flag.
+const LINUX_FOLDING: &[&str] = &["-Clink-arg=-Wl,--icf=all"];
+
 /// As [`run`] for a release build, the same for the packages and for what is measured: with the
 /// flags of `RUSTFLAGS` and those of a release. The programs hold the paths of the crates' source
 /// files: here without the folder they are in on this computer, which is of no use elsewhere and
@@ -92,7 +97,13 @@ pub(crate) fn build_release(argv: &[&str]) -> Result<bool> {
     let folders: BTreeSet<&str> = downloaded
         .filter_map(|package| Some(package.manifest_path.parent()?.parent()?.as_str()))
         .collect();
-    let flags = if cfg!(windows) { WINDOWS_RUNTIME } else { &[] };
+    let flags = if cfg!(windows) {
+        WINDOWS_RUNTIME
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        LINUX_FOLDING
+    } else {
+        &[]
+    };
     let flags = release_flags(&std::env::var("RUSTFLAGS").unwrap_or_default(), flags, &folders);
     let envs = [("CARGO_ENCODED_RUSTFLAGS", &*flags), ("MACOSX_DEPLOYMENT_TARGET", MIN_MACOS)];
     run(argv, &envs)

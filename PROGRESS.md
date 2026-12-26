@@ -110,9 +110,12 @@ build of each commit in turns, four rounds, show no difference, and Unicode text
 ## Manual checks on macOS by script (WP-20, branch `rc-checks`, 2026-12-26)
 
 Every macOS row of `docs/manual-verification.md` was gone through once on `a8d9caec`, on the maintainer's Mac, without a person: 22 passed,
-48 partial, 5 failed, 31 pending. The nine findings (R1-1 to R1-9) are in that file, *Run R1*, with the way to see each; none is fixed.
+48 partial, 5 failed, 31 pending. The nine findings (R1-1 to R1-9) are in that file, *Run R1*, with the way to see each; none was fixed then.
 Still without a person: the hour of fuzzing per target (MV-GATE-3), started that day. The rest needs a person, a second display, other
-systems or a published version. Next: fix the findings, then the rows left by a person.
+systems or a published version.
+
+Run R2, the same day on `deecc36c`: R1-1 to R1-8 are fixed, R1-9 (scrolling) stays. One new small finding, R2-1. Now 23 passed, 52 partial,
+1 failed (MV-GATE-2) and 30 pending. R2-1 is fixed since (above); the rest needs a person.
 
 ## Scrolling, the flood and the stall (branches `smooth` and `smooth-fixes`)
 

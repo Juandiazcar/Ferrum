@@ -118,8 +118,12 @@ Not verified: two Ferrums on one session by hand (MV-16-17), and the question to
   gives way to a newer size leaves the terminal at the size in between, which no client was told. A frame that was due then
   went out as damage of that width. The window dropped the message from the first row that did not fit: rows moved by the
   scroll, the rest and the cursor old. The snapshot at the end of the next reflow, which always follows, put it right, so
-  nothing stayed wrong for longer than that reflow. Such a frame is a snapshot now, with its own size. History rows are cut to the
-  screen's width and were never too wide.
+  nothing stayed wrong for longer than that reflow. History rows are cut to the screen's width and were never too wide.
+- **A second cause had no such repair** (branch `row-cells`): a session that failed while a size waited got a terminal of that size, and no
+  client was told. Started again, its rows were refused until the next change of size or the next attach. Found in the code, not seen in a log.
+- **The fix for both is in the frame itself**: it is a snapshot whenever the terminal has another size than the one the client was
+  told last. 3 000 rounds of random sizes and output, three times: one message of a wrong width each time on
+  b399a5f3, none with it.
 - The message stays a warning: a row that does not fit its snapshot is again a defect of the daemon.
 - **A new session took the keyboard from a session chosen after asking for it.** The later choice wins now: a click or key
   that goes to a session or project, also the one on screen (the soak pressed `Alt+1` in session 1). A split and a drop

@@ -93,9 +93,11 @@ jobs:
           # The other pure crates: all their tests (a crate that is still a skeleton runs none).
           - { crate: ferrum-config, args: "" }
           - { crate: ferrum-project, args: "" }
-          # ferrum-ui: about 90 minutes of tests under Miri, which runs one process on one core:
-          # nextest gives each test a process of its own, on all the cores of the runner.
-          - { crate: ferrum-ui, run: nextest run, args: "" }
+          # ferrum-ui: hours of tests under Miri, which runs one process on one core: nextest gives
+          # each test a process of its own, on all the cores of the runner, a third in each job.
+          - { crate: ferrum-ui, part: ferrum-ui 1/3, run: nextest run, args: "--partition slice:1/3" }
+          - { crate: ferrum-ui, part: ferrum-ui 2/3, run: nextest run, args: "--partition slice:2/3" }
+          - { crate: ferrum-ui, part: ferrum-ui 3/3, run: nextest run, args: "--partition slice:3/3" }
           # ferrum-render: the golden scenes (`tests/golden.rs`, minutes each under Miri) in jobs of
           # their own, the rest of the crate in one.
           - crate: ferrum-render

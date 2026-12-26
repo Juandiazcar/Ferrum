@@ -146,6 +146,8 @@ impl NewProjectDialog {
         self.recipe.clamp_roots(self.dirs.entries.len());
         self.root_names =
             self.dirs.entries.iter().map(|e| ferrum_project::suggest_name(&e.path)).collect();
+        let width = Sheet::new(frame, 0, 0).body.width;
+        self.recipe.fit(frame, (width, frame.button_width(strings::FIELD_RECIPE)));
         let body_rows = FIXED_ROWS
             .saturating_add(self.dirs.entries.len())
             .saturating_add(CONTROL_ROWS)

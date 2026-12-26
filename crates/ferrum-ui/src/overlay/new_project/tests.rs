@@ -182,3 +182,36 @@ fn every_control_has_room_in_its_row() {
         }
     }
 }
+
+/// The presets' labels are never cut: they share a row where they fit, as at the normal size,
+/// and get one each in a window 300 wide.
+#[test]
+fn the_presets_have_room_for_their_labels() {
+    use super::super::recipe::Preset;
+    let text = crate::overlay::tests::text();
+    let presets = [
+        (Preset::None, strings::PRESET_NONE),
+        (Preset::One, strings::PRESET_ONE),
+        (Preset::FrontBack, strings::PRESET_FRONT_BACK),
+    ];
+    for (width, rows) in [(1440, 1), (300, 3)] {
+        let mut out = Vec::new();
+        let mut dialog = dialog(1, 1200, &mut out);
+        let frame = Frame { text: &text, area: Rect::new(0, 0, width, 1200), ..frame(1200) };
+        dialog.layout(&frame);
+        let rects = presets.map(|(preset, label)| {
+            let id = Id::Recipe(RecipeId::Preset(preset));
+            let rect = dialog.controls.rect_of(id).unwrap();
+            assert_eq!(rect.width, frame.button_width(label), "{label} in {width}");
+            assert!(rect.right() <= dialog.rect.right(), "{label} in {width}");
+            rect
+        });
+        let mut ys = rects.map(|rect| rect.y).to_vec();
+        ys.dedup();
+        assert_eq!(ys.len(), rows, "in {width}: {rects:?}");
+        let add = dialog.controls.rect_of(Id::Recipe(RecipeId::AddSession)).unwrap();
+        assert!(add.y >= rects[2].bottom(), "the next row is below them");
+        let create = dialog.controls.rect_of(Id::Create).unwrap();
+        assert!(create.y >= add.bottom(), "the dialog grew with them");
+    }
+}

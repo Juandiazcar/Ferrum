@@ -16,8 +16,12 @@ use crate::widgets::form::{self, ButtonLook, Cells, Element, Focus, Look, Rows};
 
 use super::Frame;
 
-/// Rows of the editor besides its sessions: the presets and *+ Add session*.
-const EXTRA_ROWS: usize = 2;
+/// The presets and their labels.
+const PRESETS: [(Preset, &str); 3] = [
+    (Preset::None, strings::PRESET_NONE),
+    (Preset::One, strings::PRESET_ONE),
+    (Preset::FrontBack, strings::PRESET_FRONT_BACK),
+];
 /// Equal-width cells of a session row before *Remove*: name, profile, root and command.
 const COLUMNS: u32 = 4;
 
@@ -72,12 +76,14 @@ impl Row {
 #[derive(Debug)]
 pub(super) struct RecipeEditor {
     preset: Preset,
+    /// Rows the presets take: one, or one each where they do not fit beside each other.
+    preset_rows: usize,
     rows: Vec<Row>,
 }
 
 impl Default for RecipeEditor {
     fn default() -> Self {
-        Self { preset: Preset::None, rows: Vec::new() }
+        Self { preset: Preset::None, preset_rows: 1, rows: Vec::new() }
     }
 }
 
@@ -136,9 +142,17 @@ impl RecipeEditor {
         self.rows.iter_mut().for_each(|row| row.root = row.root.min(last));
     }
 
+    /// Places the presets in rows `width` wide, `label` of it for the dialog's label.
+    pub(super) fn fit(&mut self, frame: &Frame<'_>, (width, label): (u32, u32)) {
+        let used = PRESETS.iter().fold(label, |sum, (_, text)| {
+            sum.saturating_add(frame.step(1)).saturating_add(frame.button_width(text))
+        });
+        self.preset_rows = if used > width { PRESETS.len() } else { 1 };
+    }
+
     /// Rows this editor takes: the presets, the sessions, *+ Add session*.
     pub(super) fn row_count(&self) -> usize {
-        self.rows.len().saturating_add(EXTRA_ROWS)
+        self.rows.len().saturating_add(self.preset_rows).saturating_add(1)
     }
 
     /// Lays out the rows into `elements`, each id wrapped by `wrap`; returns the cell left of
@@ -152,21 +166,12 @@ impl RecipeEditor {
         let gap = frame.step(1);
         let mut cells = Cells::new(rows.next_row(), gap);
         let label_rect = cells.take(label);
-        let presets = [
-            (Preset::None, strings::PRESET_NONE),
-            (Preset::One, strings::PRESET_ONE),
-            (Preset::FrontBack, strings::PRESET_FRONT_BACK),
-        ];
-        let widths = presets.map(|(_, text)| frame.button_width(text));
-        let used = widths.iter().fold(0_u32, |sum, width| sum.saturating_add(*width + gap));
-        // Too narrow for their labels: they share the row, so none is left out.
-        let most = if used > cells.rest().width.saturating_add(gap) {
-            cells.split(presets.len(), u32::MAX).next().map_or(0, |cell| cell.width)
-        } else {
-            u32::MAX
-        };
-        for ((preset, _), width) in presets.into_iter().zip(widths) {
-            let rect = cells.take(width.min(most));
+        for (at, (preset, text)) in PRESETS.into_iter().enumerate() {
+            if at > 0 && self.preset_rows > 1 {
+                cells = Cells::new(rows.next_row(), gap);
+                let _below_the_label = cells.take(label);
+            }
+            let rect = cells.take(frame.button_width(text));
             elements.push(Element::Control { rect, id: wrap(RecipeId::Preset(preset)) });
         }
         let remove = frame.button_width(strings::REMOVE);
@@ -218,11 +223,7 @@ impl RecipeEditor {
                 // The preset in use is selected; the pointer's look applies over it.
                 let base = if preset == self.preset { ButtonLook::Selected } else { look.base };
                 let look = Look { base, ..look };
-                let label = match preset {
-                    Preset::None => strings::PRESET_NONE,
-                    Preset::One => strings::PRESET_ONE,
-                    Preset::FrontBack => strings::PRESET_FRONT_BACK,
-                };
+                let label = PRESETS.iter().find(|(p, _)| *p == preset).map_or("", |(_, l)| *l);
                 form::button(canvas, rect, label, look);
             }
             RecipeId::Field(index, column) => {

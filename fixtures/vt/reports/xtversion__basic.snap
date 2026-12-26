@@ -12,5 +12,5 @@ modes AUTOWRAP|CURSOR_VISIBLE
 05 |                    |
 history 0
 events
-  Reply \x1bP>|Ferrum 0.1.0\x1b\\
-  Reply \x1bP>|Ferrum 0.1.0\x1b\\
+  Reply \x1bP>|Ferrum VERSION\x1b\\
+  Reply \x1bP>|Ferrum VERSION\x1b\\

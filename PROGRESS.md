@@ -2487,8 +2487,8 @@ so the workflow runs the smaller subset and says what is excluded.
 
 Deviations / notes:
 - Internal entries of `[workspace.dependencies]` carry `version = "0.1.0"` (cargo-deny rejects
-  path-only entries); `cargo xtask release prepare` (WP-18) must bump them with the workspace
-  version. `cargo hack` runs `--locked`, without `--no-dev-deps`.
+  path-only entries); `cargo xtask release prepare` (WP-18) raises them with the workspace
+  version, and so the manifests and lock files of `crates/*/fuzz`, which are workspaces of their own. `cargo hack` runs `--locked`, without `--no-dev-deps`.
 - The fuzz package has its own committed `Cargo.lock`; `cargo fuzz run` has no `--locked`, so the nightly job
   runs `cargo fetch --locked` before it and `git diff --exit-code` on the lock after it.
 - Spill I/O runs on the pushing thread; compression of full chunks runs wherever the owner calls

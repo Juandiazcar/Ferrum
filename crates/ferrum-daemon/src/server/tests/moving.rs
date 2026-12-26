@@ -9,7 +9,7 @@ use super::*;
 
 impl Rig {
     /// A project over the folders `names` of the test's own.
-    fn project_over(&mut self, client: &mut TestClient, names: &[&str]) -> ProjectId {
+    pub(super) fn project_over(&mut self, client: &mut TestClient, names: &[&str]) -> ProjectId {
         let path = |name: &&str| Text::new(self.dir.path().join(name).to_string_lossy());
         let roots = List::new(names.iter().map(path).collect()).unwrap();
         self.send(client, &ClientMessage::CreateProject { name: Text::new("p"), roots });
@@ -23,7 +23,7 @@ impl Rig {
     }
 
     /// The root of `session` in `project`, and the folder it starts in again.
-    fn place(&self, project: ProjectId, session: SessionId) -> (u16, PathBuf) {
+    pub(super) fn place(&self, project: ProjectId, session: SessionId) -> (u16, PathBuf) {
         let project = self.daemon.projects.get(ferrum_project::ProjectId(project.0)).unwrap();
         let entry = project.sessions().iter().find(|e| e.key.0 == session.0).unwrap();
         let root = project.roots()[usize::from(entry.root)].clone();
@@ -31,7 +31,11 @@ impl Rig {
     }
 
     /// A session of `project_id`; `None` when a later request is done and none was made.
-    fn started(&mut self, client: &mut TestClient, project_id: ProjectId) -> Option<SessionId> {
+    pub(super) fn started(
+        &mut self,
+        client: &mut TestClient,
+        project_id: ProjectId,
+    ) -> Option<SessionId> {
         let known = self.daemon.sessions.len();
         let create =
             ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root: 0 };
@@ -40,33 +44,36 @@ impl Rig {
         (self.daemon.sessions.len() > known).then(|| *self.daemon.sessions.keys().max().unwrap())
     }
 
-    /// Waits until everything asked before is done and on disk: the answer comes after it.
-    fn settle(&mut self, client: &mut TestClient) {
-        let request = u64::try_from(client.got.len()).unwrap(); // not used before
-        let project_id = ProjectId(ferrum_project::ProjectId::new_random().0);
-        self.send(client, &ClientMessage::OpenProject { project_id, request });
-        self.wait(
-            client,
-            "the answer",
-            |m| matches!(m, DaemonMessage::Answered { request: r, .. } if *r == request),
-        );
+    /// Waits until everything asked before is done and on disk: the answer comes after it. A move to
+    /// another project goes on once the first file is stored, so the second one is asked for then.
+    pub(super) fn settle(&mut self, client: &mut TestClient) {
+        for _ in 0..2 {
+            let request = u64::try_from(client.got.len()).unwrap(); // not used before
+            let project_id = ProjectId(ferrum_project::ProjectId::new_random().0);
+            self.send(client, &ClientMessage::OpenProject { project_id, request });
+            self.wait(
+                client,
+                "the answer",
+                |m| matches!(m, DaemonMessage::Answered { request: r, .. } if *r == request),
+            );
+        }
     }
 
     /// The sessions stored of `project`.
-    fn listed(&self, project: ProjectId) -> Vec<SessionId> {
+    pub(super) fn listed(&self, project: ProjectId) -> Vec<SessionId> {
         let project = self.daemon.projects.get(ferrum_project::ProjectId(project.0)).unwrap();
         project.sessions().iter().map(|entry| SessionId(entry.key.0)).collect()
     }
 
     /// Lowers the limits to one session and one folder.
-    fn lower_limits(&mut self) {
+    pub(super) fn lower_limits(&mut self) {
         let limits = &mut self.daemon.config.settings.projects.limits;
         limits.max_sessions = MaxSessions::new(1).unwrap();
         limits.max_roots = MaxRoots::new(1).unwrap();
     }
 
     /// The daemon ends and another one starts on the same files.
-    fn restarted(self) -> Self {
+    pub(super) fn restarted(self) -> Self {
         let Self { daemon, dir, .. } = self;
         drop(daemon);
         Self::of(dir)

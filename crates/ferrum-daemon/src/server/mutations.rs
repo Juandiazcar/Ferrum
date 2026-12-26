@@ -17,20 +17,13 @@ use super::Daemon;
 use super::lend::FAILED_IN_RESTART;
 use super::lifecycle::Start;
 use crate::layout;
+use crate::projects::{Arrival, Arrivals};
 use crate::session::restart::Continued;
 use crate::session::{SessionKind, guarded};
 use crate::worker::Job;
 
 fn key(id: ProjectId) -> ProjectKey {
     ProjectKey(id.0)
-}
-
-/// Makes `entry`, whose folder was `root`, one of a project with `roots`: it belongs to the same
-/// folder there, else to the first (`FR-PROJ-003`: the default), and starts again where it was.
-fn settle(entry: &mut SessionEntry, root: Option<PathBuf>, roots: &[PathBuf]) {
-    let same = roots.iter().position(|known| Some(known) == root.as_ref());
-    entry.root = same.and_then(|at| u16::try_from(at).ok()).unwrap_or_default();
-    entry.cwd = entry.cwd.take().or(root);
 }
 
 impl Daemon {
@@ -149,6 +142,7 @@ impl Daemon {
         let project = session.project;
         let _dropped = guarded(|| drop(session)); // the terminal and its spill file go now
         self.release.session_closed();
+        self.cancel_move(id);
         self.forget_session(project, id);
         self.announce(DaemonMessage::SessionEvent { session_id: id, event: SessionEvent::Closed });
     }
@@ -290,37 +284,77 @@ impl Daemon {
         }
     }
 
+    /// Moves a session. To another project in two files, so that a full disk loses nothing: that of
+    /// the other one is stored with it first ([`Self::moves_stored`]), and until then it stays here.
     fn move_session(&mut self, id: SessionId, to: ProjectId, index: u32) {
         let Some(from) = self.sessions.get(&id).map(|session| session.project) else { return };
-        let Some(project) = self.projects.get(key(from)) else { return };
-        let entry = project.sessions().iter().find(|e| e.key.0 == id.0).cloned();
-        let Some(mut entry) = entry else { return };
-        let root = project.roots().get(usize::from(entry.root)).cloned();
-        let index = usize::try_from(index).unwrap_or(usize::MAX);
-        let inserted = self.change_project(to, |parts| {
-            parts.sessions.retain(|known| known.key.0 != id.0);
-            let at = index.min(parts.sessions.len());
-            if from != to {
-                settle(&mut entry, root, &parts.roots);
+        let at = usize::try_from(index).unwrap_or(usize::MAX);
+        if from != to {
+            return self.start_move(Arrival { session: SessionKey(id.0), to: key(to), index: at });
+        }
+        self.cancel_move(id);
+        let moved = self.change_project(to, |parts| {
+            if let Some(was) = parts.sessions.iter().position(|entry| entry.key.0 == id.0) {
+                let entry = parts.sessions.remove(was);
+                parts.sessions.insert(at.min(parts.sessions.len()), entry);
             }
-            parts.sessions.insert(at, entry);
             Ok(())
         });
-        if !inserted {
-            return;
+        if moved {
+            self.announce_move(id, to, index);
         }
-        if from != to {
+    }
+
+    fn start_move(&mut self, arrival: Arrival) {
+        if self.joined(&arrival).is_some() {
+            self.cancel_move(SessionId(arrival.session.0));
+            if let Some(write) = self.projects.arrive(arrival) {
+                self.submit(Job::Write(write));
+            }
+        }
+    }
+
+    /// The project a session moves to, with it; none when it may not have it.
+    fn joined(&self, arrival: &Arrival) -> Option<Project> {
+        let before = self.projects.get(arrival.to)?;
+        let joined = self.projects.joined(before, arrival)?;
+        let checked = joined.check_growth(before, &self.config.settings.projects.limits);
+        checked.inspect_err(|error| tracing::warn!(%error, "a move was refused")).ok()?;
+        Some(joined)
+    }
+
+    /// The file of a project `is_stored` with the sessions that arrive, or could not be. From here on
+    /// every version of it has them, so that of their own project can go without them.
+    pub(super) fn moves_stored(&mut self, (to, last): Arrivals, is_stored: bool) {
+        while let Some(arrival) = self.projects.depart(|n, a| a.to == to && n <= last) {
+            let joined = if is_stored { self.joined(&arrival) } else { None };
+            let is_moved = joined.is_some();
+            self.projects.put(joined);
+            self.write_project(to);
+            let (id, project) = (SessionId(arrival.session.0), ProjectId(to.0));
+            let Some(session) = self.sessions.get_mut(&id).filter(|_| is_moved) else { continue };
+            let from = std::mem::replace(&mut session.project, project);
             self.forget_session(from, id);
+            self.announce_move(id, project, u32::try_from(arrival.index).unwrap_or(u32::MAX));
         }
-        if let Some(session) = self.sessions.get_mut(&id) {
-            session.project = to;
+    }
+
+    /// Session `id` stays where it is.
+    fn cancel_move(&mut self, id: SessionId) {
+        if let Some(arrival) = self.projects.depart(|_, a| a.session.0 == id.0) {
+            self.write_project(arrival.to);
         }
-        let index = u32::try_from(index).unwrap_or(u32::MAX);
-        self.announce(DaemonMessage::ProjectEvent(ProjectEvent::SessionMoved {
-            session_id: id,
-            project_id: to,
-            index,
-        }));
+    }
+
+    fn write_project(&mut self, project: ProjectKey) {
+        if let Some(write) = self.projects.stored_file(project) {
+            self.submit(Job::Write(write));
+        }
+    }
+
+    fn announce_move(&mut self, session_id: SessionId, project_id: ProjectId, index: u32) {
+        let moved = ProjectEvent::SessionMoved { session_id, project_id, index };
+        self.announce(DaemonMessage::ProjectEvent(moved));
     }
 
     /// Stores a project's layout and announces it; a refused layout is answered to its sender

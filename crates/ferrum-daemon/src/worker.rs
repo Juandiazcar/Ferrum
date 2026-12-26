@@ -42,7 +42,7 @@ use ferrum_vt::{ImageError, Picture, Reflowed, Size};
 use crate::clip_sweep::ClipSweep;
 use crate::encode::Term;
 use crate::history::{Dump, Replay};
-use crate::projects::Write;
+use crate::projects::{Arrivals, Write};
 use crate::prompts::{PromptAsk, PromptJob, PromptList};
 use crate::search::Found;
 use crate::session::{caught, guarded};
@@ -56,7 +56,8 @@ mod searching;
 pub(crate) use copying::{CopyJob, WalkJob};
 use copying::{copy, walk};
 pub(crate) use decoding::DecodeJob;
-use files::{advance_dump, advance_import, advance_replay, remove, run_sweep, save};
+pub(crate) use files::save;
+use files::{advance_dump, advance_import, advance_replay, remove, run_sweep};
 pub(crate) use searching::{Asker, InvalidPattern, Query, SearchJob, Stamp};
 
 /// Jobs waiting in the channel. The worker drains it continuously; what does not fit waits in the
@@ -221,6 +222,8 @@ pub(crate) enum Done {
     Imported(Result<Box<Imported>, ImportError>),
     /// An imported history goes on after this slice; its end is `Returned`.
     Replaying(Box<Replay>),
+    /// The file that `Arrivals` waited for is stored, or could not be.
+    Stored(Arrivals, bool),
     Announced(Box<DaemonMessage>),
     Replied {
         client: u64,
@@ -382,6 +385,7 @@ fn failed(job: &Job) -> Option<Done> {
         Job::Reflow(job) => Some(returned(job.session, &job.cancel)),
         Job::Replay(replay) => Some(returned(replay.session, &replay.loan)),
         Job::Settings(_) => Some(Done::Settings(None)),
+        Job::Write(write) => write.arrivals.map(|arrivals| Done::Stored(arrivals, false)),
         Job::Stage { .. } => Some(Done::Staged(Err(std::io::ErrorKind::Other.into()))),
         _ => None,
     }
@@ -407,8 +411,8 @@ fn perform(job: Job, sealer: &mut ChunkSealer) -> Option<Done> {
             None
         }
         Job::Write(write) => {
-            save(&write);
-            None
+            let is_stored = save(&write);
+            write.arrivals.map(|arrivals| Done::Stored(arrivals, is_stored))
         }
         Job::Remove(path) => {
             remove(&path);

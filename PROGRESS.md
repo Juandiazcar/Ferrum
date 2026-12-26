@@ -37,6 +37,23 @@ in 30 s. A stress (branch `pwsh-stress`, not merged; run 52002385190) typed six 
   The thread has 256 KiB, the least that `docs/03` rule 9 allows, and the test holds it to half of that, and to no more for 100 sessions than for
   1, give or take 8 KiB. The threads of `pty-exit` and of the X11 window manager have 256 KiB too.
 
+## A move that loses no session (branch `move-safe`)
+
+A move to another project wrote both files whatever became of the first, so with a full disk the session could be in neither after a restart.
+
+- The file of the other project is stored with the session first. Until the worker says so the session stays where it is, in memory too, and
+  every version of that file has it. Then the move is made and its own project is stored without it. No other request waits.
+- If the first file cannot be stored, nothing is moved. Closing the session, removing one of the projects or a second move ends the first move.
+- If the second file cannot be stored, or the daemon ends between the two, both files have the session. The next start keeps it in the project that
+  is first in the sidebar and stores that. This can be the old one although the window had shown the move; nothing is lost.
+
+Open:
+
+- The window is not told that nothing was moved: the protocol has no answer to a move. The session stays where it was, and the log has the reason.
+- A SIGKILL just after a session that was moving is closed can bring it back, as with any close whose file was not written yet.
+- A client that asks for a layout with the session in its new project before it is told of the move is refused, and gets the stored layout. The
+  window waits for it.
+
 ## Before the daily use (branch `ready-1`)
 
 - *New project* in a narrow window: the recipe presets that do not fit beside each other get a row each, with their whole label. Where they
@@ -59,8 +76,6 @@ in 30 s. A stress (branch `pwsh-stress`, not merged; run 52002385190) typed six 
 Open:
 
 - A daemon before protocol 1.7 keeps the limits it started with, and what it refuses without an answer is still only in its log.
-- A move to another project whose file cannot be written, while that of the session's own project can (a full disk), loses the session: after a
-  restart of the daemon it is in neither. The daemon only logs it. It was so before this branch; the fix is to come on its own.
 - The window counts what it was told: of two requests sent at once, or from two windows, the daemon can refuse the second with a line in its log only (N2).
 - Only the last request that starts something is remembered, so the refusal of the one before it is not told (N3).
 - *Duplicate layout* is judged by the number of projects: if another window adds or removes one at that moment, the notice can be missing or wrong (N1).
@@ -141,7 +156,7 @@ Also open, from the audit:
 - A signal drops the changes that still waited for their turn (over 32 in a burst, or during an import), with a line in the log. None had been
   done, stored or answered.
 - A long job in progress when the signal comes is finished first, so the end can take a moment.
-- A move writes two files. A SIGKILL between them leaves the session in both projects, as before.
+- A move writes two files. A SIGKILL between them left the session in both projects; since `move-safe` the next start keeps it in one.
 
 To see again by a person: MV-09-1 (moves), and the steps of R1-1 to R1-8.
 

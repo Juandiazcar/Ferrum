@@ -64,7 +64,7 @@ impl Rig {
         lines
     }
 
-    fn result(&mut self, client: &mut TestClient, number: u64) -> TransferResult {
+    pub(super) fn result(&mut self, client: &mut TestClient, number: u64) -> TransferResult {
         let is_answer = |m: &DaemonMessage| matches!(m, DaemonMessage::Transferred { request, .. } if *request == number);
         match self.wait(client, "the result", is_answer) {
             DaemonMessage::Transferred { result, .. } => result,

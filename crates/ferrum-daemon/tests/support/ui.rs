@@ -118,9 +118,10 @@ fn setup(client: &mut Client, data_dir: &Path, count: usize, out: &mut impl Writ
         let marker = format!("DONE{lines}");
         client.wait_text(session, &marker, |text| text.contains(&marker));
         // A round trip after the output: ConPTY renders the console at its own pace, so the snapshot
-        // is taken only once everything printed before `sync` has arrived.
+        // is taken only once everything printed before `sync` has arrived, and the end of its own line,
+        // which scrolls the screen.
         client.type_line(session, "sync");
-        client.wait_text(session, "sync", |text| text.contains("OUT:sync"));
+        client.wait_text(session, "sync", |text| text.contains("OUT:sync\n"));
         let text = attached_text(client, session, &marker);
         report(out, session, &text);
     }

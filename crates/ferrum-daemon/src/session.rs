@@ -141,6 +141,8 @@ pub(crate) struct Session {
     /// The name of the profile it was started with (`docs/09` §2), which the settings may no longer
     /// have or call the default.
     pub(crate) profile: Text,
+    /// The file name of the program it was started with (`SessionEvent::Program`).
+    pub(crate) program: Text,
     /// The process id and start of its program, also once that is over.
     pub(crate) started: Option<(u32, u64)>,
     /// Why it has no process, when that could not be started.
@@ -220,6 +222,7 @@ pub(crate) struct Parts {
     pub(crate) project: ProjectId,
     pub(crate) kind: SessionKind,
     pub(crate) profile: Text,
+    pub(crate) program: Text,
     pub(crate) term: Box<Term>,
 }
 
@@ -239,6 +242,7 @@ impl Session {
             size: parts.term.size(),
             term: Some(parts.term),
             profile: parts.profile,
+            program: parts.program,
             started: pty.as_ref().and_then(|pty| pty.started),
             pty,
             status,
@@ -455,6 +459,7 @@ mod tests {
             project: ProjectId(ferrum_project::ProjectId::new_random().0),
             kind: SessionKind::Terminal,
             profile: Text::new("sh"),
+            program: Text::new("sh"),
             term,
         };
         let mut session = Session::new(parts, None);

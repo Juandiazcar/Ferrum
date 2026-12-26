@@ -50,6 +50,13 @@ pub(crate) fn profile_name(config: &DaemonConfig, name: Option<&str>) -> String 
     )
 }
 
+/// The file name of the program that the profile named `name` starts now, for `SessionEvent::Program`.
+pub(crate) fn program_name(config: &DaemonConfig, name: Option<&str>) -> String {
+    let (program, _args) = command_of(config, find_profile(config, name));
+    let program = Path::new(&program);
+    program.file_name().unwrap_or(program.as_os_str()).to_string_lossy().into_owned()
+}
+
 /// The command of the profile named `profile` as the user wrote it, to show (never to run).
 pub(crate) fn command_line(config: &DaemonConfig, profile: Option<&str>) -> String {
     let (program, args) = command_of(config, find_profile(config, profile));

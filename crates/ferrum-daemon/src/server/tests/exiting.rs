@@ -3,7 +3,7 @@
 
 use std::sync::MutexGuard;
 
-use ferrum_proto::{ProgressState, SessionStatus};
+use ferrum_proto::{PROGRAM_MINOR, ProgressState, SessionStatus};
 use ferrum_pty::{
     ExitSource, ExitStatus, ExitWatch, Notify, PtyBackend, PtyChild, PtyError, PtyKiller,
     PtyReader, PtySession, Readiness, SpawnSpec,
@@ -391,6 +391,44 @@ fn profile_told(rig: &mut Rig, session: SessionId) -> Option<String> {
         } if *session_id == session => profile.as_ref().map(|name| name.as_str().to_owned()),
         _ => None,
     })
+}
+
+/// The programs `client` was told of.
+fn programs(client: &TestClient) -> Vec<String> {
+    events(client, |event| match event {
+        SessionEvent::Program(name) => Some(name.as_str().to_owned()),
+        _ => None,
+    })
+}
+
+/// What a new client of protocol 1.`minor` is told: the programs, and whether a process runs.
+fn told_of_programs(rig: &mut Rig, minor: u16) -> (Vec<String>, bool) {
+    let client = rig.connect(ProtocolVersion { minor, ..PROTOCOL_VERSION });
+    let started = events(&client, |e| matches!(e, SessionEvent::Started { .. }).then_some(()));
+    (programs(&client), !started.is_empty())
+}
+
+/// `FR-UI-010`: paths are quoted for the program that runs, whatever its profile is called or
+/// starts by now. An older client is told no program, nor the process of a session that is over.
+#[test]
+fn a_session_keeps_the_program_it_started_with() {
+    let (mut rig, mut client, session, _program) = running();
+    let set = |rig: &mut Rig, command: &str| {
+        let shells = &mut rig.daemon.config.settings.shells;
+        shells.profiles = vec![ferrum_config::Profile::new("mine", command)];
+        shells.default_profile = Some("mine".to_owned());
+    };
+    let (now, old) = (PROTOCOL_VERSION.minor, PROGRAM_MINOR - 1);
+    set(&mut rig, "/opt/bin/fish");
+    assert_eq!(told_of_programs(&mut rig, now), (vec!["echo".to_owned()], true));
+    restart(&mut rig, &mut client, session);
+    assert_eq!(programs(&client).last().map(String::as_str), Some("fish"), "who was there too");
+    set(&mut rig, "zsh");
+    assert_eq!(told_of_programs(&mut rig, now), (vec!["fish".to_owned()], true), "same name");
+    assert_eq!(told_of_programs(&mut rig, old), (vec![], true));
+    rig.daemon.end_pty(session);
+    assert_eq!(told_of_programs(&mut rig, now), (vec!["fish".to_owned()], true), "over");
+    assert_eq!(told_of_programs(&mut rig, old), (vec![], false), "over");
 }
 
 /// `docs/09` §2 names a session after its profile: the one of the program it runs, or ran, whatever

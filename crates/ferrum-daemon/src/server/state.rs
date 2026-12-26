@@ -12,9 +12,9 @@ use std::path::PathBuf;
 
 use ferrum_project::Project;
 use ferrum_proto::{
-    CLIPBOARD_MINOR, DaemonMessage, List, PROJECTS_MINOR, ProjectChange, ProjectEvent, ProjectId,
-    ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SESSION_STATE_MINOR, SETTINGS_MINOR,
-    SessionEvent, SessionId, SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
+    CLIPBOARD_MINOR, DaemonMessage, List, PROGRAM_MINOR, PROJECTS_MINOR, ProjectChange,
+    ProjectEvent, ProjectId, ProjectInfo, ProtocolVersion, Rgb, SEARCH_MINOR, SESSION_STATE_MINOR,
+    SETTINGS_MINOR, SessionEvent, SessionId, SessionInfo, SessionStatus, TRANSFER_MINOR, Text,
 };
 
 use super::Daemon;
@@ -102,11 +102,17 @@ impl Daemon {
         // Until the bus delivers it, `send_state` leaves the session out (no second `Created`).
         session.created_queued = true;
         let held = std::mem::take(&mut session.held);
-        let started = self.started_event(session_id);
+        let started = self.start_events(session_id);
         self.bus.publish(session_id, SessionEvent::Created(info));
-        for event in started.into_iter().chain(held) {
+        for event in started.chain(held) {
             self.bus.publish(session_id, event);
         }
+    }
+
+    /// What a session runs and how that started, to tell after its `Created`.
+    fn start_events(&self, id: SessionId) -> impl Iterator<Item = SessionEvent> + use<> {
+        let program = self.sessions.get(&id).map(|s| SessionEvent::Program(s.program.clone()));
+        program.into_iter().chain(self.started_event(id))
     }
 
     /// How a session's process started: `SessionEvent::Started` with its pid, start and profile,
@@ -145,7 +151,12 @@ impl Daemon {
                 DaemonMessage::ProjectEvent(ProjectEvent::Created(project_info(project)))
             })
             .collect();
+        // A window of before 1.10 takes a `Started` for a process that still runs.
+        let is_new = self.clients.get(&client_id).is_some_and(|c| c.speaks(PROGRAM_MINOR));
         for (&id, session) in &self.sessions {
+            let is_told = |event: &SessionEvent| {
+                is_new || session.pty.is_some() || !matches!(event, SessionEvent::Started { .. })
+            };
             if session.announced
                 && !session.created_queued
                 && let Some(info) = self.session_info(id)
@@ -159,7 +170,7 @@ impl Daemon {
                     progress.map(|(state, value)| SessionEvent::Progress { state, value });
                 let work = busy.into_iter().chain(progress);
                 let spill = session.is_spill_untold.then_some(SessionEvent::SpillDisabled);
-                let state = self.started_event(id).into_iter().chain(cwd).chain(work);
+                let state = self.start_events(id).filter(is_told).chain(cwd).chain(work);
                 for event in state.chain(spill) {
                     messages.push(DaemonMessage::SessionEvent { session_id: id, event });
                 }
@@ -205,6 +216,7 @@ fn downgrade_event(event: &SessionEvent, version: ProtocolVersion) -> Option<Ses
     let needed = match event {
         SessionEvent::Started { .. } => PROJECTS_MINOR,
         SessionEvent::StartFailed { .. } | SessionEvent::Command { .. } => SESSION_STATE_MINOR,
+        SessionEvent::Program(_) => PROGRAM_MINOR,
         _ => 0,
     };
     if version.minor < needed {

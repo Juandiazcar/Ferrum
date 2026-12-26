@@ -377,6 +377,9 @@ pub enum SessionEvent {
         /// Whether one runs.
         is_running: bool,
     },
+    /// The file name of the program the session was started with (protocol 1.10), after `Created`:
+    /// paths are quoted for this shell (`FR-UI-010`), whatever its profile says or is called since.
+    Program(Text),
 }
 
 /// A project with every field of `FR-PROJ-001`.

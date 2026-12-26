@@ -64,6 +64,12 @@ while Ferrum is closed.
 **The session says *The shell did not start*.** The card has the system's reason and the command. *Edit profile* opens
 the settings where the command is; then *Retry*.
 
+**In Windows PowerShell a line I pasted does nothing.** Rarely, Windows does not notice a line that arrives just
+as the prompt appears. It is not lost: press any key and it runs. It was seen where PowerShell starts with *Cannot
+load PSReadline module*, in programs that had been started from PowerShell 7. If you see that message and opened
+Ferrum from PowerShell 7, try opening it from the Start menu; if Ferrum was already running, also run *Restart
+daemon* from the command palette, which ends every session.
+
 **`Cmd+Opt+Esc` opens *Force Quit*.** That is macOS, and Ferrum cannot have those keys; `Ctrl+Shift+Esc` is likewise the Task Manager's on Windows. Choose others: see
 [Keys that a program needs](terminal.md#keys-that-a-program-needs).
 

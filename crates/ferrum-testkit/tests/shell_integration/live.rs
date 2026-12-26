@@ -3,6 +3,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+#[cfg(windows)]
+use std::time::Instant;
 
 use ferrum_pty::{EnvOp, PtyError, PtyReader, PtySession, Readiness, SpawnSpec, shell_integration};
 #[cfg(unix)]
@@ -13,6 +15,13 @@ use ferrum_vt::{NullSink, Size, Terminal};
 
 /// Cold shell start on a CI runner (Windows `PowerShell` took 2.3 s in spike S4).
 const START: Duration = Duration::from_secs(30);
+
+/// How long a line may have no echo before the test looks where its keys are (R-18).
+#[cfg(windows)]
+const ECHO: Duration = Duration::from_secs(10);
+/// How long the look at the console may take: it starts a `pwsh`, and the shell it looks at is stuck.
+#[cfg(windows)]
+const LOOK: Duration = Duration::from_secs(30);
 
 /// Whether `name` is on `PATH`; when it is not, says that its test is skipped.
 ///
@@ -205,8 +214,12 @@ impl Live {
     /// Waits until the output `is_done`. The test is the terminal, so it answers what shells ask
     /// one (`PowerShell` waits for its cursor position).
     fn wait(&mut self, is_done: impl Fn(&[u8]) -> bool) -> bool {
+        self.wait_for(START, is_done)
+    }
+
+    fn wait_for(&mut self, patience: Duration, is_done: impl Fn(&[u8]) -> bool) -> bool {
         let (writer, answered) = (&mut self.session.writer, &mut self.answered);
-        self.out.wait_until(START, |output| {
+        self.out.wait_until(patience, |output| {
             let new = output.get(*answered..).unwrap_or_default();
             for (query, reply) in QUERIES {
                 for _ in new.windows(query.len()).filter(|bytes| *bytes == query) {
@@ -245,7 +258,66 @@ impl Live {
     #[track_caller]
     pub(crate) fn run(&mut self, line: &str) -> Vec<u8> {
         self.session.writer.write_all(format!("{line}\r").as_bytes()).unwrap();
+        #[cfg(windows)]
+        self.wake_line_input(line);
         self.prompt_after(if cfg!(unix) { b"\n" } else { b"" })
+    }
+
+    /// R-18 (`docs/14`): the line input of Windows sometimes waits though the whole line is in the
+    /// console already, and goes on with the next key. Only then this types one, a space. A line
+    /// that is not there whole was lost on the way, which fails the test as any other silence. The
+    /// case was only seen without `PSReadLine`, and only there is a key typed.
+    #[cfg(windows)]
+    #[track_caller]
+    fn wake_line_input(&mut self, line: &str) {
+        if !contains(&self.out.data, b"without PSReadline") {
+            return;
+        }
+        let from = self.seen;
+        // The end of the last prompt's mark (BEL) may come after the line was typed.
+        let is_echo = |output: &[u8]| {
+            output.get(from..).is_some_and(|new| new.iter().any(|&byte| byte != b'\x07'))
+        };
+        if self.wait_for(ECHO, is_echo) {
+            return;
+        }
+        let typed: Vec<String> =
+            format!("{line}\r").encode_utf16().map(|unit| format!("{unit:x}")).collect();
+        let held = self.console_input().unwrap();
+        eprintln!("no echo of {line:?}; in the console, {held}");
+        if held.trim_end() == format!("unread: {}", typed.join(" ")) {
+            self.session.writer.write_all(b" ").unwrap();
+        }
+    }
+
+    /// The keys in the shell's console that nobody has read, or why they cannot be told.
+    #[cfg(windows)]
+    fn console_input(&self) -> Result<String, String> {
+        use std::process::{Command, Stdio};
+        let script =
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/shell_integration/console-input.ps1");
+        let pid = self.session.child.pid().unwrap().to_string();
+        let args = ["-NoProfile", "-File", script, &pid];
+        // What it prints fits in the pipes, so it can end before they are read.
+        let mut look = Command::new("pwsh")
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("no echo, and pwsh did not start to look why: {error}"))?;
+        let end = Instant::now() + LOOK;
+        while look.try_wait().unwrap().is_none() {
+            if Instant::now() >= end {
+                look.kill().unwrap();
+                look.wait().unwrap();
+                return Err(format!("no echo, and the look at the console took over {LOOK:?}"));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let output = look.wait_with_output().unwrap();
+        Ok([output.stdout, output.stderr]
+            .map(|text| String::from_utf8_lossy(&text).into_owned())
+            .concat())
     }
 
     /// Types `line` and looks for `expected` in what follows.

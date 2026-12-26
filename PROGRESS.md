@@ -2,6 +2,41 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## A line without an answer in Windows PowerShell, and the stack of `pty-io` (branch `pwsh-prompt`)
+
+`powershell_reports_cwd_and_marks_prompts` failed once on Windows (run 51997417533): `cmd /c exit 3`, the second line it types, got no byte back
+in 30 s. A stress (branch `pwsh-stress`, not merged; run 52002385190) typed six lines in each start, each at once after the prompt:
+
+| Job | Starts | Lines | Without an answer | How it ended |
+|---|---|---|---|---|
+| 3 shells | 2 053 | 12 290 | 10 | after 410 s, at the limit of ten |
+| 8 shells, 2 busy threads | not told | not told | 1 | the stack of `pty-io` overflowed |
+| 12 shells, 6 busy threads | not told | not told | 0 until then | the stack of `pty-io` overflowed |
+
+- **The line (R-18): Windows, not Ferrum.** In all 11 the whole line was in the input of the console and the shell waited on it; one more key ran
+  it, and that key was at the next prompt. All were in Windows PowerShell without PSReadLine (*Cannot load PSReadline module*).
+  Ferrum sent nothing between two lines: no resize, no focus event, no key in the form of `?9001h`, no answer to a query. A second stress
+  with 8 and 12 shells and 4 busy threads (run 52004440517) had none in 24 894 lines; its logs do not say whether
+  PSReadLine was there. The test now looks at the console's input when a line has no echo for 10 s in a shell without PSReadLine, and types a
+  space only if the line is whole there. If the look itself takes over 30 s, the test fails and says so.
+- **Why PSReadLine was missing.** Shown: the tests ran from PowerShell 7 and set the policy *Restricted*; run from `bash` with the same policy
+  (run 52005324371), Windows PowerShell loaded its PSReadLine 2.0.0, so the policy alone is not the cause. Likely, not shown: `PSModulePath`,
+  inherited from PowerShell 7, leads to the PSReadLine 2.4.5 of that one, and *Restricted* refuses it.
+- **With PSReadLine** (that run, 12 shells and 4 busy threads, 64 KiB): 124 starts, 710 lines, 52 over 3 s, and ten over the limit of 15 s. All ten
+  went on by themselves before the extra key: seven were still being painted and three were running their command. None is the case of R-18,
+  in few lines.
+- **The stack: Ferrum, larger now.** `pty-io` had 64 KiB, of which `std` keeps 20 for its overflow handler. Known, from the assembly for Windows
+  in the profile that overflowed: when the thread drops the last session it drops `mio`'s poller, whose drop takes 32 928 bytes; every other
+  function of `mio` and of ours on that thread takes at most 416. So about 8 KiB were left for the start of the thread and for Windows. Known, by
+  reading: nothing there calls itself. Completions, notifications and drops go through loops, and a notification of the daemon only sets a flag and
+  wakes its loop. The poller goes only with the last session *and* the backend, for `ferrumd` at its exit.
+  Measured on Windows (run 52005324371): the thread uses 36 or 40 KiB to its end, a page more or less from run to run, with 1 session and with
+  100, in 200 runs; with the 20 of `std` and the guard page that is all of 64, so it overflowed or not by a page. The same test with 64 KiB
+  overflows, and so did the stress with 8 shells in that run. A stress of ten minutes for each (run 52004440517): with 64 KiB one of two jobs
+  overflowed, with 256 KiB none (2 871 starts).
+  The thread has 256 KiB, the least that `docs/03` rule 9 allows, and the test holds it to half of that, and to no more for 100 sessions than for
+  1, give or take 8 KiB. The threads of `pty-exit` and of the X11 window manager have 256 KiB too.
+
 ## Before the daily use (branch `ready-1`)
 
 - *New project* in a narrow window: the recipe presets that do not fit beside each other get a row each, with their whole label. Where they

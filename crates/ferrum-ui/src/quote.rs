@@ -59,8 +59,10 @@ pub fn quote_paths<'a>(shell: ShellKind, paths: impl IntoIterator<Item = &'a str
 /// for more than itself.
 pub fn quote_for_any(paths: &[&str]) -> Option<String> {
     let is_plain = |ch: char| ch.is_alphanumeric() || " /\\:._-".contains(ch);
-    // A backslash at the end would escape the closing quote.
-    let is_safe = |path: &&str| path.chars().all(is_plain) && !path.ends_with('\\');
+    // A backslash at the end would escape the closing quote; of two together a POSIX shell keeps
+    // one, `cmd` both.
+    let is_whole = |path: &str| !path.ends_with('\\') && !path.contains(r"\\");
+    let is_safe = |path: &&str| path.chars().all(is_plain) && is_whole(path);
     let quoted = || paths.iter().map(|path| format!("\"{path}\"")).collect::<Vec<_>>().join(" ");
     paths.iter().all(is_safe).then(quoted)
 }
@@ -177,6 +179,7 @@ mod tests {
             assert_eq!(quote_for_any(&["/plain", &format!("a{ch}b")]), None, "{ch:?}");
         }
         assert_eq!(quote_for_any(&["C:\\"]), None, "it would escape the closing quote");
+        assert_eq!(quote_for_any(&[r"\\server\share\x"]), None, "sh reads one backslash less");
     }
 
     /// The shells of this computer give back what was quoted for them, the POSIX form in fish too.

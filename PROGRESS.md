@@ -17,9 +17,9 @@ that really started, or of the login shell, and tells it in the field `Started` 
 - A program that is no known shell gets the POSIX quoting, now in a form that fish reads the same (`env fish`, `wsl.exe`).
 - The other uses of a profile's name were looked at: a recipe's command is typed as the user wrote it, a start takes its directory and its program
   from one look at the settings, and *Edit profile* only opens a page. None quotes anything.
-- An older window (before 1.10) is no longer told the process of a session that is over, which it showed as running.
+- An older window (before 1.10) that connects is no longer told the process of a session that is over, which it showed as running.
 - `PROVISIONAL`: with a daemon before 1.10 the shell is not known. Paths of letters, digits, spaces and `/ \ : . _ -` are pasted in double quotes,
-  which every shell reads the same; for any other the status bar says that nothing was pasted.
+  which every shell reads the same; for any other, and for two `\` together (a Windows network path), the status bar says that nothing was pasted.
 - `PROVISIONAL`: a session started with the default profile still starts again (*Restart*, a restart of the daemon, an import of its project) with
   the default of that moment, and is named after that one. Its project file and an export say "the default", as before.
 

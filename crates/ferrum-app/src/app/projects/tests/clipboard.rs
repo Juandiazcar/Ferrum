@@ -173,6 +173,8 @@ fn a_drop_on_an_unknown_shell_takes_plain_names_only() {
     let (mut h, _windows) = two(Settings::default());
     h.daemon(&[screen(1)]);
     assert_eq!(dropped(&mut h, r"x\'; touch y #"), "");
+    let notice = h.app.window.as_ref().unwrap().view.notice();
+    assert_eq!(notice, Some(strings::SHELL_NOT_KNOWN));
     assert_eq!(dropped(&mut h, "/tmp/a b.png"), r#""/tmp/a b.png""#);
 }
 

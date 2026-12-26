@@ -377,6 +377,7 @@ fn a_failed_start_has_the_reason_of_the_system_and_its_profile() {
     };
     let session = rig.daemon.start_session(&start);
     assert_eq!(session.profile.as_str(), "work");
+    assert_eq!(session.program.as_str(), "none", "its own program, not the default one's");
     let failure = session.start_failure.unwrap();
     assert_eq!(failure.reason.as_str(), "open a terminal failed: no terminal left");
 }

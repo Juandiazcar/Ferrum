@@ -270,3 +270,19 @@ fn a_pane_has_the_focus_after_the_focused_session_moved_away() {
         assert_eq!((h.app.shown, h.app.focused), (Some(id()), None), "1.{minor}");
     }
 }
+
+/// *Hide pane* on the pane that a split was asked for, before the daemon answered.
+#[test]
+fn a_split_whose_pane_was_hidden_takes_no_other_pane() {
+    for minor in MINORS {
+        let mut h = started(minor, &[1, 2]);
+        h.daemon(&[echo(&tree(1, 2, Axis::Horizontal))]);
+        let split = Action::SplitPane { session: SessionId(1), axis: Axis::Vertical };
+        assert_eq!(h.app.pane_action(split), None);
+        h.app.focus(SessionId(2));
+        assert_eq!(h.app.pane_action(Action::SaveLayout(pane(2))), None);
+        h.daemon(&[session(3, PROJECT)]);
+        let both = tree(2, 3, Axis::Vertical);
+        assert_eq!(h.app.shown_layout(), Some(both), "1.{minor}");
+    }
+}

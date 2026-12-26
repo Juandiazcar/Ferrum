@@ -152,12 +152,16 @@ impl App {
         self.send(&ClientMessage::CreateSession { project_id, kind: SessionKind::Terminal, root });
     }
 
-    /// The session a split asked for was created: it goes beside its pane.
+    /// The session a split asked for was created: it goes beside its pane, or beside the focused
+    /// one (else the first) when that pane went away meanwhile.
     pub(super) fn split_created(&mut self, session: SessionId, beside: SessionId, axis: Axis) {
         let Some(project) = self.state.project_of(session) else { return };
         let key = SessionKey(beside.0);
         let mut layout = self.layout_of(project).cloned().unwrap_or(Layout::Pane { session: key });
-        if layout.split(key, SessionKey(session.0), axis, Side::After) {
+        let focused = self.focused.map(|id| SessionKey(id.0));
+        let place = [Some(key), focused].into_iter().flatten().find(|key| layout.contains(*key));
+        let place = place.unwrap_or_else(|| layout.first_pane());
+        if layout.split(place, SessionKey(session.0), axis, Side::After) {
             self.store_layout(project, layout);
         }
         self.focus_arrived(session, beside);

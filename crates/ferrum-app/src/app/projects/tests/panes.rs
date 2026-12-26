@@ -220,3 +220,28 @@ fn with_restore_last_layout_off_a_project_opens_on_one_pane_and_its_file_is_kept
         assert_eq!(on.app.shown_layout(), Some(stored), "1.{minor}: on, the stored layout");
     }
 }
+
+/// `docs/09` §1: one pane has the focus, also once the session of the focused one is another
+/// project's; the window keeps the project it shows.
+#[test]
+fn a_pane_has_the_focus_after_the_focused_session_moved_away() {
+    for (minor, moved) in MINORS.into_iter().flat_map(|minor| [(minor, 1), (minor, 2)]) {
+        let mut h = started(minor, &[1, 2]);
+        h.daemon(&[project(OTHER, "other"), session(5, OTHER)]);
+        h.daemon(&[echo(&tree(1, 2, Axis::Horizontal))]);
+        h.app.focus(SessionId(moved));
+        // As the daemon tells it: the layout without the session, then its move.
+        let (stays, to) = (3 - moved, ProjectId(Uuid::from_u128(OTHER)));
+        h.daemon(&[echo(&pane(stays))]);
+        let event =
+            ProjectEvent::SessionMoved { session_id: SessionId(moved), project_id: to, index: 1 };
+        h.daemon(&[DaemonMessage::ProjectEvent(event)]);
+        assert_eq!((h.app.shown, h.app.focused), (Some(id()), Some(SessionId(stays))), "1.{minor}");
+        assert_eq!(h.app.shown_layout(), Some(pane(stays)));
+        // The last one: the project stays with none, as when it is closed.
+        let event =
+            ProjectEvent::SessionMoved { session_id: SessionId(stays), project_id: to, index: 1 };
+        h.daemon(&[DaemonMessage::ProjectEvent(event)]);
+        assert_eq!((h.app.shown, h.app.focused), (Some(id()), None), "1.{minor}");
+    }
+}

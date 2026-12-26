@@ -44,7 +44,7 @@ allows one frame per refresh of the display. Now a shown frame takes one interva
 next rows: 60.00 painted and 0.04 refused. That holds for all of the window: the rows of a second pane wait too (`smooth` painted them at
 once; tested with a clock of its own, not measured on a display). Only what is typed never waits, also text being composed with an input
 method or typed into the search, a dialog or the palette. The interval is the display's: of the window's monitor where the presenter does
-not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell. The flood is measured with one pane.
+not know it (Linux, Windows), asked again when the window moves, and 60 Hz only when the monitor does not tell. Two panes: the next section.
 
 | Frames a second, three rounds in turns | | | |
 |---|---|---|---|
@@ -65,8 +65,8 @@ window. Now `latency`, `scroll` and `flood` stop at once and fail with "nothing 
 covered (6 to 7 s, not 300), and tell the times from before the cover. `startup` and `soak` do the same: a covered soak used up
 its rounds without a key sent, and passed. Tried with a real soak that a window covered for 5 s: it fails as void. App Nap was not tested.
 
-The test script kept the time of the key before armed, so the measured app turned without a pause until each frame was there. It sleeps now, as
-it does for a user's key.
+The test script kept the time of the key before armed, so the measured app turned without a pause until each frame was there. It slept, as it does
+for a user's key, until the branch `echo-time` gave the timed key its old wait back (the next section); a timed notch still sleeps.
 
 Gates, `smooth` rebased onto `stack` (209afc27) with builds of others beside most of them, and `smooth-fixes` with no compiler beside
 it, except in half of the first run of `scroll` and of one of the flood:
@@ -89,13 +89,80 @@ and five of the flood: another job loaded the machine during them, and they were
 A soak of 9 minutes passed, before a soak had to measure for 24 minutes (the memory goes up and down with the size of the window, 41 to 84 MB). One of 3 minutes fails its growth check, as
 before: the histories still fill. The hour of `AC-MEM-05` was not run.
 
-In CI the slowest frame of `scroll` with `smooth` was 1.69 ms on Linux and 1.66 ms on Windows. Not measured: a display above 60 Hz, a flood
-in two panes, and the size of `ferrum` with `smooth-fixes` on Linux x86_64 (4 372 176 bytes on macOS).
+In CI the slowest frame of `scroll` with `smooth` was 1.69 ms on Linux and 1.66 ms on Windows. Not measured: a display above 60 Hz.
 
 **A lock on the settings files held too long.** A test of the settings failed now and then in full runs. `flock` lasts as long as any copy of
 the open file, and a program that another thread is starting has one until it runs. So a lock given back was held a moment longer, and the
 next change waited 10 ms and was stored then. The order was never lost, only the test did not expect the wait. The lock is given back
 explicitly now.
+
+## The time of an echo, and the flood beside the focus (branch `echo-time`)
+
+**The comparison with `main` failed on Linux (`AC-PERF-01`), and the script was why, not the product.** Two changes to the test script on
+the branch `smooth`:
+
+- The slowest key took 17.3 to 17.5 ms in every run: always the first timed one. It came right after the echo of the last untimed key, so
+  the daemon held it for the rest of its frame interval. It comes a typing interval later now, as in `main`.
+- In `main` the event loop turns without a pause while a timed key waits for its echo. Since `smooth` it slept, and to be woken costs
+  25 to 80 µs on Linux: the same `main` with only that changed goes from 211 to 236 µs (p50) on one machine, and from 331 to 410 on another.
+
+Measured the same way on both sides, the p50 is within the 10 %. The pooled ratios, with the 95 % lower bound that the gate takes:
+
+| `xtask latency --against` | Run | p50 | p99 |
+|---|---|---|---|
+| both sleep (`main` changed for it) | 51867760393 | 0.978 (0.908) | 0.980 (0.910) |
+| both turn, `main` as it is, four machines | 51869508599 | 1.059 (1.029), 1.017 (0.976), 1.032 (0.965), 1.043 (1.018) | 0.777 to 0.940 |
+| the same, with the daemon's savings below | 51872658247 | 1.054 (0.859), 1.009 (0.991), 1.047 (0.992), 1.137 (0.830) | 0.851 to 1.107 |
+| the same, the last code | 51874355899 | 1.214 (0.800), 1.051 (1.041), 1.070 (1.015), 1.250 (0.987) | 0.848 to 1.012 |
+
+The gate passes in all twelve against `main` as it is; the slowest key of any run took 2.8 ms. Where the p50 is above 1.10 the machine was
+noisy, which the wide bound shows; on the others it is 1 to 7 % slower than `main`, and that was not explained to the end.
+
+**So the timed key turns again, and the number is not what a user gets.** A real key finds the app asleep and pays for the wake-up too, by
+the figures above 25 µs more on one machine and 79 on the other. The gate compares two revisions; it does not tell that. `scroll` keeps
+the sleep: `main` cannot time it, so it is compared with nothing.
+
+**What was ours, and what was taken back.** With both asleep, our p50 was 11, 7 and 14 µs above that of `main` on three machines and 11 below on one, in
+the window and the daemon alike. Counted, a key cost the daemon 262 258 instructions, and 247 786 in `main`. It is 52 656 now (run
+51949108824): each read from a client cleared 64 KiB first, three times a key, and the hash of a changed row called the hasher six times a
+cell. The p50 does not show it beyond the noise. The window's 13 000 more a key, of 492 000, come after the frame is shown and are left.
+
+**A flood beside the focused pane was shown at 58 frames a second (`NFR-PERF-04`)**, found by the verification of `smooth-fixes`. Its rows wait
+for their turn, the app woke a little late for it, and the next turn was counted from then, so the delays added up. It is counted from the turn
+now; a frame half an interval late or more starts anew. The window also took 16 666.67 µs for an interval and the daemon takes 16 666: one
+length now. `xtask flood` times both forms in one run, and the slower one counts. In turns, on the Mac:
+
+| Frames a second | | | |
+|---|---|---|---|
+| beside the focus, before | 58.71 | 58.11 | 58.01 |
+| beside the focus, now | 60.001 | 60.000 | 60.000 |
+| with the focus, both | 60.002 | 60.002 | 60.002 |
+
+On Linux in CI: 60.002 with the focus and 60.003 beside it.
+
+The gates on the last code, on the Mac, no build beside them (the first run of each had Spotlight at work, load 5 to 11):
+
+| Gate | Limit | Runs |
+|---|---|---|
+| `xtask flood`, beside the focus | 60 | 60.000, 60.000, 60.001, 60.000 |
+| `xtask flood`, with the focus | 60 | 60.002, 60.002, 60.003, 60.003 |
+| `xtask scroll` | every frame within 4 ms | **fails**: 2 and 4 of 3 334 over, slowest 7.79 and 4.79 ms |
+| `xtask latency` | p50 4, p99 10 ms | 0.58 and 6.95 ms; 0.48 and 6.74 ms |
+| `xtask startup`, warm, slowest of 10 | 120 ms | 107, 107, 107 (the 114 to 131 of the verification were the load) |
+| `xtask startup`, cold | 250 ms | 180, 178, 179 |
+| `xtask idle` | no wake-ups | **no result**, see below |
+
+**`xtask idle` did not finish on that day.** The window in view was woken 1 to 10 times in most spans of 6 to 33 s and never rested for long
+enough. The build of `smooth-fixes`, run after it for 100 s, was woken as often (79, 7, 1, 2 and 4 times in its spans, against 79, 10, 2,
+3 and 1), so it does not come from this branch; what woke them was not found. The new build, minimized, did rest: 0 in 33 s. The
+gate has to be repeated.
+
+**The margin of the flood gate is thin.** 60.000 is no lost frame: in a trace of 1 479 turns none was missed, each frame at most 2.0 ms after
+its turn. macOS wakes the app in step with the display, 60.000 a second, and not at the turn, 60.002. So a run of the gate can end
+at 59.999 with every frame shown. One of eleven more runs outside the gate did, with the focus,
+as one of seven did before (`Q-57`); beside the focus those had 60.000 to 60.003.
+
+`ferrum` on Linux x86_64 has 5 953 792 bytes, of 6 000 000. Not measured: a display above 60 Hz, and memory again.
 
 ## What the verification of those fixes found (branch `verify-fixes`)
 

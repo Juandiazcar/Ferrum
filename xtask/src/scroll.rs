@@ -1,11 +1,11 @@
-//! `cargo xtask scroll [--against <rev>]` (`docs/03` §4): every frame of a wheel that scrolls
-//! through 10 000 lines within 4 ms, on release `ferrum` and `ferrumd`
+//! `cargo xtask scroll [--against <rev>]` (`docs/03` §4): of the frames of a wheel that scrolls
+//! through 10 000 lines 99.8 % within 4 ms and none over 20 ms, on release `ferrum` and `ferrumd`
 //! (`ferrum-daemon/tests/scroll.rs`, which says what a frame's time is).
 //!
 //! With `--against` (CI, `docs/08` §8: hosted runners are too noisy for the target), the programs
 //! of `rev` and of this commit scroll in [`PAIRS`] pairs of runs in alternating order; the p50 and
 //! the p99 of all their frames are compared as those of `cargo xtask latency` are, at most 10 %
-//! slower, and no frame of this commit may take more than twice the target. A revision whose
+//! slower, and the frames of this commit keep to the target with twice its times. A revision whose
 //! `ferrum` cannot time its scrolling is not compared; that is said, and the ceiling still applies.
 
 use std::path::PathBuf;
@@ -20,6 +20,9 @@ use crate::worktree::Worktree;
 
 /// `docs/03` §4, in microseconds.
 const TARGET_US: f64 = 4_000.0;
+/// One frame in this many may take longer (0.2 %, ADR 0035), up to [`SLOWEST_US`].
+const ONE_SLOW_IN: usize = 500;
+const SLOWEST_US: f64 = 20_000.0;
 /// `docs/08` §8: the absolute ceiling is twice the target.
 const CEILING_FACTOR: f64 = 2.0;
 /// Pairs of runs, each of about 70 s.
@@ -67,16 +70,18 @@ fn compare(rev: &str, previous: &Tree, current: &Tree) -> Result<bool> {
     Ok(not_slower("scroll", rev, (&bases, &heads)) && is_below_ceiling)
 }
 
-/// Whether the slowest of `frames` is within `factor` times the target; nothing measured is not.
+/// Whether `frames` keep to the target with `factor` times its times; nothing measured does not.
 fn within(frames: &[f64], factor: f64) -> bool {
-    let limit = TARGET_US * factor;
+    let (limit, most) = (TARGET_US * factor, SLOWEST_US * factor);
     let slowest = frames.iter().copied().fold(0.0, f64::max);
     let over = frames.iter().filter(|&&micros| micros > limit).count();
     let message = format!(
-        "scroll: slowest of {} frames {slowest:.0} us, {over} over {limit:.0} us",
-        frames.len()
+        "scroll: {over} of {} frames over {limit:.0} us, at most {} may be; \
+         slowest {slowest:.0} us of {most:.0}",
+        frames.len(),
+        frames.len() / ONE_SLOW_IN
     );
-    let passed = over == 0 && !frames.is_empty();
+    let passed = over <= frames.len() / ONE_SLOW_IN && slowest <= most && !frames.is_empty();
     if passed {
         out::info(&message);
     } else {
@@ -105,10 +110,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_slow_frame_decides() {
-        assert!(within(&[900.0, 4_000.0], 1.0));
-        assert!(!within(&[900.0, 4_001.0], 1.0));
-        assert!(within(&[900.0, 4_001.0], CEILING_FACTOR));
+    fn a_few_slow_frames_pass_and_a_very_slow_one_does_not() {
+        let run = |slow: &[f64]| [vec![900.0; 3_334 - slow.len()], slow.to_vec()].concat();
+        assert!(within(&run(&[20_000.0; 6]), 1.0));
+        assert!(!within(&run(&[4_001.0; 7]), 1.0), "0.21 % are slow");
+        assert!(within(&run(&[4_001.0; 7]), CEILING_FACTOR));
+        assert!(!within(&run(&[20_001.0]), 1.0));
+        assert!(within(&run(&[20_001.0]), CEILING_FACTOR));
+        assert!(!within(&run(&[40_001.0]), CEILING_FACTOR));
         assert!(!within(&[], 1.0), "nothing was measured");
     }
 }

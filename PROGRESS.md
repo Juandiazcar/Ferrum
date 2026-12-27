@@ -2,6 +2,20 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## The first release candidate (branch `chore/release-v1.0.0-rc.1`)
+
+The version is 1.0.0-rc.1, set by `cargo xtask release prepare`. A version with a hyphen was new to the packages; its audit found:
+
+- `.rpm`: `cargo generate-rpm` refuses the hyphen, so the packages of Linux ended there. It is `1.0.0~rc.1` now, older than 1.0.0.
+- AUR: `1.0.0_rc.1` is newer than `1.0.0` for pacman, so nobody would have been offered 1.0.0. It is `1.0.0rc.1` now.
+- AppStream: a release candidate has `type="development"`.
+- The changelog links its pull requests and names the requirements, has the sections *Security* and *Breaking*, and only tags of versions start a
+  section.
+- The environment `release` exists, with a reviewer and only for tags `v*`.
+
+Open before 1.0.0: `MV-GATE-2` (scrolling on macOS, Q-58), the checks by a person on the three systems and the Typometer numbers. The notes of
+1.0.0 need the changes since the start, not only since the release candidate.
+
 ## The slow frames of a scroll (branch `perf/scroll-wakes`)
 
 `docs/03` §4 wanted every frame of a scroll through 10 000 lines within 4 ms. **Since 2026-12-27 it is 99.8 % of them, and none over 20 ms** (maintainer decision Q-58,

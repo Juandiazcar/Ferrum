@@ -6,13 +6,18 @@ use std::time::{Instant, SystemTime};
 use ferrum_config::Chord;
 use ferrum_ui::input::{KeyEvent, Modifiers};
 use ferrum_ui::{Action, Point, UiEvent, WheelDelta, press_of};
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event_loop::ActiveEventLoop;
 
 use super::App;
 use crate::ipc::Visibility;
 use crate::script::{self, Chore, Stage, Step};
 use crate::window::AppWindow;
+
+/// The middle of a window of `size`, which is in the pane.
+fn middle_of(size: PhysicalSize<u32>) -> Point {
+    Point::new(size.width / 2, size.height / 2)
+}
 
 impl App {
     /// Runs script steps until one has to wait.
@@ -173,6 +178,12 @@ impl App {
         let scrolls = matches!(step, Step::Scroll { .. });
         if scrolls && script.latencies.is_empty() && script.resume_at.is_none() {
             script.resume_at = Some(Instant::now() + script::SCROLL_START);
+            // The pointer rests in the pane before the first notch: coming in shows its `…`, a
+            // frame of its own.
+            if let Some(window) = &mut self.window {
+                let middle = middle_of(window.window.inner_size());
+                window.view.handle(&UiEvent::PointerMoved(middle), &mut self.actions);
+            }
             return false;
         }
         let now = Instant::now();
@@ -182,8 +193,7 @@ impl App {
         script.keystroke = Some((now, false));
         let Some(window) = &mut self.window else { return false };
         let event = if scrolls {
-            let size = window.window.inner_size();
-            let middle = Point::new(size.width / 2, size.height / 2); // in the pane
+            let middle = middle_of(window.window.inner_size());
             window.view.handle(&UiEvent::PointerMoved(middle), &mut self.actions);
             UiEvent::Wheel(WheelDelta::Lines(1.0))
         } else {

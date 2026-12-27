@@ -27,6 +27,11 @@ Asked by the maintainer after daily use (Q-60): what could be done with a pane h
   `Cmd+Shift+F10`.
 - In the rail, a click on the right half of a project's chip opened its menu, as if the `…` of the wide sidebar were there. It now does what the rest of the chip does.
 
+**Scrolling with the `…`.** `cargo xtask scroll` moved the pointer into the pane in the instant of the first notch. That shows the `…`, a frame of
+its own, and the second notch then waited for the next frame: 13.9 to 14.2 ms on Linux in 3 of 3 runs, over the ceiling. With the pointer
+in the pane before the first notch, as when a person scrolls, the slowest of 3 334 frames took 1.7 to 2.7 ms in 3 of 3 (limit 4). The limit
+and the frames that are timed did not change. What stays: a frame asked for within 16 ms of the pointer coming into a pane may wait for the next.
+
 ## The size of `ferrumd` (branch `last-1`)
 
 `ferrumd` went over the 3 000 000 bytes of `NFR-SIZE-01` with #201 and further with the moves; the job that measures it (`packaging`) is not one

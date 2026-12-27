@@ -110,6 +110,7 @@ All notable changes to Ferrum. Format based on Conventional Commits.
 - Speed up parsing with the push and the scrollback style table ([#52](https://github.com/Juandiazcar/ferrum/pull/52)) [NFR-PERF-02]
 - **render:** Blend glyph rectangles and look up ASCII directly ([#109](https://github.com/Juandiazcar/ferrum/pull/109)) [NFR-PERF-03]
 - **app:** Present through the platform's window presenter ([#144](https://github.com/Juandiazcar/ferrum/pull/144)) [AC-MEM-01, NFR-MEM-01, AC-PERF-06]
+- Shorten the slow frames of a scroll ([#207](https://github.com/Juandiazcar/ferrum/pull/207)) [NFR-PERF-03, NFR-MEM-01, FR-TERM-011, NFR-REL-01]
 
 
 ### Security

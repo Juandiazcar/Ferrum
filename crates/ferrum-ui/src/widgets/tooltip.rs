@@ -54,6 +54,11 @@ impl Tooltip {
         Self { lines, anchor }
     }
 
+    /// A tooltip of `lines` at `anchor`.
+    pub(crate) fn of(lines: Vec<String>, anchor: Point) -> Self {
+        Self { lines, anchor }
+    }
+
     /// The lines.
     pub fn lines(&self) -> &[String] {
         &self.lines

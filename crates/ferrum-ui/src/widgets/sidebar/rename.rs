@@ -63,6 +63,11 @@ impl Sidebar {
         self.start_rename(model, SidebarRow::Session(project, index), max_chars)
     }
 
+    /// Abandons the rename of a session: its number may come again for another one.
+    pub(crate) fn drop_session_rename(&mut self) {
+        self.rename.take_if(|rename| matches!(rename.target, RenameTarget::Session(_)));
+    }
+
     /// The rename in progress.
     pub(crate) fn renaming(&self) -> Option<(RenameTarget, &TextInput)> {
         self.rename.as_ref().map(|rename| (rename.target, &rename.input))

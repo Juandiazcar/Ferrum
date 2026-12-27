@@ -9,7 +9,7 @@ use super::{Capture, Notice, WindowView, known_limits};
 use crate::action::{Action, Command, Direction};
 use crate::geometry::Point;
 use crate::input::KeyEvent;
-use crate::layout::Platform;
+use crate::layout::{Platform, SidebarMode};
 use crate::widgets::sidebar::{Gestures, Release, Released, RenameTarget, Sidebar, SidebarRow};
 use crate::widgets::{Click, PointerButton};
 
@@ -20,23 +20,24 @@ impl WindowView {
     }
 
     /// A press on a sidebar row: the left button presses (a click, a double-click or a drag)
-    /// or opens a header's `…` menu; the right one opens a header's menu; the middle one closes
-    /// a session (`docs/09` §2).
+    /// or opens a row's `…` menu (the rail shows none); the right one opens a row's menu; the
+    /// middle one closes a session (`docs/09` §2).
     pub(super) fn sidebar_pressed(&mut self, row: SidebarRow, click: Click, out: &mut Vec<Action>) {
         let place = self.sidebar_place();
         let rect = self.sidebar.rect_of(&self.model, place, row).unwrap_or_default();
+        let has_more = self.spec.sidebar != SidebarMode::Rail;
         match (click.button, row) {
-            (PointerButton::Left, SidebarRow::Project(index))
-                if Sidebar::on_more(rect, click.point) =>
+            (PointerButton::Left, SidebarRow::Project(_) | SidebarRow::Session(..))
+                if has_more && Sidebar::on_more(rect, click.point) =>
             {
-                self.open_menu(index, Point::new(rect.right(), rect.bottom()));
+                self.open_menu(row, Point::new(rect.right(), rect.bottom()));
             }
             (PointerButton::Left, _) => {
                 self.capture = Some(Capture::Sidebar);
                 self.sidebar.press(row, click.point);
             }
-            (PointerButton::Right, SidebarRow::Project(index)) => {
-                self.open_menu(index, click.point);
+            (PointerButton::Right, SidebarRow::Project(_) | SidebarRow::Session(..)) => {
+                self.open_menu(row, click.point);
             }
             (PointerButton::Middle, SidebarRow::Session(project, index)) => {
                 let entry = self.model.projects.get(project).and_then(|p| p.sessions.get(index));
@@ -65,7 +66,7 @@ impl WindowView {
         let before = out.len();
         if let Released::DoubleClicked(row) = self.sidebar.release(&self.model, place, release, out)
         {
-            let _renaming = self.sidebar.start_rename(&self.model, row, self.settings.name_chars);
+            let _renaming = self.start_rename(row);
         }
         if let Some(&Action::MoveSession { session, project, .. }) = out.get(before)
             && self.refuse_move(session, project)
@@ -168,6 +169,11 @@ impl WindowView {
             Command::ImportData => self.open_import(),
             Command::RenameSession => self.rename_command(),
             Command::ProjectMenu => self.open_focused_menu(),
+            Command::SessionMenu => {
+                if let Some(session) = self.model.focused {
+                    self.open_session_menu(session);
+                }
+            }
             Command::MoveItem(direction) => self.move_item(direction, out),
             Command::MoveToProject(direction) => self.move_to_project(direction, out),
             _ => return false,
@@ -179,12 +185,32 @@ impl WindowView {
     /// `F2` renames the row with the keyboard (a project or a session), else the active
     /// session (`docs/09` §2, FR-UI-002).
     fn rename_command(&mut self) {
-        let chars = self.settings.name_chars;
         if let Some(FocusStop::Row(row)) = self.focus {
-            let _renaming = self.sidebar.start_rename(&self.model, row, chars);
+            let _renaming = self.start_rename(row);
         } else if let Some(session) = self.model.focused {
-            let _renaming = self.sidebar.rename_session(&self.model, session, chars);
+            self.rename_session(session);
         }
+    }
+
+    /// Renames `row` in place; `false` for a row without a name.
+    pub(super) fn start_rename(&mut self, row: SidebarRow) -> bool {
+        let is_renaming = self.sidebar.start_rename(&self.model, row, self.settings.name_chars);
+        self.show_rename(is_renaming)
+    }
+
+    /// Renames `session` in its row.
+    pub(super) fn rename_session(&mut self, session: SessionId) {
+        let chars = self.settings.name_chars;
+        let is_renaming = self.sidebar.rename_session(&self.model, session, chars);
+        let _shown = self.show_rename(is_renaming);
+    }
+
+    /// The rail has no room for a name: it expands for a rename that started, and stays so.
+    fn show_rename(&mut self, is_renaming: bool) -> bool {
+        if is_renaming && self.spec.sidebar == SidebarMode::Rail {
+            self.toggle_sidebar();
+        }
+        is_renaming
     }
 
     /// The focused project or session one place up or down (the keyboard's drag, FR-UI-003);
@@ -241,8 +267,6 @@ impl WindowView {
         if self.platform != Platform::Mac {
             return false;
         }
-        let Some(row) = self.sidebar.focused_row() else { return false };
-        let chars = self.settings.name_chars;
-        self.sidebar.start_rename(&self.model, row, chars)
+        self.sidebar.focused_row().is_some_and(|row| self.start_rename(row))
     }
 }

@@ -217,7 +217,7 @@ impl Sidebar {
         self.rows(model, place.area, place.height).find(|(r, _)| *r == row).map(|(_, rect)| rect)
     }
 
-    /// Whether `point` is on the `…` menu button of a project header's `rect` (a square at its
+    /// Whether `point` is on the `…` menu button of a project's or session's row `rect` (a square at its
     /// right end, `docs/09` §2).
     pub fn on_more(rect: Rect, point: Point) -> bool {
         point.is_in(rect) && point.x >= rect.right().saturating_sub(rect.height)

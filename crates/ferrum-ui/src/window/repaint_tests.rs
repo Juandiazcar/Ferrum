@@ -461,6 +461,11 @@ fn what_lies_over_the_text_stays_where_it_is_while_it_scrolls() {
         let _opened = pane.event(&UiEvent::Key(press(Command::Find)));
         assert!(pane.view.search.bar.is_some());
     });
+    scrolls_under(twins(), "the `…` of a pane", |pane| {
+        let rect = pane.frame(1).rect;
+        let _over = pane.event(&UiEvent::PointerMoved(Point::new(rect.x + 40, rect.y + 40)));
+        assert!(pane.view.more_button().is_some());
+    });
     scrolls_under(twins(), "the card of files", |pane| {
         let (path, backup) = ("/d/a.toml".into(), "a.bak".into());
         let set_aside = vec![SetAsideFile { path, backup }];

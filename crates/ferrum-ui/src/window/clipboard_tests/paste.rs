@@ -117,7 +117,7 @@ type Enter = fn(&mut Term);
 fn a_late_paste_replaces_nothing_the_user_is_in() {
     let busy: [(&str, Enter); 5] = [
         ("quick switch", |term| term.view.open_quick_switch()),
-        ("menu", |term| term.view.open_menu(0, Point::new(5, 5))),
+        ("menu", |term| term.view.open_menu(SidebarRow::Project(0), Point::new(5, 5))),
         ("rename", |term| {
             assert!(term.view.sidebar.start_rename(&model(), SidebarRow::Project(0), 20));
         }),

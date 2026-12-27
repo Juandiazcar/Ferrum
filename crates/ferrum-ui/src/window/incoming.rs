@@ -9,10 +9,26 @@ use crate::terminal::TerminalView;
 
 impl WindowView {
     /// The connection ended: the panes stay as they are, frozen, until the daemon told its state
-    /// again (`Synced`). A question about a session is over: another daemon numbers its sessions
-    /// from 1 again.
+    /// again (`Synced`).
     pub fn disconnected(&mut self) {
-        self.close_where(|overlay| matches!(overlay, Overlay::Confirm(_)));
+        self.close_session_overlays();
+    }
+
+    /// Closes the questions about a session, the menus of one and its rename: another daemon
+    /// numbers its sessions from 1 again, so theirs may be another program there.
+    fn close_session_overlays(&mut self) {
+        self.sidebar.drop_session_rename();
+        for overlay in self.overlays() {
+            if let Overlay::QuickSwitch(palette) = overlay {
+                palette.forget_session();
+            }
+        }
+        self.close_where(|overlay| match overlay {
+            Overlay::Confirm(_) => true,
+            Overlay::Menu(menu) => menu.session().is_some(),
+            Overlay::QuickSwitch(palette) => palette.is_naming(),
+            _ => false,
+        });
     }
 
     /// Applies a daemon message to the pane of its session; `true` when a frame is needed.
@@ -26,6 +42,7 @@ impl WindowView {
         out: &mut Vec<Action>,
     ) -> Result<bool, ProtoError> {
         if *message == DaemonMessage::Synced {
+            self.close_session_overlays(); // opened on the frozen panes
             self.panes.reconnect();
             self.search_again(out);
             return Ok(false); // the new model asks for the frame

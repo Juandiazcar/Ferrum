@@ -102,6 +102,31 @@ fn the_daemons_layout_is_shown_and_a_session_outside_it_takes_the_focused_pane()
     }
 }
 
+/// *Hide pane* (Q-60): only the layout changes, so the program goes on. A click brings the session
+/// back in the active pane, a split beside it.
+#[test]
+fn a_hidden_session_runs_on_and_comes_back() {
+    for minor in MINORS {
+        let mut h = started(minor, &[1, 2]);
+        let both = tree(1, 2, Axis::Horizontal);
+        h.daemon(&[echo(&both)]);
+        let hide = |h: &mut Harness| {
+            h.app.focus(SessionId(1));
+            h.app.pane_action(Action::SaveLayout(pane(1)));
+            assert_eq!(h.sent(), [save(&pane(1))], "1.{minor}: nothing ends it");
+            h.daemon(&[echo(&pane(1))]);
+            assert_eq!(h.app.shown_layout(), Some(pane(1)));
+            assert_eq!(h.app.state.sessions_of(id()).len(), 2, "1.{minor}: in the sidebar");
+        };
+        hide(&mut h);
+        h.app.pane_action(Action::OpenInSplit(SessionId(2)));
+        assert_eq!(h.sent(), [save(&both)], "1.{minor}: beside the active pane");
+        hide(&mut h);
+        h.app.focus(SessionId(2));
+        assert_eq!(h.sent(), [save(&pane(2))], "1.{minor}: in the active pane");
+    }
+}
+
 #[test]
 fn a_dropped_session_lands_beside_or_in_place_of_the_pane() {
     for minor in MINORS {
@@ -243,5 +268,21 @@ fn a_pane_has_the_focus_after_the_focused_session_moved_away() {
             ProjectEvent::SessionMoved { session_id: SessionId(stays), project_id: to, index: 1 };
         h.daemon(&[DaemonMessage::ProjectEvent(event)]);
         assert_eq!((h.app.shown, h.app.focused), (Some(id()), None), "1.{minor}");
+    }
+}
+
+/// *Hide pane* on the pane that a split was asked for, before the daemon answered.
+#[test]
+fn a_split_whose_pane_was_hidden_takes_no_other_pane() {
+    for minor in MINORS {
+        let mut h = started(minor, &[1, 2]);
+        h.daemon(&[echo(&tree(1, 2, Axis::Horizontal))]);
+        let split = Action::SplitPane { session: SessionId(1), axis: Axis::Vertical };
+        assert_eq!(h.app.pane_action(split), None);
+        h.app.focus(SessionId(2));
+        assert_eq!(h.app.pane_action(Action::SaveLayout(pane(2))), None);
+        h.daemon(&[session(3, PROJECT)]);
+        let both = tree(2, 3, Axis::Vertical);
+        assert_eq!(h.app.shown_layout(), Some(both), "1.{minor}");
     }
 }

@@ -206,6 +206,7 @@ fn the_menu_renames_a_project_in_place() {
     let mut view = window(model());
     let header = row_center(&view, SidebarRow::Project(0));
     let _opened = press(&mut view, PointerButton::Right, header);
+    let _new = named(&mut view, NamedKey::Down, Modifiers::NONE);
     let _down = named(&mut view, NamedKey::Down, Modifiers::NONE);
     let _rename = named(&mut view, NamedKey::Enter, Modifiers::NONE);
     typed(&mut view, "2");

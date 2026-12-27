@@ -42,12 +42,13 @@ Mockups are produced separately (`docs/design/`) and, where they differ from thi
 
 ### Project group header
 - Disclosure triangle, color chip (project color), name, session count, `…` menu on hover.
-- Click toggles collapse; double-click or `F2` renames inline; right-click/`…` menu: Rename, Change color/icon, Add directory, Open directories in new session, Duplicate layout, Close all sessions, Remove project.
+- Click toggles collapse; double-click or `F2` renames inline; right-click/`…` menu: New session (Q-60), Rename, Change color/icon, Add directory, Open directories in new session, Duplicate layout, Close all sessions, Remove project.
 - Reorder by dragging the header; drop indicator is a 2 px accent line.
 
 ### Session item
 - Status dot (running / idle-with-activity / bell / exited / failed), name (editable), optional right-aligned chips: git branch (if different from project default), running-command hint (from OSC 133 / title), exit code if exited.
 - Click focuses (shows it in the active pane); middle-click closes; `F2`/double-click renames; drag to reorder or to another project; drop on the terminal area to place it into a split zone (left/right/top/bottom/center swap).
+- Right-click, the `…` on hover, or the *Project menu* key with the item focused opens its menu (Q-60), each item with its shortcut: Zoom pane (Show all panes while zoomed), Split right, Split down, Find, Rename, Hide pane, and apart from them Close session. They act on that item's session. Those that need a pane are disabled without one; a session of the shown project that has none gets *Show beside the others* in place of Hide pane.
 - Hover tooltip: full name, cwd, profile, PID, uptime.
 - Name resolution order: user-set name → title set by the program (OSC 0/2, if "use program title" is on) → profile name + cwd basename.
 
@@ -68,6 +69,8 @@ Phase 2 adds "Describe your project…" (natural language) to generate roots + r
 - Split right / down; resize by dragging the divider (4 px hit area, 1 px visible), double-click divider to equalize; keyboard resize.
 - Move pane: drag its header grip or its sidebar item onto another pane's edge zone.
 - Zoom pane (toggle): fills the area; sidebar remains.
+- Hide pane (Q-60): the session leaves the layout and the others take its space; its program goes on and it stays in the sidebar. The last pane does not hide.
+- The pane under the pointer shows a `…` at its top right, and a zoomed one shows it always; it opens the menu of its session (§2, Q-60). It lies over the text and takes no cell; below an open search bar, left of the scrollbar, and not where it would cover the card of an ended session. A click on it is not the program's.
 - Layout persisted per project; opening a project restores it.
 - Min pane size: 10 cols × 3 rows; below that the split refuses with a subtle shake feedback.
 
@@ -102,6 +105,8 @@ Principle: on Linux/Windows, app shortcuts use `Ctrl+Shift+…` so they never co
 | Split right / down | Ctrl+Shift+D / Ctrl+Shift+E | Cmd+D / Cmd+Shift+D |
 | Focus pane | Alt+Arrows | Cmd+Opt+Arrows |
 | Zoom pane | Ctrl+Shift+Z | Cmd+Shift+Enter |
+| Hide pane | Ctrl+Shift+F5 | Cmd+Shift+H |
+| Open the session menu | Ctrl+Shift+F10 | Cmd+Shift+F10 |
 | Rename session | F2 | Enter (on focused sidebar item) / F2 |
 | Command palette | Ctrl+Shift+P | Cmd+Shift+P |
 | Quick switch | Ctrl+Shift+O | Cmd+P |

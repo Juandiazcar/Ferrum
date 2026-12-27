@@ -18,8 +18,8 @@ use crate::terminal::preedit::PreeditRows;
 pub struct Held {
     /// The buffer's age (0: unknown contents).
     pub age: u8,
-    /// Something lies over the text of a pane, so the pixels there are not only the text's.
-    pub is_covered: bool,
+    /// Where something lies over the text of the panes, so the pixels there are not only the text's.
+    pub covered: Rect,
 }
 
 impl TerminalView {
@@ -87,8 +87,8 @@ impl TerminalView {
         let rows = MatchRows { inner: &rows, marks };
         let (images, fade) = (&self.images, self.resolver.fade());
         let rows = ImageRows { inner: &rows, images, first, cell, cols: grid.cols, fade };
-        let (buffer_age, is_covered) = (held.age, held.is_covered);
-        let frame = Frame { grid, rows: &rows, overlay, buffer_age, is_covered };
+        let (buffer_age, covered) = (held.age, held.covered);
+        let frame = Frame { grid, rows: &rows, overlay, buffer_age, covered };
         self.painter.paint(glyphs, target, &frame)
     }
 

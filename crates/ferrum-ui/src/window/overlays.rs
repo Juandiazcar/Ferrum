@@ -81,11 +81,12 @@ impl WindowView {
         }
     }
 
-    /// Closes a confirmation about a session that is gone (closed, or its daemon's connection
-    /// ended: another daemon numbers its sessions from 1 again).
+    /// Closes a confirmation about, or the menu of, a session that is gone. One of a daemon whose
+    /// connection ended is closed by [`Self::disconnected`]: its number may come again.
     pub(super) fn close_orphan_dialog(&mut self) {
         let gone = |overlay: &Overlay| match overlay {
             Overlay::Confirm(dialog) => Some(dialog.session()),
+            Overlay::Menu(menu) => menu.session(),
             _ => None,
         };
         let sessions: Vec<SessionId> = self.overlays().filter_map(|open| gone(open)).collect();
@@ -113,13 +114,23 @@ impl WindowView {
                 self.close_overlay();
                 self.command(command, out);
             }
+            Reply::OnSession(command, session) => {
+                self.close_overlay();
+                self.session_command(command, session, out);
+            }
+            Reply::EndZoom => {
+                self.close_overlay();
+                self.end_zoom(out);
+            }
+            Reply::ShowBeside(session) => {
+                self.close_overlay();
+                self.show_beside(session, out);
+            }
             Reply::RenameProject(project) => {
                 self.close_overlay();
                 let index = self.model.projects.iter().position(|p| p.id == project);
                 if let Some(index) = index {
-                    let chars = self.settings.name_chars;
-                    let _renaming =
-                        self.sidebar.start_rename(&self.model, SidebarRow::Project(index), chars);
+                    let _renaming = self.start_rename(SidebarRow::Project(index));
                 }
             }
         }
@@ -292,21 +303,28 @@ impl WindowView {
         matches!(&self.layers.overlay, Some(Overlay::Settings(panel)) if panel.is_capturing())
     }
 
-    /// Opens project `index`'s menu at `anchor`.
-    pub(super) fn open_menu(&mut self, index: usize, anchor: Point) {
-        if let Some(project) = self.model.projects.get(index) {
-            self.open(Overlay::Menu(Menu::new(project.clone(), anchor, self.protocol)));
+    /// Opens the menu of the project or session of `row` at `anchor`.
+    pub(super) fn open_menu(&mut self, row: SidebarRow, anchor: Point) {
+        let (SidebarRow::Project(index) | SidebarRow::Session(index, _)) = row else { return };
+        let Some(project) = self.model.projects.get(index) else { return };
+        let mut menu = Menu::new(project.clone(), anchor, self.protocol);
+        if let SidebarRow::Session(_, at) = row {
+            let Some(session) = project.sessions.get(at).map(|session| session.id) else { return };
+            menu = menu.of_session((session, self.menu_pane(session)), |command| {
+                self.keymap.text_of(command, self.platform)
+            });
         }
+        self.open(Overlay::Menu(menu));
     }
 
-    /// Opens project `index`'s menu below its header (the keyboard's way: the Menu key,
-    /// `Shift+F10` or the `project_menu` command).
-    pub(super) fn open_menu_at_header(&mut self, index: usize) {
+    /// Opens the menu of `row` below it (the keyboard's way: the Menu key, `Shift+F10` or the
+    /// `project_menu` command).
+    pub(super) fn open_menu_at_row(&mut self, row: SidebarRow) {
         let place = self.sidebar_place();
-        let rect = self.sidebar.rect_of(&self.model, place, SidebarRow::Project(index));
+        let rect = self.sidebar.rect_of(&self.model, place, row);
         let anchor =
             rect.map_or(Point::new(place.area.x, place.area.y), |r| Point::new(r.x, r.bottom()));
-        self.open_menu(index, anchor);
+        self.open_menu(row, anchor);
     }
 
     /// The folder or archive picker answered for `purpose` (empty: cancelled).

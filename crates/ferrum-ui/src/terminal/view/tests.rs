@@ -16,7 +16,7 @@ use ferrum_proto::HISTORY_WINDOW_MINOR;
 
 /// A buffer of this age, with nothing over the text.
 fn held(age: u8) -> Held {
-    Held { age, is_covered: false }
+    Held { age, covered: Rect::default() }
 }
 
 const SESSION: SessionId = SessionId(3);

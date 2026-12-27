@@ -28,7 +28,11 @@ pub(super) struct User {
 
 impl User {
     pub(super) fn new(settings: &Settings) -> Self {
-        let panel = SettingsPanel::new(Platform::Other, settings, &Keybindings::default()).unwrap();
+        Self::on(Platform::Other, settings)
+    }
+
+    fn on(platform: Platform, settings: &Settings) -> Self {
+        let panel = SettingsPanel::new(platform, settings, &Keybindings::default()).unwrap();
         let mut user = Self { panel, out: Vec::new(), height: HEIGHT };
         user.panel.layout(&frame(user.height));
         user

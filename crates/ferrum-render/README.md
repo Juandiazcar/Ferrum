@@ -46,7 +46,7 @@
   selection with its colors); only rows whose hash differs from the frame the buffer holds (`Frame::buffer_age`,
   `softbuffer`'s `Buffer::age`, up to 16 frames back) are repainted. When the text scrolled, the
   rows that stay are moved in the buffer and only the new ones painted, unless something lies over
-  them (`Frame::is_covered`). The dirty rectangles are returned for
+  them (`Frame::covered`). The dirty rectangles are returned for
   `present_with_damage`. Age 0, an age past the remembered frames, a new layout or a new
   `Glyphs::generation` repaint everything, padding included. Steady-state painting allocates
   nothing (`tests/alloc_paint.rs`).

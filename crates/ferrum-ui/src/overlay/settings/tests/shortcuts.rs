@@ -135,3 +135,32 @@ fn enter_in_the_path_field_asks_before_it_replaces_the_shortcuts() {
     let path = PathBuf::from(format!("{file}{more}"));
     assert_eq!(user.requests(), [SettingsRequest::ImportKeys(path)]);
 }
+
+/// macOS has no window menu: its row would be a shortcut for nothing.
+#[test]
+fn a_command_that_does_nothing_on_the_platform_has_no_row() {
+    for (platform, is_listed) in [(Platform::Other, true), (Platform::Mac, false)] {
+        let mut user = User::on(platform, &Settings::default());
+        user.section(Section::Keybindings);
+        assert_eq!(user.says(crate::strings::WINDOW_MENU), is_listed, "{platform:?}");
+        assert!(user.says(crate::strings::ZOOM_PANE));
+    }
+}
+
+/// macOS shows a shortcut in signs; a person can only type its words.
+#[test]
+fn a_shortcut_is_found_by_its_words_and_by_its_signs() {
+    for query in ["shift+cmd+enter", "Cmd+Shift+Enter", "Enter+Shift+Cmd", "cmd+enter", "⇧⌘↩"]
+    {
+        let mut user = User::on(Platform::Mac, &Settings::default());
+        user.typed(query);
+        assert!(user.says(crate::strings::ZOOM_PANE) && user.says("⇧⌘↩"), "{query}");
+        assert!(!user.says("Shift+Cmd+Enter"));
+    }
+    let mut user = User::new(&Settings::default());
+    user.typed("shift+ctrl+z");
+    assert!(user.says(crate::strings::ZOOM_PANE) && !user.says(crate::strings::HIDE_PANE));
+    let mut user = User::new(&Settings::default());
+    user.typed("ctrl++");
+    assert!(!user.says(crate::strings::ZOOM_PANE), "a plus is a key too");
+}

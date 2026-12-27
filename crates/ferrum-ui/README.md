@@ -144,8 +144,9 @@ pattern) and gives `WindowView::paint` the window buffer.
 - **Sidebar interaction** (WP-09, `widgets::sidebar`): a click toggles a group or focuses a
   session; a double-click (or `F2` on the focused session, or the menu's *Rename*) renames in
   place; a press that moves past `window.drag_threshold` drags a header (reorder) or a session
-  (reorder or move to another project) with the 2 px accent drop line; a header's `…` button or
-  a right-click opens its menu; a middle-click closes a session; a session item resting under
+  (reorder or move to another project) with the 2 px accent drop line; the `…` button or a
+  right-click opens the menu of a header or a session (`window/session_menu.rs`); a middle-click
+  closes a session; a session item resting under
   the pointer for `window.tooltip_delay_ms` shows its tooltip (name, cwd, profile, PID, uptime).
   The paint path allocates nothing (`tests/alloc_sidebar.rs`).
 - **Overlays** (WP-09, `overlay`): the project menu (with a second step for several roots and a
@@ -203,6 +204,8 @@ pattern) and gives `WindowView::paint` the window buffer.
   a drag previews the ratio and stores it on release (`SaveLayout`), two clicks that did not
   move it equalize, as `equalize_panes` does; `resize_pane_*` moves a divider by
   `pane_resize_cells` and stores when the key is released; *Zoom pane* fills the area;
+  the pane under the pointer, or a zoomed one, shows a `…` for its session's menu
+  (`window/pane_more.rs`);
   `swap_pane_*`; `move_pane_*` puts the focused pane beside its neighbour; a sidebar session
   dragged over a pane outlines the half (within `drop_edge_percent` of an edge) or the whole pane
   it lands on (`PlacePane`), and a cancelled drag drops nothing. Divider drags, focus changes,

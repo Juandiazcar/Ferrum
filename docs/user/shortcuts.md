@@ -1,7 +1,8 @@
 # Keyboard shortcuts
 
 Every command, with its default keys. All of them are also in the command palette (`Ctrl+Shift+P` /
-`Cmd+Shift+P`): type part of a name, `Enter` runs it.
+`Cmd+Shift+P`): type part of a name, `Enter` runs it. *Window menu* is not on macOS, which has none.
+On macOS Ferrum shows the keys as signs, as other applications do: `Cmd+Shift+Enter` is `⇧⌘↩`. In the file, and to search, write the words.
 
 | Command | Linux, Windows | macOS | Name in the file |
 |---|---|---|---|
@@ -31,6 +32,7 @@ Every command, with its default keys. All of them are also in the command palett
 | Focus pane up | `Alt+Up` | `Cmd+Opt+Up` | `focus_pane_up` |
 | Focus pane down | `Alt+Down` | `Cmd+Opt+Down` | `focus_pane_down` |
 | Zoom pane | `Ctrl+Shift+Z` | `Cmd+Shift+Enter` | `zoom_pane` |
+| Hide pane | `Ctrl+Shift+F5` | `Cmd+Shift+H` | `hide_pane` |
 | Resize pane left | `Ctrl+Shift+Left` | `Ctrl+Cmd+Shift+Left` | `resize_pane_left` |
 | Resize pane right | `Ctrl+Shift+Right` | `Ctrl+Cmd+Shift+Right` | `resize_pane_right` |
 | Resize pane up | `Ctrl+Shift+Home` | `Ctrl+Cmd+Shift+Up` | `resize_pane_up` |
@@ -72,6 +74,7 @@ Every command, with its default keys. All of them are also in the command palett
 | Quit Ferrum | none | `Cmd+Q` | `quit` |
 | Focus the window controls and sidebar | `Ctrl+Shift+F6` | `Cmd+F6` | `focus_chrome` |
 | Open the project menu | `Shift+F10` | `Shift+F10` | `project_menu` |
+| Open the session menu | `Ctrl+Shift+F10` | `Cmd+Shift+F10` | `session_menu` |
 | Move the focused project or session up | `Alt+Shift+Up` | `Cmd+Opt+Shift+Up` | `move_item_up` |
 | Move the focused project or session down | `Alt+Shift+Down` | `Cmd+Opt+Shift+Down` | `move_item_down` |
 | Move the focused session to the previous project | `Alt+Shift+Left` | `Cmd+Opt+Shift+Left` | `move_to_previous_project` |

@@ -57,7 +57,7 @@ impl Bench {
         let (width, height) = (self.grid.pane.width, self.grid.pane.height);
         let mut target = Target::new(&mut self.pixels, width, height).expect("target");
         let overlay = Overlay::default();
-        let frame = Frame { grid: self.grid, rows, overlay, buffer_age, is_covered: false };
+        let frame = Frame { grid: self.grid, rows, overlay, buffer_age, covered: Rect::default() };
         self.painter.paint(&mut self.glyphs, &mut target, &frame).len()
     }
 }

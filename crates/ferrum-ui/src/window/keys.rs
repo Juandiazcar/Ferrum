@@ -98,7 +98,7 @@ impl WindowView {
     }
 
     /// Collapses the sidebar to the rail or expands it (`docs/09` §1).
-    fn toggle_sidebar(&mut self) {
+    pub(super) fn toggle_sidebar(&mut self) {
         self.spec.sidebar = match self.spec.sidebar {
             SidebarMode::Rail => SidebarMode::Expanded(self.settings.sidebar_width),
             SidebarMode::Expanded(_) => SidebarMode::Rail,

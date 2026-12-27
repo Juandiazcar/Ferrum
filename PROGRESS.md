@@ -2,6 +2,37 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## A menu for each session, and *Hide pane* (branch `feat/ui-session-menu`)
+
+Asked by the maintainer after daily use (Q-60): what could be done with a pane had only a key or the palette.
+
+- **Session menu**: right-click, the `…` on hover or `Shift+F10` on a row of the sidebar. It acts on the session of the row, not on the focused one.
+- **Hide pane** stores the layout without that pane (`SaveLayout`, protocol 1.0), so the daemon did not change. Before, a click on a session without
+  a pane already put it in the active pane, whose session then had none; that stays. *Show beside the others* is what `Ctrl/Cmd+Enter` of the quick
+  switch does. A hidden pane gives the keyboard to the first one, as a closed one does.
+- **The `…` of a pane** opens the same menu. It lies over the text. With something over a pane every row was painted again in a scroll; the pointer is
+  nearly always over a pane, so now only the rows under the `…` are, and the others are moved as before (`Frame::covered`).
+- **Lists of macOS.** The palette and the keybindings page leave out *Window menu*, which does nothing there (winit has none on X11 either, where the
+  command stays: which display it is is known only at run time). Shortcuts show as signs (`⇧⌘↩`); files and searches keep the words. The embedded font has
+  none of the signs: the first one shown scans the system fonts, off the UI thread, and is an empty box for about 70 ms, once per run. Menlo is now the
+  first fallback of macOS: before, `↩` came from the emoji font and `⌘` took two cells. This changes the terminal of macOS too (the audit counted it): 77
+  symbols without an emoji selector go from color to Menlo (`™ ☀ ♥ ✔ ❤ ⚠` and others) and 2 047 more characters now come from Menlo instead of another
+  font. Real emoji do not change. The lookup added about 1.2 MiB in one measurement.
+- **After the audit.** The menu of a session closes when the connection ends (another daemon numbers from 1 again); *Show all panes* only ends a zoom and
+  *Zoom pane* only starts one, also with a single pane; a rename in the rail expands the sidebar, which stays so; no `…` over the panel of an ended
+  session; the settings find a shortcut in any order of its words; a split whose pane was hidden before the daemon answered goes beside the focused pane.
+- Measured on macOS (Apple M2, mains power, scale 1): `memcheck` 31.69 MB combined, 26.50 without the surface of the window; the repaint bench shows no
+  change in its seven cases against `main` (dfeac001). None of them has something over the rows.
+- PROVISIONAL (no chord in the request): `hide_pane` is `Ctrl+Shift+F5` (no letter is left) and `Cmd+Shift+H`; `session_menu` is `Ctrl+Shift+F10` and
+  `Cmd+Shift+F10`.
+- In the rail, a click on the right half of a project's chip opened its menu, as if the `…` of the wide sidebar were there. It now does what the rest of the chip does.
+
+**Scrolling with the `…`.** `cargo xtask scroll` moved the pointer into the pane in the instant of the first notch. That shows the `…`, a frame of
+its own, and the second notch then waited for the next frame: 13.9 to 14.2 ms on Linux in 3 of 3 runs, over the ceiling. With the pointer
+in the pane before the first notch, as when a person scrolls, the slowest of 3 334 frames took 1.7 to 2.7 ms in 3 of 3 (limit 4). The limit
+and the frames that are timed did not change. What stays: a frame asked for within about
+two display intervals of the pointer coming into a pane may wait for the next.
+
 ## The size of `ferrumd` (branch `last-1`)
 
 `ferrumd` went over the 3 000 000 bytes of `NFR-SIZE-01` with #201 and further with the moves; the job that measures it (`packaging`) is not one

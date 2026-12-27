@@ -44,7 +44,7 @@ pub(crate) use confirm::{Confirm, Confirmed};
 pub(crate) use confirm::{PASTE_QUIET, READ_QUIET};
 pub(crate) use export::Export;
 pub(crate) use import::Import;
-pub(crate) use menu::Menu;
+pub(crate) use menu::{Menu, MenuPane};
 pub(crate) use new_project::NewProjectDialog;
 pub(crate) use picker::Picker;
 pub(crate) use protocol::Protocol;
@@ -103,6 +103,12 @@ pub(crate) enum Reply {
     Run(crate::action::Command),
     /// Close it and rename the project in place (the menu's *Rename*).
     RenameProject(ferrum_proto::ProjectId),
+    /// Close it and run this command on the session (a session's menu).
+    OnSession(crate::action::Command, ferrum_proto::SessionId),
+    /// Close it and end the zoom (*Show all panes*).
+    EndZoom,
+    /// Close it and show this session in a new split.
+    ShowBeside(ferrum_proto::SessionId),
 }
 
 /// What an overlay's events can reach.

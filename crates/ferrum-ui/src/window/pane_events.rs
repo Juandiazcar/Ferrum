@@ -22,8 +22,11 @@ impl WindowView {
     /// The commands about panes (`docs/09` §4, §7); `false` for others.
     pub(super) fn pane_command(&mut self, command: Command, out: &mut Vec<Action>) -> bool {
         match command {
-            Command::SplitRight => self.split(Axis::Horizontal, out),
-            Command::SplitDown => self.split(Axis::Vertical, out),
+            Command::SplitRight | Command::SplitDown | Command::HidePane => {
+                if let Some(session) = self.model.focused {
+                    self.session_command(command, session, out);
+                }
+            }
             Command::FocusPane(direction) => self.focus_toward(direction, out),
             Command::ResizePane(direction) => self.resize_by_key(direction, out),
             Command::EqualizePanes => {
@@ -59,9 +62,8 @@ impl WindowView {
         fits && deep.is_some_and(|depth| depth < MAX_LAYOUT_DEPTH)
     }
 
-    /// Asks for a new session beside the focused pane, or answers that it cannot hold two.
-    fn split(&mut self, axis: Axis, out: &mut Vec<Action>) {
-        let Some(session) = self.model.focused else { return };
+    /// Asks for a new session beside the pane of `session`, or answers that it cannot hold two.
+    pub(super) fn split_pane(&mut self, session: SessionId, axis: Axis, out: &mut Vec<Action>) {
         self.end_zoom(out);
         if self.can_split(session, axis) {
             out.push(Action::SplitPane { session, axis });
@@ -72,7 +74,7 @@ impl WindowView {
 
     /// A refused split: the border shakes (`appearance.chrome.shake_ms`, one wake-up a step),
     /// or with transitions off it turns the danger color until the next input, with no timer.
-    fn refuse(&mut self, out: &mut Vec<Action>) {
+    pub(super) fn refuse(&mut self, out: &mut Vec<Action>) {
         match self.settings.motion {
             Motion::Full => {
                 self.pane_state.refusal = Some(Refusal::Shaking(0));

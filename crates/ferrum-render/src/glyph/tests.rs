@@ -274,3 +274,17 @@ fn the_cache_has_its_whole_room_when_the_font_with_ligatures_goes() {
     assert!(glyphs.runs.is_none());
     assert_eq!(glyphs.cache.capacity_bytes(), CAP);
 }
+
+/// The signs `ferrum-ui` shows a shortcut of macOS with: in text form, each in one cell. `↩` is
+/// in the emoji font too.
+#[test]
+#[cfg(all(target_os = "macos", not(miri)))]
+fn the_shortcut_signs_of_macos_take_one_cell_each() {
+    let (mut glyphs, metrics) = glyphs(Some(SystemFonts::scan()));
+    for sign in "⌃⌥⇧⌘↩⇥⎋←→↑↓⇞⇟↖↘".chars() {
+        let (pixels, cells) = draw(&mut glyphs, metrics, &sign.to_string(), TextStyle::REGULAR);
+        assert!(cells == 1 && ink(&pixels) > 0, "{sign}: {cells} cells");
+        let glyph = glyphs.fonts.glyph(sign, TextStyle::REGULAR, Presentation::Text);
+        assert!(glyph.id != 0 && !glyphs.fonts.face(glyph.face).unwrap().is_color(), "{sign}");
+    }
+}

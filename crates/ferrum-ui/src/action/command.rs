@@ -1,6 +1,7 @@
 //! The user-facing actions a shortcut or the palette runs (`docs/09` §7).
 
 use super::{COMMANDS, Direction};
+use crate::layout::Platform;
 
 /// A user-facing action with a shortcut (`docs/09` §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,6 +37,8 @@ pub enum Command {
     FocusPane(Direction),
     /// Zoom the focused pane.
     ZoomPane,
+    /// Take the focused pane out of the layout; its session goes on (`docs/09` §4, Q-60).
+    HidePane,
     /// Move the focused pane's divider that way (`docs/09` §4 "keyboard resize").
     ResizePane(Direction),
     /// Share the space evenly between the panes (`docs/09` §4, the divider's double-click).
@@ -107,6 +110,8 @@ pub enum Command {
     FocusChrome,
     /// Open the menu of the focused project, else of the one shown (`docs/09` §2 header menu).
     ProjectMenu,
+    /// Open the menu of the focused session (`docs/09` §4, the `…` of its pane).
+    SessionMenu,
     /// Move the focused project or session one place up or down (`FR-UI-003` by keyboard,
     /// `FR-UI-014`).
     MoveItem(Direction),
@@ -137,6 +142,14 @@ pub struct CommandInfo {
     pub chord: &'static str,
     /// Default chord on macOS (`docs/09` §7); empty: none.
     pub chord_mac: &'static str,
+}
+
+impl CommandInfo {
+    /// Whether the command does something on `platform`: the lists leave out one that does not.
+    /// macOS has no window menu (winit's call does nothing there).
+    pub(crate) fn is_on(&self, platform: Platform) -> bool {
+        self.command != Command::WindowMenu || platform != Platform::Mac
+    }
 }
 
 impl Command {

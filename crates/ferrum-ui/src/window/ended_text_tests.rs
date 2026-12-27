@@ -184,3 +184,19 @@ fn image() -> [DaemonMessage; 3] {
         DaemonMessage::ImageData { session_id, image: 1, size, original: size, offset: 0, bytes },
     ]
 }
+
+/// The panel of one pane's card can reach the corner of another pane: what is said there comes
+/// before the `…` of that pane, and so does a click.
+#[test]
+fn no_menu_button_lies_over_a_panel() {
+    let place = ((560, 150), Some(Axis::Horizontal));
+    let button = |edit: fn(&mut SessionEntry)| {
+        let (mut pane, _) = painted(place, edit);
+        let other = pane.view.panes.geometry.frame_of(SessionId(2)).unwrap().rect;
+        let _over = pane.event(&UiEvent::PointerMoved(Point::new(other.x + 9, other.y + 9)));
+        (pane.view.ended_details().is_some(), pane.view.more_button().is_some())
+    };
+    assert_eq!(button(|_| {}), (false, true));
+    let failed = |entry: &mut SessionEntry| failed(&"no such file ".repeat(9), "fihs -l")(entry);
+    assert_eq!(button(failed), (true, false));
+}

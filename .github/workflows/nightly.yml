@@ -99,12 +99,11 @@ jobs:
           - { crate: ferrum-ui, part: ferrum-ui 2/3, run: nextest run, args: "--partition slice:2/3" }
           - { crate: ferrum-ui, part: ferrum-ui 3/3, run: nextest run, args: "--partition slice:3/3" }
           # ferrum-render: the golden scenes (`tests/golden.rs`, minutes each under Miri) in jobs of
-          # their own, the rest of the crate in one.
+          # their own, the rest of the crate in one, on all the cores: on one it took 51 minutes to over 60.
           - crate: ferrum-render
+            run: nextest run
             args: >-
-              -- --exact --skip text_styles_decorations_cursor_and_selection --skip text_styles_at_2x
-              --skip lcd_text_on_an_opaque_background --skip cursor_shapes --skip box_drawing_blocks_and_powerline
-              --skip box_drawing_at_2x --skip a_box_drawn_frame_is_seamless --skip text_with_ligatures
+              -E "not (binary(=golden) and test(/^(text_|lcd_text_|cursor_shapes|box_drawing_|a_box_drawn_)/))"
           - crate: ferrum-render
             part: ferrum-render golden text
             args: --test golden -- --exact text_styles_decorations_cursor_and_selection lcd_text_on_an_opaque_background

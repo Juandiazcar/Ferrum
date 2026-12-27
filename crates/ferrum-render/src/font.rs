@@ -18,8 +18,11 @@
 mod face;
 pub(crate) mod metrics;
 mod resolve;
+pub(crate) mod sbix;
 mod system;
 
+#[cfg(test)]
+pub(crate) use face::EMBEDDED;
 pub(crate) use face::Face;
 pub use metrics::{CellMetrics, FontSpec, MAX_FONT_PX};
 pub(crate) use resolve::{FaceId, Glyph, Synthesis};
@@ -95,7 +98,7 @@ pub struct Fonts {
     tick: u64,
     /// Most fallback faces kept ([`resolve::MAX_FACES`]).
     face_cap: usize,
-    /// Faces dropped since the glyph cache last forgot them.
+    /// Faces whose glyphs the glyph cache has to forget: dropped, or chosen after they were found.
     dropped: Vec<FaceId>,
     system: Option<SystemFonts>,
     /// The system family, or `None` for the embedded font.
@@ -276,6 +279,22 @@ mod tests {
         assert_eq!(fallbacks, 2, "the emoji font (kept) and one fallback face");
         let again = fonts.glyph('λ', TextStyle::REGULAR, Presentation::Text);
         assert!(fonts.face(again.face).is_some(), "a dropped face's memo entries are gone");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "fontdb maps the font files; Miri cannot map memory")]
+    fn the_glyphs_of_a_found_face_are_forgotten_when_it_is_chosen() {
+        let (_dir, system) = crate::test_fonts::fixture_fonts();
+        let mut fonts = Fonts::new(Family::Embedded, Some(system)).unwrap();
+        let face = fonts.glyph('λ', TextStyle::REGULAR, Presentation::Text).face;
+        let id = fonts.face(face).and_then(Face::system_id).unwrap();
+        for forgotten in [vec![face], Vec::new()] {
+            assert_eq!(fonts.load_system_face(id, Keep::Always), Some(face));
+            let mut seen = Vec::new();
+            fonts.drain_dropped(|face| seen.push(face));
+            assert_eq!(seen, forgotten);
+            assert!(!fonts.is_found(face));
+        }
     }
 
     #[test]

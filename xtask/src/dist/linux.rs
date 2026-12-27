@@ -41,10 +41,22 @@ pub(super) fn pack(build: &Build) -> Result<()> {
         &build.target,
         "-p",
         "crates/ferrum-app",
+        "--set-metadata",
+        &format!("version = \"{}\"", rpm_version(&build.version)),
         "--output",
         arg(&rpm)?,
     ])?;
     pack_appimage(build)
+}
+
+/// An RPM version has no hyphen, and `~` puts a pre-release before its release.
+fn rpm_version(version: &str) -> String {
+    version.replace('-', "~")
+}
+
+/// What a software center calls this version: one that is not finished is not offered as if it were.
+fn release_type(version: &str) -> &'static str {
+    if version.contains('-') { "development" } else { "stable" }
 }
 
 /// What goes to `/usr/share`.
@@ -53,6 +65,7 @@ fn put_share(build: &Build) -> Result<()> {
     copy(Path::new(DESKTOP), &share.join("applications/ferrum.desktop"))?;
     let info = std::fs::read_to_string("packaging/linux/ferrum.metainfo.xml")?;
     let info = info.replace("{{version}}", &build.version).replace("{{date}}", &date()?);
+    let info = info.replace("{{type}}", release_type(&build.version));
     write(&share.join("metainfo/io.github.juandiazcar.ferrum.metainfo.xml"), &info)?;
     let icons = share.join("icons/hicolor");
     for size in icon::SIZES.into_iter().filter(|size| *size <= 512) {
@@ -150,5 +163,13 @@ mod tests {
     fn the_newest_glibc_symbol_counts() {
         assert_eq!(glibc_minor(b"\0GLIBC_2.17\0GLIBC_2.31\0GLIBC_2.2.5\0GLIBC_PRIVATE\0"), 31);
         assert_eq!(glibc_minor(b"GLIBC_2."), 0);
+    }
+
+    #[test]
+    fn a_pre_release_is_older_than_its_release_and_says_so() {
+        assert_eq!(rpm_version("1.0.0-rc.1"), "1.0.0~rc.1");
+        assert_eq!(rpm_version("1.0.0"), "1.0.0");
+        assert_eq!(release_type("1.0.0-rc.1"), "development");
+        assert_eq!(release_type("1.0.0"), "stable");
     }
 }

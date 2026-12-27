@@ -4,13 +4,17 @@ use super::{Place, Scrollback};
 use crate::chunk::{ChunkBuf, HotChunk, decode_chunk};
 use crate::decode::decode_line;
 use crate::error::{DecodeError, ScrollbackError};
+use crate::limits::POOLED_BUFFER_KEEP_BYTES;
 use crate::line::DecodedLine;
 
-/// Caller-owned buffers for reading: the decoded line and the last decompressed chunk, so that
-/// sequential reads (scrolling, search) decompress each chunk once.
+/// Caller-owned buffers for reading: the decoded line and the last two decompressed chunks, so that
+/// sequential reads (scrolling, search) decompress each chunk once, also when a screen that lies
+/// over the end of one is read again and again.
 #[derive(Debug, Default)]
 pub struct LineCursor {
     pub(super) chunk: ChunkBuf,
+    /// The chunk read before that one, unless it was a large one.
+    pub(super) before: ChunkBuf,
     pub(super) spill: Vec<u8>,
     pub(super) line: DecodedLine,
 }
@@ -21,9 +25,13 @@ impl LineCursor {
         Self::default()
     }
 
-    /// Heap bytes held by the buffers (one decompressed chunk, about 80 KB at most in practice).
+    /// Heap bytes held by the buffers (two decompressed chunks, about 80 KB each at most in
+    /// practice).
     pub fn capacity_bytes(&self) -> usize {
-        self.chunk.capacity_bytes() + self.spill.capacity() + self.line.capacity_bytes()
+        self.chunk.capacity_bytes()
+            + self.before.capacity_bytes()
+            + self.spill.capacity()
+            + self.line.capacity_bytes()
     }
 }
 
@@ -114,6 +122,13 @@ impl Scrollback {
         if cursor.chunk.id == Some(sealed.id) {
             return Ok(());
         }
+        std::mem::swap(&mut cursor.chunk, &mut cursor.before);
+        if cursor.before.capacity_bytes() > POOLED_BUFFER_KEEP_BYTES {
+            cursor.before = ChunkBuf::new(); // a cursor can live as long as the daemon
+        }
+        if cursor.chunk.id == Some(sealed.id) {
+            return Ok(());
+        }
         match &sealed.place {
             Place::Ram(blob) => decode_chunk(blob, &mut cursor.chunk)?,
             Place::Spilled(handle) => {
@@ -132,6 +147,62 @@ impl Scrollback {
         match line.runs.iter().find(|run| self.styles.get(run.style).is_none()) {
             Some(run) => Err(DecodeError::UnknownStyle(run.style.get())),
             None => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::limits::HOT_CHUNK_LINES;
+    use crate::line::{LineFlags, LineRef};
+    use crate::scrollback::ScrollbackConfig;
+
+    /// A history whose first chunk has lines of `first`, and the others lines of `text`; the first
+    /// ones are sealed.
+    fn history(first: &str, text: &str) -> Scrollback {
+        let mut store = Scrollback::new(ScrollbackConfig::default());
+        for number in 0..HOT_CHUNK_LINES * (crate::MAX_PENDING_CHUNKS + 3) {
+            let text = if number < HOT_CHUNK_LINES { first } else { text };
+            store.push_line(&LineRef { flags: LineFlags::NONE, text, runs: &[] }).expect("push");
+        }
+        let mut sealer = crate::ChunkSealer::new();
+        while let Some(pending) = store.take_pending() {
+            store.install(sealer.seal(pending).expect("seal")).expect("install");
+        }
+        store
+    }
+
+    #[test]
+    fn a_large_chunk_is_not_kept_beside_the_last_one() {
+        let long = "long ".repeat(POOLED_BUFFER_KEEP_BYTES / HOT_CHUNK_LINES / 4);
+        for text in [&long, "a line"] {
+            let store = history(&long, text);
+            let mut cursor = LineCursor::new();
+            for index in [HOT_CHUNK_LINES, 0, HOT_CHUNK_LINES, 0] {
+                let _read = store.read_line(index, &mut cursor).expect("read").expect("line");
+                assert!(cursor.before.capacity_bytes() <= POOLED_BUFFER_KEEP_BYTES);
+            }
+            assert!(cursor.chunk.capacity_bytes() > POOLED_BUFFER_KEEP_BYTES);
+        }
+    }
+
+    /// A screen over the end of a chunk is read from the top at every notch of a scroll.
+    #[test]
+    fn a_screen_over_two_chunks_decompresses_each_once() {
+        let mut store = history("a line", "a line");
+        let mut cursor = LineCursor::new();
+        let ends = [HOT_CHUNK_LINES - 1, HOT_CHUNK_LINES];
+        for index in ends {
+            let _read = store.read_line(index, &mut cursor).expect("read").expect("line");
+        }
+        for chunk in store.chunks.iter_mut().take(2) {
+            assert!(matches!(chunk.place, Place::Ram(_)));
+            chunk.place = Place::Ram(Vec::new().into()); // nothing to decompress any more
+        }
+        for index in [ends, ends].concat() {
+            let read = store.read_line(index, &mut cursor).expect("read").expect("line");
+            assert_eq!(read.text, "a line");
         }
     }
 }

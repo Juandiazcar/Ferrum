@@ -107,6 +107,26 @@ fn the_bar_that_appears_repaints_only_its_pane() {
     assert!(damage.iter().all(|rect| rect.intersect(&pane) == *rect), "{damage:?}, {pane:?}");
 }
 
+/// The same with the `…` of the pane under the pointer: neither takes the other for something that
+/// moved over the text.
+#[test]
+#[cfg(not(miri))]
+fn the_bar_that_appears_beside_the_more_button_repaints_only_itself() {
+    let mut window = Window::new(ferrum_proto::SEARCH_MINOR);
+    let pane = window.view.terminal().unwrap().pane();
+    let middle = Point::new(pane.x + pane.width / 2, pane.y + pane.height / 2);
+    let _over = window.event(&UiEvent::PointerMoved(middle));
+    assert!(window.view.more_button().is_some());
+    let _settled = (window.paint(1), window.paint(1));
+    let _asked = page_up(&mut window);
+    window.daemon(&history(400));
+    let damage = window.paint(1).1;
+    assert!(damage.contains(&strip(&window)), "the bar shows");
+    let area = |rect: &Rect| u64::from(rect.width) * u64::from(rect.height);
+    let painted: u64 = damage.iter().map(area).sum();
+    assert!(painted < area(&pane) / 2, "{damage:?}, {pane:?}");
+}
+
 /// `docs/09` §5: it appears on scroll, asks for its marks once, and one timer takes it away.
 #[test]
 #[cfg_attr(miri, ignore = "tiny-skia, as the other paint tests")]

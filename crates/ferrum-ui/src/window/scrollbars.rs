@@ -167,8 +167,8 @@ impl WindowView {
             || self.pane_state.drop.is_some()
     }
 
-    /// Where the bars, the chips, the search, the `…` of a pane, the text of a card and the notification of files
-    /// set aside are, as a hash: when one moves or goes, what it covered is painted again. With
+    /// Where the bars, the chips, the search, the text of a card and the notification of files set aside
+    /// are, as a hash: when one moves or goes, what it covered is painted again. With
     /// none of them nothing is hashed.
     pub(super) fn over_panes(&self) -> u64 {
         let mut look = std::hash::DefaultHasher::new();
@@ -177,9 +177,6 @@ impl WindowView {
         }
         if let Some(area) = self.search_area() {
             std::hash::Hash::hash(&area, &mut look);
-        }
-        if let Some((_, more)) = self.more_button() {
-            std::hash::Hash::hash(&more, &mut look);
         }
         if let Some((_, details)) = self.ended_details() {
             std::hash::Hash::hash(&details.rect, &mut look);

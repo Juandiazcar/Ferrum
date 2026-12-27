@@ -76,7 +76,13 @@ impl App {
 
     pub(super) fn apply_to_view(&mut self, message: &DaemonMessage) {
         let Some(window) = &mut self.window else { return };
+        // The marks of the scrollbar, asked for by the first notch of a scroll, and not the answer
+        // to a jump, which can end in a notice.
+        let has_only_marks = matches!(message, DaemonMessage::Prompts { session_id, .. }
+            if !window.view.is_jumping(*session_id));
         match window.view.apply(message, &mut self.actions) {
+            // A frame of their own takes the buffer that the next notch needs.
+            Ok(true) if has_only_marks => self.paint_soon(),
             Ok(true) => {
                 // The daemon already paces the frames of a session (`docs/02` §4: damage coalesced
                 // per frame interval): paint now rather than wait for the platform's next redraw

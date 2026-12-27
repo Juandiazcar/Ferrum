@@ -1,6 +1,6 @@
 //! What reaches the window without the user: the daemon's messages and the timers it asked for.
 
-use ferrum_proto::{DaemonMessage, ProtoError};
+use ferrum_proto::{DaemonMessage, ProtoError, SessionId};
 
 use super::WindowView;
 use crate::action::{Action, Wake};
@@ -59,6 +59,11 @@ impl WindowView {
             self.panes.view_mut(session).into_iter().for_each(TerminalView::marks_changed);
         }
         Ok(changed)
+    }
+
+    /// Whether the next answer about the prompts of `session` is that of a jump to one.
+    pub fn is_jumping(&self, session: SessionId) -> bool {
+        self.panes.view(session).is_some_and(TerminalView::is_jumping)
     }
 
     /// A timer of [`Action::Wake`] fired.

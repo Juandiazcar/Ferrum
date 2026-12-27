@@ -2,6 +2,22 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## The first release candidate (branch `chore/release-v1.0.0-rc.1`)
+
+The version is 1.0.0-rc.1, set by `cargo xtask release prepare`. A version with a hyphen was new to the packages; its audit found:
+
+- `.rpm`: `cargo generate-rpm` refuses the hyphen, so the packages of Linux ended there. It is `1.0.0~rc.1` now, older than 1.0.0.
+- AUR: `1.0.0_rc.1` is newer than `1.0.0` for pacman, so nobody would have been offered 1.0.0. It is `1.0.0rc.1` now.
+- AppStream: a release candidate has `type="development"`.
+- The changelog links its pull requests and names the requirements, has the sections *Security* and *Breaking*, and only tags of versions start a
+  section.
+- The environment `release` exists, with a reviewer and only for tags `v*`.
+- Seen once in its CI: `an_import_a_reflow_and_a_long_search_all_go_on` failed on Windows, as the reflows waited 685 ms of at most 500. The test took 40 s there and 10 s an hour
+  before on another runner with the same code of the daemon; it measures wall time on a shared computer. The limit stays.
+
+Open before 1.0.0: the checks by a person on the three systems and the Typometer numbers. `MV-GATE-2` passed on macOS (below). The notes of
+1.0.0 need the changes since the start, not only since the release candidate.
+
 ## The slow frames of a scroll (branch `perf/scroll-wakes`)
 
 `docs/03` §4 wanted every frame of a scroll through 10 000 lines within 4 ms. **Since 2026-12-27 it is 99.8 % of them, and none over 20 ms** (maintainer decision Q-58,
@@ -21,7 +37,8 @@ battery**, 3 334 notches a run, with other programs open:
 | where decoding counts as work too | 3 | 1.69 to 1.70 ms | 2.59 to 2.62 ms | 3.88 ms | 0, 0, 0 |
 | **this branch now, without the deadlines** | 7 | 1.72 to 1.75 ms (5 runs) | 2.64 to 2.68 ms (5 runs) | 11.18 ms | 0, 4, 1, 3, 1, 3, 0 |
 
-The measurement on mains power that `MV-GATE-2` asks for is still to be done. The
+On mains power (`MV-GATE-2`), with the code as merged, three runs had 5, 0 and 1 frames over 4 ms, the slowest 7.13 ms, p50 2.03 to 2.19 ms and p99 2.78 to 2.82 ms: within the limit,
+the first run by one frame. The
 p50 says nothing about the change: the same code had 2.2 ms in four runs in a row and 1.7 ms in the next runs, for a reason that was not found.
 
 - **A bug found on the way: the history of one session could show in another one.** The daemon reads the history of every session with one cursor, which knows

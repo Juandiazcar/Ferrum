@@ -1,7 +1,8 @@
 # Install
 
-**There is no release yet**, so there is nothing to download: build Ferrum from source. How the packages
-of the first release will work is [below](#the-packages-of-a-release).
+There is no finished version yet, only release candidates of 1.0, to try. Download one from
+[Releases](https://github.com/Juandiazcar/ferrum/releases) (what each file is, is
+[below](#the-packages-of-a-release)), or build Ferrum from source.
 
 ## Build
 
@@ -77,7 +78,8 @@ At most once in 24 hours, when a window gets the keyboard, Ferrum asks GitHub wh
 - ***Check now*** works either way, but within the same 24 hours: sooner, it makes no request and shows the last
   result and when the next check is possible. A check that failed counts too.
 - **Channel**: *Stable*, or *Beta*, which also offers versions that are not finished.
-- **Until the first release** there is nothing to find: *Check now* says that yours is the newest version.
+- **Until 1.0.0** the channel *Stable* has nothing to find: *Check now* says that yours is the newest version.
+  Release candidates are in *Beta*.
 
 ### What happens with a new version
 
@@ -103,8 +105,8 @@ it. Your settings and projects stay until you delete the folders above.
 
 ## The packages of a release
 
-This describes what the repository builds for the first release. **None of it is published yet.** Only the `.dmg`
-has been built and opened, on one Mac.
+The files are in [Releases](https://github.com/Juandiazcar/ferrum/releases). **The package managers do not have
+Ferrum yet.** Only the `.dmg` has been opened by a person, on one Mac.
 
 | System | With a package manager | As a file |
 |---|---|---|
@@ -128,7 +130,7 @@ first (below). Then:
 
 ### Check a download
 
-Each release will have a file `SHA256SUMS`. In the folder of the download:
+Each release has a file `SHA256SUMS`. In the folder of the download:
 
 ```bash
 sha256sum --ignore-missing -c SHA256SUMS         # Linux
@@ -139,5 +141,5 @@ shasum -a 256 --ignore-missing -c SHA256SUMS     # macOS
 Get-FileHash ferrum-VERSION-windows-x86_64.msi   # Windows: compare with the line in SHA256SUMS
 ```
 
-Every file will also have a signature, `FILE.minisig`, by the key in
+Every file also has a signature, `FILE.minisig`, by the key in
 [`packaging/minisign.pub`](../../packaging/minisign.pub): `minisign -Vm FILE -p minisign.pub`.

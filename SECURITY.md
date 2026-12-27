@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-The latest minor release. Ferrum is pre-alpha and has no release yet.
+The latest minor release. Until 1.0.0 is out, that is the latest release candidate.
 
 ## Reporting a vulnerability
 

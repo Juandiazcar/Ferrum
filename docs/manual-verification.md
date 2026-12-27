@@ -74,6 +74,19 @@ crash, no input over 10 s and no memory over 2 048 MB:
 was stopped when the code changed. It had no crash, hang or memory over the limit: an hour of `parse`, of `payload` and of `decode` (287
 million inputs), 59 minutes of `decode_chunk` (603 million), nothing of `load` and `theme`.
 
+MV-GATE-3 on Linux and Windows, 2026-12-27, on `4e11ce79`: an hour of each target on GitHub's hosted runners (`ubuntu-latest` and `windows-latest`, run 52115888588), with the
+corpus of the repository as the seed. No crash, no input over 10 s and no memory over 2 048 MB. These machines are slower than the Mac above, so
+they ran fewer inputs:
+
+| Target | Inputs, Linux | Coverage | Peak memory | Inputs, Windows | Coverage | Peak memory |
+|---|---|---|---|---|---|---|
+| `parse` | 651 724 | 10 131 | 742 MB | 194 969 | 9 296 | 664 MB |
+| `payload` | 1 231 787 | 9 267 | 619 MB | 639 412 | 9 014 | 688 MB |
+| `decode` | 137 688 817 | 5 451 | 608 MB | 56 312 308 | 5 442 | 729 MB |
+| `decode_chunk` | 163 423 590 | 377 | 545 MB | 22 644 313 | 379 | 617 MB |
+| `load` | 32 663 451 | 5 568 | 821 MB | 14 832 797 | 5 472 | 565 MB |
+| `theme` | 29 858 139 | 5 623 | 686 MB | 6 766 544 | 5 301 | 596 MB |
+
 ## Repository bootstrap (WP-00)
 
 | ID | Check | Linux | macOS | Windows |
@@ -350,7 +363,7 @@ What needs a person or the system:
 ## Packages and updates (WP-18, ADR 0030)
 
 The updater is tested without a network, against a key made by the test (`ferrum-app` `src/update/`). `release.yml`
-has not run yet. A dry run (*Run workflow*) makes the packages these rows need. For the update rows, build two
+has only had dry runs. A dry run (*Run workflow*) makes the packages these rows need. For the update rows, build two
 versions with a test key in `packaging/minisign.pub`, never committed.
 
 | ID | Check | Linux | macOS | Windows |
@@ -406,8 +419,8 @@ row above.
 | ID | Check | Linux | macOS | Windows |
 |---|---|---|---|---|
 | MV-GATE-1 | `AC-MEM-04`: `cargo xtask memcheck --hidpi` on a display at 1.5 or more, with the window in view until it ends | pending | passed, run R1: scale 2.0, `cargo xtask memcheck --hidpi`: 48 416 280 bytes in total, 27 680 280 without the surface (limit 42 MB) | pending |
-| MV-GATE-2 | `AC-PERF-01`, `AC-PERF-04`, `AC-PERF-05` and the scrolling of `docs/03` §4 at their targets: `cargo xtask latency`, `flood`, `startup` without `--against` and `scroll` without `--against`, on a computer on mains power that does nothing else, with a load below half its number of cores and the pointer outside the window. Hosted runners hold the comparison with the base and twice the target; the 60 frames a second also there, where the base shows them | pending | **fails**, run R1 (R1-9), only by scrolling: 3, 1 and 5 of 3 334 frames over 4 ms in three runs, the slowest 4.39, 5.42 and 6.09 ms, load 4.9, 3.1 and 2.6; the limit is 99.8 % within 4 ms and none over 20 ms since then (ADR 0035), to be run again. The rest holds, although the load was 5 to 10: keys p50 0.165 ms, p99 1.955 ms; echo p99 0.288 ms beside a flood, 60.0 frames a second; start cold 193 ms at most of 250, warm 116 ms at most of 120 | pending |
-| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes. `docs/08` §5 wants the line on the three systems | pending | passed, run R3: an hour of each of the six targets on `44156ed1`, no crash, hang or memory over the limit | pending |
+| MV-GATE-2 | `AC-PERF-01`, `AC-PERF-04`, `AC-PERF-05` and the scrolling of `docs/03` §4 at their targets: `cargo xtask latency`, `flood`, `startup` without `--against` and `scroll` without `--against`, on a computer on mains power that does nothing else, with a load below half its number of cores and the pointer outside the window. Hosted runners hold the comparison with the base and twice the target; the 60 frames a second also there, where the base shows them | pending | passed 2026-12-27 with the limit of ADR 0035, on the code of `412645da`, Apple M2 on mains power, load 2.0 to 3.1 of 8 cores, with other programs open: scrolling 5, 0 and 1 of 3 334 frames over 4 ms in three runs, the slowest 7.13, 3.80 and 4.69 ms; keys p50 0.620 ms, p99 6.763 ms; echo p99 0.269 ms beside a flood, 60.0 frames a second; start cold 178 ms at most of 250, warm 108 ms at most of 120. Run R1 (R1-9) had failed by scrolling, with the limit of then: 3, 1 and 5 frames over 4 ms | pending |
+| MV-GATE-3 | `AC-TERM-03`: one hour of `cargo +nightly fuzz run <target> -- -max_total_time=3600 -timeout=10 -rss_limit_mb=2048` for each target of `nightly.yml`, whose own runs are 10 minutes. `docs/08` §5 wants the line on the three systems | passed 2026-12-27: an hour of each of the six targets on `4e11ce79`, on a hosted runner | passed, run R3: an hour of each of the six targets on `44156ed1`, no crash, hang or memory over the limit | passed 2026-12-27: an hour of each of the six targets on `4e11ce79`, on a hosted runner |
 | MV-GATE-4 | `vttest`, the menus 1, 2, 3, 6, 8 and 11 of `docs/08` §6; the result goes to the release notes | pending | partial, run R1: vttest 2.7 at 80×24, the menus typed by a script and their screens read: 1, 2, 3, 6, 8 and 11 are right, except what `docs/user/compat.md` lists (132 columns, protected fields, DA3) and what it leaves out (R1-4). Not run: SRM, S8C1T, SL and SR. By eye pending. Run R2: `compat.md` now lists those of R1-4 | pending |
 | MV-GATE-5 | The application list of `docs/08` §6: each one started, used for 2 minutes, resized, scrolled and closed | pending | partial, run R1: `vim`, `nvim`, `emacs -nw`, `nano` (pico here), `tmux`, `less`, `htop`, `btop`, `fzf`, `lazygit`, `mc`, `ncdu`, `cmatrix`, `man`, `git log --graph --color`, `bat` and `rg`: started, used by keys, resized twice and closed, and the shell was back each time. Seconds, not 2 minutes. `ssh`, `claude` and `codex` pending | pending |
 | MV-GATE-6 | `AC-MEM-02` where ADR 0031 was not measured: `cargo xtask memcheck --idle` on macOS 12 and on an Intel Mac, with the window in view until it ends; the `MEMCHECK` line has the window below 22 000 000 bytes | not needed | pending | not needed |

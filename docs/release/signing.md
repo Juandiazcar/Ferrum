@@ -31,8 +31,8 @@ Only the job `sign` of `release.yml` is in it. It starts after your approval, on
 runs nothing but `minisign`. The workflow refuses a tag while a `MINISIGN_*` secret is visible outside the
 environment, or while the environment has no reviewer. It cannot see who approved or when a secret was set.
 
-Run once, with [`gh`](https://cli.github.com/) signed in as the owner. **None of this has been run yet**;
-the two secrets are still those of the repository, so a tag is refused until then.
+With [`gh`](https://cli.github.com/) signed in as the owner. It was run on
+2026-12-27: the two secrets are only in the environment. For another repository, or to make it again:
 
 ```bash
 repo=Juandiazcar/ferrum

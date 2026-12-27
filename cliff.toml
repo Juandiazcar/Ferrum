@@ -1,13 +1,13 @@
 # git-cliff configuration — Conventional Commits → CHANGELOG.md (docs/06 §9)
 [changelog]
-header = "# Changelog\n\nAll notable changes to Ferrum. Format based on Conventional Commits.\n"
+header = "# Changelog\n\nAll notable changes to Ferrum. Format based on Conventional Commits.\n\n"
 body = """
 {% if version %}## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
 {% else %}## [Unreleased]
 {% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}
 ### {{ group | striptags | trim | upper_first }}
-{% for commit in commits %}- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | upper_first }}{% if commit.breaking %} **(breaking)**{% endif %}
+{% for commit in commits %}- {% if commit.scope %}**{{ commit.scope }}:** {% endif %}{{ commit.message | upper_first }}{% set_global ids = [] %}{% for footer in commit.footers %}{% if footer.token == "Refs" %}{% for id in footer.value | replace(from="\n", to=" ") | split(pat=",") %}{% if id is matching("^ *(FR|NFR|AC)-") %}{% set_global ids = ids | concat(with=id | trim) %}{% endif %}{% endfor %}{% endif %}{% endfor %}{% if ids %} [{{ ids | unique | join(sep=", ") }}]{% endif %}{% if commit.breaking %} **(breaking)**{% endif %}
 {% endfor %}
 {% endfor %}
 """
@@ -19,7 +19,16 @@ filter_unconventional = true
 split_commits = false
 protect_breaking_commits = true
 sort_commits = "oldest"
+# Only versions: not `channel-beta` of release.yml, nor the marks of a working copy.
+tag_pattern = "^v[0-9]"
+commit_preprocessors = [
+  { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/Juandiazcar/ferrum/pull/${1}))" },
+]
 commit_parsers = [
+  { message = '^\w+(\([^)]*\))?!:', group = "Breaking" },
+  { message = '(?s)^\w.*\nBREAKING[ -]CHANGE: ', group = "Breaking" },
+  # An update that repairs something is `fix(deps)`: so far, advisories. The others are `build(deps)`.
+  { message = '^fix\(deps\)', group = "Security" },
   { message = "^feat", group = "Added" },
   { message = "^fix", group = "Fixed" },
   { message = "^perf", group = "Performance" },

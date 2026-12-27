@@ -147,8 +147,9 @@ fn update(files: &Files, version: &str) -> Result<String> {
 
 /// Fills a template: `{{version}}`, and `{{sha256 END}}` with the hash of `ferrum-VERSION-END`.
 fn fill(template: &str, files: &Files, version: &str) -> Result<String> {
-    // Arch Linux allows no hyphen in a version.
-    let text = template.replace("{{pkgver}}", &version.replace('-', "_"));
+    // Arch Linux allows no hyphen in a version. `1.0.0rc.1` is older than `1.0.0` there, and
+    // `1.0.0_rc.1` would be newer.
+    let text = template.replace("{{pkgver}}", &version.replace('-', ""));
     let text = text.replace("{{version}}", version);
     let mut parts = text.split("{{sha256 ");
     let mut filled = parts.next().unwrap_or_default().to_owned();
@@ -188,6 +189,9 @@ mod tests {
             let text = std::fs::read_to_string(root.join(template)).unwrap();
             let filled = fill(&text, &files(&names), "1.0.0-rc.1").unwrap();
             assert!(filled.contains("1.0.0-rc.1"), "{template}");
+            if template.ends_with("PKGBUILD") {
+                assert!(filled.contains("pkgver=1.0.0rc.1\n"), "{template}");
+            }
             if !template.ends_with("version.yaml") && !template.ends_with("locale.yaml") {
                 assert!(filled.contains(&"ab".repeat(32)), "{template}");
                 assert!(fill(&text, &Files::new(), "1.0.0-rc.1").is_err(), "{template}");

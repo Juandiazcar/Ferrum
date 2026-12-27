@@ -64,7 +64,7 @@ Opus subagents implement. Ask the maintainer only on real doubts.
 no prints outside an output module · functions ≤ ~40 lines and ≤ 4 params, no bool flag params (enums) ·
 files ≤ ~400 lines, no `mod.rs` · narrow `#[allow]` with a reason/INVARIANT · every dependency: latest stable
 verified on crates.io, `default-features = false`, recorded in `docs/07` · internal path deps carry
-`version = "0.1.0"` · CI uses `--locked` · atomic commits, Conventional Commits with a real scope ·
+the version of the workspace · CI uses `--locked` · atomic commits, Conventional Commits with a real scope ·
 `Q-NN` only for real spec conflicts (no self-chosen defaults, no PROVISIONAL).
 
 ### Stacked PR trap (learned)

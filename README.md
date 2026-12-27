@@ -30,9 +30,8 @@ and stays small.</p>
 
 ## Status
 
-Pre-alpha, for macOS, Linux and Windows. There is no release to download yet:
-[build it from source](docs/user/install.md). The packages and the updater are written, and nothing has been
-published with them. It is measured on macOS. On Linux and Windows the automatic
+A release candidate of 1.0, for macOS, Linux and Windows: a version to try, not the finished one.
+[Download it or build it](docs/user/install.md). It is measured on macOS. On Linux and Windows the automatic
 tests run, but most checks by a person are pending
 ([list](docs/manual-verification.md)).
 

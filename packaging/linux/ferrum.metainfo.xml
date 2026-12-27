@@ -23,6 +23,6 @@
   </provides>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="{{version}}" date="{{date}}"/>
+    <release version="{{version}}" type="{{type}}" date="{{date}}"/>
   </releases>
 </component>

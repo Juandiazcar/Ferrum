@@ -8,7 +8,7 @@ members = ["crates/*", "xtask"]
 exclude = ["spikes", "crates/ferrum-config/fuzz", "crates/ferrum-proto/fuzz", "crates/ferrum-scrollback/fuzz", "crates/ferrum-vt/fuzz"]
 
 [workspace.package]
-version = "0.1.0"
+version = "1.0.0-rc.1"
 edition = "2024"
 rust-version = "1.97"
 license = "MIT OR Apache-2.0"
@@ -19,17 +19,17 @@ publish = false
 [workspace.dependencies]
 # internal. Each entry carries the workspace version: cargo-deny's wildcard ban rejects path-only entries.
 # `cargo xtask release prepare` (WP-18) must bump these together with [workspace.package].version.
-ferrum-vt         = { path = "crates/ferrum-vt", version = "0.1.0" }
-ferrum-scrollback = { path = "crates/ferrum-scrollback", version = "0.1.0" }
-ferrum-proto      = { path = "crates/ferrum-proto", version = "0.1.0" }
-ferrum-pty        = { path = "crates/ferrum-pty", version = "0.1.0" }
-ferrum-daemon     = { path = "crates/ferrum-daemon", version = "0.1.0" }
-ferrum-render     = { path = "crates/ferrum-render", version = "0.1.0" }
-ferrum-ui         = { path = "crates/ferrum-ui", version = "0.1.0" }
-ferrum-config     = { path = "crates/ferrum-config", version = "0.1.0" }
-ferrum-project    = { path = "crates/ferrum-project", version = "0.1.0" }
-ferrum-platform   = { path = "crates/ferrum-platform", version = "0.1.0" }
-ferrum-testkit    = { path = "crates/ferrum-testkit", version = "0.1.0" }
+ferrum-vt         = { path = "crates/ferrum-vt", version = "1.0.0-rc.1" }
+ferrum-scrollback = { path = "crates/ferrum-scrollback", version = "1.0.0-rc.1" }
+ferrum-proto      = { path = "crates/ferrum-proto", version = "1.0.0-rc.1" }
+ferrum-pty        = { path = "crates/ferrum-pty", version = "1.0.0-rc.1" }
+ferrum-daemon     = { path = "crates/ferrum-daemon", version = "1.0.0-rc.1" }
+ferrum-render     = { path = "crates/ferrum-render", version = "1.0.0-rc.1" }
+ferrum-ui         = { path = "crates/ferrum-ui", version = "1.0.0-rc.1" }
+ferrum-config     = { path = "crates/ferrum-config", version = "1.0.0-rc.1" }
+ferrum-project    = { path = "crates/ferrum-project", version = "1.0.0-rc.1" }
+ferrum-platform   = { path = "crates/ferrum-platform", version = "1.0.0-rc.1" }
+ferrum-testkit    = { path = "crates/ferrum-testkit", version = "1.0.0-rc.1" }
 
 # windowing & rendering
 winit             = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }

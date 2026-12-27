@@ -350,7 +350,7 @@ What needs a person or the system:
 ## Packages and updates (WP-18, ADR 0030)
 
 The updater is tested without a network, against a key made by the test (`ferrum-app` `src/update/`). `release.yml`
-has not run yet. A dry run (*Run workflow*) makes the packages these rows need. For the update rows, build two
+has only had dry runs. A dry run (*Run workflow*) makes the packages these rows need. For the update rows, build two
 versions with a test key in `packaging/minisign.pub`, never committed.
 
 | ID | Check | Linux | macOS | Windows |

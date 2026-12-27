@@ -2,6 +2,42 @@
 
 Honest state of the build (`docs/spec/docs/12-build-order.md`). Numbers appear here only when measured.
 
+## The slow frames of a scroll (branch `perf/scroll-wakes`)
+
+`docs/03` §4 wanted every frame of a scroll through 10 000 lines within 4 ms. **Since 2026-12-27 it is 99.8 % of them, and none over 20 ms** (maintainer decision Q-58,
+ADR 0035): 6 of the 3 334 frames of a run may be over 4 ms. Measured with `cargo xtask scroll` on an Apple M2 **on
+battery**, 3 334 notches a run, with other programs open:
+
+| | runs | p50 | p99 | slowest | over 4 ms, by run |
+|---|---|---|---|---|---|
+| `main` (4e11ce79) | 1 | 2.19 ms | 3.73 ms | 18.46 ms | 23 |
+| with the threads and the emoji of this branch | 2 | | | | 4, 5 |
+| and the axes of `swash` | 2 | | | | 5, 4 |
+| and found faces without hinting | 2 | | | | 2, 3 |
+| and the marks with the next frame, with the measuring code still in | 2 | 1.94 ms | 3.03 ms | 7.39 ms | 2, 2 |
+| this branch, before the audit | 6 | 1.70 to 1.91 ms | 2.62 to 2.69 ms | 18.76 ms | 0, 2, 0, 0, 1, 0 |
+| with its corrections, deadline by time since a long sleep | 9 | 1.68 to 2.21 ms | 2.57 to 2.77 ms | 5.09 ms | 2, 2, 1, 1, 0, 0, 0, 1, 1 |
+| deadline by work done | 2 | 1.69 and 1.70 ms | 2.59 and 2.61 ms | 3.93 ms | 0, 0 |
+| where decoding counts as work too | 3 | 1.69 to 1.70 ms | 2.59 to 2.62 ms | 3.88 ms | 0, 0, 0 |
+| **this branch now, without the deadlines** | 7 | 1.72 to 1.75 ms (5 runs) | 2.64 to 2.68 ms (5 runs) | 11.18 ms | 0, 4, 1, 3, 1, 3, 0 |
+
+The measurement on mains power that `MV-GATE-2` asks for is still to be done. The
+p50 says nothing about the change: the same code had 2.2 ms in four runs in a row and 1.7 ms in the next runs, for a reason that was not found.
+
+- **A bug found on the way: the history of one session could show in another one.** The daemon reads the history of every session with one cursor, which knows
+  the chunk it holds by its number, and each session numbered its chunks from 0. A chunk now has a number of its own in the process.
+- **Late threads.** macOS wakes the three threads that a notch goes through 2 to 15 ms late now and then. With the policy of threads with a deadline the last 5 runs had none, but it is
+  `unsafe`, and the maintainer turned it down: it is not in the code. The highest ordinary class did not help. These are the slow frames that are left.
+- **A page over two chunks** decompressed both again at every notch (1.4 ms). The cursor keeps two chunks: one more buffer of about 80 KB, and the second one is freed when it is over 512 KB.
+- **The first notch** painted the whole pane, for the scrollbar appeared beside the `…`; and the marks of the scrollbar came in a frame of their own, which took the
+  buffer of the second notch. They now go with the next frame.
+- **Letters seen for the first time.** `swash` kept the axes of the letter before, so a fallback face was prepared for hinting again after each Latin letter
+  (1 to 2 ms on a slow core); an emoji too large for its cells was decoded twice. **A change to see:** a face that only the coverage search found is no longer hinted,
+  as its preparation takes that time once per size. Chosen fonts, the generic families and the embedded one are hinted as before.
+- One frame of 18.76 ms in one run has no known cause.
+- Seen once: `a_client_learns_in_the_order_the_worker_finished` failed in a whole run and passes alone, as the path of its socket in the temporary directory of macOS was
+  too long. The test is not of this branch.
+
 ## A menu for each session, and *Hide pane* (branch `feat/ui-session-menu`)
 
 Asked by the maintainer after daily use (Q-60): what could be done with a pane had only a key or the palette.

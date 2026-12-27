@@ -92,6 +92,9 @@ impl WindowView {
         let buffer_age = if is_unknown { 0 } else { buffer_age };
         let (over_panes, nothing) = (self.over_panes(), DefaultHasher::new().finish());
         let moved = self.layers.over_panes.record_over(buffer_age, over_panes, nothing);
+        // Apart from the rest: a scrollbar that appears beside the `…` covers no trace either.
+        let more = self.more_button().map_or(nothing, |(_, rect)| hash_of(rect));
+        let moved = self.layers.more.record_over(buffer_age, more, nothing) || moved;
         let buffer_age = if moved { 0 } else { buffer_age };
         let repaint = self.regions_to_repaint(glyphs.generation(), buffer_age);
         let more = self.more_button();
@@ -195,6 +198,7 @@ impl WindowView {
         }
         self.regions.iter_mut().for_each(RegionHistory::drop_last);
         self.layers.over_panes.drop_last();
+        self.layers.more.drop_last();
         self.panes.drop_last();
     }
 

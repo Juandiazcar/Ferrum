@@ -178,6 +178,20 @@ fn glyphs_of_dropped_faces_leave_the_cache() {
     assert_eq!(glyphs.cached_glyphs(), with_greek + 1, "λ left, Ж and x came");
 }
 
+/// Hinting is for the faces that were chosen: a found one would be prepared inside a frame.
+#[test]
+#[cfg_attr(miri, ignore = "fontdb maps the font files; Miri cannot map memory")]
+fn only_a_face_of_the_coverage_search_is_a_found_one() {
+    let (_dir, system) = crate::test_fonts::fixture_fonts();
+    let (mut glyphs, _) = glyphs(Some(system));
+    let mut is_found = |ch| {
+        let glyph = glyphs.fonts.glyph(ch, TextStyle::REGULAR, Presentation::Text);
+        assert!(glyph.id != 0, "{ch}");
+        glyphs.fonts.is_found(glyph.face)
+    };
+    assert_eq!(['x', 'λ'].map(&mut is_found), [false, true]);
+}
+
 #[test]
 fn lcd_text_blends_each_channel() {
     let (mut glyphs, metrics) = glyphs(None);

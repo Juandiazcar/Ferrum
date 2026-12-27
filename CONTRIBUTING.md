@@ -42,7 +42,7 @@ Which crate a change belongs in: [`docs/spec/docs/04`](docs/spec/docs/04-reposit
 | `cargo xtask memcheck` | memory in the reference scenario; `--quick` for the scenario alone, `--daemon-only` without a window, `--hidpi` at the display's scale, `--idle` with one empty session, `--release` after sessions close |
 | `cargo xtask flood`, `latency` | response and frame rate while a session floods, and response per keystroke; they open windows, on a quiet computer |
 | `cargo xtask startup`, `idle` | time from launch to the first frame, and no wake-ups at rest (about 10 minutes) |
-| `cargo xtask scroll` | the slowest frame of the wheel through 10 000 lines, in a window for about a minute |
+| `cargo xtask scroll` | the slow frames of the wheel through 10 000 lines, in a window for about a minute |
 | `cargo xtask alacritty` | `cat` of 100 MB beside Alacritty, which it builds in the system's temporary folder; informational |
 | `cargo xtask dist sizes --against <commit>` | the size of each program against that commit, and of its largest crates with `cargo-bloat` installed; more than 5 % larger fails, unless the pull request has the label `size-ok` |
 | `cargo xtask soak --minutes N` | looks for leaks in a long run |

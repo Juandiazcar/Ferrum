@@ -40,6 +40,11 @@ pub(super) struct Asking {
 }
 
 impl TerminalView {
+    /// Whether a jump waits for the daemon's answer.
+    pub(crate) fn is_jumping(&self) -> bool {
+        self.asking.jumps != 0
+    }
+
     /// *Previous prompt* (`Older`) or *Next prompt*.
     pub(crate) fn jump_prompt(&mut self, toward: Toward, out: &mut Vec<Action>) {
         let step = match toward {

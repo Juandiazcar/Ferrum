@@ -31,9 +31,12 @@ use crate::memory::MemoryReport;
 use crate::spill::{SpillHandle, SpillStore};
 use crate::style::StyleTable;
 
-/// The origin token of the next scrollback: chunk ids restart at 0 in every scrollback, so a
-/// sealed blob also carries the token of the scrollback it came from.
+/// The origin token of the next scrollback: a sealed blob carries the token of the
+/// scrollback it came from.
 static NEXT_ORIGIN: AtomicU64 = AtomicU64::new(0);
+/// The id of the next chunk of any scrollback: one [`LineCursor`] reads those of every session, and
+/// knows by the id which chunks it holds.
+static NEXT_CHUNK_ID: AtomicU64 = AtomicU64::new(0);
 
 /// Whether cold chunks can leave RAM.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +120,6 @@ pub struct Scrollback {
     head_skip: usize,
     /// Lines of the hot chunk already dropped (only while there is no sealed chunk).
     hot_skip: usize,
-    next_chunk_id: u64,
     retained: usize,
     ram_sealed_lines: usize,
     spilled_chunks: usize,
@@ -156,7 +158,6 @@ impl Scrollback {
             inline_seals: 0,
             head_skip: 0,
             hot_skip: 0,
-            next_chunk_id: 0,
             retained: 0,
             ram_sealed_lines: 0,
             spilled_chunks: 0,

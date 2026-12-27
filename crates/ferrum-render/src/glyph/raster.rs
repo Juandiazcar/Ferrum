@@ -2,16 +2,16 @@
 //! per color channel for LCD text (`docs/02` §6: optional, on opaque backgrounds), premultiplied
 //! color for emoji.
 
-use swash::FontRef;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform, Vector};
+use swash::{FontRef, NormalizedCoord, TableProvider as _, tag_from_bytes};
 
 use super::Antialias;
 use super::cache::{GlyphImage, Pixels};
 use crate::blit::ROW_ALIGN;
 use crate::font::metrics::f32_from;
-use crate::font::{Face, Fonts, Glyph};
+use crate::font::{Face, Fonts, Glyph, sbix};
 
 /// Glyph pen positions are quantized to quarter pixels (the `subpixel_q` of the cache key,
 /// `docs/02` §6), the step `FreeType` and Skia use for subpixel glyph positioning: a rendering
@@ -53,6 +53,9 @@ pub(crate) struct At {
 pub(crate) struct Rasterizer {
     context: ScaleContext,
     image: Image,
+    /// Glyphs drawn, to tell that none is drawn twice.
+    #[cfg(test)]
+    drawn: usize,
 }
 
 impl std::fmt::Debug for Rasterizer {
@@ -63,7 +66,12 @@ impl std::fmt::Debug for Rasterizer {
 
 impl Rasterizer {
     pub(crate) fn new() -> Self {
-        Self { context: ScaleContext::new(), image: Image::new() }
+        Self {
+            context: ScaleContext::new(),
+            image: Image::new(),
+            #[cfg(test)]
+            drawn: 0,
+        }
     }
 
     /// Rasterizes `glyph` as `at` says. A color glyph larger than its fit is drawn again at the
@@ -72,8 +80,14 @@ impl Rasterizer {
     pub(crate) fn render(&mut self, fonts: &Fonts, glyph: Glyph, at: At) -> Option<GlyphImage> {
         let face = fonts.face(glyph.face)?;
         let request = Request { face, glyph, at };
-        let mut image = self.render_at(fonts, request)?;
         let fit = at.fit;
+        if let Some(size) = fitted_size(fonts, request) {
+            let at = At { size, ..at };
+            let mut image = self.render_at(fonts, Request { at, ..request })?;
+            image.advance = image.advance.map(|advance| advance.min(f32_from(fit.width)));
+            return Some(image);
+        }
+        let mut image = self.render_at(fonts, request)?;
         if face.is_color() && (image.width > fit.width || image.height > fit.height) {
             let scale = ratio(fit.width, image.width).min(ratio(fit.height, image.height));
             let at = At { size: at.size * scale, ..at };
@@ -87,8 +101,15 @@ impl Rasterizer {
 
     fn render_at(&mut self, fonts: &Fonts, request: Request<'_>) -> Option<GlyphImage> {
         let Request { face, glyph, at } = request;
+        #[cfg(test)]
+        {
+            self.drawn += 1;
+        }
         face.with_font(fonts.system(), |font| {
-            let ok = self.scale_into(font, &request);
+            // Hinting prepares a face once per size, 1 to 2 ms for one with every script, inside
+            // the frame that first shows it (`docs/03` §4): only chosen faces are worth it.
+            let hint = !face.is_color() && !fonts.is_found(glyph.face);
+            let ok = self.scale_into(font, &request, hint);
             let advance = font.glyph_metrics(&[]).scale(at.size).advance_width(glyph.id);
             ok.then(|| convert(&self.image, advance))
         })
@@ -96,14 +117,17 @@ impl Rasterizer {
         .flatten()
     }
 
-    fn scale_into(&mut self, font: FontRef<'_>, request: &Request<'_>) -> bool {
+    fn scale_into(&mut self, font: FontRef<'_>, request: &Request<'_>, hint: bool) -> bool {
         let Request { face, glyph, at } = *request;
         let is_color = face.is_color();
         let mut scaler = self
             .context
             .builder(font)
             .size(at.size)
-            .hint(!is_color)
+            .hint(hint)
+            // `swash` keeps the coordinates of the glyph before: they made a face without axes
+            // another one to its hinting cache, which prepared it again (1 to 2 ms).
+            .normalized_coords(NO_COORDS)
             .variations(face.weight_setting(glyph.weight))
             .build();
         let sources: &[Source] = if is_color { &COLOR_SOURCES } else { &TEXT_SOURCES };
@@ -130,6 +154,37 @@ impl Rasterizer {
         render.render_into(&mut scaler, glyph.id, &mut self.image)
     }
 }
+
+/// The size at which a color bitmap fits, when it would not at the size asked for: told from the
+/// size of the bitmap, before it is decoded, so that it is decoded once.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "as `swash` rounds the same positive sizes, far below 2^16"
+)]
+fn fitted_size(fonts: &Fonts, request: Request<'_>) -> Option<f32> {
+    let Request { face, glyph, at } = request;
+    if !face.is_color() {
+        return None;
+    }
+    let (width, height) = face.with_font(fonts.system(), |font| {
+        // Layered outlines go first (`COLOR_SOURCES`).
+        if font.table_by_tag(tag_from_bytes(b"COLR")).is_some() {
+            return None;
+        }
+        let table = font.table_by_tag(tag_from_bytes(b"sbix"))?;
+        let bitmap = sbix::bitmap(table, glyph.id, at.size as u16)?;
+        let scale = at.size / f32::from(bitmap.ppem);
+        let scaled = |side: u32| (f32_from(side) * scale) as u32;
+        Some((scaled(bitmap.width), scaled(bitmap.height)))
+    })??;
+    let fit = at.fit;
+    let scale = ratio(fit.width, width).min(ratio(fit.height, height));
+    (width > fit.width || height > fit.height).then_some(at.size * scale)
+}
+
+/// Every axis of a face at its default.
+const NO_COORDS: [NormalizedCoord; 0] = [];
 
 /// One glyph to rasterize.
 #[derive(Clone, Copy)]
@@ -257,6 +312,81 @@ mod tests {
             mask.contains(&255)
                 && mask.iter().copied().filter(|c| *c == 0).count() > mask.len() / 3
         );
+    }
+
+    /// The coordinates of a glyph on the axes of its face do not reach the next face.
+    #[test]
+    #[cfg_attr(miri, ignore = "fontdb maps the font files; Miri cannot map memory")]
+    fn a_face_is_not_drawn_at_the_weight_of_the_one_before() {
+        // The embedded font, with an axis that is not asked for: it stays at its default.
+        let mut font = crate::font::EMBEDDED.to_vec();
+        for at in 0..font.len() - 4 {
+            if &font[at..at + 4] == b"wght" {
+                font[at..at + 4].copy_from_slice(b"XXXX");
+            }
+        }
+        let (_dir, system) = crate::test_fonts::one_font(&font);
+        let family = Family::System(crate::font::EMBEDDED_FAMILY);
+        let mut fonts = Fonts::new(family, Some(system)).unwrap();
+        let glyph = fonts.glyph('A', TextStyle::REGULAR, Presentation::Text);
+        assert!(fonts.face(glyph.face).unwrap().weight_setting(400).is_none());
+        let mut embedded = Fonts::new(Family::Embedded, None).unwrap();
+        let bold = TextStyle { weight: 800, ..TextStyle::REGULAR };
+        let bold = embedded.glyph('A', bold, Presentation::Text);
+        let mut reused = Rasterizer::new();
+        let _bold = reused.render(&embedded, bold, at(Antialias::Grayscale)).unwrap();
+        let after = reused.render(&fonts, glyph, at(Antialias::Grayscale)).unwrap();
+        assert_eq!(after, direct(&fonts, glyph));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "fontdb maps the font files; Miri cannot map memory")]
+    fn only_a_face_of_the_coverage_search_is_not_hinted() {
+        let chosen = Family::System("Ferrum Test Greek");
+        for (family, is_hinted) in [(chosen, true), (Family::Embedded, false)] {
+            let (_dir, system) = crate::test_fonts::fixture_fonts();
+            let mut fonts = Fonts::new(family, Some(system)).unwrap();
+            let glyph = fonts.glyph('ε', TextStyle::REGULAR, Presentation::Text);
+            let at = At { size: 13.0, ..at(Antialias::Grayscale) };
+            let request = Request { face: fonts.face(glyph.face).unwrap(), glyph, at };
+            let [plain, hinted] = [false, true].map(|hint| {
+                let mut raster = Rasterizer::new();
+                let draw = |font: FontRef<'_>| raster.scale_into(font, &request, hint);
+                assert_eq!(request.face.with_font(fonts.system(), draw), Some(true));
+                convert(&raster.image, 0.0).unwrap().pixels
+            });
+            assert_ne!(plain, hinted, "hinting shows");
+            let drawn = Rasterizer::new().render(&fonts, glyph, at).unwrap().pixels;
+            assert_eq!(drawn, if is_hinted { hinted } else { plain }, "{family:?}");
+        }
+    }
+
+    /// A bitmap of Apple's kind that is too large is decoded once, and looks as it did when it was
+    /// decoded at the size asked for first.
+    #[test]
+    #[cfg_attr(miri, ignore = "fontdb maps the font files; Miri cannot map memory")]
+    fn a_bitmap_too_large_for_its_cells_is_decoded_once() {
+        let (_dir, system) = crate::test_fonts::bitmap_font('λ', 40);
+        let mut fonts = Fonts::new(Family::Embedded, Some(system)).unwrap();
+        let glyph = fonts.glyph('λ', TextStyle::REGULAR, Presentation::Text);
+        let face = fonts.face(glyph.face).unwrap();
+        assert!(face.is_color());
+        let fit = Fit { width: 14, height: 16 };
+        for (size, is_too_large) in [(12.0, false), (17.5, true), (26.0, true), (60.0, true)] {
+            let at = At { size, fit, subpixel: 0, antialias: Antialias::Grayscale };
+            let request = Request { face, glyph, at };
+            let mut twice = Rasterizer::new();
+            let mut old = twice.render_at(&fonts, request).unwrap();
+            assert_eq!(old.width > fit.width || old.height > fit.height, is_too_large, "{size}");
+            if is_too_large {
+                let scale = ratio(fit.width, old.width).min(ratio(fit.height, old.height));
+                let at = At { size: size * scale, ..at };
+                old = twice.render_at(&fonts, Request { at, ..request }).unwrap();
+            }
+            let mut raster = Rasterizer::new();
+            let drawn = raster.render(&fonts, glyph, at).unwrap();
+            assert_eq!((drawn.pixels, raster.drawn), (old.pixels, 1), "at {size}");
+        }
     }
 
     #[test]

@@ -111,7 +111,8 @@ enum Command {
     },
     /// No wake-ups and 0.0 % CPU in 30 s (`AC-PERF-06`) of release `ferrum` and `ferrumd` at rest.
     Idle,
-    /// Scrolls through 10 000 lines of history: every frame within 4 ms (`docs/03` §4).
+    /// Scrolls through 10 000 lines of history: 99.8 % of the frames within 4 ms and
+    /// none over 20 ms (`docs/03` §4).
     Scroll {
         /// Also compare with this git revision (`docs/08` §8: hosted runners), with twice the time
         /// as the limit.

@@ -5,6 +5,7 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use ferrum_ui::Command;
 use winit::event::{Ime, WindowEvent};
 
 use super::seen::{open, screen, settle, two};
@@ -62,6 +63,57 @@ fn a_frame_without_rows_goes_with_the_next_rows() {
     assert_eq!((asked.painted.get(), wait(&mut h)), (2, None), "painted with the rows");
 }
 
+/// `docs/03` §4: the first notch of a scroll asks for the marks of the scrollbar. A frame of their
+/// own takes the buffer that the next notch needs.
+#[test]
+fn the_marks_of_the_scrollbar_go_with_the_next_frame() {
+    let up = KeyEvent::press(Key::Named(NamedKey::PageUp), Modifiers::SHIFT);
+    let (mut h, painted) = told_no_prompts(|view, asks| {
+        view.handle(&UiEvent::Key(up), asks);
+    });
+    assert_eq!(painted, 0, "not in a frame of their own");
+    assert!(wait(&mut h).is_some_and(|wait| wait < MINUTE), "but soon");
+}
+
+/// The notice that a session has no prompt answers a key: it waits for no other frame.
+#[test]
+fn the_notice_of_no_prompts_is_painted_at_once() {
+    let (_, painted) = told_no_prompts(|view, asks| view.command(Command::PromptPrevious, asks));
+    assert_eq!(painted, 1);
+}
+
+/// The frames painted when the daemon answers that a session has no prompts, after `ask`.
+fn told_no_prompts(ask: impl FnOnce(&mut WindowView, &mut Vec<Action>)) -> (Harness, u32) {
+    let (mut h, asked) = shown_window();
+    window(&mut h).view.set_protocol_minor(PROTOCOL_VERSION.minor);
+    let (session_id, numbering) = (SessionId(4), 0);
+    let top = DaemonMessage::ScreenTop { session_id, numbering, line: 90 };
+    h.daemon(&[top, screen(4)]);
+    let painted = asked.painted.get();
+    let mut asks = Vec::new();
+    let view = &mut h.app.window.as_mut().unwrap().view;
+    ask(view, &mut asks);
+    view.prepare(&h.app.glyphs, &mut asks).unwrap();
+    let request = asks.iter().find_map(|action| match action {
+        Action::ListPrompts { request, .. } => Some(*request),
+        _ => None,
+    });
+    let request = request.unwrap_or_else(|| panic!("no question: {asks:?}"));
+    let (first_line, previous, next, lines) = (0, None, None, List::default());
+    window(&mut h).retry = crate::paint::FrameRetry::default();
+    h.daemon(&[DaemonMessage::Prompts {
+        session_id,
+        request,
+        numbering,
+        first_line,
+        previous,
+        next,
+        lines,
+    }]);
+    let painted = asked.painted.get() - painted;
+    (h, painted)
+}
+
 #[test]
 fn a_window_of_another_size_is_painted_at_once() {
     let (mut h, asked) = shown_window();
@@ -115,7 +167,7 @@ fn typed_and_composed_text_never_waits() {
     h.app.own_event(&WindowEvent::Ime(Ime::Preedit("ka".into(), None)));
     redraw(&mut h);
     assert_eq!(asked.painted.get(), 3, "composed");
-    let _handled = h.app.dispatch(Action::Command(ferrum_ui::Command::Find));
+    let _handled = h.app.dispatch(Action::Command(Command::Find));
     h.app.own_event(&WindowEvent::Ime(Ime::Commit("x".into())));
     redraw(&mut h);
     assert_eq!(asked.painted.get(), 4, "typed");

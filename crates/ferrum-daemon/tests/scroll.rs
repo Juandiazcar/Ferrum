@@ -1,10 +1,11 @@
-//! `cargo xtask scroll` (`docs/03` §4: "Scroll with wheel through 10 000 lines, every frame
-//! ≤ 4 ms"): the real `ferrum` and `ferrumd` (release), one session with the reference fixture in
-//! its history, and the wheel turned one notch at a time from the live screen to the oldest line.
+//! `cargo xtask scroll` (`docs/03` §4: "Scroll with wheel through 10 000 lines", 99.8 % of the
+//! frames ≤ 4 ms and none > 20 ms): the real `ferrum` and `ferrumd` (release), one session with the
+//! reference fixture in its history, and the wheel turned one notch at a time from the live screen
+//! to the oldest line.
 //!
 //! A frame is timed from the wheel event to the frame painted with all its rows (`scroll` step,
 //! `ferrum-app` `script.rs`): the question to the daemon, its reading of the compressed history,
-//! the answer and the paint are in it. Every one counts, so the slowest decides. The notches come
+//! the answer and the paint are in it. Every one counts. The notches come
 //! a frame interval apart: the daemon joins faster ones into one frame (`docs/02` §4).
 
 #![allow(

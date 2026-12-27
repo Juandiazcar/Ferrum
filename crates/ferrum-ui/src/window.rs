@@ -178,6 +178,8 @@ struct Layers {
     repaint_all: bool,
     /// What is drawn over the panes, by the age of the buffer: where it was, they repaint.
     over_panes: RegionHistory,
+    /// The same for the `…` of a pane.
+    more: RegionHistory,
     /// Frames presented since `repaint_all`: a buffer older than that has unknown contents.
     since_repaint: u8,
 }

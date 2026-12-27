@@ -1,6 +1,10 @@
 //! Sealing, spilling and eviction: how history stays bounded.
 
-use super::{Place, Scrollback, ScrollbackEvent, SealedChunk, SpillDisableCause, SpillState};
+use std::sync::atomic::Ordering;
+
+use super::{
+    NEXT_CHUNK_ID, Place, Scrollback, ScrollbackEvent, SealedChunk, SpillDisableCause, SpillState,
+};
 use crate::error::{ScrollbackError, SpillError};
 use crate::spill::SpillHandle;
 use crate::style::StyleTable;
@@ -28,8 +32,7 @@ impl Scrollback {
                 }
             }
         };
-        let id = self.next_chunk_id;
-        self.next_chunk_id += 1;
+        let id = NEXT_CHUNK_ID.fetch_add(1, Ordering::Relaxed);
         if self.chunks.is_empty() {
             // The hot lines already dropped become the skipped head of the first sealed chunk.
             self.head_skip = std::mem::take(&mut self.hot_skip);

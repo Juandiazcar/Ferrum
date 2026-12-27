@@ -187,6 +187,13 @@ impl Fonts {
         self.faces.get(usize::from(id.index)).filter(|slot| slot.id == id).map(|slot| &slot.face)
     }
 
+    /// Whether `face` was found by the coverage search: neither the user nor the system chose it
+    /// for its looks.
+    pub(crate) fn is_found(&self, face: FaceId) -> bool {
+        let slot = self.faces.get(usize::from(face.index)).filter(|slot| slot.id == face);
+        slot.is_some_and(|slot| slot.keep == Keep::WhileUsed)
+    }
+
     /// Lowers the fallback face cap (tests drop faces without loading 64 of them).
     #[cfg(test)]
     pub(crate) fn set_face_cap(&mut self, cap: usize) {
@@ -221,7 +228,7 @@ impl Fonts {
         Some(index)
     }
 
-    /// Hands every face dropped since the last call to `forget` (the glyph cache removes their
+    /// Hands every face dropped, or drawn in another way, since the last call to `forget` (the glyph cache removes their
     /// glyphs), then forgets them.
     pub(crate) fn drain_dropped(&mut self, mut forget: impl FnMut(FaceId)) {
         for face in self.dropped.drain(..) {
@@ -246,8 +253,9 @@ impl Fonts {
         if let Some(face) = self.loaded(id) {
             if keep == Keep::Always
                 && let Some(slot) = self.slot_mut(face)
+                && std::mem::replace(&mut slot.keep, keep) == Keep::WhileUsed
             {
-                slot.keep = Keep::Always;
+                self.dropped.push(face); // its glyphs are hinted from now on
             }
             self.touch(face);
             return Some(face);

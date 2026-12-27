@@ -69,7 +69,7 @@ If a component exceeds its allowance in a PR, the PR must either shrink somethin
 | NFR-PERF-06 | Idle CPU | 0.0 % (no wakeups) | `perf stat`/`powermetrics`-style check; assert no timers fire when idle |
 | — | Scrollback search over 10 000 lines | ≤ 15 ms | bench |
 | — | Reflow of 10 000 lines on resize | ≤ 40 ms, interruptible, UI keeps painting | bench |
-| — | Scroll with wheel through 10 000 lines | every frame ≤ 4 ms | bench |
+| — | Scroll with wheel through 10 000 lines | ≥ 99.8 % of the frames ≤ 4 ms, none > 20 ms (ADR 0035) | bench |
 
 Relative reference: where an absolute target is hard to justify, the harness also reports the ratio against `alacritty` built from source on the same machine for `cat` of a 100 MB file; the goal is ≤ 1.5× Alacritty's wall time. This ratio is informational, not a gate.
 

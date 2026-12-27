@@ -103,7 +103,10 @@ jobs:
           - crate: ferrum-render
             run: nextest run
             args: >-
-              -E "not (binary(=golden) and test(/^(text_|lcd_text_|cursor_shapes|box_drawing_|a_box_drawn_)/))"
+              -E "not (binary(=golden) and (test(=text_styles_decorations_cursor_and_selection) or test(=text_styles_at_2x)
+              or test(=lcd_text_on_an_opaque_background) or test(=cursor_shapes)
+              or test(=box_drawing_blocks_and_powerline) or test(=box_drawing_at_2x)
+              or test(=a_box_drawn_frame_is_seamless) or test(=text_with_ligatures)))"
           - crate: ferrum-render
             part: ferrum-render golden text
             args: --test golden -- --exact text_styles_decorations_cursor_and_selection lcd_text_on_an_opaque_background

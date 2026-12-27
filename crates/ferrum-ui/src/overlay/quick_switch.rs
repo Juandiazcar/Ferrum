@@ -132,6 +132,16 @@ fn search(model: &Model, query: &str) -> Vec<Hit> {
 }
 
 impl QuickSwitch {
+    /// Whether it asks for the new name of a session.
+    pub(crate) fn is_naming(&self) -> bool {
+        matches!(self.among, Among::NameOf(_))
+    }
+
+    /// The palette is about no session any more: *Rename session* does nothing.
+    pub(crate) fn forget_session(&mut self) {
+        self.session = None;
+    }
+
     /// The command palette with the shortcuts of `keymap`.
     /// `session` is the focused one and the longest name it can get.
     pub(crate) fn palette(

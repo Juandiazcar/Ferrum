@@ -6,7 +6,7 @@ use ferrum_proto::SessionId;
 
 use super::focus::FocusStop;
 use super::pane_tests::{Pane, saved, side_by_side};
-use super::sidebar_tests::{SIZE, named, press, row_center};
+use super::sidebar_tests::{SIZE, named, press, row_center, typed};
 use super::*;
 use crate::Command;
 use crate::input::{Modifiers, NamedKey};
@@ -245,4 +245,31 @@ fn a_rename_expands_the_rail() {
         assert!(pane.view.sidebar.renaming().is_some());
         assert_eq!(pane.view.spec.sidebar, wide);
     }
+}
+
+/// The new name would go to another session.
+#[test]
+fn a_rename_of_a_session_goes_with_the_connection() {
+    let mut pane = pane();
+    pane.view.open_palette();
+    typed(&mut pane.view, "rename session");
+    let _naming = named(&mut pane.view, NamedKey::Enter, Modifiers::NONE);
+    assert!(pane.view.layers.overlay.is_some(), "it asks for the name");
+    pane.view.disconnected();
+    assert!(pane.view.layers.overlay.is_none());
+
+    pane.view.open_palette();
+    pane.view.disconnected();
+    typed(&mut pane.view, "rename session");
+    let _nothing = named(&mut pane.view, NamedKey::Enter, Modifiers::NONE);
+    typed(&mut pane.view, "x");
+    let out = named(&mut pane.view, NamedKey::Enter, Modifiers::NONE);
+    assert!(!out.iter().any(|action| matches!(action, Action::RenameSession { .. })), "{out:?}");
+    pane.view.close_overlay();
+
+    right_click(&mut pane, SECOND);
+    let _renaming = choose(&mut pane, RENAME);
+    assert!(pane.view.sidebar.renaming().is_some());
+    pane.view.disconnected();
+    assert!(pane.view.sidebar.renaming().is_none());
 }

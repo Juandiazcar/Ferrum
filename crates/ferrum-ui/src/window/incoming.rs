@@ -14,12 +14,19 @@ impl WindowView {
         self.close_session_overlays();
     }
 
-    /// Closes the questions about a session and the menus of one: another daemon numbers its
-    /// sessions from 1 again, so theirs may be another program there.
+    /// Closes the questions about a session, the menus of one and its rename: another daemon
+    /// numbers its sessions from 1 again, so theirs may be another program there.
     fn close_session_overlays(&mut self) {
+        self.sidebar.drop_session_rename();
+        for overlay in self.overlays() {
+            if let Overlay::QuickSwitch(palette) = overlay {
+                palette.forget_session();
+            }
+        }
         self.close_where(|overlay| match overlay {
             Overlay::Confirm(_) => true,
             Overlay::Menu(menu) => menu.session().is_some(),
+            Overlay::QuickSwitch(palette) => palette.is_naming(),
             _ => false,
         });
     }
